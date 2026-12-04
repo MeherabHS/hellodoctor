@@ -24,7 +24,7 @@ rand = "0.8"
 sha2 = "0.10"
 hmac = "0.12"
 hex = "0.4"
-ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+ed25519-dalek = "3"
 base64 = "0.22"
 # Agora AccessToken2's required wire format (zlib-compressed signing payload,
 # see services/agora_token_service.rs). Already present transitively via

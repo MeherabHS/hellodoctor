@@ -70,10 +70,15 @@ jobs:
         run: |
           set -euo pipefail
           env_file="$(mktemp)"
-          sed -e 's/^\([A-Z_]*\)=$/\1=ci-placeholder/' digitalocean.env.example > "$env_file"
-          # --no-env-resolution: BACKEND_ENV_FILE only exists on the droplet.
+          # The real backend.env only exists on the droplet; an empty stand-in
+          # satisfies compose's file check on every compose version.
+          backend_env="$(mktemp)"
+          sed -e 's/^\([A-Z_]*\)=$/\1=ci-placeholder/' \
+            -e "s|^BACKEND_ENV_FILE=.*|BACKEND_ENV_FILE=${backend_env}|" \
+            digitalocean.env.example > "$env_file"
+          grep -qx "BACKEND_ENV_FILE=${backend_env}" "$env_file"
           docker compose --env-file "$env_file" -f compose.yml -f compose.digitalocean.yml \
-            config --no-env-resolution --format json | python3 -c '
+            config --format json | python3 -c '
           import json, sys
           services = json.load(sys.stdin)["services"]
           caps = {n: (s.get("cpus"), s.get("mem_limit"), s.get("memswap_limit")) for n, s in services.items()}
