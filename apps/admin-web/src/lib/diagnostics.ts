@@ -26,6 +26,11 @@ const reportIncident = createIncidentReporter(hasSessionMarker, async (body) => 
   if (!response.ok) throw new Error('Incident delivery failed');
 });
 
+/** A request the backend never answered (this portal's proxy said so). */
+export function transportFailure(kind: string, route: string) {
+  void reportIncident(new Error(kind), { screen: 'Application', operation: 'transport', route }, kind);
+}
+
 export function diagnostic(category: string, error?: unknown, context: IncidentContext = {}) {
   void reportIncident(error ?? new Error('Unexpected client exception'),
     { ...context, screen: context.screen ?? 'Application',

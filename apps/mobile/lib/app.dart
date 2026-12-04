@@ -19,6 +19,7 @@ import 'core/notifications/background_sync_worker.dart';
 import 'core/notifications/battery_optimization.dart';
 import 'core/notifications/local_notification_service.dart';
 import 'core/theme/tokens.dart';
+import 'core/widgets/pill_bottom_nav.dart';
 import 'core/validation/kenya_phone.dart';
 import 'core/widgets/afya_auth_widgets.dart';
 import 'core/widgets/startup_error_page.dart';
@@ -997,6 +998,8 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
       MorePage(onBack: () => selectTab(0)),
     ];
     final shell = Scaffold(
+        // The glass nav bar shows the page scrolling under it.
+        extendBody: true,
         body: pages[tab],
         bottomNavigationBar: SafeArea(
             top: false,
@@ -1019,42 +1022,20 @@ class DoctorBottomNav extends StatelessWidget {
       {super.key, required this.selected, required this.onSelected});
   final int selected;
   final ValueChanged<int> onSelected;
-  static const items = <(IconData, String)>[
-    (Icons.home_outlined, 'Home'),
-    (Icons.calendar_month_outlined, 'Appointments'),
-    (Icons.history, 'History'),
-    (Icons.more_horiz, 'More'),
+  static const items = <PillNavItem>[
+    PillNavItem(Icons.home_outlined, Icons.home_rounded, 'Home'),
+    PillNavItem(
+        Icons.event_note_outlined, Icons.event_note_rounded, 'Appointments'),
+    PillNavItem(
+        Icons.receipt_long_outlined, Icons.receipt_long_rounded, 'History'),
+    PillNavItem(Icons.grid_view_outlined, Icons.grid_view_rounded, 'More'),
   ];
   @override
-  Widget build(BuildContext context) => Container(
-      height: 76,
-      decoration: const BoxDecoration(
-          color: Colors.white,
-          border: Border(top: BorderSide(color: DoctorTokens.fieldBorder))),
-      padding: const EdgeInsets.only(top: 7, bottom: 5),
-      child: Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
-        for (var i = 0; i < items.length; i++)
-          Expanded(
-              child: InkWell(
-                  onTap: () => onSelected(i),
-                  child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(items[i].$1,
-                            size: 25,
-                            color: selected == i
-                                ? DoctorTokens.primary
-                                : DoctorTokens.fieldText),
-                        const SizedBox(height: 3),
-                        Text(items[i].$2,
-                            style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: selected == i
-                                    ? FontWeight.w800
-                                    : FontWeight.w500,
-                                color: selected == i
-                                    ? DoctorTokens.primary
-                                    : DoctorTokens.fieldText))
-                      ])))
-      ]));
+  Widget build(BuildContext context) => PillBottomNav(
+      items: items,
+      selected: selected,
+      onSelected: onSelected,
+      activeColor: DoctorTokens.primary,
+      activeFill: DoctorTokens.primaryLight,
+      inactiveColor: DoctorTokens.fieldText);
 }

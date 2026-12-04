@@ -28,6 +28,8 @@ class AfyaModuleScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: PatientTokens.bg,
+        // The glass nav bar shows the page scrolling under it.
+        extendBody: true,
         body: SafeArea(
             bottom: false,
             child: Column(children: [

@@ -1,0 +1,153 @@
+name: Native Ubuntu AMD64 image compatibility
+
+# x86_64 twin of arm64-compatibility.yml for the DigitalOcean droplet
+# (x86_64 only). Its three job names are the checks amd64-ghcr-publish.yml
+# requires (.github/scripts/verify_required_checks.py, CHECK_MATRIX_AMD64),
+# so keep them in step. Builds only, never pushes; no secrets, read-only token.
+# No pgBackRest job: production backups are disabled.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "services/backend/**"
+      - "apps/admin-web/**"
+      - "apps/doctor-web/**"
+      - "deploy/single-vm/**"
+      - ".github/workflows/amd64-compatibility.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: amd64-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-backend-amd64:
+    name: Rust tests and backend AMD64 image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Record checked-out application revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)"
+          echo "SOURCE_REVISION=$(git rev-parse HEAD)"
+      - name: Verify runner and Docker architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(docker info --format '{{.Architecture}}')" = x86_64
+          docker buildx version
+          docker buildx inspect --bootstrap
+      - name: Compile and run Rust unit/security tests natively
+        working-directory: services/backend
+        run: cargo test --lib --locked
+      - name: Build backend image
+        run: >-
+          docker buildx build --platform linux/amd64 --load
+          --tag hellodoctor-backend:amd64-ci
+          --file services/backend/Dockerfile services/backend
+      - name: Verify backend image architecture
+        run: test "$(docker image inspect --format '{{.Architecture}}' hellodoctor-backend:amd64-ci)" = amd64
+      - name: Build production backend runtime wrapper
+        run: >-
+          docker build --platform linux/amd64
+          --build-arg BACKEND_IMAGE=hellodoctor-backend:amd64-ci
+          --tag hellodoctor-backend-runtime:amd64-ci
+          --file deploy/single-vm/backend.Dockerfile deploy/single-vm
+      - name: Verify production backend image architecture
+        run: test "$(docker image inspect --format '{{.Architecture}}' hellodoctor-backend-runtime:amd64-ci)" = amd64
+      # The droplet overlay must merge with the base file and keep its hard
+      # caps; `config` fails on a bad merge or a missing required variable.
+      - name: Validate the DigitalOcean compose overlay
+        working-directory: deploy/single-vm
+        shell: bash
+        run: |
+          set -euo pipefail
+          env_file="$(mktemp)"
+          # The real backend.env only exists on the droplet; an empty stand-in
+          # satisfies compose's file check on every compose version.
+          backend_env="$(mktemp)"
+          sed -e 's/^\([A-Z_]*\)=$/\1=ci-placeholder/' \
+            -e "s|^BACKEND_ENV_FILE=.*|BACKEND_ENV_FILE=${backend_env}|" \
+            digitalocean.env.example > "$env_file"
+          grep -qx "BACKEND_ENV_FILE=${backend_env}" "$env_file"
+          docker compose --env-file "$env_file" -f compose.yml -f compose.digitalocean.yml \
+            config --format json | python3 -c '
+          import json, sys
+          services = json.load(sys.stdin)["services"]
+          caps = {n: (s.get("cpus"), s.get("mem_limit"), s.get("memswap_limit")) for n, s in services.items()}
+          print(caps)
+          for n, (cpus, mem, swap) in caps.items():
+              assert cpus and mem and mem == swap, f"{n} has no hard cap: {caps[n]}"
+          cpu = round(sum(float(c) for c, _, _ in caps.values()), 2)
+          mem = sum(int(m) for _, m, _ in caps.values())
+          assert cpu <= 1.5, f"CPU envelope {cpu} above 1.5 vCPU"
+          assert mem <= 2144 * 2**20, f"memory envelope {mem} above 2144m"
+          print(f"OK: {cpu} vCPU, {mem // 2**20} MiB")
+          '
+
+  admin-web-amd64:
+    name: Admin Web AMD64 image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Record checked-out application revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)"
+          echo "SOURCE_REVISION=$(git rev-parse HEAD)"
+      - name: Verify runner and Docker architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(docker info --format '{{.Architecture}}')" = x86_64
+      - name: Build Admin Web image
+        run: >-
+          docker buildx build --platform linux/amd64 --load
+          --tag hellodoctor-admin-web:amd64-ci
+          --file apps/admin-web/Dockerfile apps/admin-web
+      - name: Verify Node architecture and image architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect --format '{{.Architecture}}' hellodoctor-admin-web:amd64-ci)" = amd64
+          test "$(docker run --rm --entrypoint node hellodoctor-admin-web:amd64-ci -p 'process.arch')" = x64
+
+  doctor-web-amd64:
+    name: Doctor Web AMD64 image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Record checked-out application revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)"
+          echo "SOURCE_REVISION=$(git rev-parse HEAD)"
+      - name: Verify runner and Docker architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(docker info --format '{{.Architecture}}')" = x86_64
+      - name: Build Doctor Web image
+        run: >-
+          docker buildx build --platform linux/amd64 --load
+          --tag hellodoctor-doctor-web:amd64-ci
+          --file apps/doctor-web/Dockerfile apps/doctor-web
+      - name: Verify Node architecture and image architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect --format '{{.Architecture}}' hellodoctor-doctor-web:amd64-ci)" = amd64
+          test "$(docker run --rm --entrypoint node hellodoctor-doctor-web:amd64-ci -p 'process.arch')" = x64

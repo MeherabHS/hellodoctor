@@ -1,0 +1,44 @@
+﻿[
+    {
+        "container":  "hellodoctor-perf-baseline-backend-1",
+        "memory_peak_bytes":  "191750144",
+        "memory_max_bytes":  "671088640",
+        "oom":  "oom_kill 0",
+        "restart_count":  "10"
+    },
+    {
+        "container":  "hellodoctor-perf-baseline-proxy-1",
+        "memory_peak_bytes":  "94375936",
+        "memory_max_bytes":  "100663296",
+        "oom":  "oom_kill 0",
+        "restart_count":  "0"
+    },
+    {
+        "container":  "hellodoctor-perf-baseline-admin-web-1",
+        "memory_peak_bytes":  "190042112",
+        "memory_max_bytes":  "234881024",
+        "oom":  "oom_kill 0",
+        "restart_count":  "0"
+    },
+    {
+        "container":  "hellodoctor-perf-baseline-doctor-web-1",
+        "memory_peak_bytes":  "111788032",
+        "memory_max_bytes":  "234881024",
+        "oom":  "oom_kill 0",
+        "restart_count":  "0"
+    },
+    {
+        "container":  "hellodoctor-perf-baseline-redis-1",
+        "memory_peak_bytes":  "48599040",
+        "memory_max_bytes":  "167772160",
+        "oom":  "oom_kill 0",
+        "restart_count":  "0"
+    },
+    {
+        "container":  "hellodoctor-perf-baseline-postgres-1",
+        "memory_peak_bytes":  "805326848",
+        "memory_max_bytes":  "805306368",
+        "oom":  "oom_kill 0",
+        "restart_count":  "0"
+    }
+]

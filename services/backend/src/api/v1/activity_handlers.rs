@@ -281,8 +281,10 @@ pub async fn notifications(
     .fetch_all(&mut *tx)
     .await?;
     let incidents: Vec<(Uuid, DateTime<Utc>, String, String)> = sqlx::query_as(
+        // Only incidents that need someone pop up; WARNING/INFO stay on the
+        // incident log (rate limits, refusals and load shedding are expected).
         "SELECT id, logged_at, severity::text, COALESCE(component, subsystem::text, 'app') FROM system_error_logs \
-         WHERE logged_at > $1 ORDER BY logged_at DESC LIMIT 20",
+         WHERE logged_at > $1 AND severity IN ('ERROR', 'CRITICAL') ORDER BY logged_at DESC LIMIT 20",
     )
     .bind(since)
     .fetch_all(&mut *tx)

@@ -30,6 +30,10 @@ pub struct ClientErrorRequest {
     pub backend_reference: Option<Uuid>,
     pub release_sha: Option<String>,
     pub startup_reference: Option<String>,
+    /// `METHOD /api/v1/...` of a request the backend never answered (transport
+    /// failures only). Normalised server-side; ids become `:id`.
+    #[serde(default)]
+    pub route: Option<String>,
 }
 
 const TYPES: &[&str] = &[
@@ -46,6 +50,17 @@ const TYPES: &[&str] = &[
     "ReferenceError",
     "API_FAILURE",
     "RESPONSE_INVALID",
+    // Transport failures: the request never reached a backend handler.
+    "GATEWAY_502",
+    "GATEWAY_503",
+    "GATEWAY_504",
+    "CLIENT_TIMEOUT",
+];
+const TRANSPORT_TYPES: &[&str] = &[
+    "GATEWAY_502",
+    "GATEWAY_503",
+    "GATEWAY_504",
+    "CLIENT_TIMEOUT",
 ];
 static WEB_BUILD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9_-]{1,64}$").unwrap());
 const SCREENS: &[&str] = &[
@@ -83,6 +98,7 @@ const OPERATIONS: &[&str] = &[
     "update",
     "response_parse",
     "startup",
+    "transport",
 ];
 static VERSION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[a-zA-Z0-9.]{1,20})?$").unwrap());
@@ -91,6 +107,65 @@ static FRAME: LazyLock<Regex> = LazyLock::new(|| {
     r"(?:package:(?:hellodoctor_mobile|flutter)/[a-zA-Z0-9_./-]+\.dart:\d{1,7}:\d{1,7}|dart:[a-z_]+/[a-zA-Z0-9_./-]+\.dart:\d{1,7}:\d{1,7}|/_next/static/(?:chunks|webpack)/[a-zA-Z0-9_./%\[\]-]+\.(?:js|tsx?):\d{1,7}:\d{1,7})"
 ).unwrap()
 });
+
+static ROUTE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(GET|POST|PUT|PATCH|DELETE) (/api/v1/[A-Za-z0-9/_.-]{0,160})$").unwrap()
+});
+
+/// `METHOD /api/v1/path` with every id-like segment (digits, UUIDs, long
+/// tokens) replaced by `:id`; anything else is dropped rather than stored.
+fn safe_route(raw: &str) -> Option<String> {
+    let caps = ROUTE.captures(raw)?;
+    let path = caps[2]
+        .split('/')
+        .map(|segment| {
+            // Numeric ids, UUIDs and long tokens; short segments such as
+            // `v1` are part of the route, not an id.
+            let has_digit = segment.bytes().any(|b| b.is_ascii_digit());
+            let id_like = (!segment.is_empty() && segment.bytes().all(|b| b.is_ascii_digit()))
+                || (segment.len() >= 8 && has_digit)
+                || (segment.len() > 24
+                    && segment
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+            if id_like {
+                ":id"
+            } else {
+                segment
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    Some(format!("{} {path}", &caps[1]))
+}
+
+/// What happened, in words an operator can act on. Built only from
+/// allow-listed values (type, screen, operation, normalised route), never
+/// from client-supplied text.
+fn describe(kind: &str, screen: &str, operation: &str, route: Option<&str>) -> String {
+    let at = route.map_or_else(String::new, |r| format!(" on {r}"));
+    let what = match kind {
+        "GATEWAY_502" => format!(
+            "The app could not reach the backend{at}: the proxy answered 502 Bad Gateway \
+             (backend down, restarting or crashed)"
+        ),
+        "GATEWAY_503" => format!(
+            "The app could not reach the backend{at}: the proxy answered 503 Service Unavailable \
+             (backend not accepting connections)"
+        ),
+        "GATEWAY_504" => format!(
+            "The app could not reach the backend{at}: the proxy answered 504 Gateway Timeout \
+             (backend too slow or hung)"
+        ),
+        "CLIENT_TIMEOUT" => {
+            format!("The app gave up waiting for the backend{at} (request timed out)")
+        }
+        "API_FAILURE" => format!("The app received a server error (5xx){at}"),
+        "RESPONSE_INVALID" => format!("The app received a response it could not read{at}"),
+        other => format!("Unexpected client exception ({other}); message omitted for privacy"),
+    };
+    format!("{what}. Screen: {screen}, action: {operation}.")
+}
 
 pub fn safe_stack(raw: &str) -> String {
     // Only source locations survive; no exception headers, URLs, arguments or
@@ -163,20 +238,39 @@ fn normalize(p: &ClientErrorRequest, user: Uuid) -> Result<ErrorEvent, &'static 
     } else {
         "unhandled_async"
     };
+    let transport = TRANSPORT_TYPES.contains(&kind);
+    let route = if transport {
+        p.route.as_deref().and_then(safe_route)
+    } else {
+        None
+    };
+    // A timeout may be the phone's network; the backend being unreachable
+    // (GATEWAY_*) or an app exception is a real failure.
+    let severity = if kind == "CLIENT_TIMEOUT" {
+        ErrorSeverity::Warning
+    } else {
+        ErrorSeverity::Error
+    };
     let mut event = ErrorEvent::new(
-        ErrorSeverity::Error,
+        severity,
         subsystem,
         component,
-        if p.operation == "startup" {
+        if transport {
+            "CLIENT_TRANSPORT_FAILURE"
+        } else if p.operation == "startup" {
             "CLIENT_STARTUP_EXCEPTION"
         } else {
             "CLIENT_EXCEPTION"
         },
-        format!("Unexpected client exception ({kind}); arbitrary message omitted for privacy."),
+        describe(kind, screen, operation, route.as_deref()),
         crate::api::middleware::request_context::request_id(),
     )
     .with_user(user)
-    .with_endpoint("/api/v1/client-errors");
+    .with_endpoint(
+        route
+            .clone()
+            .unwrap_or_else(|| "/api/v1/client-errors".into()),
+    );
     event.action_attempted = operation.into();
     event.stack_trace = Some(safe_stack(&p.stack_trace));
     event.client_context = Some(serde_json::json!({
@@ -189,8 +283,11 @@ fn normalize(p: &ClientErrorRequest, user: Uuid) -> Result<ErrorEvent, &'static 
     // Keep distinct doctors/builds/errors separate. The existing backend grouping
     // remains unchanged. No raw message, timestamp, JWT or client-owned fingerprint.
     event.fingerprint_context = Some(format!(
-        "{user}:{}:{}:{}:{kind}:{screen}:{operation}",
-        p.app_version, p.build_number, p.platform
+        "{user}:{}:{}:{}:{kind}:{screen}:{operation}:{}",
+        p.app_version,
+        p.build_number,
+        p.platform,
+        route.as_deref().unwrap_or("")
     ));
     Ok(event)
 }
@@ -266,6 +363,51 @@ pub async fn submit_client_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn route_is_normalised_and_anything_else_dropped() {
+        assert_eq!(
+            safe_route("GET /api/v1/consultations/7c9e6679-7425-40de-944b-e07fc1f90ae7/messages")
+                .as_deref(),
+            Some("GET /api/v1/consultations/:id/messages")
+        );
+        assert_eq!(
+            safe_route("POST /api/v1/appointments/12345").as_deref(),
+            Some("POST /api/v1/appointments/:id")
+        );
+        for bad in [
+            "GET https://evil.example/api/v1/x",
+            "GET /api/v1/doctors?name=Jane",
+            "TRACE /api/v1/doctors",
+            "GET /other/path",
+            "GET /api/v1/a b",
+        ] {
+            assert_eq!(safe_route(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn descriptions_say_what_happened_and_where() {
+        let d = describe(
+            "GATEWAY_502",
+            "Chat",
+            "load",
+            Some("GET /api/v1/chat/:id/messages"),
+        );
+        assert!(
+            d.contains("502 Bad Gateway") && d.contains("GET /api/v1/chat/:id/messages"),
+            "{d}"
+        );
+        assert!(d.contains("Screen: Chat, action: load"), "{d}");
+        assert!(
+            describe("CLIENT_TIMEOUT", "Booking", "book_appointment", None).contains("timed out")
+        );
+        let exception = describe("TypeError", "Queue", "render", None);
+        assert!(
+            exception.contains("TypeError") && exception.contains("omitted for privacy"),
+            "{exception}"
+        );
+    }
     #[test]
     fn stack_keeps_source_locations_only() {
         let result = safe_stack("patient=Jane diagnosis=asthma token=secret\n#0 load (package:hellodoctor_mobile/features/doctor/doctor_repository.dart:33:7)\n at send (https://example.org/_next/static/chunks/app/page.js:22:8)\nhttps://documents.test/private?token=secret");

@@ -344,7 +344,9 @@ void main() {
         repo.list(),
         throwsA(isA<ApiException>()
             .having((e) => e.status, 'status', 500)
-            .having((e) => e.message, 'message', 'Internal error')));
+            // Server errors reach the user as a network error; the real
+            // cause goes to the Admin incident log.
+            .having((e) => e.message, 'message', kNetworkErrorMessage)));
     api.dispose();
   });
 }

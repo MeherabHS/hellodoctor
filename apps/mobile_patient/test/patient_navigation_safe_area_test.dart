@@ -74,8 +74,13 @@ void main() {
         final nav = find.byType(PatientBottomNav);
         expect(nav, findsOneWidget);
         expect(tester.getRect(nav).bottom, 900 - inset);
+        // Inactive tabs are icon-only (label in the tooltip); the active tab
+        // shows its label inside the capsule.
+        expect(find.descendant(of: nav, matching: find.text('Home')),
+            findsOneWidget);
         for (final label in ['Home', 'Services', 'Messages', 'Profile']) {
-          final item = find.descendant(of: nav, matching: find.text(label));
+          final item =
+              find.descendant(of: nav, matching: find.byTooltip(label));
           expect(item, findsOneWidget);
           expect(tester.getRect(item).bottom, lessThanOrEqualTo(900 - inset));
         }
@@ -85,8 +90,8 @@ void main() {
           expect(tester.getSize(find.byWidget(target.widget)).height,
               greaterThanOrEqualTo(48));
         }
-        await tester
-            .tap(find.descendant(of: nav, matching: find.text('Services')));
+        await tester.tap(
+            find.descendant(of: nav, matching: find.byTooltip('Services')));
         await tester.pumpAndSettle();
         expect(tester.getRect(nav).bottom, 900 - inset);
         expect(tester.takeException(), isNull);

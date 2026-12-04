@@ -140,6 +140,7 @@ async fn process_claim(
         subject: &rendered.subject,
         plain_text_body: &rendered.text_body,
         html_body: Some(&rendered.html_body),
+        idempotency_key: crate::services::email_transport::outbox_idempotency_key(claim.id),
     };
     match state.email_transport.send_email(&message).await {
         EmailOutcome::SentToProvider {
@@ -167,12 +168,23 @@ async fn process_claim(
                 &reason,
             )
             .await?;
+            crate::email_delivery::report_undelivered_email(&claim.email_type, &reason);
         }
         EmailOutcome::Retryable { reason } => {
             schedule_retry_or_fail(state, &claim, &reason).await?;
         }
     }
     Ok(())
+}
+
+/// Exponential backoff (30 s doubling; the exponent clamp makes 1920 s the
+/// longest base, so the 3600 s cap is never reached) with equal jitter: half
+/// the delay is fixed, half random. Rows that failed together in one provider
+/// outage then come due spread out instead of retrying in one burst.
+fn retry_delay_secs(attempts_after_this_one: i32, rng: &mut impl rand::Rng) -> i64 {
+    let exponent = (attempts_after_this_one - 1).clamp(0, 6) as u32;
+    let base = (30_i64 * 2_i64.pow(exponent)).min(3600);
+    base / 2 + rng.gen_range(0..=base / 2)
 }
 
 async fn schedule_retry_or_fail(
@@ -184,10 +196,10 @@ async fn schedule_retry_or_fail(
     if attempts_after_this_one >= MAX_ATTEMPTS {
         email_outbox_repo::mark_transactional_permanent_failed(&state.system_db, claim.id, reason)
             .await?;
+        crate::email_delivery::report_undelivered_email(&claim.email_type, reason);
         return Ok(());
     }
-    let exponent = (attempts_after_this_one - 1).clamp(0, 6) as u32;
-    let delay_secs = (30_i64 * 2_i64.pow(exponent)).min(3600);
+    let delay_secs = retry_delay_secs(attempts_after_this_one, &mut rand::thread_rng());
     let next_attempt_at = Utc::now() + chrono::Duration::seconds(delay_secs);
     email_outbox_repo::mark_transactional_retry(
         &state.system_db,
@@ -583,4 +595,32 @@ async fn resolve_refund_processed(
         &state.email_assets,
         &state.email_links,
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retry_delay_secs;
+
+    #[test]
+    fn retry_delay_is_jittered_within_half_to_full_backoff() {
+        let mut rng = rand::thread_rng();
+        for attempt in 1..=10 {
+            let exponent = (attempt - 1).clamp(0, 6) as u32;
+            let base = (30_i64 * 2_i64.pow(exponent)).min(3600);
+            let delays: Vec<i64> = (0..200)
+                .map(|_| retry_delay_secs(attempt, &mut rng))
+                .collect();
+            assert!(
+                delays.iter().all(|d| (base / 2..=base).contains(d)),
+                "attempt {attempt}: outside [{}, {base}]",
+                base / 2
+            );
+            assert!(
+                delays.iter().any(|d| *d != delays[0]),
+                "attempt {attempt}: delays must not be identical"
+            );
+        }
+        let longest = retry_delay_secs(50, &mut rng);
+        assert!((960..=1920).contains(&longest), "longest delay {longest}");
+    }
 }

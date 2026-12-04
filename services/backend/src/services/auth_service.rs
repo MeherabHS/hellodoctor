@@ -171,10 +171,9 @@ impl AuthService {
                 }
             }
         }
-        if state.config.environment != "development" && state.config.azure_email_endpoint.is_none()
-        {
+        if state.config.environment != "development" && !state.config.email_configured() {
             return Err(AppError::Conflict(
-                "Azure email OTP delivery is not configured.".into(),
+                "Email OTP delivery is not configured.".into(),
             ));
         }
         abuse::otp_delivery(state, &email).await?;
@@ -575,8 +574,7 @@ impl AuthService {
             return Err(invalid_credentials());
         }
 
-        if state.config.environment != "development" && state.config.azure_email_endpoint.is_none()
-        {
+        if state.config.environment != "development" && !state.config.email_configured() {
             return Err(AppError::Conflict(
                 "Email verification is temporarily unavailable.".into(),
             ));
@@ -827,10 +825,9 @@ impl AuthService {
             ));
         };
 
-        if state.config.environment != "development" && state.config.azure_email_endpoint.is_none()
-        {
+        if state.config.environment != "development" && !state.config.email_configured() {
             return Err(AppError::Conflict(
-                "Azure email OTP delivery is not configured.".into(),
+                "Email OTP delivery is not configured.".into(),
             ));
         }
 

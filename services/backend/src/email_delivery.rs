@@ -79,6 +79,29 @@ impl OtpEmailKind {
 const MAX_INLINE_ATTEMPTS: u32 = 2;
 const INLINE_RETRY_BACKOFF: Duration = Duration::from_millis(500);
 
+/// Sign-in code failure carrying the provider's reason (e.g. Resend's daily
+/// quota). The 503 body sent to the client stays generic (`AppError`'s
+/// `ServiceUnavailable` mapping); this message only reaches the Admin
+/// incident log.
+#[track_caller]
+fn otp_delivery_failed(reason: &str) -> AppError {
+    AppError::service_unavailable(format!("Email delivery failed: {reason}"))
+}
+
+/// Puts an email that will not be delivered on the Admin incident log with
+/// the provider's reason, at ERROR so Admins are notified (a sign-in code or
+/// booking email that never arrives is a real failure, e.g. Resend's quota).
+pub(crate) fn report_undelivered_email(email_type: &str, reason: &str) {
+    crate::system_error::report(crate::system_error::ErrorEvent::new(
+        crate::domain::models::ErrorSeverity::Error,
+        "DEPENDENCY",
+        "email_delivery",
+        "EMAIL_NOT_DELIVERED",
+        format!("{email_type} email not delivered: {reason}"),
+        crate::api::middleware::request_context::request_id(),
+    ));
+}
+
 /// Builds the exact OTP email content — unchanged from the pre-Phase-0
 /// implementation (plain text only, no HTML; generic wording with no
 /// PHI/account detail beyond the code itself). Kept as its own pure function
@@ -100,12 +123,12 @@ pub fn otp_email_content(code: &str) -> (&'static str, String) {
 ///   `DEV_AUTH_OTP_ENABLED=true`) still short-circuits before any outbox
 ///   row, transport call, or network attempt — identical to the original
 ///   `send_email_otp`'s first check.
-/// - The two error messages already surfaced to callers
-///   (`"Azure email OTP delivery is not configured."` /
-///   `"Azure email delivery failed."`) are unchanged in wording, so existing
+/// - The two error messages surfaced to callers
+///   (`"Email OTP delivery is not configured."` /
+///   `"Email delivery failed: <provider reason>"`) keep their meaning, so existing
 ///   call-site error-handling in `auth_service.rs` (delete the just-inserted
 ///   challenge, propagate the error) is unaffected. The *status code* behind
-///   `"Azure email delivery failed."` was corrected from 500 (`Internal`) to
+///   `"Email delivery failed."` was corrected from 500 (`Internal`) to
 ///   503 (`ServiceUnavailable`) — see the call sites below — since this is a
 ///   dependency failing, not an unhandled bug; no caller branched on the old
 ///   status code.
@@ -176,7 +199,7 @@ async fn send_otp_email_tracked_inner(
     }
     if !state.email_transport.is_configured() {
         return Err(AppError::Conflict(
-            "Azure email OTP delivery is not configured.".into(),
+            "Email OTP delivery is not configured.".into(),
         ));
     }
 
@@ -197,6 +220,7 @@ async fn send_otp_email_tracked_inner(
         subject,
         plain_text_body: body,
         html_body,
+        idempotency_key: crate::services::email_transport::outbox_idempotency_key(outbox_id),
     };
 
     let mut attempts: u32 = 0;
@@ -222,7 +246,7 @@ async fn send_otp_email_tracked_inner(
                 )
                 .await?;
                 return Err(AppError::Conflict(
-                    "Azure email OTP delivery is not configured.".into(),
+                    "Email OTP delivery is not configured.".into(),
                 ));
             }
             EmailOutcome::Permanent { reason } => {
@@ -247,9 +271,8 @@ async fn send_otp_email_tracked_inner(
                 // Login must still fail closed either way — this only fixes
                 // the status code a caller observes, never whether the
                 // request succeeds.
-                return Err(AppError::service_unavailable(
-                    "Azure email delivery failed.".into(),
-                ));
+                report_undelivered_email(kind.as_db_value(), &reason);
+                return Err(otp_delivery_failed(&reason));
             }
             EmailOutcome::Retryable { reason } => {
                 email_outbox_repo::record_attempt(
@@ -266,9 +289,8 @@ async fn send_otp_email_tracked_inner(
                         "OTP email delivery exhausted its inline retry budget"
                     );
                     email_outbox_repo::mark_failed(&state.auth_db, outbox_id, &reason).await?;
-                    return Err(AppError::service_unavailable(
-                        "Azure email delivery failed.".into(),
-                    ));
+                    report_undelivered_email(kind.as_db_value(), &reason);
+                    return Err(otp_delivery_failed(&reason));
                 }
                 tokio::time::sleep(INLINE_RETRY_BACKOFF * attempts).await;
             }
@@ -375,7 +397,7 @@ pub async fn send_templated_email(
     if !state.email_transport.is_configured() {
         tracing::info!(
             email_type = kind.as_db_value(),
-            "Transactional email not sent: Azure email is not configured"
+            "Transactional email not sent: email is not configured"
         );
         return;
     }
@@ -443,6 +465,7 @@ pub async fn send_templated_email(
         subject: &rendered.subject,
         plain_text_body: &rendered.text_body,
         html_body: Some(&rendered.html_body),
+        idempotency_key: crate::services::email_transport::outbox_idempotency_key(outbox_id),
     };
 
     let mut attempts: u32 = 0;
@@ -484,6 +507,7 @@ pub async fn send_templated_email(
                 )
                 .await;
                 let _ = email_outbox_repo::mark_failed(&state.system_db, outbox_id, &reason).await;
+                report_undelivered_email(kind.as_db_value(), &reason);
                 return;
             }
             EmailOutcome::Retryable { reason } => {
@@ -503,6 +527,7 @@ pub async fn send_templated_email(
                     );
                     let _ =
                         email_outbox_repo::mark_failed(&state.system_db, outbox_id, &reason).await;
+                    report_undelivered_email(kind.as_db_value(), &reason);
                     return;
                 }
                 tokio::time::sleep(INLINE_RETRY_BACKOFF * attempts).await;

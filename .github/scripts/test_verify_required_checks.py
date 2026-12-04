@@ -173,6 +173,76 @@ class ComponentAwareRequiredChecksTests(unittest.TestCase):
         self.assertEqual(required_checks_for(selected), [])
 
 
+class Amd64RequiredChecksTests(unittest.TestCase):
+    """amd64-ghcr-publish.yml sets PUBLISH_ARCH=amd64: ARM64 results must
+    never satisfy an x86_64 publish, and the reverse."""
+
+    BACKEND_ONLY = {
+        "publish_backend": True,
+        "publish_admin_web": False,
+        "publish_doctor_web": False,
+        "publish_pgbackrest": False,
+    }
+
+    def run_cli(self, arch, runs, selected):
+        import json
+        import os
+        import subprocess
+        import sys
+
+        env = dict(os.environ, PUBLISH_ARCH=arch)
+        for key, on in selected.items():
+            env[key.upper()] = "true" if on else "false"
+        script = os.path.join(os.path.dirname(__file__), "verify_required_checks.py")
+        return subprocess.run(
+            [sys.executable, script],
+            input=json.dumps({"check_runs": runs}),
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    def test_amd64_backend_requires_amd64_build_and_migrations(self):
+        from verify_required_checks import CHECK_MATRIX_AMD64, check_matrix_for
+
+        self.assertEqual(
+            required_checks_for(self.BACKEND_ONLY, check_matrix_for("amd64")),
+            [
+                "Rust tests and backend AMD64 image",
+                "Apply migrations to a fresh Postgres and run the backend test suite",
+            ],
+        )
+        self.assertIs(check_matrix_for("amd64"), CHECK_MATRIX_AMD64)
+        self.assertIsNot(check_matrix_for(""), CHECK_MATRIX_AMD64)
+
+    def test_arm64_results_do_not_pass_an_amd64_publish(self):
+        runs = [
+            {"name": "Rust tests and backend ARM64 image", "conclusion": "success"},
+            {
+                "name": "Apply migrations to a fresh Postgres and run the backend test suite",
+                "conclusion": "success",
+            },
+        ]
+        self.assertEqual(self.run_cli("amd64", runs, self.BACKEND_ONLY).returncode, 1)
+        self.assertEqual(self.run_cli("", runs, self.BACKEND_ONLY).returncode, 0)
+
+    def test_amd64_results_pass_an_amd64_publish(self):
+        runs = [
+            {"name": "Rust tests and backend AMD64 image", "conclusion": "success"},
+            {
+                "name": "Apply migrations to a fresh Postgres and run the backend test suite",
+                "conclusion": "success",
+            },
+        ]
+        self.assertEqual(self.run_cli("amd64", runs, self.BACKEND_ONLY).returncode, 0)
+
+    def test_pgbackrest_cannot_be_published_on_amd64(self):
+        selected = dict(self.BACKEND_ONLY, publish_backend=False, publish_pgbackrest=True)
+        result = self.run_cli("amd64", [], selected)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("cannot be published", result.stdout)
+
+
 class SelectedComponentsEnvParsingTests(unittest.TestCase):
     def test_parses_github_actions_boolean_string_inputs(self):
         from verify_required_checks import selected_components

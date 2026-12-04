@@ -422,7 +422,45 @@ pub fn reject(status: StatusCode, cost: Cost, reason: &'static str) -> Response 
         axum::http::HeaderValue::from_static("1"),
     );
     response.extensions_mut().insert(EarlyRejection);
+    // The client gets the generic sentence above; the Admin incident log gets
+    // the actual cause, so an operator sees why a request was turned away.
     response
+        .extensions_mut()
+        .insert(crate::error::ErrorResponseInfo {
+            code,
+            message: format!(
+                "{} [admission: {reason}, {} requests]",
+                rejection_cause(reason),
+                cost.label()
+            ),
+            already_reported: false,
+        });
+    response
+}
+
+/// Operator-facing explanation of an admission `reason` label.
+fn rejection_cause(reason: &str) -> &'static str {
+    match reason {
+        "ordinary_concurrency" => "Server busy: every slot for simultaneous requests was in use",
+        "other_work_concurrency" => {
+            "Server busy: every slot for simultaneous non-ordinary requests was in use"
+        }
+        "lane_concurrency" => "Too many simultaneous requests of this kind",
+        "lane_rate_limit" => "Per-second request budget for this kind of request was used up",
+        "shared_class_budget" => {
+            "Platform-wide per-minute budget for this kind of request was used up"
+        }
+        "principal_budget" => "This signed-in account's per-minute request budget was used up",
+        "account_budget" => "This account's request budget was used up",
+        "dependency_pressure" => "Database connection pools were saturated, so new work was shed",
+        "limiter_unavailable" => {
+            "The rate limiter (Redis) did not answer, so the request was refused to stay safe"
+        }
+        "web_challenge" => "Web sign-in bot check (Turnstile proof) was missing or invalid",
+        "web_challenge_replay" => "Web sign-in bot check proof had already been used",
+        "auth_body" => "Sign-in request body was unreadable, too large or too slow",
+        _ => "Turned away by admission control",
+    }
 }
 
 /// Marks a response produced by [`reject`] before the request body was read.
@@ -752,6 +790,65 @@ pub async fn middleware(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rejection tells the Admin incident log why, while the client body
+    /// stays the generic sentence.
+    #[tokio::test]
+    async fn rejection_records_its_cause_for_the_incident_log_only() {
+        let response = reject(
+            StatusCode::TOO_MANY_REQUESTS,
+            Cost::Normal,
+            "lane_rate_limit",
+        );
+        let info = response
+            .extensions()
+            .get::<crate::error::ErrorResponseInfo>()
+            .cloned()
+            .expect("incident info attached");
+        assert_eq!(info.code, "RATE_LIMIT_EXCEEDED");
+        assert!(
+            info.message.contains("Per-second request budget"),
+            "{}",
+            info.message
+        );
+        assert!(info.message.contains("lane_rate_limit"), "{}", info.message);
+        assert!(info.message.contains("normal requests"), "{}", info.message);
+        assert!(!info.already_reported);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.contains("We couldn't complete this request"));
+        assert!(
+            !body.contains("lane_rate_limit"),
+            "cause must not reach the client"
+        );
+    }
+
+    #[test]
+    fn every_known_rejection_reason_has_its_own_explanation() {
+        for reason in [
+            "ordinary_concurrency",
+            "other_work_concurrency",
+            "lane_concurrency",
+            "lane_rate_limit",
+            "shared_class_budget",
+            "principal_budget",
+            "account_budget",
+            "dependency_pressure",
+            "limiter_unavailable",
+            "web_challenge",
+            "web_challenge_replay",
+            "auth_body",
+        ] {
+            assert_ne!(
+                rejection_cause(reason),
+                rejection_cause("unknown"),
+                "{reason}"
+            );
+        }
+    }
+
     #[test]
     fn small_pools_keep_auth_and_reserved_lane_bounds() {
         for (capacity, auth_limit) in [

@@ -65,6 +65,9 @@ function keyForStatus(status?: number): MessageKey | undefined {
 export function apiErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof TypeError) return tr('errors.network');
   const parsed = parseApiError(error);
+  // Server failures read as a network problem; the real cause is in the
+  // backend incident log and this app's client incident report.
+  if ((parsed.status ?? 0) >= 500) return tr('errors.network');
   const key = (parsed.code && CODE_KEYS[parsed.code]) || keyForStatus(parsed.status);
   if (currentLocale() === 'sw') {
     if (!key) return parsed.message && !parsed.status ? parsed.message : fallback;
@@ -82,9 +85,9 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
  */
 export function authErrorMessage(status: number, serverText: unknown, fallback: string): string {
   const text = typeof serverText === 'string' && serverText ? serverText : '';
+  if (status >= 500) return tr('errors.network');
   if (currentLocale() !== 'sw') return text || fallback;
   if (status === 429) return tr('errors.RATE_LIMIT_EXCEEDED');
-  if (status >= 500) return tr('errors.SERVICE_UNAVAILABLE');
   // 401 already has a specific translated sentence; other 4xx keep the detail.
   return status !== 401 && text ? `${fallback} (${text})` : fallback;
 }

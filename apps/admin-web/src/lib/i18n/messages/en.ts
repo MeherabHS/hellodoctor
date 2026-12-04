@@ -40,7 +40,7 @@ export const en = {
     notAvailable: 'Not available',
   },
   errors: {
-    network: 'Unable to reach the server. Check your connection and retry.',
+    network: 'Network error. Please check your connection and try again.',
     VALIDATION_FAILED: 'Some details are missing or not valid.',
     RESOURCE_NOT_FOUND: 'This record could not be found.',
     RESOURCE_CONFLICT: 'This change conflicts with the current state.',

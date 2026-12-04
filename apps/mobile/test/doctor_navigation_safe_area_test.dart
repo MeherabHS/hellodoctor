@@ -50,10 +50,15 @@ void main() {
         final nav = find.byType(DoctorBottomNav);
         expect(nav, findsOneWidget);
         expect(tester.getRect(nav).bottom, 800 - inset);
+        // Inactive tabs are icon-only (label in the tooltip); the active tab
+        // shows its label inside the capsule.
+        expect(find.descendant(of: nav, matching: find.text('Home')),
+            findsOneWidget);
         for (final label in ['Home', 'Appointments', 'History', 'More']) {
-          final text = find.descendant(of: nav, matching: find.text(label));
-          expect(text, findsOneWidget);
-          expect(tester.getRect(text).bottom, lessThanOrEqualTo(800 - inset));
+          final item =
+              find.descendant(of: nav, matching: find.byTooltip(label));
+          expect(item, findsOneWidget);
+          expect(tester.getRect(item).bottom, lessThanOrEqualTo(800 - inset));
         }
         for (final target in find
             .descendant(of: nav, matching: find.byType(InkWell))
@@ -63,7 +68,7 @@ void main() {
         }
 
         await tester
-            .tap(find.descendant(of: nav, matching: find.text('History')));
+            .tap(find.descendant(of: nav, matching: find.byTooltip('History')));
         // The history list loads from a server this harness does not have;
         // its spinner never settles, so pump a few frames instead.
         await tester.pump();

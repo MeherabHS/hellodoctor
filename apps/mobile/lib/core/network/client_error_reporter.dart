@@ -42,6 +42,9 @@ class ClientErrorReporter {
       unawaited(capture(error, stack, operation: 'response_parse')
           .then<void>((_) {}));
     };
+    api.onTransportFailure = (kind, route) {
+      unawaited(captureTransport(kind, route).then<void>((_) {}));
+    };
   }
   static ClientErrorReporter? current;
   static StartupIncidentQueue startupQueue = StartupIncidentQueue();
@@ -99,6 +102,36 @@ class ClientErrorReporter {
       }
     } catch (_) {
       // The reporter stays independent of application startup.
+    }
+  }
+
+  final Map<String, DateTime> _transportSent = {};
+
+  /// Reports a request the backend never answered. At most one report per
+  /// kind and route a minute, so a restart that fails every request does not
+  /// flood the incident log; the backend writes the description itself.
+  Future<bool> captureTransport(String kind, String route) async {
+    try {
+      if (!authenticated()) return false;
+      final key = '$kind $route';
+      final now = DateTime.now();
+      final last = _transportSent[key];
+      if (last != null && now.difference(last) < const Duration(minutes: 1)) {
+        return false;
+      }
+      _transportSent[key] = now;
+      final payload = clientIncidentPayload(StateError(kind), StackTrace.empty,
+          screen: screen,
+          operation: 'transport',
+          appVersion: appVersion,
+          buildNumber: buildNumber,
+          platform: platform)
+        ..['error_type'] = kind
+        ..['message'] = 'Client transport failure ($kind).'
+        ..['route'] = route;
+      return await api.sendClientIncident(payload);
+    } catch (_) {
+      return false;
     }
   }
 
@@ -202,6 +235,7 @@ String safeClientScreen(String value) => const {
         : 'Application';
 String safeClientOperation(String value) => const {
       'render',
+      'transport',
       'unhandled_async',
       'browser_error',
       'load',

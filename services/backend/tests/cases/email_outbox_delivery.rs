@@ -12,10 +12,10 @@ use hellodoctor_backend::services::email_transport::{EmailMessage, EmailOutcome,
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-/// Deterministic, non-network stand-in for `AcsEmailTransport`. Each call
+/// Deterministic, non-network stand-in for `ResendEmailTransport`. Each call
 /// pops the next scripted outcome from a shared queue so a retry sequence
 /// (e.g. `Retryable`, then `SentToProvider`) can be exercised without ever
-/// calling the real Azure endpoint. Optionally sleeps before returning (to
+/// calling the real Resend API. Optionally sleeps before returning (to
 /// model a realistic slow/hanging provider for end-to-end latency-bound
 /// assertions) and always records every message body it was asked to send
 /// (to prove a retried send carries the identical OTP code, never a
@@ -260,7 +260,7 @@ async fn unconfigured_transport_fails_fast_without_an_outbox_row(pool: PgPool) {
     let (_, pool, mut state) = test_app_and_state(pool).await;
     disable_dev_otp_bypass(&mut state);
     // state.email_transport remains the default NoopEmailTransport built
-    // from test_config()'s unset azure_email_* fields.
+    // from test_config()'s unset resend_* fields.
 
     let token = Uuid::new_v4().to_string();
     let expires_at = Utc::now() + Duration::seconds(300);
@@ -492,17 +492,15 @@ mod login_provider_state {
     use super::*;
 
     /// `test_config()` defaults to a `NoopEmailTransport` built from unset
-    /// `azure_email_*` fields; this gives the login path a *configured*
-    /// endpoint (so it passes the `azure_email_endpoint.is_none()` guard and
-    /// actually attempts a send) while still disabling the dev OTP bypass,
-    /// so every scenario below reaches the scripted `email_transport`.
-    fn with_azure_email_configured_but_no_dev_bypass(state: &mut AppState) {
+    /// `resend_*` fields; this gives the login path a *configured* provider
+    /// (so it passes the `email_configured()` guard and actually attempts a
+    /// send) while still disabling the dev OTP bypass, so every scenario
+    /// below reaches the scripted `email_transport`.
+    fn with_email_configured_but_no_dev_bypass(state: &mut AppState) {
         let mut cfg = (*state.config).clone();
         cfg.dev_auth_otp_enabled = false;
-        cfg.azure_email_endpoint = Some("https://synthetic.communication.azure.com".into());
-        cfg.azure_email_access_key =
-            Some(base64::engine::general_purpose::STANDARD.encode([9u8; 32]));
-        cfg.azure_email_sender = Some("no-reply@example.test".into());
+        cfg.resend_api_key = Some("re_synthetic_test_key".into());
+        cfg.resend_sender = Some("no-reply@example.test".into());
         state.config = Arc::new(cfg);
     }
 
@@ -527,15 +525,15 @@ mod login_provider_state {
         .await
     }
 
-    /// 1 of 4: missing ACS configuration. Deliberately not `environment =
-    /// "production"`: `validate_azure_email_configuration` forbids a
-    /// production/staging config from omitting Azure email entirely, so the
+    /// 1 of 4: missing email configuration. Deliberately not `environment =
+    /// "production"`: `validate_email_configuration` forbids a
+    /// production/staging config from omitting email entirely, so the
     /// only environment where "no provider configured at all" is both
     /// reachable and deterministic is `"test"` (`requires_https()` is false,
     /// so validation allows it) — the exact branch `doctor_login_step1`
-    /// guards with `environment != "development" && azure_email_endpoint.is_none()`.
+    /// guards with `environment != "development" && !email_configured()`.
     #[sqlx::test(migrations = "./migrations")]
-    async fn missing_azure_email_configuration_fails_closed_with_conflict(pool: PgPool) {
+    async fn missing_email_configuration_fails_closed_with_conflict(pool: PgPool) {
         let (_, pool, mut state) = test_app_and_state(pool).await;
         let mut cfg = (*state.config).clone();
         cfg.environment = "test".into();
@@ -552,17 +550,17 @@ mod login_provider_state {
         );
     }
 
-    /// 2 of 4: configured but unreachable ACS endpoint — modeled by a
+    /// 2 of 4: configured but unreachable provider — modeled by a
     /// scripted transport that exhausts the inline retry budget with
     /// `Retryable` outcomes, exactly as a real connect-timeout/DNS failure
     /// against an unreachable host would be classified by
-    /// `AcsEmailTransport::send_email` (see
-    /// `email_transport::tests::unresponsive_endpoint_times_out_and_is_classified_retryable`
+    /// `ResendEmailTransport::send_email` (see
+    /// `email_transport::tests::resend_unresponsive_endpoint_times_out_and_is_retryable`
     /// for that classification proved against a real hung socket).
     #[sqlx::test(migrations = "./migrations")]
     async fn unreachable_configured_endpoint_fails_closed_with_service_unavailable(pool: PgPool) {
         let (_, pool, mut state) = test_app_and_state(pool).await;
-        with_azure_email_configured_but_no_dev_bypass(&mut state);
+        with_email_configured_but_no_dev_bypass(&mut state);
         state.email_transport = scripted(vec![
             EmailOutcome::Retryable {
                 reason: "connect timeout".into(),
@@ -585,13 +583,13 @@ mod login_provider_state {
 
     /// 3 of 4: provider error response — the provider is reachable and
     /// responds, but rejects the request outright (e.g. HTTP 401/403/400),
-    /// classified `Permanent` by `AcsEmailTransport::send_email`.
+    /// classified `Permanent` by `ResendEmailTransport::send_email`.
     #[sqlx::test(migrations = "./migrations")]
     async fn provider_error_response_fails_closed_with_service_unavailable(pool: PgPool) {
         let (_, pool, mut state) = test_app_and_state(pool).await;
-        with_azure_email_configured_but_no_dev_bypass(&mut state);
+        with_email_configured_but_no_dev_bypass(&mut state);
         state.email_transport = scripted(vec![EmailOutcome::Permanent {
-            reason: "Azure email rejected the request (HTTP 401)".into(),
+            reason: "Resend authorization failed (HTTP 401)".into(),
         }]);
         reset_owned_redis(&state.redis.clone()).await;
         let app = hellodoctor_backend::api::create_router(state);
@@ -609,7 +607,7 @@ mod login_provider_state {
     #[sqlx::test(migrations = "./migrations")]
     async fn successful_provider_acceptance_completes_login_normally(pool: PgPool) {
         let (_, pool, mut state) = test_app_and_state(pool).await;
-        with_azure_email_configured_but_no_dev_bypass(&mut state);
+        with_email_configured_but_no_dev_bypass(&mut state);
         state.email_transport = scripted(vec![EmailOutcome::SentToProvider {
             provider_message_id: Some("msg-ok".into()),
         }]);

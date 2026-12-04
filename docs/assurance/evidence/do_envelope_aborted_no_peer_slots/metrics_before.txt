@@ -1,0 +1,77 @@
+﻿# TYPE http_requests_total counter
+http_requests_total{method="GET",path="/healthz",status="200"} 3
+
+# TYPE admission_accepted_total counter
+admission_accepted_total{class="health"} 4
+
+# TYPE db_pool_idle gauge
+db_pool_idle{role="payment"} 1
+db_pool_idle{role="finance"} 1
+db_pool_idle{role="api"} 1
+db_pool_idle{role="auth"} 2
+
+# TYPE db_pool_size gauge
+db_pool_size{role="api"} 2
+db_pool_size{role="auth"} 2
+db_pool_size{role="payment"} 1
+db_pool_size{role="finance"} 1
+
+# TYPE admission_inflight gauge
+admission_inflight{class="health"} 1
+
+# TYPE admission_permit_hold_by_endpoint_seconds summary
+admission_permit_hold_by_endpoint_seconds{class="health",endpoint="/healthz",quantile="0"} 0.000780472
+admission_permit_hold_by_endpoint_seconds{class="health",endpoint="/healthz",quantile="0.5"} 0.0011217110596464686
+admission_permit_hold_by_endpoint_seconds{class="health",endpoint="/healthz",quantile="0.9"} 0.0011217110596464686
+admission_permit_hold_by_endpoint_seconds{class="health",endpoint="/healthz",quantile="0.95"} 0.0011217110596464686
+admission_permit_hold_by_endpoint_seconds{class="health",endpoint="/healthz",quantile="0.99"} 0.0011217110596464686
+admission_permit_hold_by_endpoint_seconds{class="health",endpoint="/healthz",quantile="0.999"} 0.0011217110596464686
+admission_permit_hold_by_endpoint_seconds{class="health",endpoint="/healthz",quantile="1"} 0.007558859
+admission_permit_hold_by_endpoint_seconds_sum{class="health",endpoint="/healthz"} 0.009460993000000001
+admission_permit_hold_by_endpoint_seconds_count{class="health",endpoint="/healthz"} 3
+
+# TYPE http_request_duration_seconds summary
+http_request_duration_seconds{method="GET",path="/healthz",status="200",quantile="0"} 0.000883294
+http_request_duration_seconds{method="GET",path="/healthz",status="200",quantile="0.5"} 0.0012288210965044112
+http_request_duration_seconds{method="GET",path="/healthz",status="200",quantile="0.9"} 0.0012288210965044112
+http_request_duration_seconds{method="GET",path="/healthz",status="200",quantile="0.95"} 0.0012288210965044112
+http_request_duration_seconds{method="GET",path="/healthz",status="200",quantile="0.99"} 0.0012288210965044112
+http_request_duration_seconds{method="GET",path="/healthz",status="200",quantile="0.999"} 0.0012288210965044112
+http_request_duration_seconds{method="GET",path="/healthz",status="200",quantile="1"} 0.007758696
+http_request_duration_seconds_sum{method="GET",path="/healthz",status="200"} 0.009870857
+http_request_duration_seconds_count{method="GET",path="/healthz",status="200"} 3
+
+# TYPE sqlx_pool_acquire_wait_seconds summary
+sqlx_pool_acquire_wait_seconds{quantile="0"} 0.000067902
+sqlx_pool_acquire_wait_seconds{quantile="0.5"} 0.00009322449621014146
+sqlx_pool_acquire_wait_seconds{quantile="0.9"} 0.00012283113463478816
+sqlx_pool_acquire_wait_seconds{quantile="0.95"} 0.00013758068201722034
+sqlx_pool_acquire_wait_seconds{quantile="0.99"} 0.0001499362979578841
+sqlx_pool_acquire_wait_seconds{quantile="0.999"} 0.0001499362979578841
+sqlx_pool_acquire_wait_seconds{quantile="1"} 0.000191896
+sqlx_pool_acquire_wait_seconds_sum 0.11065640800000003
+sqlx_pool_acquire_wait_seconds_count 817
+
+# TYPE db_acquire_seconds summary
+db_acquire_seconds{quantile="0"} 0.000129333
+db_acquire_seconds{quantile="0.5"} 0.00018309598513685985
+db_acquire_seconds{quantile="0.9"} 0.0003010903921876613
+db_acquire_seconds{quantile="0.95"} 0.0003593189831853425
+db_acquire_seconds{quantile="0.99"} 0.0003593189831853425
+db_acquire_seconds{quantile="0.999"} 0.0003593189831853425
+db_acquire_seconds{quantile="1"} 0.004495184
+db_acquire_seconds_sum 0.006783939
+db_acquire_seconds_count 12
+
+# TYPE admission_permit_hold_seconds summary
+admission_permit_hold_seconds{class="health",quantile="0"} 0.000780472
+admission_permit_hold_seconds{class="health",quantile="0.5"} 0.0011217110596464686
+admission_permit_hold_seconds{class="health",quantile="0.9"} 0.0011217110596464686
+admission_permit_hold_seconds{class="health",quantile="0.95"} 0.0011217110596464686
+admission_permit_hold_seconds{class="health",quantile="0.99"} 0.0011217110596464686
+admission_permit_hold_seconds{class="health",quantile="0.999"} 0.0011217110596464686
+admission_permit_hold_seconds{class="health",quantile="1"} 0.007558859
+admission_permit_hold_seconds_sum{class="health"} 0.009460993000000001
+admission_permit_hold_seconds_count{class="health"} 3
+
+

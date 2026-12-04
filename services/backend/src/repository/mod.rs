@@ -94,6 +94,11 @@ impl AppState {
             .with_timeout(std::time::Duration::from_secs(6));
         match config.storage_provider {
             StorageProvider::Disabled => None,
+            // The clinical store; article media gets its own sibling root in
+            // `new` below, never a prefix of this one.
+            StorageProvider::Local => {
+                Self::build_local_storage(config, crate::config::LOCAL_STORAGE_CLINICAL_DIR)
+            }
             StorageProvider::LegacyS3 => Some(Arc::new(
                 object_store::aws::AmazonS3Builder::new()
                     .with_bucket_name(container)
@@ -158,6 +163,68 @@ impl AppState {
         }
     }
 
+    /// One sub-root of `STORAGE_LOCAL_ROOT` as its own `LocalFileSystem`.
+    /// Each store is jailed to its directory (object paths cannot contain
+    /// `..`), so the clinical and article-media stores cannot address each
+    /// other's objects. Directories are created owner-only (0700); a root
+    /// that is missing or not writable by the backend user fails startup
+    /// instead of failing the first prescription upload.
+    pub(crate) fn build_local_storage(
+        config: &AppConfig,
+        sub_dir: &str,
+    ) -> Option<Arc<dyn object_store::ObjectStore>> {
+        let root = config
+            .storage_local_root
+            .as_deref()
+            .expect("FATAL: STORAGE_LOCAL_ROOT configuration is missing");
+        let dir = std::path::Path::new(root).join(sub_dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|error| {
+            panic!(
+                "FATAL: cannot create local storage directory {}: {error}",
+                dir.display()
+            )
+        });
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap_or_else(
+                |error| {
+                    panic!(
+                        "FATAL: cannot restrict local storage directory {}: {error}",
+                        dir.display()
+                    )
+                },
+            );
+        }
+        // Write probe: an unwritable volume (wrong owner, read-only mount)
+        // must stop startup, not surface later as an upload 500.
+        let probe = dir.join(".startup-write-probe");
+        std::fs::write(&probe, b"ok")
+            .and_then(|()| std::fs::remove_file(&probe))
+            .unwrap_or_else(|error| {
+                panic!(
+                    "FATAL: local storage directory {} is not writable: {error}",
+                    dir.display()
+                )
+            });
+        let store = object_store::local::LocalFileSystem::new_with_prefix(&dir)
+            .unwrap_or_else(|_| panic!("Invalid local storage directory {}", dir.display()));
+        Some(Arc::new(store) as Arc<dyn object_store::ObjectStore>)
+    }
+
+    /// Resend, or Noop when its settings are absent (development/test;
+    /// startup validation requires them everywhere else).
+    fn build_email_transport(
+        config: &AppConfig,
+    ) -> Arc<dyn crate::services::email_transport::EmailTransport> {
+        use crate::services::email_transport::{NoopEmailTransport, ResendEmailTransport};
+        match ResendEmailTransport::from_config(config) {
+            Ok(Some(transport)) => Arc::new(transport),
+            Ok(None) => Arc::new(NoopEmailTransport),
+            Err(error) => panic!("FATAL: invalid Resend email configuration: {error}"),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         db: PgPool,
@@ -178,6 +245,10 @@ impl AppState {
                     .expect("FATAL: Azure article-media container configuration is missing"),
             ),
             StorageProvider::LegacyS3 => object_storage.clone(),
+            StorageProvider::Local => Self::build_local_storage(
+                config.as_ref(),
+                crate::config::LOCAL_STORAGE_ARTICLE_MEDIA_DIR,
+            ),
             StorageProvider::Disabled => None,
         };
         // Five independent per-role pools (see `DbRole`) each hold
@@ -232,13 +303,7 @@ impl AppState {
                 // inherits the same guarantee automatically.
                 Arc::new(crate::services::email_transport::NoopEmailTransport)
             } else {
-                match crate::services::email_transport::AcsEmailTransport::from_config(&config) {
-                    Ok(Some(transport)) => Arc::new(transport),
-                    Ok(None) => Arc::new(crate::services::email_transport::NoopEmailTransport),
-                    Err(error) => panic!(
-                        "FATAL: invalid Azure Communication Services Email configuration: {error}"
-                    ),
-                }
+                Self::build_email_transport(config.as_ref())
             };
         let email_assets = match config.email_asset_base_url.as_deref() {
             Some(base_url) => {
@@ -390,5 +455,196 @@ mod storage_tests {
             .await
             .expect_err("create-only writes must reject an existing object");
         assert!(matches!(error, object_store::Error::AlreadyExists { .. }));
+    }
+
+    // -----------------------------------------------------------------
+    // STORAGE_PROVIDER=local (DigitalOcean single-disk deployment)
+    // -----------------------------------------------------------------
+
+    use crate::config::{AppConfig, StorageProvider};
+    use crate::repository::AppState;
+    use object_store::ObjectStoreExt;
+    use std::sync::Arc;
+
+    fn temp_root() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("hellodoctor-local-store-{}", uuid::Uuid::new_v4()))
+    }
+
+    fn local_config(root: &std::path::Path) -> AppConfig {
+        AppConfig {
+            storage_provider: StorageProvider::Local,
+            storage_local_root: Some(root.to_string_lossy().into_owned()),
+            ..crate::config::remediation_e3_tests::synthetic_config()
+        }
+    }
+
+    fn stores(config: &AppConfig) -> (Arc<dyn ObjectStore>, Arc<dyn ObjectStore>) {
+        (
+            AppState::build_local_storage(config, crate::config::LOCAL_STORAGE_CLINICAL_DIR)
+                .unwrap(),
+            AppState::build_local_storage(config, crate::config::LOCAL_STORAGE_ARTICLE_MEDIA_DIR)
+                .unwrap(),
+        )
+    }
+
+    fn create_only() -> PutOptions {
+        PutOptions {
+            mode: PutMode::Create,
+            ..Default::default()
+        }
+    }
+
+    /// The disk holds exactly the AES-256-GCM ciphertext the cloud store
+    /// held: never plaintext, decryptable only with STORAGE_ENCRYPTION_KEY_B64,
+    /// create-only (a second upload to the same key is refused and the
+    /// original bytes survive), and deletes are idempotent.
+    #[tokio::test]
+    async fn local_store_keeps_ciphertext_create_only_and_idempotent_delete() {
+        let root = temp_root();
+        let config = local_config(&root);
+        let (clinical, _) = stores(&config);
+        let key = "rx/00000000-0000-0000-0000-000000000001/0190-test.jpg";
+        let plaintext = b"synthetic prescription image bytes".to_vec();
+        let encrypted =
+            crate::crypto::encrypt_bytes(&plaintext, &config.storage_encryption_key_b64).unwrap();
+
+        clinical
+            .put_opts(&Path::from(key), encrypted.clone().into(), create_only())
+            .await
+            .unwrap();
+
+        let on_disk = std::fs::read(root.join("clinical").join(key)).unwrap();
+        assert_eq!(
+            on_disk, encrypted,
+            "disk must hold the ciphertext byte for byte"
+        );
+        assert!(
+            !on_disk
+                .windows(plaintext.len())
+                .any(|w| w == plaintext.as_slice()),
+            "plaintext must never reach the disk"
+        );
+
+        let error = clinical
+            .put_opts(&Path::from(key), vec![9_u8; 64].into(), create_only())
+            .await
+            .expect_err("create-only writes must reject an existing object");
+        assert!(matches!(error, object_store::Error::AlreadyExists { .. }));
+
+        let fetched = clinical
+            .get(&Path::from(key))
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(
+            fetched.as_ref(),
+            encrypted.as_slice(),
+            "the original object must survive"
+        );
+        assert_eq!(
+            crate::crypto::decrypt_bytes(&fetched, &config.storage_encryption_key_b64).unwrap(),
+            plaintext
+        );
+
+        clinical.delete(&Path::from(key)).await.unwrap();
+        assert!(matches!(
+            clinical.get(&Path::from(key)).await,
+            Err(object_store::Error::NotFound { .. })
+        ));
+        // A repeated delete is reported NotFound, which
+        // DocumentStorageService::delete_strict treats as success.
+        match clinical.delete(&Path::from(key)).await {
+            Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
+            Err(other) => panic!("unexpected repeated-delete error: {other}"),
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Concurrent uploads racing for one key (a retried request, two
+    /// devices): exactly one wins, every other attempt gets AlreadyExists,
+    /// and no half-written object is ever visible.
+    #[tokio::test]
+    async fn local_store_concurrent_create_has_exactly_one_winner() {
+        let root = temp_root();
+        let (clinical, _) = stores(&local_config(&root));
+        let key = Path::from("chat/race/one");
+        let mut tasks = Vec::new();
+        for i in 0..16_u8 {
+            let store = clinical.clone();
+            let key = key.clone();
+            tasks.push(tokio::spawn(async move {
+                store
+                    .put_opts(&key, vec![i; 4096].into(), create_only())
+                    .await
+            }));
+        }
+        let mut winners = 0;
+        for task in tasks {
+            match task.await.unwrap() {
+                Ok(_) => winners += 1,
+                Err(object_store::Error::AlreadyExists { .. }) => {}
+                Err(other) => panic!("unexpected concurrent-create error: {other}"),
+            }
+        }
+        assert_eq!(winners, 1);
+        let body = clinical.get(&key).await.unwrap().bytes().await.unwrap();
+        assert_eq!(body.len(), 4096);
+        assert!(
+            body.iter().all(|b| *b == body[0]),
+            "object must be one writer's complete bytes"
+        );
+        // No staging/temporary files are left next to the object.
+        let leftovers: Vec<_> = std::fs::read_dir(root.join("clinical/chat/race"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(leftovers.len(), 1, "unexpected files: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Article/facility media is a sibling root: it can never read, list or
+    /// write a clinical object, including through `..` in a key.
+    #[tokio::test]
+    async fn local_article_media_store_cannot_address_clinical_objects() {
+        let root = temp_root();
+        let (clinical, media) = stores(&local_config(&root));
+        clinical
+            .put_opts(&Path::from("rx/a/b.jpg"), vec![1_u8].into(), create_only())
+            .await
+            .unwrap();
+        assert!(matches!(
+            media.get(&Path::from("rx/a/b.jpg")).await,
+            Err(object_store::Error::NotFound { .. })
+        ));
+        assert!(Path::parse("../clinical/rx/a/b.jpg").is_err());
+        // `Path::from` percent-encodes a `..` segment instead of traversing.
+        assert!(media
+            .get(&Path::from("../clinical/rx/a/b.jpg"))
+            .await
+            .is_err());
+        // Whether the store accepts (as a literal "%2E%2E" directory) or
+        // rejects this key, it must never land in the clinical root.
+        let _ = media
+            .put_opts(
+                &Path::from("../clinical/rx/a/evil.jpg"),
+                vec![2_u8].into(),
+                create_only(),
+            )
+            .await;
+        assert!(!root.join("clinical/rx/a/evil.jpg").exists());
+        assert!(root.join("article-media").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A root the backend cannot create/write (here: an existing regular
+    /// file) stops startup instead of failing the first upload.
+    #[test]
+    #[should_panic(expected = "FATAL")]
+    fn local_store_refuses_to_start_on_an_unusable_root() {
+        let root = temp_root();
+        std::fs::write(&root, b"not a directory").unwrap();
+        let _ = stores(&local_config(&root));
     }
 }

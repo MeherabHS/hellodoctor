@@ -205,7 +205,7 @@ void main() {
               (tester.state(find.byType(PatientShell)) as dynamic).tab as int;
           await tester.tap(find.descendant(
               of: find.byType(PatientBottomNav),
-              matching: find.text('Services')));
+              matching: find.byTooltip('Services')));
           await tester.pumpAndSettle();
           expect(shellTab(), 1);
           await tester.binding.handlePopRoute();

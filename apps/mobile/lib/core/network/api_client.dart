@@ -86,6 +86,32 @@ class SecureTokenStore implements TokenStore {
 /// Doctor and Peer Navigator onboarding "seen" flags.
 const keptOnSignOutPrefix = 'onboarding_seen_v1:';
 
+/// Shown for every server failure (5xx, including a restarting or overloaded
+/// server behind the proxy). Users see a network problem; the real cause is
+/// in the backend's Admin incident log and this app's client error report.
+const kNetworkErrorMessage =
+    'Network error. Please check your connection and try again.';
+
+/// `GATEWAY_502/503/504` when the proxy answered instead of the backend (no
+/// backend error body: it was down or restarting), `CLIENT_TIMEOUT` when the
+/// app gave up waiting; null for everything the backend itself answered,
+/// which it has already put on the Admin incident log.
+String? transportFailureKind(DioException e) {
+  final status = e.response?.statusCode;
+  final body = e.response?.data;
+  final fromBackend = body is Map && body['error'] is Map;
+  if (!fromBackend && (status == 502 || status == 503 || status == 504)) {
+    return 'GATEWAY_$status';
+  }
+  return switch (e.type) {
+    DioExceptionType.connectionTimeout ||
+    DioExceptionType.receiveTimeout ||
+    DioExceptionType.sendTimeout =>
+      'CLIENT_TIMEOUT',
+    _ => null,
+  };
+}
+
 class ApiException implements Exception {
   const ApiException(this.status, this.message, {this.requestId, this.code});
   final int? status;
@@ -97,7 +123,7 @@ class ApiException implements Exception {
   final String? code;
   String get userMessage {
     if (status != null && status! >= 500) {
-      return 'A temporary service error occurred. Please retry.';
+      return kNetworkErrorMessage;
     }
     switch (status) {
       case 401:
@@ -480,7 +506,19 @@ class ApiClient {
   void Function()? onSessionExpired;
   void Function(Object, StackTrace)? onUnexpectedError;
 
+  /// A request the backend never answered; see [transportFailureKind].
+  void Function(String kind, String route)? onTransportFailure;
+
   void _observeUnexpectedTransport(DioException error) {
+    final transport = transportFailureKind(error);
+    if (transport != null &&
+        error.requestOptions.extra['client_incident'] != true) {
+      try {
+        onTransportFailure?.call(transport,
+            '${error.requestOptions.method} ${error.requestOptions.uri.path}');
+      } catch (_) {}
+      return;
+    }
     // A JSON decoder failure is a contract incident, not an offline response.
     // Reporting errors must never escape into this clinical transport.
     if (error.error is! FormatException ||
@@ -671,27 +709,29 @@ class ApiClient {
 
   ApiException _mapError(DioException e) {
     final body = e.response?.data;
-    final message = body is Map && body['error'] is Map
-        ? (body['error']['message'] ?? 'Request failed').toString()
-        : switch (e.type) {
-            DioExceptionType.connectionTimeout ||
-            DioExceptionType.receiveTimeout ||
-            DioExceptionType.sendTimeout =>
-              'The request timed out. Please retry.',
-            DioExceptionType.connectionError =>
-              'You appear to be offline. Check your connection and retry.',
-            DioExceptionType.cancel => 'The request was cancelled.',
-            _ =>
-              'Unable to reach AfyaMkononi. Check your connection and retry.',
-          };
+    final status = e.response?.statusCode;
+    final message = status != null && status >= 500
+        ? kNetworkErrorMessage
+        : body is Map && body['error'] is Map
+            ? (body['error']['message'] ?? 'Request failed').toString()
+            : switch (e.type) {
+                DioExceptionType.connectionTimeout ||
+                DioExceptionType.receiveTimeout ||
+                DioExceptionType.sendTimeout =>
+                  'The request timed out. Please retry.',
+                DioExceptionType.connectionError =>
+                  'You appear to be offline. Check your connection and retry.',
+                DioExceptionType.cancel => 'The request was cancelled.',
+                _ =>
+                  'Unable to reach AfyaMkononi. Check your connection and retry.',
+              };
     final requestId = body is Map && body['meta'] is Map
         ? body['meta']['request_id']?.toString()
         : null;
     final code = body is Map && body['error'] is Map
         ? body['error']['code']?.toString()
         : null;
-    return ApiException(e.response?.statusCode, message,
-        requestId: requestId, code: code);
+    return ApiException(status, message, requestId: requestId, code: code);
   }
 
   Future<void> saveTokens(String access, String refresh) async {
@@ -751,6 +791,7 @@ class ApiClient {
 
   void dispose() {
     onUnexpectedError = null;
+    onTransportFailure = null;
     _dio.close();
     _refreshDio.close();
   }

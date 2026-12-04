@@ -90,7 +90,8 @@ void main() {
         'already booked');
     expect(const ApiException(422, '').userMessage, contains('check'));
     expect(const ApiException(429, '').userMessage, contains('Too many'));
-    expect(const ApiException(500, '').userMessage, contains('temporary'));
+    expect(const ApiException(500, '').userMessage, kNetworkErrorMessage);
+    expect(const ApiException(503, '').userMessage, kNetworkErrorMessage);
   });
 
   test(

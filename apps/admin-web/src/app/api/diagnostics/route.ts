@@ -24,7 +24,7 @@ function sameOrigin(req: NextRequest) {
 function failure(status: number, message: string) {
   return NextResponse.json({ success: false, error: message }, { status, headers: { 'Cache-Control': 'private, no-store' } });
 }
-const ALLOWED = ['client', 'error_type', 'message', 'stack_trace', 'screen', 'operation', 'platform', 'occurred_at', 'backend_reference'];
+const ALLOWED = ['client', 'error_type', 'message', 'stack_trace', 'screen', 'operation', 'platform', 'occurred_at', 'backend_reference', 'route'];
 
 export async function POST(req: NextRequest) {
   if (!sameOrigin(req)) return failure(403, 'Request origin is not permitted.');
@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
   }
 
   const safe = safeIncident(undefined,
-    { screen: body.screen as string, operation: body.operation as string, backendReference: body.backend_reference as string | undefined },
+    { screen: body.screen as string, operation: body.operation as string, backendReference: body.backend_reference as string | undefined, route: body.route as string | undefined },
     body.error_type as string);
   const payload = { ...safe, stack_trace: sanitizedStack(body.stack_trace), app_version: packageInfo.version, build_number: buildNumber() };
 

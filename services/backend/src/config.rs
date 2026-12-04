@@ -6,6 +6,12 @@ pub enum StorageProvider {
     Disabled,
     Azure,
     LegacyS3,
+    /// Single-host disk (DigitalOcean droplet). Objects are the same
+    /// AES-256-GCM ciphertext the cloud providers stored; the host directory
+    /// `STORAGE_LOCAL_ROOT` holds two disjoint sub-roots, `clinical/` and
+    /// `article-media/`, so article/facility media can never address a
+    /// clinical object (the same separation the two Azure containers gave).
+    Local,
 }
 
 impl StorageProvider {
@@ -14,10 +20,16 @@ impl StorageProvider {
             "" | "disabled" | "none" => Ok(Self::Disabled),
             "azure" => Ok(Self::Azure),
             "s3" | "legacy_s3" => Ok(Self::LegacyS3),
-            _ => Err("STORAGE_PROVIDER must be disabled, azure, or legacy_s3."),
+            "local" => Ok(Self::Local),
+            _ => Err("STORAGE_PROVIDER must be disabled, azure, local, or legacy_s3."),
         }
     }
 }
+
+/// Sub-directories of `STORAGE_LOCAL_ROOT`. Fixed in code, not configurable,
+/// so the clinical/media separation cannot be collapsed by configuration.
+pub const LOCAL_STORAGE_CLINICAL_DIR: &str = "clinical";
+pub const LOCAL_STORAGE_ARTICLE_MEDIA_DIR: &str = "article-media";
 
 /// Formal production product decision (not a development bypass): whether
 /// appointment booking requires a real payment transaction before a
@@ -160,6 +172,9 @@ pub struct AppConfig {
     pub azure_storage_client_id: Option<String>,
     pub azure_storage_endpoint: Option<String>,
     pub azure_storage_use_emulator: bool,
+    /// Absolute container path of the local storage root, required when
+    /// `STORAGE_PROVIDER=local` and ignored otherwise.
+    pub storage_local_root: Option<String>,
     /// Remediation E3: explicit, production-specific override required
     /// before `AZURE_STORAGE_AUTH_MODE=account_key` is accepted outside
     /// development/test. Defaults to `false` (rejected) so a deployed
@@ -225,14 +240,11 @@ pub struct AppConfig {
     /// Mirrors `doctor_daily_summary_time_local`'s own config-not-code
     /// rationale.
     pub engagement_greeting_time_local: String,
-    pub azure_email_endpoint: Option<String>,
-    pub azure_email_access_key: Option<String>,
-    pub azure_email_sender: Option<String>,
-    /// `access_key` (the only implemented mode, HMAC-SHA256-signed requests)
-    /// or `managed_identity` (recognized but rejected at startup — see
-    /// `validate_azure_email_configuration`'s doc comment for why). Defaults
-    /// to `access_key` so existing deployments need no new configuration.
-    pub azure_email_auth_mode: String,
+    /// Resend (https://resend.com) API key, `re_…`: the only email provider.
+    /// Server-only secret, required with `resend_sender` outside development/test.
+    pub resend_api_key: Option<String>,
+    /// Verified-domain sender, e.g. `Afya Mkononi <no-reply@example.com>`.
+    pub resend_sender: Option<String>,
     /// FCM HTTP v1 service-account material. These values are server-only and
     /// are intentionally optional in development/test, where NoopTransport
     /// remains the safe default.
@@ -369,6 +381,7 @@ impl std::fmt::Debug for AppConfig {
                 &secret(&self.storage_encryption_key_b64),
             )
             .field("storage_provider", &self.storage_provider)
+            .field("storage_local_root", &self.storage_local_root)
             .field(
                 "azure_storage_account_name",
                 &self.azure_storage_account_name,
@@ -436,13 +449,8 @@ impl std::fmt::Debug for AppConfig {
                 "engagement_greeting_time_local",
                 &self.engagement_greeting_time_local,
             )
-            .field("azure_email_endpoint", &self.azure_email_endpoint)
-            .field(
-                "azure_email_access_key",
-                &secret_opt(&self.azure_email_access_key),
-            )
-            .field("azure_email_sender", &self.azure_email_sender)
-            .field("azure_email_auth_mode", &self.azure_email_auth_mode)
+            .field("resend_api_key", &secret_opt(&self.resend_api_key))
+            .field("resend_sender", &self.resend_sender)
             .field("fcm_project_id", &self.fcm_project_id)
             .field("fcm_client_email", &self.fcm_client_email)
             .field(
@@ -684,6 +692,9 @@ impl AppConfig {
                 .ok()
                 .filter(|v| !v.trim().is_empty()),
             azure_storage_use_emulator: boolean("AZURE_STORAGE_USE_EMULATOR"),
+            storage_local_root: env::var("STORAGE_LOCAL_ROOT")
+                .ok()
+                .filter(|v| !v.trim().is_empty()),
             azure_storage_account_key_risk_acknowledged: boolean(
                 "AZURE_STORAGE_ACCOUNT_KEY_RISK_ACKNOWLEDGED",
             ),
@@ -729,17 +740,12 @@ impl AppConfig {
                 .unwrap_or_else(|_| "07:00".into()),
             engagement_greeting_time_local: env::var("ENGAGEMENT_GREETING_TIME_LOCAL")
                 .unwrap_or_else(|_| "08:00".into()),
-            azure_email_endpoint: env::var("AZURE_EMAIL_ENDPOINT")
+            resend_api_key: env::var("RESEND_API_KEY")
                 .ok()
                 .filter(|v| !v.trim().is_empty()),
-            azure_email_access_key: env::var("AZURE_EMAIL_ACCESS_KEY")
+            resend_sender: env::var("RESEND_SENDER")
                 .ok()
                 .filter(|v| !v.trim().is_empty()),
-            azure_email_sender: env::var("AZURE_EMAIL_SENDER")
-                .ok()
-                .filter(|v| !v.trim().is_empty()),
-            azure_email_auth_mode: env::var("AZURE_EMAIL_AUTH_MODE")
-                .unwrap_or_else(|_| "access_key".into()),
             fcm_project_id: env::var("FCM_PROJECT_ID")
                 .ok()
                 .filter(|v| !v.trim().is_empty()),
@@ -774,6 +780,13 @@ impl AppConfig {
 
     pub fn requires_https(&self) -> bool {
         matches!(self.environment.as_str(), "staging" | "production")
+    }
+
+    /// True when Resend has every setting it needs.
+    /// Startup validation rejects partial configuration, so this is the
+    /// single "can a code be delivered at all" check the OTP paths use.
+    pub fn email_configured(&self) -> bool {
+        self.resend_api_key.is_some() && self.resend_sender.is_some()
     }
 
     pub fn financial_module_deferred(&self) -> bool {
@@ -896,14 +909,11 @@ impl AppConfig {
             );
         }
         validate_erasure_journal_configuration(self)?;
-        validate_azure_email_configuration(self)?;
+        validate_email_configuration(self)?;
         if self.password_reset_enabled {
-            let email_configured = self.azure_email_endpoint.is_some()
-                && self.azure_email_access_key.is_some()
-                && self.azure_email_sender.is_some();
             validate_password_reset_policy(
                 true,
-                email_configured,
+                self.email_configured(),
                 self.requires_https(),
                 self.environment == "development",
             )?;
@@ -1080,65 +1090,60 @@ fn validate_startup_mode(
     Ok((environment.to_owned(), seed))
 }
 
-/// Azure Communication Services Email is the only email provider this
-/// codebase integrates with (no SMTP fallback). `access_key` (HMAC-SHA256
-/// signed requests, see `services::email_transport::AcsEmailTransport`) is
-/// the only implemented auth mode.
-///
-/// `managed_identity` is recognized here — not silently ignored or treated
-/// as a typo — so a misconfigured deployment fails at startup with an exact
-/// explanation rather than silently falling back to `access_key` or an
-/// unauthenticated transport. It is deliberately **rejected outright**: the
-/// exact Microsoft Entra ID / managed-identity REST contract for the ACS
-/// Email data-plane `/emails:send` endpoint (the required OAuth scope, the
-/// RBAC role, and whether a bare `Authorization: Bearer` header is accepted
-/// on this specific endpoint by a hand-rolled REST client rather than an
-/// official SDK's credential pipeline) could not be verified against
-/// official Microsoft documentation during this phase. Microsoft Entra ID
-/// authentication is confirmed supported for the Email service as a
-/// category, but every worked example found uses an SDK's
-/// `DefaultAzureCredential`, never a documented raw REST contract.
-/// Implementing a guessed wire format for an authentication path would be
-/// worse than not having it: a subtly wrong signing/header scheme fails
-/// exactly like a correct one hitting a transient network error, which this
-/// codebase's own retry classification would then misclassify as
-/// `Retryable` and retry forever instead of surfacing a clear
-/// misconfiguration. This function keeps that decision enforced in code,
-/// not just in a comment.
-fn validate_azure_email_configuration(config: &AppConfig) -> Result<(), &'static str> {
-    let auth_mode = config.azure_email_auth_mode.trim().to_ascii_lowercase();
-    match auth_mode.as_str() {
-        "access_key" => {}
-        "managed_identity" => {
-            return Err(
-                "AZURE_EMAIL_AUTH_MODE=managed_identity is not yet implemented: the Microsoft \
-                 Entra ID / managed-identity REST auth contract for the Azure Communication \
-                 Services Email data-plane endpoint could not be verified against official \
-                 documentation. Use access_key.",
-            );
+/// Resend (HTTPS API, `services::email_transport::ResendEmailTransport`) is
+/// the only email provider; there is no SMTP fallback.
+fn validate_email_configuration(config: &AppConfig) -> Result<(), &'static str> {
+    match (
+        config.resend_api_key.as_deref(),
+        config.resend_sender.as_deref(),
+    ) {
+        (None, None) => {
+            if config.requires_https() {
+                return Err(
+                    "RESEND_API_KEY and RESEND_SENDER must be configured outside development/test \
+                     (Patient, Doctor and Admin login all depend on email to complete MFA).",
+                );
+            }
+        }
+        (Some(key), Some(sender)) => {
+            if key.len() < 8 || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                return Err("RESEND_API_KEY is not a valid API key.");
+            }
+            if !valid_sender(sender) {
+                return Err(
+                    "RESEND_SENDER must be an address or `Name <address>` on a verified domain.",
+                );
+            }
         }
         _ => {
-            return Err("AZURE_EMAIL_AUTH_MODE must be access_key or managed_identity.");
+            return Err("RESEND_API_KEY and RESEND_SENDER must be configured together.");
         }
     }
-    let any_configured = config.azure_email_endpoint.is_some()
-        || config.azure_email_access_key.is_some()
-        || config.azure_email_sender.is_some();
-    let fully_configured = config.azure_email_endpoint.is_some()
-        && config.azure_email_access_key.is_some()
-        && config.azure_email_sender.is_some();
-    if any_configured && !fully_configured {
-        return Err(
-            "AZURE_EMAIL_ENDPOINT, AZURE_EMAIL_ACCESS_KEY and AZURE_EMAIL_SENDER must be configured together.",
-        );
-    }
-    if config.requires_https() && !fully_configured {
-        return Err(
-            "Azure Communication Services Email must be configured outside development/test \
-             (Patient, Doctor and Admin login all depend on it to complete MFA).",
-        );
-    }
     Ok(())
+}
+
+/// `user@domain.tld` or `Display Name <user@domain.tld>`; no control
+/// characters anywhere (header injection), no whitespace in the address.
+fn valid_sender(sender: &str) -> bool {
+    if sender.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    let address = match sender.rsplit_once('<') {
+        Some((_, rest)) => match rest.strip_suffix('>') {
+            Some(inner) => inner,
+            None => return false,
+        },
+        None => sender,
+    }
+    .trim();
+    !address.chars().any(char::is_whitespace)
+        && address.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && !domain.contains('@')
+                && domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+        })
 }
 
 /// Phase 2: Secure Email OTP Password Recovery is now implemented
@@ -1147,10 +1152,10 @@ fn validate_azure_email_configuration(config: &AppConfig) -> Result<(), &'static
 /// relaxed at all — see `tests/cases/password_reset.rs`.
 ///
 /// Staging and production (changed 2026-11-13 by product-owner instruction):
-/// the product owner has verified real Azure Communication Services delivery
-/// in production. Reset codes go through the same `email_delivery` path as
+/// the product owner verified real email delivery in production (then via
+/// Azure Communication Services; now Resend). Reset codes go through the same `email_delivery` path as
 /// login codes, so the flag may now be enabled there. It still fails closed
-/// unless all three Azure email settings are present: a reset that could
+/// unless both Resend settings are present: a reset that could
 /// never deliver its code is refused at startup, never shipped half-working.
 /// Development may rely on the `DEV_AUTH_OTP_ENABLED` bypass instead, as every
 /// other OTP flow does. The flag stays off by default everywhere.
@@ -1165,8 +1170,7 @@ fn validate_password_reset_policy(
     }
     if requires_https && !email_configured {
         return Err(
-            "PASSWORD_RESET_ENABLED in staging/production requires AZURE_EMAIL_ENDPOINT, \
-             AZURE_EMAIL_ACCESS_KEY and AZURE_EMAIL_SENDER.",
+            "PASSWORD_RESET_ENABLED in staging/production requires RESEND_API_KEY and RESEND_SENDER.",
         );
     }
     // Mirrors the exact condition `auth_service`'s own login-OTP paths use
@@ -1176,8 +1180,7 @@ fn validate_password_reset_policy(
     // since the integration suite exercises the real send path.
     if !is_development && !email_configured {
         return Err(
-            "PASSWORD_RESET_ENABLED requires AZURE_EMAIL_ENDPOINT, AZURE_EMAIL_ACCESS_KEY and AZURE_EMAIL_SENDER \
-             outside development.",
+            "PASSWORD_RESET_ENABLED requires RESEND_API_KEY and RESEND_SENDER outside development.",
         );
     }
     Ok(())
@@ -1209,16 +1212,47 @@ fn validate_previous_jwt_keys(config: &AppConfig) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn valid_storage_encryption_key(config: &AppConfig) -> bool {
+    STANDARD
+        .decode(&config.storage_encryption_key_b64)
+        .is_ok_and(|key| key.len() == 32)
+}
+
 fn validate_storage_configuration(config: &AppConfig) -> Result<(), &'static str> {
     match config.storage_provider {
+        StorageProvider::Local => {
+            let root = config
+                .storage_local_root
+                .as_deref()
+                .ok_or("STORAGE_LOCAL_ROOT is required when STORAGE_PROVIDER=local.")?;
+            let path = std::path::Path::new(root);
+            // Absolute, no `..`, not the filesystem root: the backend must
+            // never be pointed at a directory it could escape or that holds
+            // the rest of the container.
+            if !root.starts_with('/')
+                || path.parent().is_none()
+                || path
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                return Err(
+                    "STORAGE_LOCAL_ROOT must be an absolute path below / with no '..' components.",
+                );
+            }
+            if !valid_storage_encryption_key(config) {
+                return Err(
+                    "STORAGE_ENCRYPTION_KEY_B64 must decode to 32 bytes when local storage is enabled.",
+                );
+            }
+        }
         StorageProvider::Disabled => {
             if config.requires_https() {
-                return Err("STORAGE_PROVIDER must be azure outside development/test.");
+                return Err("STORAGE_PROVIDER must be azure or local outside development/test.");
             }
         }
         StorageProvider::LegacyS3 => {
             if config.requires_https() {
-                return Err("STORAGE_PROVIDER must be azure outside development/test.");
+                return Err("STORAGE_PROVIDER must be azure or local outside development/test.");
             }
             if config.storage_endpoint.is_empty()
                 || config.storage_access_key.is_empty()
@@ -1391,13 +1425,13 @@ mod startup_mode_tests {
     }
 
     #[test]
-    fn password_reset_in_staging_or_production_requires_azure_email() {
-        // Staging/production may enable reset only with Azure email fully
+    fn password_reset_in_staging_or_production_requires_email() {
+        // Staging/production may enable reset only with Resend fully
         // configured; without it the process refuses to start.
         assert!(validate_password_reset_policy(true, true, true, false).is_ok());
         assert!(validate_password_reset_policy(true, false, true, false)
             .expect_err("staging/production without email config must fail closed")
-            .contains("AZURE_EMAIL"));
+            .contains("RESEND_API_KEY"));
         // The development flag never stands in for real email outside
         // development: `is_development` is false whenever HTTPS is required.
         assert!(validate_password_reset_policy(false, false, true, false).is_ok());
@@ -1407,7 +1441,7 @@ mod startup_mode_tests {
     fn password_reset_in_test_environment_requires_real_email_configuration() {
         assert!(validate_password_reset_policy(true, false, false, false)
             .expect_err("missing email configuration must fail outside development")
-            .contains("AZURE_EMAIL"));
+            .contains("RESEND_API_KEY"));
         assert!(validate_password_reset_policy(true, true, false, false).is_ok());
     }
 
@@ -1474,7 +1508,7 @@ mod startup_mode_tests {
 #[cfg(test)]
 pub(crate) mod remediation_e3_tests {
     use super::{
-        validate_azure_email_configuration, validate_storage_configuration, AppConfig,
+        validate_email_configuration, validate_storage_configuration, AppConfig,
         FinancialModuleMode, StorageProvider, STANDARD,
     };
     use base64::Engine as _;
@@ -1482,7 +1516,7 @@ pub(crate) mod remediation_e3_tests {
     /// `pub(crate)` so other modules' tests (e.g.
     /// `services::email_transport::tests`) can build a valid `AppConfig`
     /// without duplicating this large fixture — see
-    /// `email_transport::tests::configuring_azure_email_yields_the_real_transport_ready_to_send_templates`.
+    /// `email_transport::tests::resend_transport_is_built_only_when_fully_configured`.
     pub(crate) fn synthetic_config() -> AppConfig {
         let encryption_key = STANDARD.encode([0x11u8; 32]);
         AppConfig {
@@ -1531,6 +1565,7 @@ pub(crate) mod remediation_e3_tests {
             azure_storage_client_id: None,
             azure_storage_endpoint: Some("https://hellodoctor.blob.core.windows.net".into()),
             azure_storage_use_emulator: false,
+            storage_local_root: None,
             azure_storage_account_key_risk_acknowledged: true,
             public_api_base_url: "https://api.example.invalid".into(),
             financial_module_mode: FinancialModuleMode::Enabled,
@@ -1551,10 +1586,8 @@ pub(crate) mod remediation_e3_tests {
             allowed_origins: vec!["https://app.example.invalid".into()],
             doctor_daily_summary_time_local: "07:00".into(),
             engagement_greeting_time_local: "08:00".into(),
-            azure_email_endpoint: Some("https://example.communication.azure.com".into()),
-            azure_email_access_key: Some("SYNTH_AZURE_EMAIL_KEY_KKKKKK".into()),
-            azure_email_sender: Some("no-reply@example.invalid".into()),
-            azure_email_auth_mode: "access_key".into(),
+            resend_api_key: Some("re_SYNTH_RESEND_KEY_KKKKKK".into()),
+            resend_sender: Some("Afya Mkononi <no-reply@example.invalid>".into()),
             fcm_project_id: Some("example-project".into()),
             fcm_client_email: Some("fcm@example.iam.gserviceaccount.com".into()),
             fcm_private_key_b64: Some("SYNTH_FCM_PRIVATE_KEY_LLLLLL".into()),
@@ -1588,7 +1621,7 @@ pub(crate) mod remediation_e3_tests {
             "SYNTH_ERASURE_HMAC_KEY_HHHHHH",
             "SYNTH_ERASURE_ANCHOR_KEY_IIIIII",
             "SYNTH_METRICS_TOKEN_JJJJJJ",
-            "SYNTH_AZURE_EMAIL_KEY_KKKKKK",
+            "SYNTH_RESEND_KEY_KKKKKK",
             "SYNTH_FCM_PRIVATE_KEY_LLLLLL",
         ];
         for secret in secrets {
@@ -1767,90 +1800,183 @@ pub(crate) mod remediation_e3_tests {
         );
     }
 
-    #[test]
-    fn managed_identity_auth_mode_is_rejected_as_unimplemented() {
-        let cfg = AppConfig {
-            azure_email_auth_mode: "managed_identity".into(),
+    // ---------------------------------------------------------------
+    // DigitalOcean: local disk storage + Resend email
+    // ---------------------------------------------------------------
+
+    fn local_storage_config() -> AppConfig {
+        AppConfig {
+            storage_provider: StorageProvider::Local,
+            storage_local_root: Some("/var/lib/hellodoctor/storage".into()),
+            azure_storage_account_name: None,
+            azure_storage_clinical_container: None,
+            azure_storage_article_container: None,
+            azure_storage_account_key: None,
+            azure_storage_endpoint: None,
             ..synthetic_config()
-        };
-        let error = validate_azure_email_configuration(&cfg)
-            .expect_err("managed_identity must be rejected until its REST contract is verified");
-        assert!(error.contains("not yet implemented"));
+        }
     }
 
     #[test]
-    fn unrecognized_auth_mode_is_rejected() {
-        let cfg = AppConfig {
-            azure_email_auth_mode: "sas_token".into(),
-            ..synthetic_config()
-        };
+    fn storage_provider_parses_local() {
+        assert_eq!(StorageProvider::parse("local"), Ok(StorageProvider::Local));
         assert_eq!(
-            validate_azure_email_configuration(&cfg),
-            Err("AZURE_EMAIL_AUTH_MODE must be access_key or managed_identity.")
+            StorageProvider::parse(" LOCAL "),
+            Ok(StorageProvider::Local)
         );
+        assert!(StorageProvider::parse("disk").is_err());
     }
 
     #[test]
-    fn partial_azure_email_configuration_is_rejected_in_every_environment() {
+    fn local_storage_is_accepted_in_production() {
         for environment in ["development", "test", "staging", "production"] {
             let cfg = AppConfig {
                 environment: environment.into(),
-                azure_email_access_key: None,
-                ..synthetic_config()
+                ..local_storage_config()
             };
             assert_eq!(
-                validate_azure_email_configuration(&cfg),
-                Err(
-                    "AZURE_EMAIL_ENDPOINT, AZURE_EMAIL_ACCESS_KEY and AZURE_EMAIL_SENDER must be configured together."
-                ),
+                validate_storage_configuration(&cfg),
+                Ok(()),
                 "environment={environment}"
             );
         }
     }
 
     #[test]
-    fn azure_email_is_required_outside_development_and_test() {
+    fn local_storage_requires_a_safe_absolute_root() {
+        let missing = AppConfig {
+            storage_local_root: None,
+            ..local_storage_config()
+        };
+        assert!(validate_storage_configuration(&missing)
+            .unwrap_err()
+            .contains("STORAGE_LOCAL_ROOT is required"));
+        for bad in ["relative/dir", "/", "/var/lib/../etc", "./storage"] {
+            let cfg = AppConfig {
+                storage_local_root: Some(bad.into()),
+                ..local_storage_config()
+            };
+            assert!(
+                validate_storage_configuration(&cfg)
+                    .unwrap_err()
+                    .contains("absolute path"),
+                "root={bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn local_storage_requires_the_32_byte_encryption_key() {
+        for key in [
+            String::new(),
+            STANDARD.encode([1u8; 16]),
+            "not base64!".into(),
+        ] {
+            let cfg = AppConfig {
+                storage_encryption_key_b64: key.clone(),
+                ..local_storage_config()
+            };
+            assert!(
+                validate_storage_configuration(&cfg)
+                    .unwrap_err()
+                    .contains("STORAGE_ENCRYPTION_KEY_B64"),
+                "key={key}"
+            );
+        }
+    }
+
+    #[test]
+    fn resend_fully_configured_is_valid_and_counts_as_email_configured() {
+        for environment in ["development", "test", "staging", "production"] {
+            let cfg = AppConfig {
+                environment: environment.into(),
+                ..synthetic_config()
+            };
+            assert_eq!(validate_email_configuration(&cfg), Ok(()), "{environment}");
+            assert!(cfg.email_configured(), "{environment}");
+        }
+    }
+
+    #[test]
+    fn resend_is_required_outside_development_and_test() {
         for environment in ["staging", "production"] {
             let cfg = AppConfig {
                 environment: environment.into(),
-                azure_email_endpoint: None,
-                azure_email_access_key: None,
-                azure_email_sender: None,
+                resend_api_key: None,
+                resend_sender: None,
                 ..synthetic_config()
             };
-            let error = validate_azure_email_configuration(&cfg)
-                .expect_err("email must be required outside development/test");
-            assert!(
-                error.contains("must be configured"),
-                "environment={environment}"
-            );
+            assert!(validate_email_configuration(&cfg)
+                .unwrap_err()
+                .contains("must be configured"));
+            assert!(!cfg.email_configured());
         }
         for environment in ["development", "test"] {
             let cfg = AppConfig {
                 environment: environment.into(),
-                azure_email_endpoint: None,
-                azure_email_access_key: None,
-                azure_email_sender: None,
+                resend_api_key: None,
+                resend_sender: None,
                 ..synthetic_config()
             };
-            assert!(
-                validate_azure_email_configuration(&cfg).is_ok(),
-                "environment={environment}"
+            assert_eq!(validate_email_configuration(&cfg), Ok(()));
+        }
+    }
+
+    #[test]
+    fn partial_resend_configuration_is_rejected() {
+        let no_sender = AppConfig {
+            resend_sender: None,
+            ..synthetic_config()
+        };
+        let no_key = AppConfig {
+            resend_api_key: None,
+            ..synthetic_config()
+        };
+        for cfg in [no_sender, no_key] {
+            assert_eq!(
+                validate_email_configuration(&cfg),
+                Err("RESEND_API_KEY and RESEND_SENDER must be configured together.")
             );
         }
     }
 
     #[test]
-    fn fully_configured_access_key_mode_is_valid_in_every_environment() {
-        for environment in ["development", "test", "staging", "production"] {
+    fn resend_sender_rejects_malformed_or_header_injecting_values() {
+        for bad in [
+            "no-at-sign.example",
+            "@example.com",
+            "user@localhost",
+            "Name <user@example.com",
+            "user@example.com\r\nBcc: victim@example.com",
+            "us er@example.com",
+            "user@.example.com",
+        ] {
             let cfg = AppConfig {
-                environment: environment.into(),
+                resend_sender: Some(bad.into()),
                 ..synthetic_config()
             };
             assert!(
-                validate_azure_email_configuration(&cfg).is_ok(),
-                "environment={environment}"
+                validate_email_configuration(&cfg)
+                    .unwrap_err()
+                    .contains("RESEND_SENDER"),
+                "sender={bad:?}"
             );
         }
+        for good in [
+            "no-reply@example.com",
+            "Afya Mkononi <no-reply@mail.example.com>",
+        ] {
+            let cfg = AppConfig {
+                resend_sender: Some(good.into()),
+                ..synthetic_config()
+            };
+            assert_eq!(validate_email_configuration(&cfg), Ok(()), "sender={good}");
+        }
+    }
+
+    #[test]
+    fn resend_api_key_is_redacted_from_debug_output() {
+        let formatted = format!("{:?}", synthetic_config());
+        assert!(!formatted.contains("SYNTH_RESEND_KEY_KKKKKK"));
     }
 }

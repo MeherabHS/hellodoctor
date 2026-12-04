@@ -32,7 +32,7 @@ export function IncidentsPage(props:{
   const statusCount=(s:string)=>s==='ALL'?logs.length:logs.filter(l=>l.status===s).length;
 
   return <div className="afya-stack">
-    <PageHead title="App Errors & Incidents" subtitle="Track, triage and resolve app errors reported by the backend and the apps."
+    <PageHead title="App Errors & Incidents" subtitle="Errors and critical incidents alert every Admin. Warnings (load shedding, refused sign-ins) and info (rate limits, not-found, validation) are recorded for context and need no action unless they keep growing."
       actions={<>
 
         <button type="button" className="afya-btn-secondary" onClick={props.onExport}><Download size={16} aria-hidden/>Export (JSON)</button>
@@ -52,7 +52,7 @@ export function IncidentsPage(props:{
         <select className="afya-select" aria-label="Module" value={props.subsystem} onChange={e=>resetTo(()=>props.setSubsystem(e.target.value))}><option value="ALL">All modules</option>{SUBSYSTEMS.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>
       </div>
       <div className="afya-chip-filters" role="group" aria-label="Severity">
-        {['ALL','CRITICAL','ERROR','WARNING'].map(s=>{const n=s==='ALL'?logs.length:logs.filter(l=>l.severity===s).length;return <button key={s} type="button" aria-pressed={props.severity===s} className={`afya-chip-filter ${props.severity===s?'on':''}`} onClick={()=>resetTo(()=>props.setSeverity(s))}>
+        {['ALL','CRITICAL','ERROR','WARNING','INFO'].map(s=>{const n=s==='ALL'?logs.length:logs.filter(l=>l.severity===s).length;return <button key={s} type="button" aria-pressed={props.severity===s} className={`afya-chip-filter ${props.severity===s?'on':''}`} onClick={()=>resetTo(()=>props.setSeverity(s))}>
           {s!=='ALL'&&<span className={`afya-dot ${SEVERITY[s as AppErrorLogItem['severity']]}`} aria-hidden/>}{s==='ALL'?'All':sentence(s)} {n}</button>;})}
       </div>
       <div className="afya-table-wrap">

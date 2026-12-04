@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/afya_auth_widgets.dart';
+import '../../core/widgets/pill_bottom_nav.dart';
 import '../auth/auth_cubit.dart';
 import '../../core/network/api_client.dart';
 import '../../core/notifications/battery_optimization.dart';
@@ -215,10 +216,10 @@ class _PeerShellState extends State<PeerShell> {
   int scheduleMode = 0, scheduleVersion = 0;
   static const _items = <(IconData, IconData, String)>[
     (Icons.home_outlined, Icons.home_rounded, 'Home'),
-    (Icons.mail_outline_rounded, Icons.mail_rounded, 'Requests'),
-    (Icons.calendar_month_outlined, Icons.calendar_month_rounded, 'Schedule'),
-    (Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded, 'Chats'),
-    (Icons.person_outline_rounded, Icons.person_rounded, 'Profile'),
+    (Icons.inbox_outlined, Icons.inbox_rounded, 'Requests'),
+    (Icons.event_note_outlined, Icons.event_note_rounded, 'Schedule'),
+    (Icons.forum_outlined, Icons.forum_rounded, 'Chats'),
+    (Icons.account_circle_outlined, Icons.account_circle_rounded, 'Profile'),
   ];
 
   void go(int i) => setState(() => tab = i);
@@ -257,54 +258,22 @@ class _PeerShellState extends State<PeerShell> {
     ];
     return Scaffold(
         backgroundColor: DoctorTokens.screen,
+        // The glass nav bar shows the page scrolling under it.
+        extendBody: true,
         body: SafeArea(bottom: false, child: pages[tab]),
         bottomNavigationBar: SafeArea(
             top: false,
-            child: Container(
-                height: 84,
-                decoration: const BoxDecoration(
-                    color: Colors.white,
-                    border: Border(top: BorderSide(color: PeerTokens.line))),
-                padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-                child: Row(children: [
-                  for (var i = 0; i < _items.length; i++)
-                    Expanded(
-                        child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 3),
-                            child: Material(
-                                color: tab == i
-                                    ? PeerTokens.mint
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(20),
-                                child: InkWell(
-                                    key: ValueKey('peer-tab-${_items[i].$3}'),
-                                    onTap: () => go(i),
-                                    borderRadius: BorderRadius.circular(20),
-                                    child: Column(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          Icon(
-                                              tab == i
-                                                  ? _items[i].$2
-                                                  : _items[i].$1,
-                                              size: 27,
-                                              color: tab == i
-                                                  ? PeerTokens.green
-                                                  : PeerTokens.navy),
-                                          const SizedBox(height: 3),
-                                          Text(_items[i].$3,
-                                              maxLines: 1,
-                                              style: TextStyle(
-                                                  fontSize: 12.5,
-                                                  fontWeight: tab == i
-                                                      ? FontWeight.w800
-                                                      : FontWeight.w500,
-                                                  color: tab == i
-                                                      ? PeerTokens.green
-                                                      : PeerTokens.grey)),
-                                        ])))))
-                ]))));
+            child: PillBottomNav(
+                items: [
+                  for (final item in _items)
+                    PillNavItem(item.$1, item.$2, item.$3,
+                        key: ValueKey('peer-tab-${item.$3}')),
+                ],
+                selected: tab,
+                onSelected: go,
+                activeColor: PeerTokens.green,
+                activeFill: PeerTokens.mint,
+                inactiveColor: PeerTokens.navy)));
   }
 }
 
