@@ -2,7 +2,7 @@
 import { observeServerDate } from './server-clock';
 import { createInflightReads } from './inflight.mjs';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createIncidentReporter, operationContext, IncidentContext } from './client-incidents';
+import { createIncidentReporter, incidentRoute, operationContext, IncidentContext } from './client-incidents';
 import { deliverCallTelemetry, CallEvent } from './call-telemetry';
 
 let scope: string | null = null;
@@ -19,8 +19,14 @@ export function clearRuntime() {
   pending.forEach(controller => controller.abort());
   pending.clear();
 }
+/** Shown for every server failure (5xx); the real cause stays in the backend
+ * incident log and this portal's client incident report. */
+export const NETWORK_ERROR_MESSAGE = 'Network error. Please check your connection and try again.';
+
 export class ApiError extends Error {
-  constructor(public status: number, public code: string, message: string, public reference?: string) { super(message); }
+  constructor(public status: number, public code: string, message: string, public reference?: string) {
+    super(status >= 500 ? NETWORK_ERROR_MESSAGE : message);
+  }
 }
 const reportIncident = createIncidentReporter(() => scope !== null,
   async body => {
@@ -67,8 +73,11 @@ async function performRequest<T>(path: string, options: RequestInit = {}): Promi
     }
     if (!res.ok) {
       if (res.status === 401 && scope && path.startsWith('/api/proxy/')) window.dispatchEvent(new Event('doctor-session-expired'));
+      // BACKEND_UNAVAILABLE comes from this portal's own proxy: the backend
+      // never answered, so the backend has no incident of its own for it.
       if (res.status >= 500) void reportIncident(new ApiError(res.status, 'API_FAILURE', ''),
-        {...operationContext(path, options.method), backendReference:json.meta?.request_id}, 'API_FAILURE');
+        {...operationContext(path, options.method), backendReference:json.meta?.request_id, route:incidentRoute(path, options.method)},
+        json.error?.code === 'BACKEND_UNAVAILABLE' ? 'GATEWAY_503' : 'API_FAILURE');
       throw new ApiError(res.status, json.error?.code ?? 'REQUEST_FAILED', json.error?.message ?? 'Request failed.', json.meta?.request_id);
     }
     if (!json || json.success !== true || !('data' in json)) {

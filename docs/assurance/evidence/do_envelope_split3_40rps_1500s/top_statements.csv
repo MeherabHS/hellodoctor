@@ -1,0 +1,20 @@
+﻿2323,108165.2,46.56,307.0,SELECT cs.id, cs.appointment_id, cs.agora_channel_name, cs.started_at, cs.ended_at, cs.created_at, cs.status, cs.recovery_state, cs.empty_room_deadline, cs.pati
+2323,80227.5,34.54,263.4,SELECT * FROM fn_admin_peer_tracking($1)
+2323,75123.6,32.34,187.6,SELECT * FROM ( SELECT r.id AS request_id, r.peer_id AS peer_id, pp.full_name AS peer_name, pt.full_name AS patient_name, r.support_type 
+20013,46852.0,2.34,81.8,SELECT * FROM doctor_public_directory WHERE professional_verification_status=$5 AND ($1::text IS NULL OR ($1=$6 AND ($4::bool OR consultation_fee_video > $7)) O
+2323,35053.9,15.09,106.5,SELECT count(*) FROM appointments WHERE status = $1::appointment_status_enum AND (completed_at AT TIME ZONE $2)::date = (c
+2323,30157.3,12.98,176.4,SELECT * FROM fn_admin_rx_follow_ups($1)
+2323,21943.7,9.45,106.6,SELECT $2, a.id, a.appointment_number::text, d.full_name::text, a.modality::text, COALESCE(cs.ended_at, a.completed_at), COALESCE(cs.ended
+7227,17859.4,2.47,83.7,SELECT doctor_user_id, doctor_language, patient_user_id, patient_language FROM appointment_notification_recipients($1)
+219,15672.2,71.56,274.9,SELECT COUNT(*) FILTER(WHERE a.modality=$1),COUNT(*) FILTER(WHERE a.modality=$2), COALESCE(SUM(a.consultation_fee) FILTER(WHERE a.modality=$3 AND EXIST
+225,10486.3,46.61,318.6,SELECT id, appointment_number, patient_id, doctor_id, slot_id, modality, status, consultation_fee, payment_policy, clinical_outcome, completed_at, created_at, u
+444,10204.1,22.98,214.7,SELECT id, user_id, full_name, date_of_birth, gender, blood_group, weight_kg, emergency_contact_phone, emergency_contact_relation, guardian_patient_id, relation
+10729,9751.1,0.91,76.1,SELECT id, doctor_id, start_time, end_time, status, created_at FROM doctor_schedule_slots WHERE doctor_id = $1 AND status = $2 AND start_time > clock_timestamp(
+2323,6133.0,2.64,78.5,SELECT a.id, s.end_time, (SELECT count(*) FROM consultation_trace_events t WHERE t.appointment_id=a.id), (SELECT
+2542,5773.0,2.27,74.7,SELECT * FROM doctor_public_directory ORDER BY full_name
+205,5337.0,26.03,208.4,SELECT DISTINCT ON (appointment_id) appointment_id,payment_status::text FROM transactions ORDER BY appointment_id,(payment_status<>$1) DESC,created_at DESC,id D
+7227,5254.0,0.73,80.1,SELECT d.user_id, du.preferred_language, COALESCE(p.user_id, g.user_id), COALESCE(pu.preferred_language, gu.preferred_language) FROM appointm
+1271,4887.8,3.85,71.2,SELECT p.id, p.full_name, p.county, p.organization, p.bio, (SELECT min(s.start_time) FROM peer_slots s WHERE s.peer_id = p.id AND s.status = $1 AND s.start_time
+264648,4817.3,0.02,87.4,SELECT p.id FROM public.peer_profiles p WHERE p.user_id = NULLIF(current_setting($1, $2), $3)::uuid
+585,3876.6,6.63,93.8,SELECT s.id, s.peer_id, s.start_time, s.end_time, s.status FROM peer_slots s JOIN peer_profiles p ON p.id = s.peer_id AND p.approval_status = $2 WHERE s.peer_id
+69194,2899.9,0.04,81.4,SELECT d.id FROM public.doctor_profiles d WHERE d.user_id = NULLIF(current_setting($1, $2), $3)::uuid

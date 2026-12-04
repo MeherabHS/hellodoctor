@@ -1,0 +1,140 @@
+# DigitalOcean droplet overlay for compose.yml (shared 2 vCPU / 4 GiB, x86_64,
+# other workloads on the same droplet). Always used together:
+#
+#   docker compose --env-file /etc/hellodoctor/compose.env \
+#     -f compose.yml -f compose.digitalocean.yml up -d
+#
+# Changes from the base (Azure ARM64) file:
+#   * linux/amd64 everywhere (droplets are x86_64 only);
+#   * HARD caps on every container, so this stack can never take more than
+#     ~2.1 GiB RAM and 1.5 vCPU from the droplet (table below). mem_limit ==
+#     memswap_limit means no swap above the cap; `cpus` is a CFS quota, not a
+#     weight, so it holds even when the other workloads are idle;
+#   * Postgres tuned for low memory (connections, autovacuum, no parallel query);
+#   * Redis capped at 64 MB of data, failing writes rather than evicting
+#     (evicting would drop rate-limit and sign-in state);
+#   * files on the droplet disk (STORAGE_PROVIDER=local, STORAGE_HOST_DIR);
+#   * email through Resend (the backend's only provider).
+# Security settings (read_only, cap_drop, no-new-privileges, networks, health
+# checks) are inherited unchanged from compose.yml.
+#
+# Envelope (measured peaks: docs/assurance/evidence/*/container_memory.json,
+# 4 vCPU run at up to 800 RPS; the target here is 20-40 RPS):
+#
+#   service     cpus  memory  measured peak
+#   postgres    0.55   768m   1374 MiB (mostly reclaimable page cache)
+#   backend     0.50   640m    313 MiB (+ up to 256 MiB per image decode)
+#   redis       0.15   160m     44 MiB (+ AOF-rewrite fork headroom)
+#   admin-web   0.10   224m    163 MiB
+#   doctor-web  0.10   224m    154 MiB
+#   proxy       0.10   128m     90 MiB
+#   total       1.50  2144m
+#
+# CPU split rebalanced 2026-12-04 after the 90-minute 20/40/80 RPS run on this
+# envelope (docs/assurance/evidence/do_envelope_20_40_80): Postgres sat at
+# 92-94% of its quota from 40 RPS on and Redis at 0.1 vCPU timed out the rate
+# limiter under bursts. The first rebalance starved the backend (0.40 vCPU)
+# and made 40 RPS worse; this split (backend back to 0.50) measured best:
+# 40 RPS p95 242 ms, 1.25% shed, 0 5xx (docs/assurance/evidence/
+# do_envelope_split3_40rps_1500s).
+#
+# Runbook: docs/deployment/DIGITALOCEAN_DROPLET_RUNBOOK.md
+
+x-amd64: &amd64
+  platform: linux/amd64
+  # All CPUs of a 2 vCPU droplet; the hard limit is `cpus` below.
+  cpuset: "${DO_CPUSET:-0-1}"
+
+services:
+  postgres:
+    <<: *amd64
+    cpus: 0.55
+    mem_limit: 768m
+    memswap_limit: 768m
+    shm_size: 64m
+    # Replaces the base command; keeps its jit=off fix and pg_stat_statements.
+    command:
+      - postgres
+      - -c
+      - jit=off
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=all
+      - -c
+      - pg_stat_statements.max=200
+      # 5 capability-role pools x DB_POOL_MAX_CONNECTIONS_PER_ROLE (10) + the
+      # 2-connection migrator + reserved superuser slots. Raise together with
+      # DB_POOL_MAX_CONNECTIONS_PER_ROLE, never alone.
+      - -c
+      - max_connections=60
+      - -c
+      - shared_buffers=128MB
+      # Planner hint only (allocates nothing): what the 768m cap leaves for cache.
+      - -c
+      - effective_cache_size=384MB
+      - -c
+      - work_mem=4MB
+      # Autovacuum memory is maintenance_work_mem x workers: 2 x 32MB, not 3 x 64MB.
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - autovacuum_max_workers=2
+      # Parallel workers are extra processes with their own work_mem; on a 0.5
+      # CPU quota they only add memory and contention.
+      - -c
+      - max_parallel_workers_per_gather=0
+      - -c
+      - max_parallel_maintenance_workers=0
+      - -c
+      - huge_pages=off
+
+  redis:
+    <<: *amd64
+    cpus: 0.15
+    mem_limit: 160m
+    memswap_limit: 160m
+    command: [redis-server, --appendonly, "yes", --maxmemory, 64mb, --maxmemory-policy, noeviction]
+
+  backend:
+    <<: *amd64
+    cpus: 0.50
+    mem_limit: 640m
+    memswap_limit: 640m
+    environment:
+      STORAGE_PROVIDER: local
+      STORAGE_LOCAL_ROOT: /var/lib/hellodoctor/storage
+      # glibc otherwise keeps up to 8 malloc arenas per CPU in a threaded
+      # process; 2 keeps RSS close to what is actually in use.
+      MALLOC_ARENA_MAX: "2"
+    volumes:
+      # Host directory owned by uid/gid 10001 (the image's `hellodoctor`
+      # user), mode 0700. Holds AES-256-GCM ciphertext only.
+      - "${STORAGE_HOST_DIR:?set pre-provisioned persistent storage directory}:/var/lib/hellodoctor/storage"
+
+  admin-web:
+    <<: *amd64
+    cpus: 0.10
+    mem_limit: 224m
+    memswap_limit: 224m
+    environment:
+      # V8 heap ceiling kept well under the container cap, so GC runs before
+      # the kernel OOM-kills the process.
+      NODE_OPTIONS: --max-old-space-size=128
+
+  doctor-web:
+    <<: *amd64
+    cpus: 0.10
+    mem_limit: 224m
+    memswap_limit: 224m
+    environment:
+      NODE_OPTIONS: --max-old-space-size=128
+
+  proxy:
+    <<: *amd64
+    cpus: 0.10
+    mem_limit: 128m
+    memswap_limit: 128m
+    environment:
+      # Go runtime soft limit: Caddy collects garbage harder before the hard cap.
+      GOMEMLIMIT: 110MiB

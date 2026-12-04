@@ -94,10 +94,10 @@ export async function handleDiagnostics(req: NextRequest) {
     const token = jar.get(ACCESS)?.value;
     if (!scope || isRevoked(scope) || !token) return failure(401, 'SESSION_EXPIRED', 'Doctor session required.');
     const data = JSON.parse(await readBody(req, 16384));
-    const allowed = ['client','error_type','message','stack_trace','screen','operation','platform','occurred_at','backend_reference'];
+    const allowed = ['client','error_type','message','stack_trace','screen','operation','platform','occurred_at','backend_reference','route'];
     if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).some(k=>!allowed.includes(k))) return failure(422,'VALIDATION_FAILED','Unsupported incident fields.');
     if (['error_type','message','stack_trace','screen','operation','occurred_at'].some(k=>typeof data[k]!=='string') || data.message.length>2000 || data.stack_trace.length>6000 || data.error_type.length>64 || data.screen.length>32 || data.operation.length>40) return failure(422,'VALIDATION_FAILED','Incident exceeds field limits.');
-    const safe = safeIncident(undefined,{screen:data.screen,operation:data.operation,backendReference:data.backend_reference},data.error_type);
+    const safe = safeIncident(undefined,{screen:data.screen,operation:data.operation,backendReference:data.backend_reference,route:data.route},data.error_type);
     const payload = {...safe, stack_trace:sanitizedStack(data.stack_trace),
       app_version:packageInfo.version, build_number:webBuildNumber()};
     const res = await fetch(`${backend()}/api/v1/client-errors`, {method:'POST',cache:'no-store',redirect:'error',

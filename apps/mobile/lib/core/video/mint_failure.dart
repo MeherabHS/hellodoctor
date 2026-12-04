@@ -39,7 +39,7 @@ CallAuthorizationException mapMintFailure(ApiException e,
         e.status == null ? 'NETWORK' : 'SERVICE',
         e.status == null
             ? 'Network unavailable. Check your connection and try again.'
-            : 'The consultation service is temporarily unavailable. Please try again.',
+            : kNetworkErrorMessage,
         retryable: true);
   }
   return const CallAuthorizationException(

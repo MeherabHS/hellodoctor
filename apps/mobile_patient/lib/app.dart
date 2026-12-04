@@ -445,6 +445,8 @@ class _PatientShellState extends State<PatientShell> {
 
   Widget _scaffold(BuildContext context) => Scaffold(
         backgroundColor: PatientTokens.bg,
+        // The glass nav bar shows the page scrolling under it.
+        extendBody: true,
         body: IndexedStack(index: tab, children: [
           PatientHomePage(nav: _nav),
           PatientServicesPage(nav: _nav),

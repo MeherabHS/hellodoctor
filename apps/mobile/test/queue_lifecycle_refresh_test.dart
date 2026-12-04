@@ -103,10 +103,11 @@ void main() {
       expect(doctor.state.queue.single.id, 'next');
       final nav = find.byType(DoctorBottomNav);
       await tester
-          .tap(find.descendant(of: nav, matching: find.text('History')));
+          .tap(find.descendant(of: nav, matching: find.byTooltip('History')));
       await tester.pumpAndSettle();
       repo.current = [];
-      await tester.tap(find.descendant(of: nav, matching: find.text('Home')));
+      await tester
+          .tap(find.descendant(of: nav, matching: find.byTooltip('Home')));
       await tester.pumpAndSettle();
       expect(doctor.state.queue, isEmpty);
       expect(tester.takeException(), isNull);

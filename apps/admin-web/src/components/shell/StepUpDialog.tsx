@@ -42,7 +42,7 @@ export function StepUpDialog() {
       finish(true);
     } catch (err) {
       const text = err instanceof Error ? err.message : '';
-      setError(text.includes('[403]') ? t('stepUp.wrong') : text.includes('[429]') ? t('stepUp.locked') : t('stepUp.failed'));
+      setError(text.includes('[403]') ? t('stepUp.wrong') : text.includes('[429]') ? t('stepUp.locked') : /\[5\d\d\]/.test(text) ? t('errors.network') : t('stepUp.failed'));
       setPassword('');
       input.current?.focus();
     } finally {

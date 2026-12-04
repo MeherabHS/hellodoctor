@@ -672,7 +672,7 @@ function AdminPortalContent() {
       await refreshBackend();
       showToast('Incident Acknowledged', 'Marked as under investigation.', '🔍', 'info');
     } catch (e) {
-      showToast(tr('ui.updateFailed'), e instanceof Error ? e.message : 'The backend did not accept this change.', '⚠️', 'warning');
+      showToast(tr('ui.updateFailed'), apiErrorMessage(e, 'The backend did not accept this change.'), '⚠️', 'warning');
     } finally {
       setLogActionBusy(null);
     }
@@ -686,7 +686,7 @@ function AdminPortalContent() {
       await refreshBackend();
       showToast('Incident Resolved', 'Telemetry exception marked resolved.', '✓', 'success');
     } catch (e) {
-      showToast(tr('ui.updateFailed'), e instanceof Error ? e.message : 'The backend did not accept this change.', '⚠️', 'warning');
+      showToast(tr('ui.updateFailed'), apiErrorMessage(e, 'The backend did not accept this change.'), '⚠️', 'warning');
     } finally {
       setLogActionBusy(null);
     }

@@ -45,6 +45,20 @@ CHECK_MATRIX = {
     "publish_pgbackrest": ["pgBackRest ARM64 image"],
 }
 
+# x86_64 (DigitalOcean droplet): the same gate, but the image checks come
+# from amd64-compatibility.yml. Selected with PUBLISH_ARCH=amd64 by
+# amd64-ghcr-publish.yml; anything else keeps the ARM64 matrix above, so the
+# ARM64 publish workflow is unchanged. No pgBackRest image on amd64
+# (production backups are disabled).
+CHECK_MATRIX_AMD64 = {
+    "publish_backend": [
+        "Rust tests and backend AMD64 image",
+        "Apply migrations to a fresh Postgres and run the backend test suite",
+    ],
+    "publish_admin_web": ["Admin Web AMD64 image"],
+    "publish_doctor_web": ["Doctor Web AMD64 image"],
+}
+
 # Preserved for backward compatibility with existing tests/callers that
 # import this name directly: the full union of every component's checks,
 # in the same stable order as before.
@@ -53,7 +67,12 @@ REQUIRED_CHECKS = [
 ]
 
 
-def required_checks_for(selected):
+def check_matrix_for(arch):
+    """arch: "amd64" selects CHECK_MATRIX_AMD64; anything else the ARM64 one."""
+    return CHECK_MATRIX_AMD64 if arch == "amd64" else CHECK_MATRIX
+
+
+def required_checks_for(selected, matrix=CHECK_MATRIX):
     """selected: {"publish_backend": bool, "publish_admin_web": bool,
     "publish_doctor_web": bool, "publish_pgbackrest": bool}.
 
@@ -64,7 +83,7 @@ def required_checks_for(selected):
     migration check, since it's backend's).
     """
     required = []
-    for key, names in CHECK_MATRIX.items():
+    for key, names in matrix.items():
         if not selected.get(key):
             continue
         for name in names:
@@ -113,7 +132,14 @@ def main():
     if not any(selected.values()):
         print("::error::no publish_* component was selected - nothing to verify or publish")
         sys.exit(1)
-    required = required_checks_for(selected)
+    matrix = check_matrix_for(os.environ.get("PUBLISH_ARCH", "").strip().lower())
+    # A component with no checks on this architecture (pgBackRest on amd64)
+    # cannot be verified, so it cannot be published.
+    unknown = [k for k, on in selected.items() if on and k not in matrix]
+    if unknown:
+        print(f"::error::{unknown} cannot be published for this architecture")
+        sys.exit(1)
+    required = required_checks_for(selected, matrix)
     ok, reason = evaluate(check_runs, required)
     print(f"::error::{reason}" if not ok else reason)
     sys.exit(0 if ok else 1)

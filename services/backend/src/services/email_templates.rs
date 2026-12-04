@@ -97,6 +97,7 @@ impl RenderedEmail {
             subject: &self.subject,
             plain_text_body: &self.text_body,
             html_body: Some(&self.html_body),
+            idempotency_key: None,
         }
     }
 }
@@ -173,7 +174,7 @@ impl EmailLinks {
 /// Only an absolute `https://` URL with a real host, no embedded
 /// credentials and no custom port is accepted — mirrors the same validation
 /// shape already used for operator-supplied URLs elsewhere in this crate
-/// (e.g. `AcsEmailTransport::from_config`'s endpoint check). Returns
+/// (e.g. the storage and FCM endpoint checks). Returns
 /// `Some(url)` unchanged (never rewritten) on success.
 fn validate_https_url(url: &str) -> Option<String> {
     let parsed = url.parse::<reqwest::Url>().ok()?;

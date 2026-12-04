@@ -290,6 +290,7 @@ fn test_config() -> AppConfig {
         azure_storage_client_id: None,
         azure_storage_endpoint: None,
         azure_storage_use_emulator: false,
+        storage_local_root: None,
         azure_storage_account_key_risk_acknowledged: false,
         public_api_base_url: "http://127.0.0.1:8080".into(),
         financial_module_mode: hellodoctor_backend::config::FinancialModuleMode::Enabled,
@@ -310,10 +311,8 @@ fn test_config() -> AppConfig {
         allowed_origins: vec!["http://localhost:3000".into()],
         doctor_daily_summary_time_local: "07:00".into(),
         engagement_greeting_time_local: "08:00".into(),
-        azure_email_endpoint: None,
-        azure_email_access_key: None,
-        azure_email_sender: None,
-        azure_email_auth_mode: "access_key".into(),
+        resend_api_key: None,
+        resend_sender: None,
         fcm_project_id: None,
         fcm_client_email: None,
         fcm_private_key_b64: None,
@@ -1784,11 +1783,10 @@ fn deployed_config() -> AppConfig {
     // Synthetic presence only: this test config never starts an email
     // transport and never sends a provider request. Same rationale as the
     // FCM block below. Required as a complete group outside
-    // development/test (`validate_azure_email_configuration`) since Patient,
+    // development/test (`validate_email_configuration`) since Patient,
     // Doctor and Admin login all depend on it to complete MFA.
-    config.azure_email_endpoint = Some("https://synthetic.communication.azure.com".into());
-    config.azure_email_access_key = Some(STANDARD.encode([8u8; 32]));
-    config.azure_email_sender = Some("no-reply@example.test".into());
+    config.resend_api_key = Some("re_synthetic_test_key".into());
+    config.resend_sender = Some("no-reply@example.test".into());
     // Synthetic presence only: this test config never starts an FCM transport
     // and never sends a provider request. Production values are injected by
     // secret management, never committed to the repository.
@@ -3395,16 +3393,16 @@ async fn test_production_without_providers_fails_closed_without_false_success(po
         hellodoctor_backend::crypto::verify_access_token(&doctor, TEST_JWT_PUBLIC_KEY_B64).unwrap();
     sqlx::query("UPDATE users SET email='synthetic-provider-guard@example.test', password_hash=(SELECT password_hash FROM users WHERE id=$1) WHERE id=$2")
         .bind(uid(DOCTOR1_USER_ID)).bind(uid(&doctor_claims.user_id)).execute(&pool).await.unwrap();
-    // `deployed_config()`'s Azure email fields are a *synthetic but
-    // syntactically present* endpoint — never `None` — because
-    // `validate_azure_email_configuration` forbids any
-    // staging/production config (`requires_https()`) from omitting Azure
-    // email at all: Patient/Doctor/Admin login all require it to complete
+    // `deployed_config()`'s Resend fields are *synthetic but
+    // syntactically present* — never `None` — because
+    // `validate_email_configuration` forbids any
+    // staging/production config (`requires_https()`) from omitting email
+    // at all: Patient/Doctor/Admin login all require it to complete
     // MFA, so a real production deployment can never boot "without a
     // provider" in the sense of a missing/absent one. The realistic
     // "without providers" failure mode in production is therefore a
-    // *configured but non-functional* endpoint (exactly what the synthetic
-    // `https://synthetic.communication.azure.com` host models), which
+    // *configured but non-functional* provider (exactly what the synthetic
+    // Resend key models), which
     // `email_delivery::send_otp_email_tracked_inner` classifies as a
     // dependency failure — `AppError::ServiceUnavailable` (503), not
     // `AppError::Conflict` (409, reserved for the separate, narrower "no

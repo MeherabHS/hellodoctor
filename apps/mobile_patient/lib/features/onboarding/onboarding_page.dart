@@ -285,6 +285,33 @@ class _OnboardingPageState extends State<OnboardingPage> {
         duration: const Duration(milliseconds: 280), curve: Curves.easeOut);
   }
 
+  /// Slide [i]'s Next / Get started button at board scale [s].
+  Widget _nextButton(AppLocalizations l, int i, double s) {
+    final last = i == _slides.length - 1;
+    return _Pill(
+      key: const ValueKey('onboarding-next'),
+      color: _slides[i].button,
+      onTap: _next,
+      // The board's label sits 7 px right of the button's centre.
+      child: Padding(
+        padding: EdgeInsets.only(left: 15 * s),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(last ? l.onboardingGetStarted : l.onboardingNext,
+              maxLines: 1,
+              style: TextStyle(
+                  fontSize: (last ? 23 : 23.6) * s,
+                  fontWeight: FontWeight.w700,
+                  fontVariations: const [FontVariation('wght', 700)],
+                  height: 1,
+                  color: Colors.white)),
+          SizedBox(width: (last ? 10 : 12) * s),
+          Icon(last ? Icons.check_rounded : Icons.arrow_forward_rounded,
+              color: Colors.white, size: (last ? 30 : 33) * s),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -293,7 +320,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
     final s = fit.scale;
     final o = fit.origin;
     final slide = _slides[_index];
-    final last = _index == _slides.length - 1;
 
     // Board rectangle -> screen rectangle.
     Rect onScreen(Rect r) => Rect.fromLTWH(
@@ -317,8 +343,15 @@ class _OnboardingPageState extends State<OnboardingPage> {
               controller: _pages,
               itemCount: _slides.length,
               onPageChanged: (i) => setState(() => _index = i),
-              itemBuilder: (_, i) =>
-                  _SlideView(index: i, slide: _slides[i], scale: s, origin: o),
+              // The artwork has the board's button painted in; the real
+              // button lives on each page so it always covers that copy,
+              // also mid-swipe.
+              itemBuilder: (_, i) => Stack(children: [
+                Positioned.fill(
+                    child: _SlideView(
+                        index: i, slide: _slides[i], scale: s, origin: o)),
+                Positioned.fromRect(rect: button, child: _nextButton(l, i, s)),
+              ]),
             ),
           ),
           // Page dots.
@@ -362,31 +395,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
                       fontVariations: const [FontVariation('wght', 600)],
                       height: 1,
                       color: _skipText)),
-            ),
-          ),
-          Positioned.fromRect(
-            rect: button,
-            child: _Pill(
-              key: const ValueKey('onboarding-next'),
-              color: slide.button,
-              onTap: _next,
-              // The board's label sits 7 px right of the button's centre.
-              child: Padding(
-                padding: EdgeInsets.only(left: 15 * s),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Text(last ? l.onboardingGetStarted : l.onboardingNext,
-                      maxLines: 1,
-                      style: TextStyle(
-                          fontSize: (last ? 23 : 23.6) * s,
-                          fontWeight: FontWeight.w700,
-                          fontVariations: const [FontVariation('wght', 700)],
-                          height: 1,
-                          color: Colors.white)),
-                  SizedBox(width: (last ? 10 : 12) * s),
-                  Icon(last ? Icons.check_rounded : Icons.arrow_forward_rounded,
-                      color: Colors.white, size: (last ? 30 : 33) * s),
-                ]),
-              ),
             ),
           ),
         ]),

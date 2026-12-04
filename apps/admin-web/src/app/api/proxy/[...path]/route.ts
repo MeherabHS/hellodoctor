@@ -17,16 +17,26 @@ async function forward(req: NextRequest, path: string[]): Promise<NextResponse> 
   const targetUrl = `${backendUrl()}/api/v1/${safe}${req.nextUrl.search}`;
   const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
   let body: Promise<string> | undefined;
-  const backendRes = await withAdminSession(async token => fetch(targetUrl, {
-    method: req.method,
-    headers: { ...(await backendHeaders()), Authorization: `Bearer ${token}`,
-      'X-Request-Id': req.headers.get('X-Request-Id') || crypto.randomUUID(),
-      'X-Client-Type': 'ADMIN_WEB',
-      ...(req.headers.get('Idempotency-Key') ? {'Idempotency-Key':req.headers.get('Idempotency-Key')!} : {}),
-      ...(hasBody ? {'Content-Type':'application/json'} : {}) },
-    body: hasBody ? await (body ??= req.text()) : undefined,
-    cache:'no-store', redirect:'error', signal:AbortSignal.timeout(15000),
-  }));
+  let backendRes: Response;
+  try {
+    backendRes = await withAdminSession(async token => fetch(targetUrl, {
+      method: req.method,
+      headers: { ...(await backendHeaders()), Authorization: `Bearer ${token}`,
+        'X-Request-Id': req.headers.get('X-Request-Id') || crypto.randomUUID(),
+        'X-Client-Type': 'ADMIN_WEB',
+        ...(req.headers.get('Idempotency-Key') ? {'Idempotency-Key':req.headers.get('Idempotency-Key')!} : {}),
+        ...(hasBody ? {'Content-Type':'application/json'} : {}) },
+      body: hasBody ? await (body ??= req.text()) : undefined,
+      cache:'no-store', redirect:'error', signal:AbortSignal.timeout(15000),
+    }));
+  } catch (error) {
+    // The backend never answered: say so in the usual envelope instead of a
+    // bare 500, so the browser can show a network error and report it.
+    const timeout = error instanceof DOMException && error.name === 'TimeoutError';
+    if (!timeout && !(error instanceof TypeError)) throw error;
+    return NextResponse.json({ success: false, error: { code: timeout ? 'BACKEND_TIMEOUT' : 'BACKEND_UNAVAILABLE',
+      message: 'Unable to reach the service. Please retry.' } }, { status: timeout ? 504 : 503, headers: { 'Cache-Control': 'no-store' } });
+  }
   return new NextResponse(await backendRes.text(), { status:backendRes.status,
     headers:{'X-Request-Id':backendRes.headers.get('X-Request-Id')||'',
       'Content-Type':backendRes.headers.get('Content-Type')||'application/json',

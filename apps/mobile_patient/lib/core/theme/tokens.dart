@@ -71,7 +71,7 @@ abstract final class PatientTokens {
   static const radius = 12.0;
   static const cardRadius = 16.0;
   static const chipRadius = 9.0;
-  static const navHeight = 68.0;
+  static const navHeight = 60.0;
   static const inputHeight = 52.0;
   static const pad = 20.0;
 

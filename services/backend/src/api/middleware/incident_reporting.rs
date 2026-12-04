@@ -60,11 +60,7 @@ pub async fn middleware(request: Request, next: Next) -> Response {
         return response;
     }
     let endpoint = format!("{method} {route}");
-    let (subsystem, severity) = if status.is_server_error() {
-        ("HTTP", ErrorSeverity::Error)
-    } else {
-        (SUBSYSTEM, ErrorSeverity::Warning)
-    };
+    let (subsystem, severity) = severity_for(status.as_u16(), code);
     let mut event = ErrorEvent::new(
         severity,
         subsystem,
@@ -91,6 +87,25 @@ pub async fn middleware(request: Request, next: Next) -> Response {
 
 /// Responses that are part of normal operation and would only bury real
 /// incidents. See the module comment.
+/// How much an error response needs an operator (product owner, 2026-12-04:
+/// an incident is not necessarily a failure). ERROR notifies every Admin;
+/// WARNING and INFO are kept on the incident log for context only.
+/// - INFO: expected answers to a user or policy (not found, conflict,
+///   validation, rate limit, a consultation not open yet or already closed).
+/// - WARNING: load shedding (the protection working), refused authentication
+///   or permission (possible probing), and other unexpected 4xx.
+/// - ERROR: every other 5xx, i.e. something actually failed.
+fn severity_for(status: u16, code: &str) -> (&'static str, ErrorSeverity) {
+    match (status, code) {
+        (503, "SERVICE_OVERLOADED" | "CAPACITY_LIMIT_REACHED") => ("HTTP", ErrorSeverity::Warning),
+        (500..=599, _) => ("HTTP", ErrorSeverity::Error),
+        (_, "NOT_YET_OPEN" | "WINDOW_CLOSED") | (404 | 409 | 410 | 422 | 429, _) => {
+            (SUBSYSTEM, ErrorSeverity::Info)
+        }
+        _ => (SUBSYSTEM, ErrorSeverity::Warning),
+    }
+}
+
 pub fn is_expected_noise(status: u16, code: &str, message: &str, path: &str) -> bool {
     let expired_token =
         status == 401 && code == "UNAUTHORIZED" && message == crate::crypto::EXPIRED_ACCESS_TOKEN;
@@ -153,6 +168,22 @@ fn status_code_name(status: u16) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_real_failures_are_errors() {
+        let level = |status, code| severity_for(status, code).1.as_str();
+        assert_eq!(level(500, "INTERNAL_SERVER_ERROR"), "ERROR");
+        assert_eq!(level(503, "RATE_LIMIT_SERVICE_UNAVAILABLE"), "ERROR");
+        assert_eq!(level(503, "SERVICE_OVERLOADED"), "WARNING");
+        assert_eq!(level(429, "RATE_LIMIT_EXCEEDED"), "INFO");
+        assert_eq!(level(404, "RESOURCE_NOT_FOUND"), "INFO");
+        assert_eq!(level(403, "NOT_YET_OPEN"), "INFO");
+        assert_eq!(level(401, "UNAUTHORIZED"), "WARNING");
+        assert_eq!(level(403, "FORBIDDEN"), "WARNING");
+        assert_eq!(level(400, "INVALID_REQUEST"), "WARNING");
+        assert_eq!(severity_for(503, "SERVICE_OVERLOADED").0, "HTTP");
+        assert_eq!(severity_for(429, "RATE_LIMIT_EXCEEDED").0, SUBSYSTEM);
+    }
 
     #[test]
     fn ids_and_tokens_never_reach_the_grouping_key() {

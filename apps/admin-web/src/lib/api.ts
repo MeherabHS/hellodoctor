@@ -383,6 +383,13 @@ async function performRequest<T>(path: string, options?: RequestInit, steppedUp 
 
   if (!res.ok) {
     const errorBody = await res.text();
+    // The proxy answered because the backend did not; the backend has no
+    // incident of its own for this, so the browser reports it.
+    const proxyCode = /"code":"(BACKEND_UNAVAILABLE|BACKEND_TIMEOUT)"/.exec(errorBody)?.[1];
+    if (proxyCode && typeof window !== "undefined") {
+      const route = `${(options?.method ?? "GET").toUpperCase()} /api/v1${path.split("?")[0]}`;
+      void import("./diagnostics").then(m => m.transportFailure(proxyCode === "BACKEND_TIMEOUT" ? "GATEWAY_504" : "GATEWAY_503", route)).catch(() => {});
+    }
     // Sensitive decisions need a fresh password: ask once, then retry once.
     if (!steppedUp && typeof window !== "undefined" && isReauthRequired(res.status, errorBody)) {
       clearStepUpExpiry();

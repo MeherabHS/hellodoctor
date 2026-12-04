@@ -34,7 +34,7 @@ flate2 = "1.1"
 
 # Image Processing (Upload Security Pipeline)
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-object_store = { version = "0.14", default-features = false, features = ["aws", "azure"] }
+object_store = { version = "0.14", default-features = false, features = ["aws", "azure", "fs"] }
 
 # Database & Migrations
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "bigdecimal", "migrate", "macros", "json"] }

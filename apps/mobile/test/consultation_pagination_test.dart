@@ -74,8 +74,7 @@ void main() {
     expect(cubit.state.queue, isEmpty);
     // Keep the established 5xx sanitization contract; internal error text is
     // not exposed in the Doctor UI. The queue must still fail explicitly.
-    expect(
-        cubit.state.error, 'A temporary service error occurred. Please retry.');
+    expect(cubit.state.error, kNetworkErrorMessage);
     expect(cubit.state.loading, isFalse);
     await cubit.close();
   });
