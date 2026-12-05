@@ -11596,12 +11596,26 @@ async fn test_security_idempotency_subject_permissions_query_and_ownership_isola
         .execute(&pool)
         .await
         .unwrap();
+    // Bookings are confirmed at once and open their chat conversation, whose
+    // (appointment, patient, doctor) FK is deferrable: move both together.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET CONSTRAINTS chat_appointment_participants DEFERRED")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     sqlx::query("UPDATE appointments SET patient_id=$2 WHERE id=$1")
         .bind(appointments[0])
         .bind(other_profile.id)
-        .execute(&pool)
+        .execute(&mut *tx)
         .await
         .unwrap();
+    sqlx::query("UPDATE chat_conversations SET patient_id=$2 WHERE appointment_id=$1")
+        .bind(appointments[0])
+        .bind(other_profile.id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     assert_eq!(
         post_idem(&app, uri, Some(&patient), &payloads[0], &key)
             .await
@@ -12587,7 +12601,9 @@ async fn test_professional_review_migration_backfill_uses_latest_evidence_and_co
     ] {
         let user = Uuid::new_v4();
         sqlx::query("INSERT INTO users(id,phone_number,role,is_active,is_verified) VALUES($1,$2,'DOCTOR',true,true)").bind(user).bind(phone).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO doctor_profiles(id,user_id,full_name,license_number,license_authority,license_country,primary_specialty,experience_years,current_hospital,qualifications,residential_address,verified_phone,is_on_duty,is_verified) SELECT $1,$2,'Synthetic Legacy Review',$3,'KMPDC','KE',primary_specialty,experience_years,'Synthetic Clinic',qualifications,'Synthetic Nairobi',$4,false,false FROM doctor_profiles WHERE id=$5")
+        // The schema was rolled back above to before the payments removal, so
+        // the (NOT NULL, no default) consultation fee columns exist again.
+        sqlx::query("INSERT INTO doctor_profiles(id,user_id,full_name,license_number,license_authority,license_country,primary_specialty,experience_years,current_hospital,qualifications,consultation_fee_video,consultation_fee_chat,residential_address,verified_phone,is_on_duty,is_verified) SELECT $1,$2,'Synthetic Legacy Review',$3,'KMPDC','KE',primary_specialty,experience_years,'Synthetic Clinic',qualifications,0,0,'Synthetic Nairobi',$4,false,false FROM doctor_profiles WHERE id=$5")
             .bind(id).bind(user).bind(license).bind(phone).bind(uid(DOCTOR1_PROFILE_ID)).execute(&pool).await.unwrap();
     }
     // TEST_LEGACY: actual historical action strings are migration inputs only.
