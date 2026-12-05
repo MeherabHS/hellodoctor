@@ -38,7 +38,7 @@ void main() {
     expect(a.historyActive, isFalse);
   });
 
-  test('slot, chat, message, question and wallet DTOs map backend fields', () {
+  test('slot, chat, message and question DTOs map backend fields', () {
     expect(SlotDto.fromJson({'id': 's', 'status': 'AVAILABLE'}).status,
         'AVAILABLE');
     expect(ChatDto.fromJson({'id': 'c', 'is_locked': true}).locked, isTrue);
@@ -50,18 +50,6 @@ void main() {
         QnaDto.fromJson({'id': 'q', 'question_text': 'What?', 'status': 'OPEN'})
             .question,
         'What?');
-    expect(WalletDto.fromJson({'total_gross': '100', 'final_net': '80'}).net,
-        '80');
-    final wallet = WalletDto.fromJson({
-      'currency': 'KES',
-      'finalized_unpaid': '80',
-      'scheduled_unpaid': '80',
-      'total_paid': '0'
-    });
-    expect(wallet.currency, 'KES');
-    expect(wallet.finalizedUnpaid, '80');
-    expect(wallet.scheduledUnpaid, '80');
-    expect(wallet.totalPaid, '0');
   });
 
   test('profile DTO keeps verified fields available for read-only rendering',

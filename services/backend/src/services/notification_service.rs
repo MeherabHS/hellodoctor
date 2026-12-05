@@ -1,6 +1,6 @@
 //! Doctor Engagement extension: the one coherent notification domain.
-//! Every creation path (admin verify/reject, consultation-completion earning
-//! credit, the daily-summary/T-15-reminder scheduler) goes through this
+//! Every creation path (admin verify/reject, booking and completion, the
+//! daily-summary/T-15-reminder scheduler) goes through this
 //! module rather than each feature hand-rolling its own notification logic.
 //!
 //! Every `title`/`body` here is a short, backend-constructed template with
@@ -17,7 +17,6 @@ use crate::domain::ids::{PatientProfileId, UserId};
 use crate::domain::models::Notification;
 use crate::error::AppError;
 use crate::repository::{notification_repo, AppState};
-use bigdecimal::BigDecimal;
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use uuid::Uuid;
 
@@ -503,49 +502,6 @@ impl NotificationService {
         Ok(())
     }
 
-    /// `EARNING_CREDITED` — fired only from the same transaction that
-    /// performs the authoritative, exactly-once wallet credit inside
-    /// `doctor_complete_consultation` (see `consultation_service.rs`), so a
-    /// rolled-back completion can never leave a phantom notification behind,
-    /// and a retried/duplicate completion call (which the underlying SQL
-    /// function already makes a no-op) naturally never reaches this code a
-    /// second time for the same appointment.
-    pub async fn notify_earning_credited(
-        conn: &mut sqlx::PgConnection,
-        doctor_user_id: UserId,
-        appointment_id: Uuid,
-        net_amount: &BigDecimal,
-        currency: &str,
-    ) -> Result<(), sqlx::Error> {
-        let language = Self::user_language(&mut *conn, doctor_user_id).await?;
-        let amount_str = net_amount.to_string();
-        let fallback_body = format!("Consultation earning credited: {currency} {net_amount}.");
-        let (title, body) = Self::render(
-            &mut *conn,
-            "earning_credited",
-            &language,
-            &[("currency", currency), ("amount", &amount_str)],
-            "Consultation earning credited",
-            &fallback_body,
-        )
-        .await?;
-        notification_repo::insert_if_new(
-            &mut *conn,
-            Uuid::new_v4(),
-            doctor_user_id,
-            "EARNING_CREDITED",
-            &title,
-            &body,
-            Some("APPOINTMENT"),
-            Some(appointment_id),
-            None,
-            &format!("earning-credited:{appointment_id}"),
-            None,
-        )
-        .await?;
-        Ok(())
-    }
-
     /// Resolves an appointment's notification recipients via the
     /// `appointment_notification_recipients` SQL function (SECURITY DEFINER,
     /// gated by the same `consultation_participant_allowed` check already
@@ -554,8 +510,7 @@ impl NotificationService {
     /// This lets every caller below resolve the Patient (or, for a
     /// dependent's appointment, their guardian) and Doctor recipients from
     /// *within its own already-open transaction*, regardless of which role
-    /// authenticated it (ADMIN/payment-worker for the payment webhook and
-    /// reschedule, DOCTOR/api for the Doctor's own prescription upload,
+    /// authenticated it (booking-worker for booking and reschedule, DOCTOR/api for the Doctor's own prescription upload,
     /// ADMIN/finance-worker for grievance adjudication) — without that
     /// transaction otherwise being able to see an arbitrary Patient's profile
     /// row under RLS. Returns `None` only if the gate itself fails (should
@@ -594,12 +549,9 @@ impl NotificationService {
         ))
     }
 
-    /// `BOOKING_CONFIRMED` — fired only from the same payment-worker
-    /// transaction that just performed the authoritative `PENDING_PAYMENT`
-    /// -> `CONFIRMED` transition (`appointment_service.rs::process_payment_webhook`,
-    /// guarded there by `confirm_payment_if_pending` actually having
-    /// transitioned the row this call) — never from a speculative/optimistic
-    /// client-side booking state.
+    /// `BOOKING_CONFIRMED` — fired only from the booking transaction that
+    /// inserted the `CONFIRMED` appointment (`AppointmentService::book_appointment`)
+    /// — never from a speculative/optimistic client-side booking state.
     pub async fn notify_booking_confirmed(
         conn: &mut sqlx::PgConnection,
         appointment_id: Uuid,
@@ -857,118 +809,6 @@ impl NotificationService {
                 Some(appointment_id),
                 None,
                 &format!("prescription-corrected:{correction_id}"),
-                None,
-            )
-            .await?;
-        }
-        Ok(())
-    }
-
-    /// `REFUND_APPROVED` — fired from the same Finance-worker transaction as
-    /// `GrievanceService::adjudicate_refund`'s status transition. Explicitly
-    /// worded as approved-pending-execution, never "paid" — approval alone
-    /// never moves money (see that function's own doc comment: "No money has
-    /// been returned"). Patient/guardian only.
-    pub async fn notify_refund_approved(
-        conn: &mut sqlx::PgConnection,
-        appointment_id: Uuid,
-        grievance_id: Uuid,
-    ) -> Result<(), sqlx::Error> {
-        let Some((_doctor, patient)) =
-            Self::appointment_recipients(&mut *conn, appointment_id).await?
-        else {
-            tracing::warn!(grievance_id = %grievance_id, "REFUND_APPROVED: appointment recipients unresolved, skipping");
-            return Ok(());
-        };
-        if let Some(patient) = patient {
-            let (title, body) = Self::render(
-                &mut *conn,
-                "refund_approved",
-                &patient.language,
-                &[],
-                "Refund approved",
-                "Your refund request has been approved and will be processed. No funds have been returned yet.",
-            )
-            .await?;
-            notification_repo::insert_if_new(
-                &mut *conn,
-                Uuid::new_v4(),
-                patient.user_id,
-                "REFUND_APPROVED",
-                &title,
-                &body,
-                Some("GRIEVANCE_REPORT"),
-                Some(grievance_id),
-                None,
-                &format!("refund-approved:{grievance_id}"),
-                None,
-            )
-            .await?;
-        }
-        Ok(())
-    }
-
-    /// `REFUND_PROCESSING` / `REFUND_COMPLETED` — fired from the same
-    /// Finance-worker transaction as `GrievanceService::transition_refund_request`.
-    /// `REFUND_COMPLETED` is only ever reachable for `to_status == "REFUNDED"`,
-    /// which that function's own validation already requires a real
-    /// `provider_reference` for — this never claims completion on approval
-    /// alone. `FAILED`/`RECONCILIATION_REQUIRED` are operational escape
-    /// hatches, deliberately out of this milestone's bounded scope, and emit
-    /// nothing. Patient/guardian only. Keyed by the refund request id, not
-    /// the grievance id, so approval/processing/completion each get their
-    /// own notification.
-    pub async fn notify_refund_transitioned(
-        conn: &mut sqlx::PgConnection,
-        appointment_id: Uuid,
-        refund_request_id: Uuid,
-        to_status: &str,
-    ) -> Result<(), sqlx::Error> {
-        let (notification_type, template_key, fallback_title, fallback_body, key_prefix) =
-            match to_status {
-                "PROCESSING" => (
-                    "REFUND_PROCESSING",
-                    "refund_processing",
-                    "Refund processing",
-                    "Your refund is now being processed.",
-                    "refund-processing",
-                ),
-                "REFUNDED" => (
-                    "REFUND_COMPLETED",
-                    "refund_completed",
-                    "Refund completed",
-                    "Your refund has been completed.",
-                    "refund-completed",
-                ),
-                _ => return Ok(()),
-            };
-        let Some((_doctor, patient)) =
-            Self::appointment_recipients(&mut *conn, appointment_id).await?
-        else {
-            tracing::warn!(refund_request_id = %refund_request_id, "refund transition notification: appointment recipients unresolved, skipping");
-            return Ok(());
-        };
-        if let Some(patient) = patient {
-            let (title, body) = Self::render(
-                &mut *conn,
-                template_key,
-                &patient.language,
-                &[],
-                fallback_title,
-                fallback_body,
-            )
-            .await?;
-            notification_repo::insert_if_new(
-                &mut *conn,
-                Uuid::new_v4(),
-                patient.user_id,
-                notification_type,
-                &title,
-                &body,
-                Some("FINANCIAL_REFUND_REQUEST"),
-                Some(refund_request_id),
-                None,
-                &format!("{key_prefix}:{refund_request_id}"),
                 None,
             )
             .await?;
@@ -1314,29 +1154,19 @@ impl NotificationService {
 
     /// `CONSULTATION_RECOVERY_RESOLVED` — fired from the same Admin-authenticated
     /// transaction as `admin_resolve_consultation_recovery`'s own `RESOLVED`
-    /// result (never for an `ALREADY_RESOLVED` replay). Wording distinguishes
-    /// the two possible outcomes without ever promising a payment, refund or
-    /// settlement — `PENDING_FINANCE_ACTION` explicitly says the financial
-    /// question is still open, and `RESOLVED_NO_SETTLEMENT` explicitly says
-    /// none is due; neither implies money has moved.
+    /// result (never for an `ALREADY_RESOLVED` replay).
     pub async fn notify_consultation_recovery_resolved(
         conn: &mut sqlx::PgConnection,
         appointment_id: Uuid,
         session_id: Uuid,
         outcome: &str,
     ) -> Result<(), sqlx::Error> {
-        let (template_key, fallback_title, fallback_body) = match outcome {
-            "PENDING_FINANCE_ACTION" => (
-                "consultation_recovery_resolved_pending",
-                "Consultation review resolved",
-                "Admin review of your interrupted consultation is complete. A financial review is still pending; nothing has been refunded or paid out yet.",
-            ),
-            _ => (
-                "consultation_recovery_resolved_no_settlement",
-                "Consultation review resolved",
-                "Admin review of your interrupted consultation is complete. No further financial action is required.",
-            ),
-        };
+        let _ = outcome;
+        let (template_key, fallback_title, fallback_body) = (
+            "consultation_recovery_resolved_no_settlement",
+            "Consultation review resolved",
+            "Admin review of your interrupted consultation is complete. No further action is required.",
+        );
         let Some((doctor, patient)) =
             Self::appointment_recipients(&mut *conn, appointment_id).await?
         else {
@@ -1396,8 +1226,8 @@ impl NotificationService {
 
     /// `CONSULTATION_COMPLETED` — fired only from the `"COMPLETED"` arm of
     /// `ConsultationService::complete_in_transaction`, i.e. only once
-    /// `doctor_complete_consultation` itself (Stage B4's authoritative,
-    /// PAYMENT_HELD-protected completion guard — untouched by this) actually
+    /// `doctor_complete_consultation` itself (the authoritative completion
+    /// guard) actually
     /// performed the transition; the function's own `ALREADY_COMPLETED`
     /// short-circuit means a retried/duplicate completion call never reaches
     /// here a second time for the same appointment.
@@ -1459,54 +1289,6 @@ impl NotificationService {
             )
             .await?;
         }
-        Ok(())
-    }
-
-    /// `PAYOUT_PAID` — must only ever be called once a disbursement item
-    /// genuinely reaches a real external-provider-confirmed `PAID` state.
-    /// Called from `DisbursementService::confirm_disbursement_item_paid`, in
-    /// the same transaction as the real status transition, which itself is
-    /// only reachable via `wallet_repo::confirm_disbursement_item_paid`'s
-    /// guard (`status IN ('APPROVED','PROCESSING') AND provider_code <>
-    /// 'DEV_SIMULATED'`) — so this never fires for a `DEV_SIMULATED` payout
-    /// destination or for PREPARED/APPROVED/PROCESSING alone. Payout
-    /// *execution* itself remains `DEFERRED_EXTERNAL_PAYMENT_INTEGRATION`
-    /// (no real provider call exists anywhere yet); this notification fires
-    /// only on Finance's out-of-band confirmation of a real provider
-    /// statement, not on any simulated/dev path.
-    pub async fn notify_payout_paid(
-        conn: &mut sqlx::PgConnection,
-        doctor_user_id: UserId,
-        disbursement_item_id: Uuid,
-        amount: &BigDecimal,
-        currency: &str,
-    ) -> Result<(), sqlx::Error> {
-        let language = Self::user_language(&mut *conn, doctor_user_id).await?;
-        let amount_str = amount.to_string();
-        let fallback_body = format!("Your {currency} {amount} payout has been confirmed.");
-        let (title, body) = Self::render(
-            &mut *conn,
-            "payout_paid",
-            &language,
-            &[("currency", currency), ("amount", &amount_str)],
-            "Payout confirmed",
-            &fallback_body,
-        )
-        .await?;
-        notification_repo::insert_if_new(
-            &mut *conn,
-            Uuid::new_v4(),
-            doctor_user_id,
-            "PAYOUT_PAID",
-            &title,
-            &body,
-            Some("DISBURSEMENT_ITEM"),
-            Some(disbursement_item_id),
-            None,
-            &format!("payout-paid:{disbursement_item_id}"),
-            None,
-        )
-        .await?;
         Ok(())
     }
 

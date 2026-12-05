@@ -1,21 +1,18 @@
 use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
-use crate::crypto;
 use crate::domain::ids::{DoctorProfileId, PatientProfileId, UserId};
 use crate::domain::models::*;
 use crate::error::AppError;
 use crate::repository::{
-    audit_repo, consultation_repo, doctor_repo, grievance_repo, patient_repo, payment_methods_repo,
-    prescription_repo, system_error_repo, transaction_repo, wallet_repo, AppState, DbRole,
+    audit_repo, consultation_repo, doctor_repo, grievance_repo, patient_repo, prescription_repo,
+    system_error_repo, AppState, DbRole,
 };
-use crate::services::{AuditLogEntry, AuditService, ConsultationService, DisbursementService};
+use crate::services::{AuditLogEntry, AuditService, ConsultationService};
 use axum::{
     extract::{Path, Query, State},
     response::IntoResponse,
     Json,
 };
-use base64::Engine as _;
-use bigdecimal::BigDecimal;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -75,207 +72,6 @@ pub async fn trace_identity(
     }))
 }
 
-#[derive(Debug, Deserialize)]
-pub struct PayoutRoutingQuery {
-    pub month: Option<String>,
-}
-
-#[derive(sqlx::FromRow)]
-struct PayoutRoutingRow {
-    doctor_id: DoctorProfileId,
-    doctor: String,
-    license: String,
-    gross: BigDecimal,
-    fee: BigDecimal,
-    adjustments: BigDecimal,
-    net: BigDecimal,
-    method: Option<String>,
-    destination: Option<String>,
-    provider_code: Option<String>,
-    readiness: String,
-    method_id: Option<Uuid>,
-    statement_id: Option<Uuid>,
-    item_id: Option<Uuid>,
-    batch_id: Option<Uuid>,
-    statement_status: String,
-    disbursement_status: String,
-}
-
-/// Finance read model: each doctor's payable amount is paired with the
-/// server-resolved primary Kenya destination. No destination is client-supplied.
-pub async fn list_payout_routing(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Query(query): Query<PayoutRoutingQuery>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ViewFinanceSummary)?;
-    let month = query
-        .month
-        .unwrap_or_else(|| Utc::now().format("%Y-%m").to_string());
-    let start = NaiveDate::parse_from_str(&format!("{}-01", month), "%Y-%m-%d")
-        .map_err(|_| AppError::Validation("month must use YYYY-MM format.".into()))?;
-    let end = if start.month() == 12 {
-        NaiveDate::from_ymd_opt(start.year() + 1, 1, 1).unwrap()
-    } else {
-        NaiveDate::from_ymd_opt(start.year(), start.month() + 1, 1).unwrap()
-    };
-    let mut tx = state.begin_authed_as(&ctx, DbRole::FinanceWorker).await?;
-    let rows = sqlx::query_as::<_, PayoutRoutingRow>(
-        "SELECT d.id doctor_id, d.full_name doctor, d.license_number license,
-         COALESCE(s.gross_eligible,e.gross,0) gross, COALESCE(s.platform_charge,e.fee,0) fee,
-         COALESCE(s.adjustments,e.adjustments,0) adjustments, COALESCE(s.final_payable,e.net+e.adjustments,0) net,
-         CASE WHEN di.id IS NOT NULL THEN locked.method_type ELSE p.method_type END method,
-         CASE WHEN di.id IS NOT NULL THEN di.masked_destination_snapshot ELSE p.masked_destination END destination,
-         CASE WHEN di.id IS NOT NULL THEN di.provider_code ELSE p.provider_code END provider_code,
-         CASE WHEN di.provider_code='DEV_SIMULATED' OR p.provider_code='DEV_SIMULATED' THEN 'DEV_SIMULATED'
-              WHEN di.id IS NOT NULL THEN 'ASSIGNED'
-              WHEN p.id IS NULL THEN 'PAYOUT_SETUP_REQUIRED' ELSE p.verification_status END readiness,
-         CASE WHEN di.id IS NOT NULL THEN di.payout_destination_id ELSE p.id END method_id,
-         s.id statement_id, di.id item_id, di.batch_id,
-         COALESCE(fp.status,'OPEN') statement_status, COALESCE(di.status,'NOT_ALLOCATED') disbursement_status
-         FROM doctor_profiles d LEFT JOIN LATERAL (
-           SELECT COALESCE(SUM(t.gross_amount),0) gross, COALESCE(SUM(t.platform_fee_amount),0) fee,
-             COALESCE(SUM(t.net_amount),0) net, COALESCE((SELECT SUM(a.amount) FROM financial_adjustments a
-               WHERE a.doctor_id=d.id AND a.currency='KES' AND a.period_year=$3 AND a.period_month=$4),0) adjustments
-           FROM appointments ap JOIN transactions t ON t.appointment_id=ap.id WHERE ap.doctor_id=d.id
-             AND t.currency='KES' AND t.payment_status IN ('SETTLED_TO_DOCTOR','DISBURSED')
-             AND t.created_at >= $1::date AND t.created_at < $2::date
-         ) e ON TRUE LEFT JOIN financial_periods fp ON fp.currency='KES' AND fp.period_year=$3 AND fp.period_month=$4
-         LEFT JOIN monthly_payout_statements s ON s.doctor_id=d.id AND s.financial_period_id=fp.id
-         LEFT JOIN LATERAL (SELECT id, method_type, masked_destination, provider_code, verification_status
-           FROM doctor_payout_destinations WHERE doctor_id=d.id AND currency='KES' AND is_primary=TRUE
-             AND payout_capable=TRUE AND binding_status='ACTIVE' LIMIT 1) p ON TRUE
-         LEFT JOIN disbursement_items di ON di.statement_id=s.id AND di.status <> 'CANCELLED'
-         LEFT JOIN doctor_payout_destinations locked ON locked.id=di.payout_destination_id ORDER BY d.full_name")
-        .bind(start).bind(end).bind(start.year() as i16).bind(start.month() as i16).fetch_all(&mut *tx).await?;
-    tx.commit().await?;
-    let data = rows.into_iter().map(|r| serde_json::json!({
-        "doctor_id": r.doctor_id, "doctor": r.doctor, "license": r.license,
-        "statement_period": month, "currency": "KES", "gross_eligible_earnings": r.gross.to_string(),
-        "platform_charge": r.fee.to_string(), "adjustments": r.adjustments.to_string(), "final_payable": r.net.to_string(),
-        "payout_method_id": r.method_id, "payout_method": r.method, "masked_destination": r.destination,
-        "provider_code": r.provider_code, "payout_readiness": r.readiness,
-        "amount_label": if r.statement_status == "FINALIZED" {"FINAL_PAYABLE"} else {"ESTIMATED_PAYOUT"},
-        "statement_id": r.statement_id, "disbursement_item_id": r.item_id, "batch_id": r.batch_id,
-        "statement_status": r.statement_status, "disbursement_status": r.disbursement_status,
-    })).collect::<Vec<_>>();
-    Ok(Json(ApiResponse {
-        success: true,
-        data,
-    }))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct FinalizePeriodRequest {
-    pub year: i32,
-    pub month: u32,
-}
-
-/// Closes one KES accounting period and snapshots each Doctor's statement.
-/// Calendar age alone never finalizes a period.
-pub async fn finalize_financial_period(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Json(payload): Json<FinalizePeriodRequest>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::InitiateDisbursement)?;
-    crate::services::admin_step_up::require(&state, &ctx).await?;
-    if !(1..=12).contains(&payload.month) || !(2000..=2200).contains(&payload.year) {
-        return Err(AppError::Validation("Invalid financial period.".into()));
-    }
-    let requested_period = (payload.year, payload.month);
-    let current_period = {
-        let now = Utc::now();
-        (now.year(), now.month())
-    };
-    if requested_period > current_period {
-        return Err(AppError::Validation(
-            "A future financial period cannot be finalized.".into(),
-        ));
-    }
-    let mut tx = state.begin_authed_as(&ctx, DbRole::FinanceWorker).await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(61012, $1)")
-        .bind(payload.year * 100 + payload.month as i32)
-        .execute(&mut *tx)
-        .await?;
-    if let Some(existing_status) = sqlx::query_scalar::<_, String>(
-        "SELECT status FROM financial_periods WHERE currency='KES' AND period_year=$1 AND period_month=$2 FOR UPDATE",
-    )
-    .bind(payload.year as i16)
-    .bind(payload.month as i16)
-    .fetch_optional(&mut *tx)
-    .await?
-    {
-        if existing_status == "FINALIZED" {
-            return Err(AppError::Conflict(
-                "This financial period is already finalized and immutable.".into(),
-            ));
-        }
-    }
-    let period_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO financial_periods (currency, period_year, period_month, status, finalized_at, finalized_by, updated_at) VALUES ('KES',$1,$2,'FINALIZED',NOW(),$3,NOW()) ON CONFLICT (currency,period_year,period_month) DO UPDATE SET status='FINALIZED', finalized_at=NOW(), finalized_by=$3, updated_at=NOW() RETURNING id",
-    ).bind(payload.year as i16).bind(payload.month as i16).bind(ctx.user_id).fetch_one(&mut *tx).await?;
-    let start = NaiveDate::from_ymd_opt(payload.year, payload.month, 1).unwrap();
-    let end = if payload.month == 12 {
-        NaiveDate::from_ymd_opt(payload.year + 1, 1, 1).unwrap()
-    } else {
-        NaiveDate::from_ymd_opt(payload.year, payload.month + 1, 1).unwrap()
-    };
-    let pending_payments: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM transactions WHERE currency='KES' AND created_at >= $1::date AND created_at < $2::date AND (payment_status IN ('INITIATED','PAYMENT_HELD','REFUND_PENDING') OR reconciliation_required))")
-        .bind(start).bind(end).fetch_one(&mut *tx).await?;
-    if pending_payments {
-        return Err(AppError::Conflict("This period still has unconfirmed payments or unsettled consultations. Resolve them before accounting close.".into()));
-    }
-    sqlx::query(
-        "INSERT INTO monthly_payout_statements (doctor_id, financial_period_id, currency, gross_eligible, platform_charge, adjustments, final_payable, status, payout_destination_id, provider_code, provider_reference_snapshot, masked_destination_snapshot) SELECT d.id, $4, 'KES', COALESCE(SUM(t.gross_amount),0), COALESCE(SUM(t.platform_fee_amount),0), COALESCE((SELECT SUM(a.amount) FROM financial_adjustments a WHERE a.doctor_id=d.id AND a.currency='KES' AND a.period_year=$1 AND a.period_month=$2),0), COALESCE(SUM(t.net_amount),0) + COALESCE((SELECT SUM(a.amount) FROM financial_adjustments a WHERE a.doctor_id=d.id AND a.currency='KES' AND a.period_year=$1 AND a.period_month=$2),0), 'FINALIZED', p.id, p.provider_code, p.provider_reference, p.masked_destination FROM doctor_profiles d LEFT JOIN appointments ap ON ap.doctor_id=d.id LEFT JOIN transactions t ON t.appointment_id=ap.id AND t.currency='KES' AND t.payment_status IN ('SETTLED_TO_DOCTOR','DISBURSED') AND t.created_at >= $3::date AND t.created_at < $5::date LEFT JOIN LATERAL (SELECT id, provider_code, provider_reference, masked_destination FROM doctor_payout_destinations WHERE doctor_id=d.id AND currency='KES' AND is_primary=TRUE AND payout_capable=TRUE AND binding_status='ACTIVE' LIMIT 1) p ON TRUE GROUP BY d.id, p.id, p.provider_code, p.provider_reference, p.masked_destination",
-    ).bind(payload.year as i16).bind(payload.month as i16).bind(start).bind(period_id).bind(end).execute(&mut *tx).await?;
-    sqlx::query(
-        "INSERT INTO monthly_statement_transactions (statement_id, transaction_id, gross_amount, platform_charge, doctor_earning) SELECT s.id, t.id, t.gross_amount, t.platform_fee_amount, t.net_amount FROM monthly_payout_statements s JOIN appointments ap ON ap.doctor_id=s.doctor_id JOIN transactions t ON t.appointment_id=ap.id WHERE s.financial_period_id=$1 AND t.currency='KES' AND t.payment_status IN ('SETTLED_TO_DOCTOR','DISBURSED') AND t.created_at >= $2::date AND t.created_at < $3::date",
-    ).bind(period_id).bind(start).bind(end).execute(&mut *tx).await?;
-    AuditService::log_in_tx(
-        &mut *tx,
-        AuditLogEntry::new(
-            Some(ctx.user_id),
-            ctx.role,
-            "FINANCIAL_PERIOD_FINALIZED",
-            "FINANCIAL_PERIOD",
-            Some(period_id),
-            "SUCCESS",
-        )
-        .with_after(
-            serde_json::json!({"currency":"KES","year":payload.year,"month":payload.month}),
-        ),
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(Json(ApiResponse {
-        success: true,
-        data: serde_json::json!({"currency":"KES","year":payload.year,"month":payload.month,"status":"FINALIZED","period_id":period_id}),
-    }))
-}
-
-/// Matches `wallet_repo::get_or_default`'s fallback shape for a doctor with no
-/// wallet row yet, for use when building an in-memory lookup map instead of
-/// querying per-doctor (see `wallet_repo::list_all` call sites below).
-fn default_wallet(doctor_id: DoctorProfileId) -> DoctorWallet {
-    DoctorWallet {
-        doctor_id,
-        lifetime_gross: BigDecimal::from(0),
-        lifetime_fee_withheld: BigDecimal::from(0),
-        lifetime_net: BigDecimal::from(0),
-        pending_disbursement: BigDecimal::from(0),
-        last_disbursement_at: None,
-        last_disbursement_amount: BigDecimal::from(0),
-        updated_at: Utc::now(),
-    }
-}
-
-#[derive(Debug, Deserialize)]
-pub struct InitiateDisbursementRequest {
-    pub period_start: NaiveDate,
-    pub period_end: NaiveDate,
-}
-
 #[derive(Debug, Serialize)]
 pub struct ApiResponse<T> {
     pub success: bool,
@@ -291,8 +87,6 @@ pub struct CreateDoctorRequest {
     pub experience_years: i16,
     pub current_hospital: String,
     pub verified_phone: String,
-    pub consultation_fee_video: BigDecimal,
-    pub consultation_fee_chat: BigDecimal,
     pub residential_address: Option<String>,
     pub qualifications: Option<Vec<String>>,
 }
@@ -403,18 +197,6 @@ pub async fn get_admin_overview(
 
     let active_consultations = consultation_repo::list_active(&mut *tx).await?.len();
 
-    let (gross_volume, platform_fees) = transaction_repo::funded_volume_totals(&mut *tx).await?;
-
-    // "Unpaid" is derived from finalized statements / in-flight disbursement
-    // items, not `doctor_wallets.pending_disbursement` (that column only ever
-    // grows — see wallet_repo::list_true_unpaid_totals and
-    // docs/audit/DOCTOR_BUSINESS_LOGIC_GAP_AUDIT.md GAP-C01).
-    let unpaid_by_doctor = wallet_repo::list_true_unpaid_totals(&mut *tx).await?;
-    let mut pending_disbursement = BigDecimal::from(0);
-    for amount in unpaid_by_doctor.values() {
-        pending_disbursement += amount;
-    }
-
     let grievances = grievance_repo::list_all(&mut *tx).await?;
     let pending_grievances = grievances
         .iter()
@@ -424,30 +206,24 @@ pub async fn get_admin_overview(
     let total_patients = patient_repo::list(&mut *tx).await?.len();
     let unresolved_traces = audit_repo::count_unresolved(&mut *tx).await?;
     let active_users = crate::repository::user_repo::count_active(&mut *tx).await?;
-    // Counts remain booking counts. Revenue requires a confirmed, non-refunded
-    // obligation; EXISTS prevents failed checkout history multiplying bookings.
-    let (video_count,chat_count,video_value,chat_value):(i64,i64,BigDecimal,BigDecimal)=sqlx::query_as(
-        "SELECT COUNT(*) FILTER(WHERE a.modality='VIDEO'),COUNT(*) FILTER(WHERE a.modality='CHAT'),
-         COALESCE(SUM(a.consultation_fee) FILTER(WHERE a.modality='VIDEO' AND EXISTS(
-           SELECT 1 FROM transactions t WHERE t.appointment_id=a.id AND t.payment_status IN ('PAYMENT_HELD','SETTLED_TO_DOCTOR','DISBURSED','REFUND_PENDING'))),0),
-         COALESCE(SUM(a.consultation_fee) FILTER(WHERE a.modality='CHAT' AND EXISTS(
-           SELECT 1 FROM transactions t WHERE t.appointment_id=a.id AND t.payment_status IN ('PAYMENT_HELD','SETTLED_TO_DOCTOR','DISBURSED','REFUND_PENDING'))),0)
-         FROM appointments a JOIN doctor_profiles d ON d.id=a.doctor_id WHERE d.deleted_at IS NULL"
-    ).fetch_one(&mut *tx).await?;
+    // Booking counts by modality (consultations are free: no revenue).
+    let (video_count, chat_count): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*) FILTER(WHERE a.modality='VIDEO'),COUNT(*) FILTER(WHERE a.modality='CHAT')
+         FROM appointments a JOIN doctor_profiles d ON d.id=a.doctor_id WHERE d.deleted_at IS NULL",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     Ok(Json(ApiResponse {
         success: true,
         data: serde_json::json!({
-            "modality_split":{"videoCount":video_count,"chatCount":chat_count,"videoRevenue":video_value.to_string(),"chatRevenue":chat_value.to_string()},
+            "modality_split":{"videoCount":video_count,"chatCount":chat_count},
             "total_doctors": total_doctors,
             "on_duty_doctors": on_duty_doctors,
             "pending_professional_verification": pending_professional_verification,
             "active_consultations": active_consultations,
             "total_patients": total_patients,
-            "gross_volume": gross_volume.to_string(),
-            "platform_fees": platform_fees.to_string(),
-            "pending_disbursement": pending_disbursement.to_string(),
             "pending_grievances": pending_grievances,
             "unresolved_traces": unresolved_traces,
             "system_health": if unresolved_traces > 5 { "DEGRADED" } else { "OPTIMAL" },
@@ -456,6 +232,367 @@ pub async fn get_admin_overview(
             "capacity_used_percent": (active_users as f64 / state.config.max_active_users as f64 * 100.0).round(),
         }),
     }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProgrammeKpiQuery {
+    pub days: Option<i64>,
+    /// `all`: from the first recorded programme activity until now.
+    pub period: Option<String>,
+    /// A custom range of Kenya (EAT) calendar days, both inclusive.
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+}
+
+/// Which period the GHI dashboard shows (product owner, 2026-12-04: the last
+/// N days, all history from the first record onwards, or any date range).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProgrammePeriod {
+    Days(i64),
+    All,
+    /// Inclusive Kenya calendar days.
+    Range(NaiveDate, NaiveDate),
+}
+
+/// The longest custom range: ten years.
+const PROGRAMME_MAX_RANGE_DAYS: i64 = 3660;
+
+fn programme_period(q: &ProgrammeKpiQuery, today: NaiveDate) -> Result<ProgrammePeriod, AppError> {
+    let invalid = |m: &str| Err(AppError::Validation(m.into()));
+    match (q.days, q.period.as_deref(), q.from, q.to) {
+        (None, Some("all"), None, None) => Ok(ProgrammePeriod::All),
+        (None, Some(_), _, _) => invalid("period must be \"all\"."),
+        (None, None, Some(from), Some(to)) => {
+            if from > to {
+                return invalid("from must be on or before to.");
+            }
+            if to > today {
+                return invalid("to cannot be in the future.");
+            }
+            if (to - from).num_days() + 1 > PROGRAMME_MAX_RANGE_DAYS {
+                return invalid("A custom range can be at most ten years.");
+            }
+            Ok(ProgrammePeriod::Range(from, to))
+        }
+        (None, None, None, None) => Ok(ProgrammePeriod::Days(30)),
+        (Some(d @ 1..=365), None, None, None) => Ok(ProgrammePeriod::Days(d)),
+        (Some(_), None, None, None) => invalid("days must be between 1 and 365."),
+        _ => invalid("Use one of: days, period=all, or from and to."),
+    }
+}
+
+/// Kenya is UTC+3 all year (no daylight saving).
+fn kenya_midnight(day: NaiveDate) -> DateTime<Utc> {
+    day.and_hms_opt(0, 0, 0).expect("midnight exists").and_utc() - chrono::Duration::hours(3)
+}
+
+fn kenya_today(now: DateTime<Utc>) -> NaiveDate {
+    (now + chrono::Duration::hours(3)).date_naive()
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+struct ProgrammeKpiRow {
+    peer_contacts: i64,
+    peer_sessions_held: i64,
+    peer_sessions_missed: i64,
+    peer_patients_reached: i64,
+    peer_referrals: i64,
+    peer_referrals_booked: i64,
+    peer_referrals_held: i64,
+    peer_retention_cohort: i64,
+    peer_retention_returned: i64,
+    doctor_consultations_booked: i64,
+    doctor_consultations_attended: i64,
+    doctor_consultations_missed: i64,
+    doctor_consultations_cancelled: i64,
+    doctor_patients_reached: i64,
+    doctor_retention_cohort: i64,
+    doctor_retention_returned: i64,
+    doctors_active: i64,
+}
+
+/// Share of `part` in `whole` as a whole percentage; `None` when there is
+/// nothing to divide (shown as "—", never as a misleading 0 %).
+fn percent(part: i64, whole: i64) -> Option<i64> {
+    (whole > 0).then(|| ((part as f64 / whole as f64) * 100.0).round() as i64)
+}
+
+async fn programme_kpis(
+    tx: &mut sqlx::PgConnection,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<ProgrammeKpiRow, AppError> {
+    // Missed sessions are the ones the scheduler recorded (missed_at).
+    Ok(
+        sqlx::query_as("SELECT * FROM fn_admin_programme_kpis($1, $2)")
+            .bind(from)
+            .bind(to)
+            .fetch_one(tx)
+            .await?,
+    )
+}
+
+async fn programme_first_activity(
+    tx: &mut sqlx::PgConnection,
+) -> Result<Option<DateTime<Utc>>, AppError> {
+    Ok(
+        sqlx::query_scalar("SELECT fn_admin_programme_first_activity()")
+            .fetch_one(tx)
+            .await?,
+    )
+}
+
+fn peer_kpi_json(k: &ProgrammeKpiRow) -> serde_json::Value {
+    serde_json::json!({
+        "contacts": k.peer_contacts,
+        "sessions_held": k.peer_sessions_held,
+        "missed": k.peer_sessions_missed,
+        "attendance_percent": percent(k.peer_sessions_held, k.peer_sessions_held + k.peer_sessions_missed),
+        "patients_reached": k.peer_patients_reached,
+        "referrals": k.peer_referrals,
+        "referrals_booked": k.peer_referrals_booked,
+        "referrals_held": k.peer_referrals_held,
+        "referrals_held_percent": percent(k.peer_referrals_held, k.peer_referrals),
+        "retention_cohort": k.peer_retention_cohort,
+        "retention_returned": k.peer_retention_returned,
+        "retention_percent": percent(k.peer_retention_returned, k.peer_retention_cohort),
+    })
+}
+
+fn doctor_kpi_json(k: &ProgrammeKpiRow) -> serde_json::Value {
+    serde_json::json!({
+        "booked": k.doctor_consultations_booked,
+        "attended": k.doctor_consultations_attended,
+        "missed": k.doctor_consultations_missed,
+        "cancelled": k.doctor_consultations_cancelled,
+        "attendance_percent": percent(
+            k.doctor_consultations_attended,
+            k.doctor_consultations_attended + k.doctor_consultations_missed),
+        "patients_reached": k.doctor_patients_reached,
+        "doctors_active": k.doctors_active,
+        "retention_cohort": k.doctor_retention_cohort,
+        "retention_returned": k.doctor_retention_returned,
+        "retention_percent": percent(k.doctor_retention_returned, k.doctor_retention_cohort),
+    })
+}
+
+/// GET /api/v1/admin/programme-kpis?days=30 | ?period=all |
+/// ?from=YYYY-MM-DD&to=YYYY-MM-DD — GHI Programme Dashboard. Anonymised: the
+/// database functions return counts only (Peer Navigators, who are staff,
+/// are named in the referral table).
+pub async fn get_programme_kpis(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Query(query): Query<ProgrammeKpiQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::ViewAdminOverview)?;
+    let now = Utc::now();
+    let period = programme_period(&query, kenya_today(now))?;
+    let mut tx = state.begin_authed(&ctx).await?;
+    let (from, to, first_activity) = match period {
+        ProgrammePeriod::Days(d) => (now - chrono::Duration::days(d), now, None),
+        ProgrammePeriod::Range(a, b) => (
+            kenya_midnight(a),
+            kenya_midnight(b + chrono::Duration::days(1)).min(now),
+            None,
+        ),
+        ProgrammePeriod::All => {
+            let first = programme_first_activity(&mut tx).await?;
+            // Nothing recorded yet: an empty day ending now.
+            (
+                first
+                    .unwrap_or(now - chrono::Duration::days(1))
+                    .min(now - chrono::Duration::minutes(1)),
+                now,
+                first,
+            )
+        }
+    };
+    let k = programme_kpis(&mut tx, from, to).await?;
+    // Referrals per Peer Navigator: staff names and counts only.
+    let by_peer: Vec<(Uuid, String, i64, i64, i64)> =
+        sqlx::query_as("SELECT * FROM fn_admin_peer_referrals($1, $2)")
+            .bind(from)
+            .bind(to)
+            .fetch_all(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    let referrals_by_peer: Vec<serde_json::Value> = by_peer
+        .into_iter()
+        .map(|(peer_id, peer_name, referrals, booked, held)| {
+            serde_json::json!({
+                "peer_id": peer_id, "peer_name": peer_name, "referrals": referrals,
+                "booked": booked, "held": held, "held_percent": percent(held, referrals),
+            })
+        })
+        .collect();
+    let mut peer = peer_kpi_json(&k);
+    peer["referrals_by_peer"] = serde_json::Value::Array(referrals_by_peer);
+    let kind = match period {
+        ProgrammePeriod::Days(_) => "days",
+        ProgrammePeriod::All => "all",
+        ProgrammePeriod::Range(..) => "range",
+    };
+    Ok(Json(ApiResponse {
+        success: true,
+        data: serde_json::json!({
+            "period": {
+                "kind": kind,
+                "days": if let ProgrammePeriod::Days(d) = period { Some(d) } else { None },
+                "from": from, "to": to,
+                "first_activity": first_activity,
+            },
+            "peer": peer,
+            "doctor": doctor_kpi_json(&k),
+        }),
+    }))
+}
+
+/// At most ten years of months in one history.
+const PROGRAMME_MAX_MONTHS: usize = 120;
+
+/// The first day of each Kenya calendar month from `first`'s month to
+/// `today`'s month, inclusive, newest last.
+fn programme_months(first: NaiveDate, today: NaiveDate) -> Vec<NaiveDate> {
+    let mut month = NaiveDate::from_ymd_opt(first.year(), first.month(), 1).expect("valid month");
+    let last = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).expect("valid month");
+    let mut months = Vec::new();
+    while month <= last {
+        months.push(month);
+        month = month
+            .checked_add_months(chrono::Months::new(1))
+            .expect("month in range");
+    }
+    // Keep the most recent months if the programme is older than the cap.
+    let skip = months.len().saturating_sub(PROGRAMME_MAX_MONTHS);
+    months.split_off(skip)
+}
+
+/// GET /api/v1/admin/programme-kpis/history — one row per Kenya calendar
+/// month, from the month of the first recorded programme activity to the
+/// current month (which grows until it ends). Counts only, like the
+/// dashboard; retention compares each month with the one before.
+pub async fn get_programme_history(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::ViewAdminOverview)?;
+    let now = Utc::now();
+    let today = kenya_today(now);
+    let mut tx = state.begin_authed(&ctx).await?;
+    let first = programme_first_activity(&mut tx).await?;
+    let mut rows = Vec::new();
+    if let Some(first) = first {
+        for month in programme_months(kenya_today(first), today) {
+            let next = month
+                .checked_add_months(chrono::Months::new(1))
+                .expect("month in range");
+            let (from, to) = (kenya_midnight(month), kenya_midnight(next).min(now));
+            let k = programme_kpis(&mut tx, from, to).await?;
+            rows.push(serde_json::json!({
+                "month": month.format("%Y-%m").to_string(),
+                "from": from, "to": to,
+                "in_progress": kenya_midnight(next) > now,
+                "peer": peer_kpi_json(&k),
+                "doctor": doctor_kpi_json(&k),
+            }));
+        }
+    }
+    tx.commit().await?;
+    rows.reverse(); // newest first
+    Ok(Json(ApiResponse {
+        success: true,
+        data: serde_json::json!({ "first_activity": first, "months": rows }),
+    }))
+}
+
+#[cfg(test)]
+mod programme_kpi_tests {
+    use super::*;
+
+    fn q(
+        days: Option<i64>,
+        period: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> ProgrammeKpiQuery {
+        ProgrammeKpiQuery {
+            days,
+            period: period.map(str::to_owned),
+            from: from.map(|d| d.parse().unwrap()),
+            to: to.map(|d| d.parse().unwrap()),
+        }
+    }
+
+    #[test]
+    fn period_is_days_all_or_a_valid_range() {
+        let today: NaiveDate = "2026-12-04".parse().unwrap();
+        let p = |query: ProgrammeKpiQuery| programme_period(&query, today);
+        assert_eq!(
+            p(q(None, None, None, None)).unwrap(),
+            ProgrammePeriod::Days(30)
+        );
+        assert_eq!(
+            p(q(Some(7), None, None, None)).unwrap(),
+            ProgrammePeriod::Days(7)
+        );
+        assert_eq!(
+            p(q(Some(365), None, None, None)).unwrap(),
+            ProgrammePeriod::Days(365)
+        );
+        assert_eq!(
+            p(q(None, Some("all"), None, None)).unwrap(),
+            ProgrammePeriod::All
+        );
+        assert_eq!(
+            p(q(None, None, Some("2026-01-01"), Some("2026-12-04"))).unwrap(),
+            ProgrammePeriod::Range("2026-01-01".parse().unwrap(), "2026-12-04".parse().unwrap())
+        );
+        for bad in [
+            q(Some(0), None, None, None),
+            q(Some(366), None, None, None),
+            q(None, Some("ever"), None, None),
+            q(Some(7), Some("all"), None, None),
+            q(None, None, Some("2026-12-04"), None),
+            q(None, None, Some("2026-12-05"), Some("2026-12-04")),
+            q(None, None, Some("2026-12-01"), Some("2026-12-05")),
+            q(None, None, Some("2010-01-01"), Some("2026-12-04")),
+            q(Some(7), None, Some("2026-12-01"), Some("2026-12-04")),
+        ] {
+            assert!(p(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn kenya_days_start_at_21_00_utc() {
+        let day: NaiveDate = "2026-12-04".parse().unwrap();
+        assert_eq!(
+            kenya_midnight(day).to_rfc3339(),
+            "2026-12-03T21:00:00+00:00"
+        );
+        let late_utc: DateTime<Utc> = "2026-12-04T22:30:00Z".parse().unwrap();
+        assert_eq!(kenya_today(late_utc).to_string(), "2026-12-05");
+    }
+
+    #[test]
+    fn months_run_from_the_first_activity_to_this_month() {
+        let d = |s: &str| s.parse::<NaiveDate>().unwrap();
+        let months = programme_months(d("2026-10-17"), d("2026-12-04"));
+        assert_eq!(months, [d("2026-10-01"), d("2026-11-01"), d("2026-12-01")]);
+        assert_eq!(programme_months(d("2026-12-01"), d("2026-12-04")).len(), 1);
+        let long = programme_months(d("2000-01-15"), d("2026-12-04"));
+        assert_eq!(long.len(), PROGRAMME_MAX_MONTHS);
+        assert_eq!(*long.last().unwrap(), d("2026-12-01"));
+    }
+
+    #[test]
+    fn percent_is_absent_without_a_denominator() {
+        assert_eq!(percent(0, 0), None);
+        assert_eq!(percent(3, 4), Some(75));
+        assert_eq!(percent(2, 3), Some(67));
+        assert_eq!(percent(0, 5), Some(0));
+    }
 }
 
 /// GET /api/v1/admin/doctors
@@ -475,28 +612,8 @@ pub async fn list_admin_doctors(
     // ~2.6ms for the identical result. See
     // docs/MILESTONE_8_G20_ADMIN_QUERY_VERIFICATION.md.
     let appt_counts_by_doctor = doctor_repo::count_appointments_by_doctor(&mut *tx).await?;
-    // One query for every doctor's wallet instead of one query per doctor —
-    // the N+1 that was here before.
-    let wallet_by_doctor: HashMap<DoctorProfileId, DoctorWallet> = wallet_repo::list_all(&mut *tx)
-        .await?
-        .into_iter()
-        .map(|w| (w.doctor_id, w))
-        .collect();
-    // See GAP-C01 note in `get_admin_overview` above: `pending_disbursement`
-    // below is sourced from the real statement/disbursement-item aggregate,
-    // not the wallet column of the same name.
-    let unpaid_by_doctor = wallet_repo::list_true_unpaid_totals(&mut *tx).await?;
-
     let mut list = Vec::new();
     for doc in docs {
-        let wallet = wallet_by_doctor
-            .get(&doc.id)
-            .cloned()
-            .unwrap_or_else(|| default_wallet(doc.id));
-        let unpaid = unpaid_by_doctor
-            .get(&doc.id)
-            .cloned()
-            .unwrap_or_else(|| BigDecimal::from(0));
         let (completed_count, video_count, chat_count) = appt_counts_by_doctor
             .get(&doc.id)
             .copied()
@@ -515,20 +632,12 @@ pub async fn list_admin_doctors(
             "residential_address": doc.residential_address,
             "verified_phone": doc.verified_phone,
             "qualifications": doc.qualifications,
-            "consultation_fee_video": doc.consultation_fee_video.to_string(),
-            "consultation_fee_chat": doc.consultation_fee_chat.to_string(),
             "is_on_duty": doc.is_on_duty,
             "is_verified": doc.is_professionally_verified(),
             "professional_verification_status": doc.professional_verification_status,
             "consultations_count": completed_count,
             "video_count": video_count,
             "chat_count": chat_count,
-            "lifetime_gross": wallet.lifetime_gross.to_string(),
-            "lifetime_fee_withheld": wallet.lifetime_fee_withheld.to_string(),
-            "lifetime_net": wallet.lifetime_net.to_string(),
-            "pending_disbursement": unpaid.to_string(),
-            "last_disbursement_at": wallet.last_disbursement_at,
-            "last_disbursement_amount": wallet.last_disbursement_amount.to_string(),
         }));
     }
     tx.commit().await?;
@@ -633,8 +742,6 @@ pub async fn create_doctor(
         qualifications: payload
             .qualifications
             .unwrap_or_else(|| vec!["MBBS".into()]),
-        consultation_fee_video: payload.consultation_fee_video,
-        consultation_fee_chat: payload.consultation_fee_chat,
         residential_address: payload
             .residential_address
             .unwrap_or_else(|| "Kenya".into()),
@@ -651,7 +758,6 @@ pub async fn create_doctor(
     };
     let mut tx = auth_tx;
     doctor_repo::insert(&mut *tx, &doc).await?;
-    wallet_repo::insert_default(&mut *tx, doc_id).await?;
 
     // Same transaction as the business mutation above, not a separate
     // post-commit write (Pass 2 fix, docs/CHECKPOINT.md §10).
@@ -706,15 +812,6 @@ pub async fn get_doctor_dossier(
         .await?
         .ok_or_else(|| AppError::NotFound("Doctor profile not found.".into()))?;
 
-    let wallet = wallet_repo::get_or_default(&mut *tx, id).await?;
-    // See GAP-C01 (wallet_repo::list_true_unpaid_totals doc comment): the
-    // dossier's "unpaid" figure must reflect real statement/disbursement-item
-    // state, not the ever-growing `doctor_wallets.pending_disbursement` column.
-    let true_unpaid = wallet_repo::list_true_unpaid_totals(&mut *tx)
-        .await?
-        .get(&id)
-        .cloned()
-        .unwrap_or_else(|| BigDecimal::from(0));
     let appts = crate::repository::appointment_repo::list_all(&mut *tx).await?;
 
     let mut doctor_appts = Vec::new();
@@ -730,14 +827,11 @@ pub async fn get_doctor_dossier(
             "patient_name": patient_name,
             "modality": a.modality,
             "status": a.status,
-            "consultation_fee": a.consultation_fee.to_string(),
-            "payment_policy": a.payment_policy,
             "created_at": a.created_at,
             "clinical_outcome": a.clinical_outcome,
         }));
     }
 
-    let doctor_disbs = wallet_repo::list_items_for_doctor(&mut *tx, id).await?;
     tx.commit().await?;
 
     Ok(Json(ApiResponse {
@@ -754,303 +848,11 @@ pub async fn get_doctor_dossier(
             "residential_address": doc.residential_address,
             "verified_phone": doc.verified_phone,
             "qualifications": doc.qualifications,
-            "consultation_fee_video": doc.consultation_fee_video.to_string(),
-            "consultation_fee_chat": doc.consultation_fee_chat.to_string(),
             "is_on_duty": doc.is_on_duty,
             "is_verified": doc.is_professionally_verified(),
             "professional_verification_status": doc.professional_verification_status,
-            "wallet": {
-                "lifetime_gross": wallet.lifetime_gross.to_string(),
-                "lifetime_fee_withheld": wallet.lifetime_fee_withheld.to_string(),
-                "lifetime_net": wallet.lifetime_net.to_string(),
-                "pending_disbursement": true_unpaid.to_string(),
-                "last_disbursement_at": wallet.last_disbursement_at,
-                "last_disbursement_amount": wallet.last_disbursement_amount.to_string(),
-            },
             "encounters": doctor_appts,
-            "disbursements": doctor_disbs,
             "disciplinary_warnings": []
-        }),
-    }))
-}
-
-/// POST /api/v1/admin/disbursements/initiate
-pub async fn initiate_disbursement(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Json(payload): Json<InitiateDisbursementRequest>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::InitiateDisbursement)?;
-    crate::services::admin_step_up::require(&state, &ctx).await?;
-    // Audit write now happens inside the service, in the same FinanceWorker
-    // transaction as the batch/item rows (Pass 2 fix, docs/CHECKPOINT.md §10)
-    // — not a separate call here.
-    let batch = DisbursementService::initiate_monthly_disbursement(
-        &state,
-        &ctx,
-        ctx.user_id,
-        payload.period_start,
-        payload.period_end,
-    )
-    .await?;
-
-    Ok((
-        axum::http::StatusCode::CREATED,
-        Json(ApiResponse {
-            success: true,
-            data: batch,
-        }),
-    ))
-}
-
-pub async fn approve_disbursement_item(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Path(item_id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::InitiateDisbursement)?;
-    crate::services::admin_step_up::require(&state, &ctx).await?;
-    let mut tx = state.begin_authed_as(&ctx, DbRole::FinanceWorker).await?;
-    let batch_id: Uuid = sqlx::query_scalar("SELECT b.id FROM disbursement_batches b JOIN disbursement_items i ON i.batch_id=b.id WHERE i.id=$1 FOR UPDATE OF b")
-        .bind(item_id).fetch_optional(&mut *tx).await?
-        .ok_or_else(|| AppError::NotFound("Disbursement item not found.".into()))?;
-    let approved =
-        wallet_repo::approve_disbursement_item(&mut *tx, item_id, ctx.user_id.into_inner()).await?;
-    if !approved {
-        return Err(AppError::Conflict(
-            "Disbursement item is not pending approval.".into(),
-        ));
-    }
-    sqlx::query("UPDATE disbursement_batches SET status=CASE WHEN EXISTS(SELECT 1 FROM disbursement_items WHERE batch_id=$1 AND status <> 'APPROVED') THEN 'PARTIALLY_APPROVED' ELSE 'APPROVED' END WHERE id=$1")
-        .bind(batch_id).execute(&mut *tx).await?;
-    AuditService::log_in_tx(
-        &mut *tx,
-        AuditLogEntry::new(
-            Some(ctx.user_id),
-            ctx.role,
-            "DISBURSEMENT_APPROVED",
-            "DISBURSEMENT_ITEM",
-            Some(item_id),
-            "SUCCESS",
-        ),
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(Json(ApiResponse {
-        success: true,
-        data: serde_json::json!({"item_id":item_id,"status":"APPROVED","money_moved":false}),
-    }))
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ConfirmDisbursementPaidRequest {
-    /// Finance's out-of-band confirmation reference from the real provider
-    /// statement (e.g. an Mpesa/bank transfer transaction id) — never
-    /// server-fabricated.
-    pub gateway_reference: String,
-}
-
-/// POST /api/v1/admin/disbursements/:item_id/confirm-paid
-///
-/// Finance's admin-operated confirmation that a disbursement item was
-/// genuinely paid by the provider. Only transitions an `APPROVED`/
-/// `PROCESSING` item with a real (non-`DEV_SIMULATED`) payout destination to
-/// `PAID`, and fires the `PAYOUT_PAID` notification in the same transaction —
-/// see `DisbursementService::confirm_disbursement_item_paid` for the full
-/// idempotency/invariant rationale.
-pub async fn confirm_disbursement_item_paid(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Path(item_id): Path<Uuid>,
-    Json(payload): Json<ConfirmDisbursementPaidRequest>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::InitiateDisbursement)?;
-    crate::services::admin_step_up::require(&state, &ctx).await?;
-    let gateway_reference = payload.gateway_reference.trim();
-    if gateway_reference.is_empty() {
-        return Err(AppError::Validation(
-            "gateway_reference is required.".into(),
-        ));
-    }
-    let item = DisbursementService::confirm_disbursement_item_paid(
-        &state,
-        &ctx,
-        ctx.user_id,
-        item_id,
-        gateway_reference,
-    )
-    .await?;
-    Ok(Json(ApiResponse {
-        success: true,
-        data: serde_json::json!({
-            "item_id": item.id,
-            "status": item.status,
-            "paid_at": item.paid_at,
-            "gateway_reference": item.gateway_reference,
-        }),
-    }))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct FinanceMonthQuery {
-    pub month: Option<String>,
-}
-
-/// Parses an optional `?month=YYYY-MM` into a half-open `[start, end)` date
-/// range. `None` means "no filter" (all-time), matching this endpoint's
-/// pre-existing default; an invalid format is a 422, not a silent ignore.
-fn parse_optional_month(
-    month: &Option<String>,
-) -> Result<Option<(NaiveDate, NaiveDate)>, AppError> {
-    let Some(month) = month else { return Ok(None) };
-    let start = NaiveDate::parse_from_str(&format!("{}-01", month), "%Y-%m-%d")
-        .map_err(|_| AppError::Validation("month must use YYYY-MM format.".into()))?;
-    let end = if start.month() == 12 {
-        NaiveDate::from_ymd_opt(start.year() + 1, 1, 1).unwrap()
-    } else {
-        NaiveDate::from_ymd_opt(start.year(), start.month() + 1, 1).unwrap()
-    };
-    Ok(Some((start, end)))
-}
-
-/// GET /api/v1/admin/finance/transactions
-pub async fn list_admin_transactions(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Query(query): Query<FinanceMonthQuery>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ViewTransactions)?;
-    let range = parse_optional_month(&query.month)?;
-    let mut tx = state.begin_authed(&ctx).await?;
-
-    // M8-G-20: a `?month=` filter previously still fetched and deserialized
-    // every transaction ever created (`list_all`), then discarded everything
-    // outside the requested month via `Vec::retain` — measured at ~190ms of
-    // pure deserialization cost under a 10,000-row fixture before the filter
-    // ever ran. Pushing the identical filter into SQL (`list_in_range`)
-    // measured ~1ms for the equivalent, already-filtered result set. The
-    // unfiltered case (`range` is `None`) is unchanged — the admin explicitly
-    // asked for full history, which has no cheaper SQL equivalent without
-    // adding pagination (out of scope for this fix; see
-    // docs/MILESTONE_8_G20_ADMIN_QUERY_VERIFICATION.md).
-    let txs = match range {
-        Some((start, end)) => transaction_repo::list_in_range(&mut *tx, start, end).await?,
-        None => transaction_repo::list_all(&mut *tx).await?,
-    };
-    // M8-G-20: was `appointment_repo::list_all()` (every appointment ever
-    // created) just to resolve the handful of appointments actually
-    // referenced by `txs` above. Scoped to exactly those ids instead —
-    // `find_by_ids` already existed for this reason
-    // (`appointment_repo.rs`'s own doc comment) but was not used here.
-    let referenced_appointment_ids: Vec<Uuid> = txs.iter().map(|t| t.appointment_id).collect();
-    let appt_by_id: HashMap<Uuid, Appointment> =
-        crate::repository::appointment_repo::find_by_ids(&mut *tx, &referenced_appointment_ids)
-            .await?
-            .into_iter()
-            .map(|a| (a.id, a))
-            .collect();
-    let patient_name_by_id: HashMap<PatientProfileId, String> = patient_repo::list(&mut *tx)
-        .await?
-        .into_iter()
-        .map(|p| (p.id, p.full_name))
-        .collect();
-    let doctor_name_by_id: HashMap<DoctorProfileId, String> = doctor_repo::list(&mut *tx)
-        .await?
-        .into_iter()
-        .map(|d| (d.id, d.full_name))
-        .collect();
-
-    let mut list = Vec::new();
-    for t in &txs {
-        let appt = appt_by_id.get(&t.appointment_id);
-        let patient_name = appt
-            .and_then(|a| patient_name_by_id.get(&a.patient_id))
-            .cloned()
-            .unwrap_or_else(|| "Patient".into());
-        let doctor_name = appt
-            .and_then(|a| doctor_name_by_id.get(&a.doctor_id))
-            .cloned()
-            .unwrap_or_else(|| "Physician".into());
-
-        list.push(serde_json::json!({
-            "id": t.id,
-            "transaction_number": t.transaction_number,
-            "appointment_id": t.appointment_id,
-            "payment_session_id": t.payment_session_id,
-            "patient_name": patient_name,
-            "doctor_name": doctor_name,
-            "gateway": t.gateway,
-            "gateway_reference": t.gateway_reference,
-            "gross_amount": t.gross_amount.to_string(),
-            "platform_fee_amount": t.platform_fee_amount.to_string(),
-            "net_amount": t.net_amount.to_string(),
-            "payment_status": t.payment_status,
-            "reconciliation_required": t.reconciliation_required,
-            "currency": t.currency,
-            "created_at": t.created_at,
-            "settled_at": t.settled_at,
-        }));
-    }
-    tx.commit().await?;
-
-    Ok(Json(ApiResponse {
-        success: true,
-        data: list,
-    }))
-}
-
-/// GET /api/v1/admin/finance/summary
-pub async fn get_finance_summary(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Query(query): Query<FinanceMonthQuery>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ViewFinanceSummary)?;
-    let range = parse_optional_month(&query.month)?;
-    let mut tx = state.begin_authed(&ctx).await?;
-
-    // Milestone 8 Phase 7 Finance SQL remediation (2026-11-03): this handler
-    // only ever returns aggregate totals, never individual transaction rows,
-    // but previously called `list_all()` unconditionally (even when `range`
-    // was `Some`, ignoring the already-existing `list_in_range` the sibling
-    // transactions-list handler uses) and filtered/summed in Rust after a
-    // full-table fetch. Replaced with one SQL aggregate query — no rows
-    // fetched, no `ORDER BY`, no sort, eliminating the ~20MB/call temp-file
-    // spill `EXPLAIN (ANALYZE, BUFFERS)` confirmed against the real
-    // `hellodoctor_api` role. `range=None` (no `?month=`) still computes the
-    // same lifetime totals as before — "Kenya/KES-only; `card_volume`/
-    // `mpesa_volume` are the only live gateways, BKASH/NAGAD (historical,
-    // pre-cutover rows) deliberately excluded from `gateway_volume`" per
-    // docs/audit/DOCTOR_BACKEND_CONTRACT_AUDIT.md §6 /
-    // docs/audit/DOCTOR_BUSINESS_LOGIC_GAP_AUDIT.md GAP-C05 is now enforced
-    // inside the SQL itself (see `finance_summary_totals`), not in Rust.
-    let totals = transaction_repo::finance_summary_totals(&mut *tx, range).await?;
-    let total_gross = totals.total_gross;
-    let total_platform_fee = totals.total_platform_fee;
-    let total_net = totals.total_net;
-    let card_vol = totals.card_volume;
-    let mpesa_vol = totals.mpesa_volume;
-
-    // See GAP-C01 (wallet_repo::list_true_unpaid_totals doc comment).
-    let unpaid_by_doctor = wallet_repo::list_true_unpaid_totals(&mut *tx).await?;
-    let mut pending_disbursement = BigDecimal::from(0);
-    for amount in unpaid_by_doctor.values() {
-        pending_disbursement += amount;
-    }
-    tx.commit().await?;
-
-    Ok(Json(ApiResponse {
-        success: true,
-        data: serde_json::json!({
-            "total_gross": total_gross.to_string(),
-            "total_platform_fee": total_platform_fee.to_string(),
-            "total_net": total_net.to_string(),
-            "pending_disbursement": pending_disbursement.to_string(),
-            "gateway_volume": {
-                "card": card_vol.to_string(),
-                "mpesa": mpesa_vol.to_string(),
-            }
         }),
     }))
 }
@@ -1100,21 +902,6 @@ pub async fn get_command_telemetry(
             .into_iter()
             .map(|t| (t.session_id, t))
             .collect();
-    let payment_by_appointment: HashMap<Uuid, String> = if session_appointment_ids.is_empty() {
-        HashMap::new()
-    } else {
-        sqlx::query_as::<_, (Uuid, String)>(
-            "SELECT DISTINCT ON (appointment_id) appointment_id, payment_status::text
-             FROM transactions WHERE appointment_id = ANY($1)
-             ORDER BY appointment_id, (payment_status = 'FAILED') ASC, created_at DESC, id DESC",
-        )
-        .bind(&session_appointment_ids)
-        .fetch_all(&mut *tx)
-        .await?
-        .into_iter()
-        .collect()
-    };
-
     // Per appointment: when its join window closes (slot end + the token
     // window after it), and the consultation trace's retention clock. Trace
     // events are deleted `consultation_trace_retention_days` after they are
@@ -1210,7 +997,6 @@ pub async fn get_command_telemetry(
             "patient_presence_sequence": session.patient_presence_sequence,
             "doctor_presence_sequence": session.doctor_presence_sequence,
             "needs_review": needs_review,
-            "payment_status": appt.and_then(|a| payment_by_appointment.get(&a.id)).cloned(),
             "timeline_url": format!("/admin/consultations/{}/timeline", session.id),
             "provider_presence_summary": {
                 "source": "AGORA_PROVIDER_CALLBACK",
@@ -1484,7 +1270,6 @@ pub async fn list_admin_patients(
             "consultations_count": patient_appts.len(),
             "video_count":patient_appts.iter().filter(|a|a.modality==Modality::Video).count(),
             "chat_count":patient_appts.iter().filter(|a|a.modality==Modality::Chat).count(),
-            "consultation_fee_total":patient_appts.iter().fold(BigDecimal::from(0),|sum,a|sum+&a.consultation_fee).to_string(),
             "last_consult_at": last_consult,
             "created_at": p.created_at,
         }));
@@ -1525,8 +1310,6 @@ pub async fn get_patient_dossier(
             "doctor_name": doc_name,
             "modality": a.modality,
             "status": a.status,
-            "fee": a.consultation_fee.to_string(),
-            "payment_policy": a.payment_policy,
             "created_at": a.created_at,
             "clinical_outcome": a.clinical_outcome,
         }));
@@ -2096,13 +1879,6 @@ fn system_error_scenario_preset(
     &'static str,
 )> {
     match scenario {
-        "mpesa_timeout" => Some((
-            "PAYMENT_GATEWAY",
-            "MpesaProviderCallback",
-            "GATEWAY_TIMEOUT",
-            "Upstream M-Pesa provider did not respond within the timeout threshold during STK push confirmation.",
-            "services/backend/src/api/v1/webhook_handlers.rs:1 (simulated — no real webhook call occurred)",
-        )),
         "webrtc_ice" => Some((
             "AGORA_RTC",
             "AgoraIceNegotiation",
@@ -2277,12 +2053,6 @@ pub async fn list_admin_grievances(
             .map(|t| (t.session_id, t))
             .collect();
 
-    let payments: HashMap<Uuid, String> =
-        sqlx::query_as("SELECT DISTINCT ON (appointment_id) appointment_id,payment_status::text FROM transactions ORDER BY appointment_id,(payment_status<>'FAILED') DESC,created_at DESC,id DESC")
-            .fetch_all(&mut *tx)
-            .await?
-            .into_iter()
-            .collect();
     let decisions: HashMap<Uuid,serde_json::Value> = sqlx::query_as("SELECT DISTINCT ON(grievance_id) grievance_id,jsonb_build_object('action',action_type,'date',adjudicated_at,'admin',adjudicated_by_admin_id,'notes',audit_notes) FROM grievance_adjudications WHERE superseded_at IS NULL ORDER BY grievance_id,adjudicated_at DESC,id DESC").fetch_all(&mut *tx).await?.into_iter().collect();
     let mut list = Vec::new();
     for g in &grievances {
@@ -2309,13 +2079,10 @@ pub async fn list_admin_grievances(
             "doctor_license": doctor.map(|d|&d.license_number),
             "doctor_specialty": doctor.map(|d|&d.primary_specialty),
             "doctor_hospital": doctor.map(|d|&d.current_hospital),
-            "payment_status": appointment.and_then(|a|payments.get(&a.id)),
             "adjudication": decisions.get(&g.id),
             "doctor_id": appointment.map(|a|a.doctor_id),
             "appointment_id": appointment.map(|a|a.id),
             "modality": appointment.map(|a|a.modality),
-            "consultation_fee": appointment.map(|a|&a.consultation_fee),
-            "appointment_payment_policy": appointment.map(|a|a.payment_policy),
             "target_type": g.target_type,
             "category": g.category,
             "claim_summary": g.claim_summary,
@@ -2382,10 +2149,9 @@ pub async fn resolve_consultation_recovery(
             "A resolution reason of at least 8 characters is required.".into(),
         ));
     }
-    if !matches!(
-        body.outcome.as_str(),
-        "RESOLVED_NO_SETTLEMENT" | "PENDING_FINANCE_ACTION"
-    ) {
+    // Consultations are free, so no recovery can leave a finance action
+    // open; PENDING_FINANCE_ACTION survives only on historical rows.
+    if body.outcome != "RESOLVED_NO_SETTLEMENT" {
         return Err(AppError::Validation(
             "Unsupported recovery resolution outcome.".into(),
         ));
@@ -2534,165 +2300,5 @@ pub async fn release_live_reservation(
     Ok(Json(ApiResponse {
         success: true,
         data: serde_json::json!({"released": released, "result": outcome}),
-    }))
-}
-
-// ---------------------------------------------------------------------
-// The platform's own merchant/collection configuration — "the body
-// waiting for the heart" (the real payment-gateway API key/driver).
-// Distinct from patient_payment_methods (how a patient pays) and
-// doctor_payout_destinations (where a doctor is paid): this is the
-// platform's own identity with its payment provider(s). More than one may
-// be active at once (e.g. M-Pesa and a card aggregator together); see
-// migrations/20261108000002_platform_payment_methods.up.sql.
-// ---------------------------------------------------------------------
-
-fn platform_payment_method_json(m: &PlatformPaymentMethod) -> serde_json::Value {
-    serde_json::json!({
-        "id": m.id, "provider_code": m.provider_code, "label": m.label,
-        "currency": m.currency, "masked_display": m.masked_display,
-        "is_primary": m.is_primary, "is_active": m.is_active,
-        "created_by": m.created_by, "created_at": m.created_at, "updated_at": m.updated_at,
-    })
-}
-
-pub async fn list_platform_payment_methods(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ManagePlatformPaymentMethod)?;
-    let mut tx = state.begin_authed(&ctx).await?;
-    let methods = payment_methods_repo::list_platform_payment_methods(&mut *tx).await?;
-    tx.commit().await?;
-    Ok(Json(ApiResponse {
-        success: true,
-        data: methods
-            .iter()
-            .map(platform_payment_method_json)
-            .collect::<Vec<_>>(),
-    }))
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SavePlatformPaymentMethodRequest {
-    /// E.g. "MPESA_PAYBILL", "MPESA_TILL", "CARD_AGGREGATOR" — not a closed
-    /// Rust enum on purpose ("admin may set mpesa or any kind of payment
-    /// method"): the real provider roster isn't fixed yet, and a new
-    /// provider code needs no migration to add, only a new real driver
-    /// behind it later.
-    pub provider_code: String,
-    pub label: String,
-    /// Admin-authored, not derived — this is what every list/detail view
-    /// shows, and the backend never tries to guess a presentable mask out
-    /// of an arbitrary credentials shape it can't assume the structure of.
-    pub masked_display: String,
-    /// Whatever fields the eventual real driver for this provider_code
-    /// needs (paybill number, consumer key/secret, shortcode, etc.) —
-    /// encrypted as one JSON blob before storage, the same AES-256-GCM
-    /// encryption every other credential in this codebase already uses.
-    /// Never returned to any client in decrypted form.
-    pub credentials: serde_json::Value,
-    #[serde(default)]
-    pub make_primary: Option<bool>,
-}
-
-pub async fn save_platform_payment_method(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Json(payload): Json<SavePlatformPaymentMethodRequest>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ManagePlatformPaymentMethod)?;
-    crate::services::admin_step_up::require(&state, &ctx).await?;
-    let provider_code = payload.provider_code.trim().to_uppercase();
-    if provider_code.is_empty() || provider_code.len() > 40 {
-        return Err(AppError::Validation(
-            "provider_code must be 1-40 characters.".into(),
-        ));
-    }
-    if payload.label.trim().is_empty() || payload.label.chars().count() > 80 {
-        return Err(AppError::Validation(
-            "label must be 1-80 characters.".into(),
-        ));
-    }
-    let credentials_text = serde_json::to_string(&payload.credentials)
-        .map_err(|e| AppError::Validation(format!("credentials must be valid JSON: {e}")))?;
-    let encrypted_bytes =
-        crypto::encrypt_secret(&credentials_text, &state.config.totp_encryption_key_b64)?;
-    let credentials_encrypted = base64::engine::general_purpose::STANDARD.encode(encrypted_bytes);
-
-    let mut tx = state.begin_authed(&ctx).await?;
-    let existing = payment_methods_repo::list_platform_payment_methods(&mut *tx).await?;
-    let has_existing_for_provider = existing
-        .iter()
-        .any(|m| m.provider_code == provider_code && m.is_active);
-    let make_primary = payload.make_primary.unwrap_or(!has_existing_for_provider);
-    let method = payment_methods_repo::insert_platform_payment_method(
-        &mut tx,
-        &provider_code,
-        payload.label.trim(),
-        &payload.masked_display,
-        &credentials_encrypted,
-        ctx.user_id,
-        make_primary,
-    )
-    .await?;
-    tx.commit().await?;
-    Ok((
-        axum::http::StatusCode::CREATED,
-        Json(ApiResponse {
-            success: true,
-            data: platform_payment_method_json(&method),
-        }),
-    ))
-}
-
-pub async fn set_primary_platform_payment_method(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Path(id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ManagePlatformPaymentMethod)?;
-    crate::services::admin_step_up::require(&state, &ctx).await?;
-    let mut tx = state.begin_authed(&ctx).await?;
-    let method = payment_methods_repo::find_platform_payment_method(&mut *tx, id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("No platform payment method with that id.".into()))?;
-    let updated = payment_methods_repo::set_primary_platform_payment_method(
-        &mut tx,
-        id,
-        &method.provider_code,
-    )
-    .await?;
-    if !updated {
-        return Err(AppError::Conflict(
-            "That payment method is not active and cannot be made primary.".into(),
-        ));
-    }
-    tx.commit().await?;
-    Ok(Json(ApiResponse {
-        success: true,
-        data: serde_json::json!({ "id": id, "is_primary": true }),
-    }))
-}
-
-pub async fn deactivate_platform_payment_method(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Path(id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ManagePlatformPaymentMethod)?;
-    crate::services::admin_step_up::require(&state, &ctx).await?;
-    let mut tx = state.begin_authed(&ctx).await?;
-    let removed = payment_methods_repo::deactivate_platform_payment_method(&mut *tx, id).await?;
-    if !removed {
-        return Err(AppError::NotFound(
-            "No active platform payment method with that id.".into(),
-        ));
-    }
-    tx.commit().await?;
-    Ok(Json(ApiResponse {
-        success: true,
-        data: serde_json::json!({ "id": id, "is_active": false }),
     }))
 }

@@ -800,7 +800,7 @@ class DoctorShell extends StatefulWidget {
   /// previews) the shell shows no onboarding.
   final TokenStore? onboardingStore;
 
-  /// Lets a pushed page (e.g. Settings' Availability/Payout tiles) switch
+  /// Lets a pushed page (e.g. Settings' Availability tile) switch
   /// the shell back to one of its bottom-nav tabs instead of duplicating
   /// that tab's screen. Looks up the nearest `DoctorShell` ancestor's own
   /// state directly; a no-op if called outside the shell (shouldn't happen
@@ -895,7 +895,6 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context.read<DoctorCubit>().loadAll();
-      unawaited(context.read<DoctorCubit>().loadBookingPolicy());
       unawaited(
           checkDoctorAppUpdate(context, context.read<DoctorCubit>().repo.api));
       context.read<NotificationCubit>().load();
@@ -985,7 +984,7 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
               onLogout: c.read<AuthCubit>().logout));
     }
     // Home and Appointments show live appointment data; both are refreshed
-    // by the shell. Chat, prescriptions, wallet, Q&A and articles are reached
+    // by the shell. Chat, prescriptions, Q&A and articles are reached
     // from More (product-owner decision, 2026-11-13).
     final pages = [
       HomePage(onOpenTab: selectTab),

@@ -99,36 +99,6 @@ pub async fn submit_grievance(
     ))
 }
 
-pub async fn adjudicate_refund(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Path(id): Path<Uuid>,
-    Json(payload): Json<AdjudicateRequest>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::AdjudicateGrievance)?;
-    crate::services::admin_step_up::require(&state, &ctx).await?;
-    let audit_notes = crate::domain::validation::validate_admin_text_field(
-        &payload.audit_notes,
-        "Audit notes",
-        1000,
-    )?;
-    let report =
-        GrievanceService::adjudicate_refund(&state, &ctx, id, ctx.user_id, audit_notes).await?;
-
-    Ok(Json(ApiResponse {
-        success: true,
-        data: serde_json::json!({
-            "grievance_id": report.id,
-            "status": report.status,
-            // Approval is not payment — must never claim money moved. Matches
-            // the remedy text actually persisted by
-            // GrievanceService::adjudicate_refund (see B-04 in
-            // docs/audit/DOCTOR_SECURITY_BUG_AUDIT.md).
-            "board_remedy": "Refund approved; provider execution pending. No money has been returned."
-        }),
-    }))
-}
-
 pub async fn adjudicate_warn(
     State(state): State<AppState>,
     ctx: AuthContext,
@@ -152,55 +122,6 @@ pub async fn adjudicate_warn(
             "status": report.status,
             "board_remedy": "Internal Platform Compliance Warning Logged in Doctor Dossier"
         }),
-    }))
-}
-
-/// GET /api/v1/admin/finance/refund-requests
-pub async fn list_refund_requests(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::InitiateDisbursement)?;
-    let requests = GrievanceService::list_refund_requests(&state, &ctx).await?;
-    Ok(Json(ApiResponse {
-        success: true,
-        data: requests,
-    }))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct TransitionRefundRequest {
-    pub status: String,
-    pub provider_reference: Option<String>,
-}
-
-/// POST /api/v1/admin/finance/refund-requests/:id/transition
-pub async fn transition_refund_request(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Path(id): Path<Uuid>,
-    Json(payload): Json<TransitionRefundRequest>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::InitiateDisbursement)?;
-    crate::services::admin_step_up::require(&state, &ctx).await?;
-    let provider_reference = payload
-        .provider_reference
-        .map(|r| {
-            crate::domain::validation::validate_admin_text_field(&r, "Provider reference", 300)
-        })
-        .transpose()?;
-    let updated = GrievanceService::transition_refund_request(
-        &state,
-        &ctx,
-        ctx.user_id,
-        id,
-        &payload.status,
-        provider_reference,
-    )
-    .await?;
-    Ok(Json(ApiResponse {
-        success: true,
-        data: updated,
     }))
 }
 

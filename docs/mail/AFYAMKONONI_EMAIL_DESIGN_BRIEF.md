@@ -23,7 +23,7 @@ The visual identity should feel like a modern youth-focused health and wellness 
 
 **Tagline:** Your Health. Your Space. Your Way.
 
-**Operating organization:** Global Health Initiatives (GHI)
+**Operating organization:** Global Health Innovations (GHI)
 
 **Technology partner:** Research and Management Consultants Ltd. (RMCL), through HelloDoctor.Asia.
 
@@ -143,7 +143,7 @@ A brief human-sounding sign-off.
 AfyaMkononi  
 Your Health. Your Space. Your Way.
 
-Operated by Global Health Initiatives (GHI)  
+Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 Support: support@hellodoctor.asia

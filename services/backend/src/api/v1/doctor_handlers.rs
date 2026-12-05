@@ -41,14 +41,10 @@ pub async fn list_doctors(
             ));
         }
     }
-    // FINANCIAL_MODULE_MODE=deferred: no fee is ever charged, so an unpriced
-    // (fee = 0) verified doctor must stay discoverable and bookable for both
-    // VIDEO and CHAT — `book_appointment_deferred` accepts fee = 0 for either
-    // modality and activates the chat conversation itself. With payments
-    // enabled, a positive fee remains the per-modality offering signal.
-    let fee_not_required = state.config.financial_module_deferred();
-    let list = sqlx::query_as::<_, doctor_repo::PublicDoctorProfile>("SELECT * FROM doctor_public_directory WHERE professional_verification_status='VERIFIED' AND ($1::text IS NULL OR ($1='VIDEO' AND ($4::bool OR consultation_fee_video > 0)) OR ($1='CHAT' AND ($4::bool OR consultation_fee_chat > 0))) AND ($2::text IS NULL OR lower(primary_specialty)=lower($2)) AND ($3::text IS NULL OR full_name ILIKE '%' || $3 || '%' OR current_hospital ILIKE '%' || $3 || '%') ORDER BY full_name")
-        .bind(query.modality).bind(query.specialty).bind(query.search).bind(fee_not_required).fetch_all(&state.db).await?;
+    // Consultations are free: every verified doctor offers both VIDEO and
+    // CHAT, so `modality` is validated but never filters the directory.
+    let list = sqlx::query_as::<_, doctor_repo::PublicDoctorProfile>("SELECT * FROM doctor_public_directory WHERE professional_verification_status='VERIFIED' AND ($1::text IS NULL OR lower(primary_specialty)=lower($1)) AND ($2::text IS NULL OR full_name ILIKE '%' || $2 || '%' OR current_hospital ILIKE '%' || $2 || '%') ORDER BY full_name")
+        .bind(query.specialty).bind(query.search).fetch_all(&state.db).await?;
 
     Ok(Json(ApiResponse {
         success: true,
@@ -374,7 +370,7 @@ pub async fn list_own_appointments(
     .await?;
     tx.commit().await?;
     let now = Utc::now();
-    let data: Vec<_> = rows.into_iter().map(|r| json!({"rx": crate::services::prescription_service::rx_json_for_queue_row(&r, state.config.agora_token_window_before_mins, now), "server_now": now, "join": crate::domain::join_window::evaluate(&r.get::<String,_>("status"), &r.get::<String,_>("modality"), r.get::<DateTime<Utc>,_>("start_time"), r.get::<DateTime<Utc>,_>("end_time"), Utc::now(), state.config.agora_token_window_before_mins, state.config.agora_token_window_after_mins).with_recovery_state(r.get::<Option<String>,_>("consultation_recovery_state").as_deref()).to_json(), "queue_actionable":r.get::<bool,_>("queue_actionable"), "id": r.get::<Uuid,_>("id"), "appointment_number": r.get::<String,_>("appointment_number"), "patient_id": r.get::<Uuid,_>("patient_id"), "patient_display_name": r.get::<String,_>("patient_display_name"), "patient_age": r.get::<Option<i32>,_>("patient_age"), "patient_sex": r.get::<Option<String>,_>("patient_sex"), "conversation_id":r.get::<Option<Uuid>,_>("conversation_id"), "chat_locked":r.get::<Option<bool>,_>("chat_locked"), "chat_expires_at":r.get::<Option<DateTime<Utc>>,_>("chat_expires_at"), "modality": r.get::<String,_>("modality"), "status": r.get::<String,_>("status"), "doctor_lifecycle": r.get::<String,_>("doctor_lifecycle"), "history_access_from": r.get::<DateTime<Utc>,_>("history_access_from"), "history_access_until": r.get::<Option<DateTime<Utc>>,_>("history_access_until"), "history_access_active": r.get::<bool,_>("history_access_active"), "consultation_fee": r.get::<bigdecimal::BigDecimal,_>("consultation_fee"), "payment_policy": r.get::<String,_>("payment_policy"), "clinical_outcome": r.get::<Option<String>,_>("clinical_outcome"), "completed_at": r.get::<Option<DateTime<Utc>>,_>("completed_at"), "start_time": r.get::<DateTime<Utc>,_>("start_time"), "end_time": r.get::<DateTime<Utc>,_>("end_time"), "consultation_session_status": r.get::<Option<String>,_>("consultation_session_status"), "consultation_recovery_state": r.get::<Option<String>,_>("consultation_recovery_state"), "empty_room_deadline": r.get::<Option<DateTime<Utc>>,_>("empty_room_deadline"), "patient_present": r.get::<Option<bool>,_>("patient_present"), "doctor_present": r.get::<Option<bool>,_>("doctor_present")})).collect();
+    let data: Vec<_> = rows.into_iter().map(|r| json!({"rx": crate::services::prescription_service::rx_json_for_queue_row(&r, state.config.agora_token_window_before_mins, now), "server_now": now, "join": crate::domain::join_window::evaluate(&r.get::<String,_>("status"), &r.get::<String,_>("modality"), r.get::<DateTime<Utc>,_>("start_time"), r.get::<DateTime<Utc>,_>("end_time"), Utc::now(), state.config.agora_token_window_before_mins, state.config.agora_token_window_after_mins).with_recovery_state(r.get::<Option<String>,_>("consultation_recovery_state").as_deref()).to_json(), "queue_actionable":r.get::<bool,_>("queue_actionable"), "id": r.get::<Uuid,_>("id"), "appointment_number": r.get::<String,_>("appointment_number"), "patient_id": r.get::<Uuid,_>("patient_id"), "patient_display_name": r.get::<String,_>("patient_display_name"), "patient_age": r.get::<Option<i32>,_>("patient_age"), "patient_sex": r.get::<Option<String>,_>("patient_sex"), "conversation_id":r.get::<Option<Uuid>,_>("conversation_id"), "chat_locked":r.get::<Option<bool>,_>("chat_locked"), "chat_expires_at":r.get::<Option<DateTime<Utc>>,_>("chat_expires_at"), "modality": r.get::<String,_>("modality"), "status": r.get::<String,_>("status"), "doctor_lifecycle": r.get::<String,_>("doctor_lifecycle"), "history_access_from": r.get::<DateTime<Utc>,_>("history_access_from"), "history_access_until": r.get::<Option<DateTime<Utc>>,_>("history_access_until"), "history_access_active": r.get::<bool,_>("history_access_active"), "clinical_outcome": r.get::<Option<String>,_>("clinical_outcome"), "completed_at": r.get::<Option<DateTime<Utc>>,_>("completed_at"), "missed_at": r.get::<Option<DateTime<Utc>>,_>("missed_at"), "start_time": r.get::<DateTime<Utc>,_>("start_time"), "end_time": r.get::<DateTime<Utc>,_>("end_time"), "consultation_session_status": r.get::<Option<String>,_>("consultation_session_status"), "consultation_recovery_state": r.get::<Option<String>,_>("consultation_recovery_state"), "empty_room_deadline": r.get::<Option<DateTime<Utc>>,_>("empty_room_deadline"), "patient_present": r.get::<Option<bool>,_>("patient_present"), "doctor_present": r.get::<Option<bool>,_>("doctor_present")})).collect();
     Ok(Json(ApiResponse {
         success: true,
         data,
@@ -674,25 +670,6 @@ pub async fn consultation_summary(
         "started_at": r.get::<Option<DateTime<Utc>>, _>("started_at"),
         "ended_at": r.get::<Option<DateTime<Utc>>, _>("ended_at")
     });
-    Ok(Json(ApiResponse {
-        success: true,
-        data,
-    }))
-}
-
-pub async fn wallet_ledger(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Query(q): Query<PageQuery>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ViewOwnWallet)?;
-    let doctor_id = ctx.doctor_profile_id(&state).await?;
-    let (limit, offset) = page(&q);
-    let mut tx = state.begin_authed(&ctx).await?;
-    let rows = sqlx::query("SELECT t.id, t.transaction_number, t.appointment_id, t.gateway::text AS gateway, t.gross_amount, t.platform_fee_amount, t.net_amount, t.payment_status::text AS payment_status, t.created_at, t.settled_at, COALESCE(p.full_name,doctor_encounter_patient_name(a.id),'Patient') AS patient_display_name FROM transactions t JOIN appointments a ON a.id=t.appointment_id LEFT JOIN patient_profiles p ON p.id=a.patient_id WHERE a.doctor_id=$1 ORDER BY t.created_at DESC LIMIT $2 OFFSET $3")
-        .bind(doctor_id).bind(limit).bind(offset).fetch_all(&mut *tx).await?;
-    tx.commit().await?;
-    let data: Vec<_> = rows.into_iter().map(|r| json!({"id": r.get::<Uuid,_>("id"), "transaction_number": r.get::<String,_>("transaction_number"), "appointment_id": r.get::<Uuid,_>("appointment_id"), "patient_display_name": r.get::<String,_>("patient_display_name"), "gateway": r.get::<String,_>("gateway"), "gross_amount": r.get::<bigdecimal::BigDecimal,_>("gross_amount"), "platform_fee_amount": r.get::<bigdecimal::BigDecimal,_>("platform_fee_amount"), "net_amount": r.get::<bigdecimal::BigDecimal,_>("net_amount"), "payment_status": r.get::<String,_>("payment_status"), "created_at": r.get::<DateTime<Utc>,_>("created_at"), "settled_at": r.get::<Option<DateTime<Utc>>,_>("settled_at")})).collect();
     Ok(Json(ApiResponse {
         success: true,
         data,

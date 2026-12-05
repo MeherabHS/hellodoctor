@@ -117,9 +117,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not save notification settings.';
 
   @override
-  String get appointmentStatusPendingPayment => 'Payment pending';
-
-  @override
   String get appointmentStatusConfirmed => 'Confirmed';
 
   @override
@@ -139,9 +136,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get appointmentStatusExpired => 'Expired';
-
-  @override
-  String get appointmentStatusRefunded => 'Refunded';
 
   @override
   String get appointmentStatusDisputed => 'Under review';

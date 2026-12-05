@@ -14,7 +14,7 @@ export type AdminNotice =
 
 export type NoticeTone = 'info' | 'success' | 'warning' | 'urgent';
 /** Page ids from components/shell/AdminSidebar.tsx. */
-export type NoticePage = 'verification' | 'peers' | 'patients' | 'grievances' | 'logs' | 'blogs' | 'quizzes' | 'topics' | 'facilities' | 'campaigns' | 'finance' | 'team' | 'compliance' | 'activity';
+export type NoticePage = 'verification' | 'peers' | 'patients' | 'grievances' | 'logs' | 'blogs' | 'quizzes' | 'topics' | 'facilities' | 'campaigns' | 'team' | 'compliance' | 'activity';
 export interface NoticeView {title: string; body: string; page: NoticePage; tone: NoticeTone}
 
 const PAGE_BY_RESOURCE: Record<string, NoticePage> = {
@@ -23,8 +23,7 @@ const PAGE_BY_RESOURCE: Record<string, NoticePage> = {
   DOCTOR_PROFILE: 'verification', PEER_NAVIGATOR: 'peers', PATIENT_PROFILE: 'patients', PATIENT: 'patients', ERASURE_JOB: 'patients',
   DATA_RIGHTS_REQUEST: 'patients', PATIENT_DATA_REQUEST: 'patients',
   GRIEVANCE_REPORT: 'grievances', SYSTEM_ERROR: 'logs', SYSTEM_ERROR_LOG: 'logs', HEALTH_ANSWER: 'compliance',
-  ADMIN_INVITATION: 'team', TRANSACTION: 'finance', DISBURSEMENT: 'finance', DISBURSEMENT_ITEM: 'finance',
-  DISBURSEMENT_BATCH: 'finance', FINANCIAL_PERIOD: 'finance', FINANCIAL_REFUND_REQUEST: 'finance', REFUND_REQUEST: 'finance',
+  ADMIN_INVITATION: 'team',
 };
 
 /** Plain-language titles for the events Admins most need to notice (Swahili: messages `notice`). */
@@ -51,12 +50,10 @@ const ACTION_TITLE: Record<string, string> = {
   DATA_RIGHTS_DOCTOR_ANONYMIZED: 'Doctor account anonymized',
   AUTH_ROLE_MISMATCH: 'Blocked a forged session',
   CONCURRENT_LIVE_PARTICIPATION_DETECTED: 'Same account in two live consultations',
-  LATE_PAYMENT_RECONCILIATION_REQUIRED: 'Late payment needs reconciliation',
   ADMIN_INVITATION_SENT: 'Admin invited',
   ADMIN_INVITATION_RESENT: 'Admin invitation resent',
   ADMIN_INVITATION_REVOKED: 'Admin invitation revoked',
   ADMIN_INVITATION_ACCEPTED: 'New Admin joined',
-  GRIEVANCE_REFUND_APPROVED: 'Grievance refunded',
   GRIEVANCE_WARN: 'Grievance: doctor warned',
   GRIEVANCE_DISMISS: 'Grievance dismissed',
   GRIEVANCE_APPEAL_RECORDED: 'Grievance appeal recorded',
@@ -68,7 +65,7 @@ const ACTION_TITLE: Record<string, string> = {
   SYSTEM_ERROR_RESOLVED: 'Incident resolved',
 };
 const URGENT = new Set(['AUTH_ROLE_MISMATCH', 'CONCURRENT_LIVE_PARTICIPATION_DETECTED', 'DATA_RIGHTS_ERASURE_REQUESTED']);
-const ATTENTION = new Set(['DOCTOR_PROFILE_CREATED', 'PEER_NAVIGATOR_CREATED', 'LATE_PAYMENT_RECONCILIATION_REQUIRED']);
+const ATTENTION = new Set(['DOCTOR_PROFILE_CREATED', 'PEER_NAVIGATOR_CREATED']);
 const ROLES = new Set(['ADMIN', 'DOCTOR', 'PEER', 'PATIENT', 'SYSTEM']);
 
 export function describeNotice(n: AdminNotice): NoticeView {

@@ -17,10 +17,10 @@ type TabId='all'|'queue'|'resolved'|'appeals';
 const PAGE=20;
 const STATUS:Record<GrievanceItem['status'],{tone:ChipTone;label:string}>={
   PENDING_REVIEW:{tone:'warn',get label(){return tr('ui.pendingReview')}},UNDER_INVESTIGATION:{tone:'purple',get label(){return tr('ui.underAdjudication')}},
-  REFUND_APPROVED:{tone:'info',get label(){return tr('ui.refundApproved')}},REFUNDED:{tone:'success',get label(){return tr('ui.refunded')}},WARNED:{tone:'danger',get label(){return tr('ui.doctorWarned')}},DISMISSED:{tone:'neutral',get label(){return tr('ui.dismissed')}},
+  WARNED:{tone:'danger',get label(){return tr('ui.doctorWarned')}},DISMISSED:{tone:'neutral',get label(){return tr('ui.dismissed')}},
 };
 const APPEAL:Record<GrievanceAppeal['status'],{tone:ChipTone;label:string}>={OPEN:{tone:'warn',get label(){return tr('ui.open')}},UPHELD:{tone:'neutral',get label(){return tr('ui.upheld')}},OVERTURNED:{tone:'info',get label(){return tr('ui.overturned')}}};
-const ACTION_LABEL:Record<string,string>={get WARNING(){return tr('ui2.doctorWarned')},get DISMISS(){return tr('ui2.dismissed')},get REFUND(){return tr('ui2.refundApproved')}};
+const ACTION_LABEL:Record<string,string>={get WARNING(){return tr('ui2.doctorWarned')},get DISMISS(){return tr('ui2.dismissed')}};
 const pending=(g:GrievanceItem)=>g.status==='PENDING_REVIEW'||g.status==='UNDER_INVESTIGATION';
 const appealable=(g:GrievanceItem)=>g.status==='WARNED'||g.status==='DISMISSED';
 

@@ -359,7 +359,7 @@ pub fn decrypt_bytes(encrypted: &[u8], key_b64: &str) -> Result<Vec<u8>, AppErro
     Ok(plaintext)
 }
 
-// ---------------- Payment webhook HMAC-SHA256 signature verification ----------------
+// ---------------- Provider webhook HMAC-SHA256 signature verification ----------------
 
 /// Verifies `signature_hex` against HMAC-SHA256(secret, raw_body), in constant
 /// time (via `hmac::Mac::verify_slice`, not a manual `==` comparison which

@@ -12,8 +12,7 @@ export function callStatusText(a: Appointment | null, eligible: boolean, phase: 
   if (!a) return 'No consultation selected';
   if (!eligible) {
     if (a.status === 'COMPLETED') return 'Consultation completed';
-    if (['CANCELLED', 'EXPIRED', 'PREMATURE_TERMINATION', 'DISPUTED', 'REFUNDED'].includes(a.status)) return 'Call ended';
-    if (a.status === 'PENDING_PAYMENT') return 'Waiting for payment confirmation';
+    if (['CANCELLED', 'EXPIRED', 'PREMATURE_TERMINATION', 'DISPUTED'].includes(a.status)) return 'Call ended';
     return 'Upcoming appointment';
   }
   switch (phase) {

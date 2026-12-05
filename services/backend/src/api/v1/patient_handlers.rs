@@ -10,19 +10,17 @@
 
 use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
-use crate::crypto;
 use crate::domain::ids::PatientProfileId;
-use crate::domain::models::{Gateway, Gender, PatientProfile};
+use crate::domain::models::{Gender, PatientProfile};
 use crate::domain::validation::normalize_kenya_phone_number;
 use crate::error::AppError;
 use crate::rate_limit;
-use crate::repository::{patient_repo, payment_methods_repo, AppState};
+use crate::repository::{patient_repo, AppState};
 use axum::{
     extract::{Path, Query, State},
     response::IntoResponse,
     Json,
 };
-use base64::Engine as _;
 use bigdecimal::BigDecimal;
 use chrono::{NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -380,14 +378,13 @@ pub struct AppointmentListQuery {
     pub profile_id: Option<PatientProfileId>,
 }
 
-const UPCOMING_STATUSES: [&str; 4] = ["PENDING_PAYMENT", "CONFIRMED", "WAITING", "IN_CONSULTATION"];
-const PAST_STATUSES: [&str; 6] = [
+const UPCOMING_STATUSES: [&str; 3] = ["CONFIRMED", "WAITING", "IN_CONSULTATION"];
+const PAST_STATUSES: [&str; 5] = [
     "COMPLETED",
     "CANCELLED",
     "EXPIRED",
     "PREMATURE_TERMINATION",
     "DISPUTED",
-    "REFUNDED",
 ];
 
 pub async fn list_own_appointments(
@@ -430,8 +427,8 @@ pub async fn list_own_appointments(
     let lapsed = crate::domain::join_window::lapsed_sql("$5");
     let rows = sqlx::query(&format!(
         "SELECT a.id, a.appointment_number, a.doctor_id, a.modality::text AS modality, \
-                a.status::text AS status, a.consultation_fee, a.payment_policy::text AS payment_policy, a.clinical_outcome, \
-                a.completed_at, s.start_time, s.end_time, \
+                a.status::text AS status, a.clinical_outcome, \
+                a.completed_at, a.missed_at, s.start_time, s.end_time, \
                 d.full_name AS doctor_display_name, d.primary_specialty, \
                 d.profile_picture_size_bytes, d.profile_picture_updated_at, \
                 c.expires_at AS chat_expires_at, c.is_locked AS chat_locked, \
@@ -448,9 +445,9 @@ pub async fn list_own_appointments(
              OR ($6 = 'upcoming' AND a.status::text = ANY($4) AND NOT {lapsed}) \
              OR ($6 = 'past' AND (a.status::text = ANY($4) OR {lapsed}))) \
          ORDER BY \
-           CASE WHEN (a.status::text IN ('PENDING_PAYMENT','CONFIRMED','WAITING','IN_CONSULTATION') AND NOT {lapsed}) THEN 0 ELSE 1 END ASC, \
-           CASE WHEN (a.status::text IN ('PENDING_PAYMENT','CONFIRMED','WAITING','IN_CONSULTATION') AND NOT {lapsed}) THEN s.start_time END ASC, \
-           CASE WHEN NOT (a.status::text IN ('PENDING_PAYMENT','CONFIRMED','WAITING','IN_CONSULTATION') AND NOT {lapsed}) THEN s.start_time END DESC, \
+           CASE WHEN (a.status::text IN ('CONFIRMED','WAITING','IN_CONSULTATION') AND NOT {lapsed}) THEN 0 ELSE 1 END ASC, \
+           CASE WHEN (a.status::text IN ('CONFIRMED','WAITING','IN_CONSULTATION') AND NOT {lapsed}) THEN s.start_time END ASC, \
+           CASE WHEN NOT (a.status::text IN ('CONFIRMED','WAITING','IN_CONSULTATION') AND NOT {lapsed}) THEN s.start_time END DESC, \
            a.id ASC \
          LIMIT $2 OFFSET $3"
     ))
@@ -477,12 +474,11 @@ pub async fn list_own_appointments(
                 "profile_picture_updated_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("profile_picture_updated_at"),
                 "modality": r.get::<String, _>("modality"),
                 "status": r.get::<String, _>("status"),
-                "consultation_fee": r.get::<bigdecimal::BigDecimal, _>("consultation_fee"),
-                "payment_policy": r.get::<String, _>("payment_policy"),
                 "chat_expires_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("chat_expires_at"),
                 "chat_locked": r.get::<Option<bool>, _>("chat_locked"),
                 "clinical_outcome": r.get::<Option<String>, _>("clinical_outcome"),
                 "completed_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("completed_at"),
+                "missed_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("missed_at"),
                 "start_time": r.get::<chrono::DateTime<chrono::Utc>, _>("start_time"),
                 "end_time": r.get::<chrono::DateTime<chrono::Utc>, _>("end_time"),
                 "consultation_session_status": r.get::<Option<String>, _>("consultation_session_status"),
@@ -779,239 +775,4 @@ pub async fn submit_question(
             }),
         }),
     ))
-}
-
-// ---------------------------------------------------------------------
-// Patient-saved payment methods — "the body waiting for the heart" (the
-// real payment-gateway API key/driver). Mirrors the already-proven
-// doctor_payout_destinations shape: multiple saved methods, exactly one
-// active primary, selected at payment time rather than re-entered every
-// booking. See migrations/20261108000001_patient_payment_methods.up.sql.
-// ---------------------------------------------------------------------
-
-fn payment_method_json(m: &crate::domain::models::PatientPaymentMethod) -> serde_json::Value {
-    json!({
-        "id": m.id, "gateway": m.gateway, "provider_code": m.provider_code,
-        "masked_destination": m.masked_destination, "binding_status": m.binding_status,
-        "verification_status": m.verification_status,
-        "is_primary": m.is_primary, "created_at": m.created_at, "updated_at": m.updated_at,
-    })
-}
-
-#[derive(Debug, Deserialize)]
-pub struct PaymentMethodProfileQuery {
-    pub profile_id: Option<PatientProfileId>,
-}
-
-pub async fn list_own_payment_methods(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Query(q): Query<PaymentMethodProfileQuery>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ManagePatientPaymentMethod)?;
-    let id = ctx.acting_patient_profile_id(&state, q.profile_id).await?;
-    let mut tx = state.begin_authed(&ctx).await?;
-    let methods = payment_methods_repo::list_patient_payment_methods(&mut *tx, id).await?;
-    tx.commit().await?;
-    Ok(Json(ApiResponse {
-        success: true,
-        data: methods.iter().map(payment_method_json).collect::<Vec<_>>(),
-    }))
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SavePaymentMethodRequest {
-    pub gateway: Gateway,
-    pub account_identifier: String,
-    pub profile_id: Option<PatientProfileId>,
-    /// Defaults to true for a profile's very first saved method (the
-    /// service layer below applies that default); only needs to be
-    /// explicit when the acting profile already has at least one method
-    /// and is choosing whether the new one replaces it as primary.
-    #[serde(default)]
-    pub make_primary: Option<bool>,
-}
-
-fn gateway_display_name(gateway: Gateway) -> &'static str {
-    match gateway {
-        Gateway::Mpesa => "M-Pesa",
-        Gateway::Bkash => "bKash",
-        Gateway::Nagad => "Nagad",
-        Gateway::Card => "Card",
-        Gateway::BankTransfer => "Bank Transfer",
-    }
-}
-
-/// Validates and encrypts the real identifier the same way
-/// `wallet_handlers::validate_payout_identifier`/`bind_payout_destination`
-/// already do for a doctor's own payout reference — deliberately the same
-/// shape, not a parallel one, since both are "a Kenya payment identifier a
-/// real person provided."
-fn validate_and_encrypt_payment_identifier(
-    gateway: Gateway,
-    raw: &str,
-    totp_encryption_key_b64: &str,
-) -> Result<(String, String), AppError> {
-    let clean = raw.trim().replace([' ', '-'], "");
-    match gateway {
-        Gateway::Mpesa | Gateway::Bkash => {
-            let normalized = normalize_kenya_phone_number(&clean)?;
-            let last4: String = normalized
-                .chars()
-                .rev()
-                .take(4)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
-            let masked = format!(
-                "{} \u{2022}\u{2022}\u{2022}\u{2022} {}",
-                gateway_display_name(gateway),
-                last4
-            );
-            let encrypted_bytes = crypto::encrypt_secret(&normalized, totp_encryption_key_b64)?;
-            Ok((
-                base64::engine::general_purpose::STANDARD.encode(encrypted_bytes),
-                masked,
-            ))
-        }
-        Gateway::Card => {
-            if clean.chars().count() < 12
-                || clean.chars().count() > 19
-                || !clean.chars().all(|c| c.is_ascii_digit())
-            {
-                return Err(AppError::Validation(
-                    "Card number must be 12-19 digits.".into(),
-                ));
-            }
-            let last4: String = clean
-                .chars()
-                .rev()
-                .take(4)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
-            let masked = format!("Card \u{2022}\u{2022}\u{2022}\u{2022} {last4}");
-            let encrypted_bytes = crypto::encrypt_secret(&clean, totp_encryption_key_b64)?;
-            Ok((
-                base64::engine::general_purpose::STANDARD.encode(encrypted_bytes),
-                masked,
-            ))
-        }
-        Gateway::Nagad | Gateway::BankTransfer => Err(AppError::Validation(
-            "This payment method is not available for the current Kenya deployment.".into(),
-        )),
-    }
-}
-
-pub async fn save_payment_method(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Json(payload): Json<SavePaymentMethodRequest>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ManagePatientPaymentMethod)?;
-    let id = ctx
-        .acting_patient_profile_id(&state, payload.profile_id)
-        .await?;
-    let (encrypted, masked_destination) = validate_and_encrypt_payment_identifier(
-        payload.gateway,
-        &payload.account_identifier,
-        &state.config.totp_encryption_key_b64,
-    )?;
-    let provider_code = match payload.gateway {
-        Gateway::Mpesa => "MPESA",
-        Gateway::Bkash => "BKASH",
-        Gateway::Card => "CARD",
-        Gateway::Nagad | Gateway::BankTransfer => unreachable!("rejected above"),
-    };
-
-    let mut tx = state.begin_authed(&ctx).await?;
-    // Requires the platform to actually have a provider configured for this
-    // gateway before anything is saved — see
-    // services::payment_provider_verification for why this is a hard stop,
-    // not a warning.
-    let verification =
-        crate::services::payment_provider_verification::verify_patient_payment_method(
-            &mut *tx,
-            payload.gateway,
-        )
-        .await?;
-    let existing = payment_methods_repo::list_patient_payment_methods(&mut *tx, id).await?;
-    let make_primary = payload.make_primary.unwrap_or(existing.is_empty());
-    let method = payment_methods_repo::insert_patient_payment_method(
-        &mut tx,
-        id,
-        payload.gateway,
-        provider_code,
-        &encrypted,
-        &masked_destination,
-        verification.verification_status,
-        verification.platform_payment_method_id,
-        make_primary,
-    )
-    .await?;
-    tx.commit().await?;
-    Ok((
-        axum::http::StatusCode::CREATED,
-        Json(ApiResponse {
-            success: true,
-            data: payment_method_json(&method),
-        }),
-    ))
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SetPrimaryPaymentMethodRequest {
-    pub profile_id: Option<PatientProfileId>,
-}
-
-pub async fn set_primary_payment_method(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Path(method_id): Path<uuid::Uuid>,
-    Json(payload): Json<SetPrimaryPaymentMethodRequest>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ManagePatientPaymentMethod)?;
-    let id = ctx
-        .acting_patient_profile_id(&state, payload.profile_id)
-        .await?;
-    let mut tx = state.begin_authed(&ctx).await?;
-    let updated =
-        payment_methods_repo::set_primary_patient_payment_method(&mut tx, id, method_id).await?;
-    if !updated {
-        return Err(AppError::NotFound(
-            "No active payment method with that id belongs to this profile.".into(),
-        ));
-    }
-    tx.commit().await?;
-    Ok(Json(ApiResponse {
-        success: true,
-        data: json!({ "id": method_id, "is_primary": true }),
-    }))
-}
-
-pub async fn remove_payment_method(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Path(method_id): Path<uuid::Uuid>,
-    Query(q): Query<PaymentMethodProfileQuery>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ManagePatientPaymentMethod)?;
-    let id = ctx.acting_patient_profile_id(&state, q.profile_id).await?;
-    let mut tx = state.begin_authed(&ctx).await?;
-    let removed =
-        payment_methods_repo::deactivate_patient_payment_method(&mut *tx, id, method_id).await?;
-    if !removed {
-        return Err(AppError::NotFound(
-            "No active payment method with that id belongs to this profile.".into(),
-        ));
-    }
-    tx.commit().await?;
-    Ok(Json(ApiResponse {
-        success: true,
-        data: json!({ "id": method_id, "removed": true }),
-    }))
 }

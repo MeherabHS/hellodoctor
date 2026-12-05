@@ -89,9 +89,9 @@ void main() {
       started.complete();
       await returned.future;
       handler.resolve(Response(
-          requestOptions: request, data: {'data': 'Doctor A financial data'}));
+          requestOptions: request, data: {'data': 'Doctor A private data'}));
     }));
-    final request = api.get('/doctor/wallet/summary');
+    final request = api.get('/doctor/profile');
     await started.future;
     await api.clearSession();
     await api.saveTokens('doctor-B', 'refresh-B');

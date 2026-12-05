@@ -34,8 +34,6 @@ final doctorJson = <String, dynamic>{
   'current_hospital':
       'Nairobi Centre for Internal Medicine and Specialist Care',
   'qualifications': ['MBChB'],
-  'consultation_fee_video': '1800.00',
-  'consultation_fee_chat': '350.00',
   'is_on_duty': true,
 };
 final openJson = <String, dynamic>{
@@ -293,16 +291,10 @@ void main() {
   }
   // Payment-free product (2026-11-13): every doctor the server lists offers
   // both video and chat, whatever fee is configured, and no price is shown.
-  for (final fees in [('800', '0'), ('0', '300'), ('0', '0'), ('800', '300')]) {
-    testWidgets(
-        'fees ${fees.$1}/${fees.$2}: card offers both modalities, no price',
-        (tester) async {
+  {
+    testWidgets('card offers both modalities, no price', (tester) async {
       await viewport(tester, 320);
-      final doctor = PublicDoctorDto.fromJson({
-        ...doctorJson,
-        'consultation_fee_video': fees.$1,
-        'consultation_fee_chat': fees.$2
-      });
+      final doctor = PublicDoctorDto.fromJson(doctorJson);
       String? chosen;
       await tester.pumpWidget(host(Scaffold(
           body: SingleChildScrollView(
@@ -326,17 +318,10 @@ void main() {
       expect(chosen, 'CHAT');
     });
   }
-  test('every listed doctor offers both modalities whatever the fee', () {
-    for (final fee in ['0', '-1', 'NaN', 'bad', '500']) {
-      final d = PublicDoctorDto.fromJson({
-        ...doctorJson,
-        'consultation_fee_chat': fee,
-        'consultation_fee_video': fee
-      });
-      expect(d.supportsChat, true);
-      expect(d.supportsVideo, true);
-      expect(d.videoBookable(paymentRequired: true), true);
-    }
+  test('every listed doctor offers both modalities', () {
+    final d = PublicDoctorDto.fromJson(doctorJson);
+    expect(d.supportsChat, true);
+    expect(d.supportsVideo, true);
   });
   test('photo presence and cache-busting fields parse from the directory DTO',
       () {
@@ -354,15 +339,8 @@ void main() {
   // P0 regression: Patient could see a verified doctor's slots but every tap
   // showed "This doctor hasn't set up consultation booking yet." because the
   // doctor_profile_page guard required a positive consultation fee, and
-  // self-registered doctors have fee 0 (auth_handlers.rs). In
-  // FINANCIAL_MODULE_MODE=deferred (policy payment_required:false) no fee is
-  // charged, so an unpriced doctor must be bookable.
-  Future<void> pumpProfileWithPolicy(WidgetTester tester,
-      {required Map<String, dynamic>? policy,
-      Map<String, dynamic> doctor = const {
-        'consultation_fee_video': '0',
-        'consultation_fee_chat': '0'
-      }}) async {
+  Future<void> pumpProfile(WidgetTester tester,
+      {Map<String, dynamic> doctor = const {}}) async {
     await viewport(tester, 320);
     final connectivity = ConnectivityService();
     addTearDown(connectivity.dispose);
@@ -370,18 +348,6 @@ void main() {
     final api = ApiClient(dio: dio, tokenStore: MemoryTokens());
     addTearDown(api.dispose);
     dio.interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
-      if (o.path.endsWith('/config/booking-policy')) {
-        if (policy == null) {
-          h.reject(DioException(
-              requestOptions: o, type: DioExceptionType.connectionError));
-          return;
-        }
-        h.resolve(Response(
-            requestOptions: o,
-            statusCode: 200,
-            data: {'success': true, 'data': policy}));
-        return;
-      }
       final dynamic data = o.path.endsWith('/slots')
           ? [
               {
@@ -413,9 +379,9 @@ void main() {
   }
 
   testWidgets(
-      'payment-free: slot tap on a zero-fee doctor offers both modalities and opens booking',
+      'slot tap offers both modalities and opens booking',
       (tester) async {
-    await pumpProfileWithPolicy(tester, policy: {'payment_required': false});
+    await pumpProfile(tester);
     expect(find.text("This doctor hasn't set up consultation booking yet."),
         findsNothing);
     // The chooser sheet sits above the profile's own buttons.
@@ -427,30 +393,9 @@ void main() {
     expect(find.textContaining('KES'), findsNothing);
   });
   testWidgets(
-      'a server that requires payment: booking opens but is refused as a configuration error',
+      'doctor profile shows both consultation types and no price',
       (tester) async {
-    await pumpProfileWithPolicy(tester, policy: {'payment_required': true});
-    await tester.tap(find.text('Book video').last);
-    await tester.pumpAndSettle();
-    expect(find.text('Book Video Consultation'), findsOneWidget);
-    expect(find.textContaining('configuration issue'), findsOneWidget);
-    expect(find.textContaining('KES'), findsNothing);
-  });
-  testWidgets(
-      'unreachable booking policy is reported as such, not as a doctor setup problem',
-      (tester) async {
-    await pumpProfileWithPolicy(tester, policy: null);
-    expect(find.text("This doctor hasn't set up consultation booking yet."),
-        findsNothing);
-    expect(
-        find.text(
-            "Couldn't check booking availability. Check your connection and try again."),
-        findsOneWidget);
-  });
-  testWidgets(
-      'zero-fee doctor profile shows both consultation types and no price',
-      (tester) async {
-    await pumpProfileWithPolicy(tester, policy: {'payment_required': false});
+    await pumpProfile(tester);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
     expect(find.textContaining('KES'), findsNothing);

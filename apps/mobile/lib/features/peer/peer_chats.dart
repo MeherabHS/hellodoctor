@@ -11,6 +11,7 @@ import '../../core/network/api_client.dart';
 import '../../core/network/chat_live.dart';
 import '../../core/widgets/person_photo.dart';
 import '../doctor/agora_page.dart';
+import 'peer_referral.dart';
 import 'peer_repository.dart';
 import 'peer_ui.dart';
 
@@ -386,23 +387,85 @@ class _PeerChatPageState extends State<PeerChatPage> {
     }
   }
 
+  /// The session can be referred once it is accepted or completed.
+  bool get _canRefer =>
+      widget.status == 'ACCEPTED' || widget.status == 'COMPLETED';
+
+  /// Doctor referral (product owner boards, 2026-12-04): the three-step
+  /// flow; the sent referral card joins the conversation.
+  Future<void> _refer() async {
+    final sent = await Navigator.of(context).push<PeerChatMessage>(
+        MaterialPageRoute(
+            builder: (_) => PeerReferralFlow(
+                repo: widget.repo,
+                chatId: widget.chatId,
+                patientName: widget.name)));
+    if (sent == null || !mounted) return;
+    setState(() => _messages = [...?_messages, sent]);
+    peerToast(context, 'Referral sent to ${widget.name}.');
+  }
+
+  /// Chat options (+): photo from camera or gallery, or a doctor referral.
   Future<void> _attach() async {
-    final source = await showModalBottomSheet<ImageSource>(
+    Widget option(
+            Key key, IconData icon, String label, String value, BuildContext c,
+            {bool highlight = false}) =>
+        Expanded(
+            child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: Material(
+                    color: highlight ? PeerTokens.mintSoft : PeerTokens.field,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(
+                            color: highlight
+                                ? PeerTokens.green
+                                : Colors.transparent)),
+                    child: InkWell(
+                        key: key,
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () => Navigator.pop(c, value),
+                        child: SizedBox(
+                            height: 92,
+                            child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(icon, size: 30, color: PeerTokens.green),
+                                  const SizedBox(height: 8),
+                                  Text(label,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: PeerTokens.navy)),
+                                ]))))));
+    final choice = await showModalBottomSheet<String>(
         context: context,
         builder: (c) => SafeArea(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-              ListTile(
-                  key: const ValueKey('peer-attach-camera'),
-                  leading: const Icon(Icons.photo_camera_outlined),
-                  title: const Text('Take a photo'),
-                  onTap: () => Navigator.pop(c, ImageSource.camera)),
-              ListTile(
-                  key: const ValueKey('peer-attach-gallery'),
-                  leading: const Icon(Icons.photo_library_outlined),
-                  title: const Text('Choose from gallery'),
-                  onTap: () => Navigator.pop(c, ImageSource.gallery)),
-            ])));
-    if (source == null || !mounted) return;
+            child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 14, 10, 10),
+                child: Row(children: [
+                  option(const ValueKey('peer-attach-camera'),
+                      Icons.photo_camera_outlined, 'Take Photo', 'camera', c),
+                  option(
+                      const ValueKey('peer-attach-gallery'),
+                      Icons.photo_library_outlined,
+                      'Choose Photo',
+                      'gallery',
+                      c),
+                  if (_canRefer)
+                    option(
+                        const ValueKey('peer-option-refer'),
+                        Icons.medical_services_outlined,
+                        'Refer to Doctor',
+                        'refer',
+                        c,
+                        highlight: true),
+                ]))));
+    if (choice == null || !mounted) return;
+    if (choice == 'refer') return _refer();
+    final source =
+        choice == 'camera' ? ImageSource.camera : ImageSource.gallery;
     setState(() => _sending = true);
     try {
       final picked = await (widget.pickImage ?? _pick)(source);
@@ -535,17 +598,25 @@ class _PeerChatPageState extends State<PeerChatPage> {
                               padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
                               children: [
                                   for (final m in messages.reversed)
-                                    _Bubble(
-                                        message: m,
-                                        mine: m.senderId == _me,
-                                        name: widget.name,
-                                        api: widget.repo.api,
-                                        photoPath:
-                                            peerRequestCounterpartPhotoPath(
-                                                widget.requestId),
-                                        onView: m.hasImage
-                                            ? () => _viewImage(m)
-                                            : null),
+                                    if (m.referral != null)
+                                      PeerReferralCard(
+                                          referral: m.referral!,
+                                          patientName: widget.name,
+                                          sentAt: m.sentAt,
+                                          isRead: m.isRead,
+                                          api: widget.repo.api)
+                                    else
+                                      _Bubble(
+                                          message: m,
+                                          mine: m.senderId == _me,
+                                          name: widget.name,
+                                          api: widget.repo.api,
+                                          photoPath:
+                                              peerRequestCounterpartPhotoPath(
+                                                  widget.requestId),
+                                          onView: m.hasImage
+                                              ? () => _viewImage(m)
+                                              : null),
                                 ])),
           if (widget.status == 'ACCEPTED' && !widget.callClosed)
             Padding(
@@ -586,12 +657,10 @@ class _PeerChatPageState extends State<PeerChatPage> {
                         child: Row(children: [
                           IconButton(
                               key: const ValueKey('peer-attach'),
-                              tooltip: 'Attach a photo',
+                              tooltip: 'Chat options',
                               onPressed: _sending ? null : _attach,
-                              icon: Transform.rotate(
-                                  angle: 0.75,
-                                  child: const Icon(Icons.attach_file_rounded,
-                                      color: PeerTokens.grey))),
+                              icon: const Icon(Icons.add_circle_outline_rounded,
+                                  color: PeerTokens.green)),
                           Container(
                               width: 1,
                               height: 26,

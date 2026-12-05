@@ -36,7 +36,7 @@ pub async fn auth_middleware(
             let limit = match cost {
                 crate::admission::Cost::Consultation => 240,
                 crate::admission::Cost::Upload => 20,
-                crate::admission::Cost::Payment => 30,
+                crate::admission::Cost::Booking => 30,
                 crate::admission::Cost::Expensive => 60,
                 _ => 120,
             };

@@ -68,15 +68,6 @@ class NotificationChannels {
     sound: NotificationSounds.quick,
     enableVibration: true,
   );
-  static const financial = AndroidNotificationChannel(
-    'FINANCIAL_V3',
-    'Earnings & payouts',
-    description: 'Earning credited and payout confirmations.',
-    importance: Importance.max,
-    playSound: true,
-    sound: NotificationSounds.quick,
-    enableVibration: true,
-  );
   static const general = AndroidNotificationChannel(
     'GENERAL_V3',
     'General',
@@ -105,7 +96,6 @@ class NotificationChannels {
     dailySchedule,
     messages,
     account,
-    financial,
     general,
     announcements,
   ];
@@ -113,6 +103,8 @@ class NotificationChannels {
   /// Channels replaced by the forced-sound set; deleted at start-up so they
   /// no longer show in the phone's notification settings.
   static const legacyIds = [
+    // Earnings & payouts, removed with the payment integration (2026-12-04).
+    'FINANCIAL_V3',
     'CONSULTATION_REMINDERS_V2',
     'DAILY_SCHEDULE_V2',
     'MESSAGES_V2',
@@ -146,9 +138,6 @@ class NotificationChannels {
       case 'REGISTRATION_REJECTED':
       case 'ARTICLE_STATUS_CHANGED':
         return account;
-      case 'EARNING_CREDITED':
-      case 'PAYOUT_PAID':
-        return financial;
       case 'ADMIN_CAMPAIGN':
         return announcements;
       default:

@@ -182,7 +182,6 @@ class _ConsultCard extends StatelessWidget {
   }
 
   String _statusLabel(AppLocalizations l10n, String status) => switch (status) {
-        'PENDING_PAYMENT' => l10n.apptStatusPendingPayment,
         'CONFIRMED' => l10n.apptStatusConfirmed,
         'WAITING' => l10n.apptStatusWaiting,
         'IN_CONSULTATION' => l10n.apptStatusInConsultation,

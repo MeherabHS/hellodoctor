@@ -1,6 +1,4 @@
-use crate::domain::models::{
-    FinancialRefundRequest, GrievanceAdjudication, GrievanceReport, GrievanceStatus,
-};
+use crate::domain::models::{GrievanceAdjudication, GrievanceReport, GrievanceStatus};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
@@ -87,63 +85,6 @@ pub async fn set_status_if_pending<'e, E: PgExecutor<'e>>(
     )
     .bind(id)
     .bind(status)
-    .execute(executor)
-    .await?;
-    Ok(result.rows_affected() == 1)
-}
-
-/// All refund requests, newest-approved-first — gives Finance a queue instead
-/// of the table being invisible after approval (GAP-C03).
-pub async fn list_refund_requests<'e, E: PgExecutor<'e>>(
-    executor: E,
-) -> Result<Vec<FinancialRefundRequest>, sqlx::Error> {
-    sqlx::query_as::<_, FinancialRefundRequest>(
-        "SELECT id, grievance_id, transaction_id, approved_by, approved_at, currency, amount, previous_payment_status, status, provider_reference, refunded_at \
-         FROM financial_refund_requests ORDER BY approved_at DESC",
-    )
-    .fetch_all(executor)
-    .await
-}
-
-pub async fn find_refund_request<'e, E: PgExecutor<'e>>(
-    executor: E,
-    id: Uuid,
-) -> Result<Option<FinancialRefundRequest>, sqlx::Error> {
-    sqlx::query_as::<_, FinancialRefundRequest>(
-        "SELECT id, grievance_id, transaction_id, approved_by, approved_at, currency, amount, previous_payment_status, status, provider_reference, refunded_at \
-         FROM financial_refund_requests WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(executor)
-    .await
-}
-
-/// Conditional on `from_status`, mirroring `set_status_if_pending` above —
-/// prevents a double-transition (e.g. two concurrent "mark REFUNDED" calls)
-/// from silently racing. `provider_reference`/`refunded_at` are required by
-/// the table's own `CHECK` when the target status is `REFUNDED`; the caller
-/// is responsible for passing them only in that case (enforced again here at
-/// the DB layer regardless).
-pub async fn transition_refund_request<'e, E: PgExecutor<'e>>(
-    executor: E,
-    id: Uuid,
-    from_status: &str,
-    to_status: &str,
-    provider_reference: Option<&str>,
-) -> Result<bool, sqlx::Error> {
-    let refunded_at = if to_status == "REFUNDED" {
-        Some(chrono::Utc::now())
-    } else {
-        None
-    };
-    let result = sqlx::query(
-        "UPDATE financial_refund_requests SET status = $3, provider_reference = COALESCE($4, provider_reference), refunded_at = COALESCE($5, refunded_at) WHERE id = $1 AND status = $2",
-    )
-    .bind(id)
-    .bind(from_status)
-    .bind(to_status)
-    .bind(provider_reference)
-    .bind(refunded_at)
     .execute(executor)
     .await?;
     Ok(result.rows_affected() == 1)

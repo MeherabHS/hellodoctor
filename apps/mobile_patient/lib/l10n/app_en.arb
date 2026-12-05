@@ -267,10 +267,6 @@
   "@bookingPayableNow": {
     "description": "Patient interface: bookingPayableNow"
   },
-  "bookingPaymentDeferred": "Payment deferred",
-  "@bookingPaymentDeferred": {
-    "description": "Patient interface: bookingPaymentDeferred"
-  },
   "waitingRoomOpensAt": "Your consultation room opens at {time}",
   "@waitingRoomOpensAt": {
     "description": "Patient interface: waitingRoomOpensAt",
@@ -313,22 +309,9 @@
   "@bookingReasonHint": {
     "description": "Booking screen chief-complaint field placeholder."
   },
-  "bookingProceedToPayment": "Proceed to Payment — KES {fee} →",
-  "@bookingProceedToPayment": {
-    "description": "Booking screen submit button.",
-    "placeholders": {
-      "fee": {
-        "type": "String"
-      }
-    }
-  },
-  "bookingConfirmNoPayment": "Confirm Booking →",
-  "@bookingConfirmNoPayment": {
+  "bookingConfirm": "Confirm Booking →",
+  "@bookingConfirm": {
     "description": "Booking screen submit button when the backend's effective policy says payment is not required."
-  },
-  "bookingNoPaymentRequiredNotice": "No payment required for this consultation.",
-  "@bookingNoPaymentRequiredNotice": {
-    "description": "Shown in place of the fee/payment-method section when payment is not required."
   },
   "bookingForLabel": "Booking for",
   "@bookingForLabel": {
@@ -351,27 +334,6 @@
   "@bookingNoSlotsOnDate": {
     "description": "Slot grid empty state for the selected date."
   },
-  "bookingFeeVideo": "Consultation Fee (10 mins)",
-  "@bookingFeeVideo": {
-    "description": "Fee summary row label for a video consultation."
-  },
-  "bookingFeeChat": "Chat Consultation Fee",
-  "@bookingFeeChat": {
-    "description": "Fee summary row label for a chat consultation."
-  },
-  "bookingFeeAmount": "KES {fee}",
-  "@bookingFeeAmount": {
-    "description": "A fee amount with its currency prefix.",
-    "placeholders": {
-      "fee": {
-        "type": "String"
-      }
-    }
-  },
-  "bookingPlatformGatewayFee": "Platform & Payment Gateway",
-  "@bookingPlatformGatewayFee": {
-    "description": "Fee summary row label."
-  },
   "bookingFree": "Free",
   "@bookingFree": {
     "description": "Fee summary row value meaning no charge."
@@ -379,54 +341,6 @@
   "bookingTotalPayable": "Total Payable",
   "@bookingTotalPayable": {
     "description": "Fee summary total row label."
-  },
-  "bookingMpesaNote": "Pay seamlessly via M-Pesa mobile money",
-  "@bookingMpesaNote": {
-    "description": "Fee summary payment-method note."
-  },
-  "bookingPaymentMethodLabel": "Payment Method",
-  "@bookingPaymentMethodLabel": {
-    "description": "Payment-method picker section header."
-  },
-  "bookingPaymentMethodLoading": "Loading saved payment methods…",
-  "@bookingPaymentMethodLoading": {
-    "description": "Payment-method picker loading state."
-  },
-  "bookingPaymentMethodNone": "No saved payment method yet. Add one to continue.",
-  "@bookingPaymentMethodNone": {
-    "description": "Payment-method picker empty state."
-  },
-  "bookingPaymentMethodDefaultBadge": "Default",
-  "@bookingPaymentMethodDefaultBadge": {
-    "description": "Badge shown on the patient's primary saved payment method."
-  },
-  "bookingAddMpesaNumber": "+ Add M-Pesa Number",
-  "@bookingAddMpesaNumber": {
-    "description": "Button to add the first saved payment method."
-  },
-  "bookingAddAnotherMpesaNumber": "+ Add another M-Pesa number",
-  "@bookingAddAnotherMpesaNumber": {
-    "description": "Button to add another saved payment method when at least one already exists."
-  },
-  "bookingAddPaymentMethodTitle": "Add M-Pesa Number",
-  "@bookingAddPaymentMethodTitle": {
-    "description": "Add-payment-method bottom sheet title."
-  },
-  "bookingAddPaymentMethodDescription": "Saved securely — you can use it for future bookings too.",
-  "@bookingAddPaymentMethodDescription": {
-    "description": "Add-payment-method bottom sheet description."
-  },
-  "bookingAddPaymentMethodHint": "e.g. 0712 345 678",
-  "@bookingAddPaymentMethodHint": {
-    "description": "Add-payment-method phone field placeholder."
-  },
-  "bookingAddPaymentMethodInvalidPhone": "Enter a valid Kenyan phone number.",
-  "@bookingAddPaymentMethodInvalidPhone": {
-    "description": "Add-payment-method phone field validation error."
-  },
-  "bookingAddPaymentMethodSave": "Save Payment Method",
-  "@bookingAddPaymentMethodSave": {
-    "description": "Add-payment-method bottom sheet submit button."
   },
   "bookingReserved": "Appointment Reserved",
   "@bookingReserved": {
@@ -440,10 +354,6 @@
         "type": "String"
       }
     }
-  },
-  "bookingMpesaDevNotice": "M-Pesa payment collection runs only in this build's development environment today. Your slot is reserved pending payment confirmation — check Home for the latest status.",
-  "@bookingMpesaDevNotice": {
-    "description": "Booking confirmation sheet development-environment payment notice."
   },
   "bookingAttachRecords": "Attach Medical Records",
   "@bookingAttachRecords": {
@@ -613,17 +523,9 @@
   "@paidChatInclusion4": {
     "description": "Paid chat booking modal inclusion item."
   },
-  "paidChatFeeLabel": "Consultation Fee:",
-  "@paidChatFeeLabel": {
-    "description": "Paid chat booking modal fee row label."
-  },
   "paidChatSelectSlot": "Select a consultation slot",
   "@paidChatSelectSlot": {
     "description": "Paid chat booking modal submit button."
-  },
-  "apptStatusPendingPayment": "Not confirmed",
-  "@apptStatusPendingPayment": {
-    "description": "Appointment status label."
   },
   "apptStatusConfirmed": "Confirmed",
   "@apptStatusConfirmed": {
@@ -808,14 +710,6 @@
   },
   "homeServiceBookSpecialistDesc": "Schedule certified doctor consultation",
   "@homeServiceBookSpecialistDesc": {
-    "description": "Core service card description."
-  },
-  "homeServicePaidBadge": "Paid",
-  "@homeServicePaidBadge": {
-    "description": "Core service card badge."
-  },
-  "homeServiceChatDesc": "Paid clinical text & e-Rx",
-  "@homeServiceChatDesc": {
     "description": "Core service card description."
   },
   "homeServiceFreeBadge": "100% Free",
@@ -1195,10 +1089,6 @@
   "@languageSwahiliDescription": {
     "description": "Patient interface: languageSwahiliDescription"
   },
-  "profilePaymentMethods": "Payment Methods & M-Pesa",
-  "@profilePaymentMethods": {
-    "description": "Patient interface: profilePaymentMethods"
-  },
   "profilePrivacySecurity": "Privacy & Security",
   "@profilePrivacySecurity": {
     "description": "Patient interface: profilePrivacySecurity"
@@ -1421,24 +1311,6 @@
   "@directoryProfile": {
     "description": "Patient interface: directoryProfile"
   },
-  "directoryVideoFee": "Video (KES {fee})",
-  "@directoryVideoFee": {
-    "description": "Patient interface: directoryVideoFee",
-    "placeholders": {
-      "fee": {
-        "type": "String"
-      }
-    }
-  },
-  "directoryChatFee": "Chat (KES {fee})",
-  "@directoryChatFee": {
-    "description": "Patient interface: directoryChatFee",
-    "placeholders": {
-      "fee": {
-        "type": "String"
-      }
-    }
-  },
   "doctorProfileTitle": "Doctor Profile",
   "@doctorProfileTitle": {
     "description": "Patient interface: doctorProfileTitle"
@@ -1492,14 +1364,6 @@
       }
     }
   },
-  "doctorVideoFee": "Video Consultation Fee:",
-  "@doctorVideoFee": {
-    "description": "Patient interface: doctorVideoFee"
-  },
-  "doctorChatFee": "Chat Consultation Fee:",
-  "@doctorChatFee": {
-    "description": "Patient interface: doctorChatFee"
-  },
   "doctorNoSlots": "No upcoming bookable slots right now.",
   "@doctorNoSlots": {
     "description": "Patient interface: doctorNoSlots"
@@ -1513,31 +1377,9 @@
       }
     }
   },
-  "bookingPolicyUnavailable": "Couldn't check booking availability. Check your connection and try again.",
-  "@bookingPolicyUnavailable": {
-    "description": "Patient interface: bookingPolicyUnavailable"
-  },
   "doctorBookingUnavailable": "This doctor hasn't set up consultation booking yet.",
   "@doctorBookingUnavailable": {
     "description": "Patient interface: doctorBookingUnavailable"
-  },
-  "doctorVideoBooking": "Video Slot (KES {fee})",
-  "@doctorVideoBooking": {
-    "description": "Patient interface: doctorVideoBooking",
-    "placeholders": {
-      "fee": {
-        "type": "String"
-      }
-    }
-  },
-  "doctorChatBooking": "Chat Consultation (KES {fee})",
-  "@doctorChatBooking": {
-    "description": "Patient interface: doctorChatBooking",
-    "placeholders": {
-      "fee": {
-        "type": "String"
-      }
-    }
   },
   "vaultTitle": "Health Vault",
   "@vaultTitle": {
@@ -1637,10 +1479,6 @@
   "@qnaSubmitted": {
     "description": "Patient interface: qnaSubmitted"
   },
-  "qnaSubmittedNotice": "Your question has been submitted for a verified doctor to answer. Answered questions appear in the feed for everyone, with your identity never shared.",
-  "@qnaSubmittedNotice": {
-    "description": "Patient interface: qnaSubmittedNotice"
-  },
   "qnaAskTitle": "Ask Your Medical Question",
   "@qnaAskTitle": {
     "description": "Patient interface: qnaAskTitle"
@@ -1660,10 +1498,6 @@
   "qnaHint": "What would you like to ask a doctor?",
   "@qnaHint": {
     "description": "Patient interface: qnaHint"
-  },
-  "qnaPrivacyNotice": "A licensed doctor will answer within the Free Q&A feed. Your identity is never shared — doctors only see the question itself.",
-  "@qnaPrivacyNotice": {
-    "description": "Patient interface: qnaPrivacyNotice"
   },
   "qnaSubmit": "Submit Free Question",
   "@qnaSubmit": {
@@ -1998,14 +1832,12 @@
   "refreshButton": "Refresh",
   "doctorLabel": "Doctor",
   "patientLabel": "Patient",
-  "appointmentStatusPendingPayment": "Not confirmed",
   "appointmentStatusConfirmed": "Confirmed",
   "appointmentStatusWaiting": "Waiting",
   "appointmentStatusInConsultation": "In consultation",
   "appointmentStatusCompleted": "Completed",
   "appointmentStatusCancelled": "Cancelled",
   "appointmentStatusExpired": "Expired",
-  "appointmentStatusRefunded": "Refunded",
   "appointmentStatusDisputed": "Under review",
   "appointmentStatusPrematureTermination": "Interrupted",
   "navMessages": "Messages",
@@ -2308,7 +2140,6 @@
   "completeOutcomeTitle": "Consultation outcome",
   "completeViewRecords": "View Health Records",
   "completeBookAnother": "Book Another Consultation",
-  "bookingUnavailableConfiguration": "Booking is not available right now because of a service configuration issue. This app never takes payment. Please try again later.",
   "consultStatusLoadError": "Unable to load your consultation. Please retry.",
   "consultStatusNoMessages": "This consultation has no messages.",
   "consultStatusCheckingTitle": "Checking your consultation",
@@ -2679,7 +2510,11 @@
   "vaultDoctorNote": "Note from your doctor, {date}",
   "@vaultDoctorNote": {
     "description": "Health Records: a correction note the doctor added to a sent prescription",
-    "placeholders": {"date": {"type": "String"}}
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
   },
   "vaultSavedOffline": "Saved on this phone",
   "@vaultSavedOffline": {
@@ -2822,5 +2657,32 @@
   "deliveryFix": "Turn on",
   "@deliveryFix": {
     "description": "Notification and battery readiness"
-  }
+  },
+  "apptStatusMissed": "Missed",
+  "@apptStatusMissed": {
+    "description": "Appointment status label: recorded as missed, the joining window closed and the consultation never took place."
+  },
+  "peerStatusMissed": "Missed",
+  "@peerStatusMissed": {
+    "description": "Peer session status label: recorded as missed, its time passed without a call or chat."
+  },
+  "peerReferralTitle": "Doctor Referral",
+  "peerReferralFrom": "From {name}, Peer Navigator",
+  "@peerReferralFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "peerReferralRecommended": "Recommended: Within {days} days",
+  "@peerReferralRecommended": {
+    "placeholders": {
+      "days": {
+        "type": "String"
+      }
+    }
+  },
+  "peerReferralConsultation": "Consultation: Video or Chat",
+  "peerReferralBook": "Book Consultation"
 }

@@ -40,14 +40,13 @@ async fn main() {
     let doctor_id = fetch_one_doctor_id(&pg).await;
     let jwt_private_key =
         env::var("JWT_ED25519_PRIVATE_KEY_B64").expect("JWT_ED25519_PRIVATE_KEY_B64 must be set");
-    let webhook_secret = env::var("WEBHOOK_HMAC_SECRET").unwrap_or_default();
 
     println!("=== HelloDoctor Booking Concurrency & Integrity Test ===");
     println!("Target: {}  (see CAPACITY_BASE_URL env var)\n", base_url());
 
     run_non_contended_test(&client, &pg, doctor_id).await;
     run_contention_test(&client, &pg, doctor_id).await;
-    run_idempotency_replay_check(&client, &pg, doctor_id, &webhook_secret).await;
+    run_idempotency_replay_check(&client, &pg, doctor_id).await;
     run_db_integrity_check(&pg).await;
 
     let _ = jwt_private_key; // reserved: not needed once booking goes through real patient tokens only
@@ -153,7 +152,6 @@ async fn attempt_book(
             "doctor_id": doctor_id,
             "slot_id": slot_id,
             "modality": "VIDEO",
-            "gateway": "BKASH",
             "chief_complaint": "Concurrency-test booking"
         }))
         .send()
@@ -329,7 +327,6 @@ async fn run_idempotency_replay_check(
     client: &reqwest::Client,
     pg: &sqlx::PgPool,
     doctor_id: Uuid,
-    _webhook_secret: &str,
 ) {
     println!("--- IDEMPOTENCY REPLAY CHECK ---");
     let slots = provision_unique_slots(pg, doctor_id, 1).await;
@@ -345,7 +342,6 @@ async fn run_idempotency_replay_check(
         "doctor_id": doctor_id,
         "slot_id": slot_id,
         "modality": "VIDEO",
-        "gateway": "BKASH",
         "chief_complaint": "Idempotency-replay-test booking"
     });
 
@@ -422,39 +418,6 @@ async fn run_db_integrity_check(pg: &sqlx::PgPool) {
             "orphan_clinical_intake_rows (no parent appointment)",
             "SELECT count(*) FROM appointment_clinical_intake c \
              LEFT JOIN appointments a ON a.id = c.appointment_id WHERE a.id IS NULL",
-        ),
-        (
-            "appointments_with_no_transaction (partially-created bookings)",
-            "SELECT count(*) FROM appointments a \
-             LEFT JOIN transactions t ON t.appointment_id = a.id WHERE t.id IS NULL",
-        ),
-        (
-            "orphan_transactions (no parent appointment)",
-            "SELECT count(*) FROM transactions t \
-             LEFT JOIN appointments a ON a.id = t.appointment_id WHERE a.id IS NULL",
-        ),
-        (
-            "duplicate_gateway_reference",
-            "SELECT count(*) FROM (SELECT gateway, gateway_reference FROM transactions \
-             WHERE gateway_reference IS NOT NULL \
-             GROUP BY gateway, gateway_reference HAVING count(*) > 1) t",
-        ),
-        (
-            "duplicate_provider_event_id",
-            "SELECT count(*) FROM (SELECT gateway, provider_event_id FROM payment_events \
-             GROUP BY gateway, provider_event_id HAVING count(*) > 1) t",
-        ),
-        (
-            "invalid_state_confirmed_without_held_payment",
-            "SELECT count(*) FROM appointments a JOIN transactions t ON t.appointment_id = a.id \
-             WHERE a.status = 'CONFIRMED' \
-             AND t.payment_status NOT IN ('PAYMENT_HELD','SETTLED_TO_DOCTOR','DISBURSED')",
-        ),
-        (
-            "invalid_state_pending_with_held_payment",
-            "SELECT count(*) FROM appointments a JOIN transactions t ON t.appointment_id = a.id \
-             WHERE a.status = 'PENDING_PAYMENT' \
-             AND t.payment_status IN ('PAYMENT_HELD','SETTLED_TO_DOCTOR','DISBURSED')",
         ),
         (
             "invalid_slot_booked_with_no_live_appointment",

@@ -142,7 +142,7 @@ async fn test_c1_permanent_suppression_never_reclaimed(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn test_c2_expired_lease_does_not_overlap_live_workers(pool: PgPool) {
     let transport = Arc::new(ControlledTransport::new(0));
-    let (_app, pool, state, id) = fixture(pool, transport.clone(), "EARNING_CREDITED").await;
+    let (_app, pool, state, id) = fixture(pool, transport.clone(), "BOOKING_CANCELLED").await;
     let first_state = state.clone();
     let first = tokio::spawn(async move { run_push_delivery_pass(&first_state).await });
     transport.wait_for_send().await;
@@ -181,7 +181,7 @@ async fn test_claim_fencing_all_completions_and_duplicate_ack(pool: PgPool) {
     let (_app, pool, state, id) = fixture(
         pool,
         Arc::new(ControlledTransport::new(0)),
-        "EARNING_CREDITED",
+        "BOOKING_CANCELLED",
     )
     .await;
     let first = notification_repo::claim_next_notification(&state.system_db)
@@ -272,7 +272,7 @@ async fn test_claim_fencing_all_completions_and_duplicate_ack(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn test_worker_interruption_durable_uncertainty_and_restart(pool: PgPool) {
     let transport = Arc::new(ControlledTransport::new(0));
-    let (_app, pool, state, id) = fixture(pool, transport.clone(), "EARNING_CREDITED").await;
+    let (_app, pool, state, id) = fixture(pool, transport.clone(), "BOOKING_CANCELLED").await;
     let worker_state = state.clone();
     let worker = tokio::spawn(async move { run_push_delivery_pass(&worker_state).await });
     transport.wait_for_send().await;
@@ -311,7 +311,7 @@ async fn test_worker_interruption_durable_uncertainty_and_restart(pool: PgPool) 
 #[sqlx::test(migrations = "./migrations")]
 async fn test_slow_send_renews_lease_and_excludes_second_worker(pool: PgPool) {
     let transport = Arc::new(ControlledTransport::new(0));
-    let (_app, pool, state, id) = fixture(pool, transport.clone(), "EARNING_CREDITED").await;
+    let (_app, pool, state, id) = fixture(pool, transport.clone(), "BOOKING_CANCELLED").await;
     let worker_state = state.clone();
     let worker = tokio::spawn(async move { run_push_delivery_pass(&worker_state).await });
     transport.wait_for_send().await;
@@ -353,7 +353,7 @@ async fn test_retry_budget_and_terminal_failure_never_reclaimed(pool: PgPool) {
         },
         calls: AtomicUsize::new(0),
     });
-    let (_app, pool, state, id) = fixture(pool, transport.clone(), "EARNING_CREDITED").await;
+    let (_app, pool, state, id) = fixture(pool, transport.clone(), "BOOKING_CANCELLED").await;
     for attempt in 1..=5 {
         assert_eq!(run_push_delivery_pass(&state).await.unwrap(), 1);
         assert_eq!(delivery(&pool, id).await, ("FAILED".into(), attempt, true));
@@ -435,7 +435,7 @@ async fn test_quiet_hours_deferral_does_not_exhaust_retry_budget(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn test_expired_final_attempt_becomes_terminal_without_another_send(pool: PgPool) {
     let transport = Arc::new(ControlledTransport::new(10));
-    let (_app, pool, state, id) = fixture(pool, transport.clone(), "EARNING_CREDITED").await;
+    let (_app, pool, state, id) = fixture(pool, transport.clone(), "BOOKING_CANCELLED").await;
     let mut claim = notification_repo::claim_next_notification(&state.system_db)
         .await
         .unwrap()
@@ -490,7 +490,7 @@ async fn test_preference_change_during_send_stops_pending_work_truthfully(pool: 
 #[sqlx::test(migrations = "./migrations")]
 async fn test_token_revocation_during_send_is_not_reported_as_accepted(pool: PgPool) {
     let transport = Arc::new(ControlledTransport::new(0));
-    let (app, pool, state, id) = fixture(pool, transport.clone(), "EARNING_CREDITED").await;
+    let (app, pool, state, id) = fixture(pool, transport.clone(), "BOOKING_CANCELLED").await;
     let worker_state = state.clone();
     let worker = tokio::spawn(async move { run_push_delivery_pass(&worker_state).await });
     transport.wait_for_send().await;
@@ -518,7 +518,7 @@ async fn test_token_revocation_during_send_is_not_reported_as_accepted(pool: PgP
 #[sqlx::test(migrations = "./migrations")]
 async fn test_completion_database_failure_preserves_recoverable_claim(pool: PgPool) {
     let transport = Arc::new(ControlledTransport::new(10));
-    let (_app, pool, state, id) = fixture(pool, transport.clone(), "EARNING_CREDITED").await;
+    let (_app, pool, state, id) = fixture(pool, transport.clone(), "BOOKING_CANCELLED").await;
     sqlx::raw_sql("CREATE FUNCTION c_fail_ack() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.delivery_status='SENT_TO_PROVIDER' THEN RAISE EXCEPTION 'synthetic completion failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER c_fail_ack BEFORE UPDATE ON notifications FOR EACH ROW EXECUTE FUNCTION c_fail_ack();").execute(&pool).await.unwrap();
     assert!(run_push_delivery_pass(&state).await.is_err());
     assert_eq!(delivery(&pool, id).await, ("DUE".into(), 1, true));
@@ -546,7 +546,7 @@ async fn test_completion_database_failure_preserves_recoverable_claim(pool: PgPo
 #[sqlx::test(migrations = "./migrations")]
 async fn test_inbox_read_does_not_relabel_provider_outcome_or_expose_claim(pool: PgPool) {
     let transport = Arc::new(ControlledTransport::new(1));
-    let (app, pool, state, id) = fixture(pool, transport.clone(), "EARNING_CREDITED").await;
+    let (app, pool, state, id) = fixture(pool, transport.clone(), "BOOKING_CANCELLED").await;
     let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
     let before = json_body(get(&app, "/api/v1/notifications", Some(&doctor)).await)
         .await
@@ -579,7 +579,7 @@ async fn test_inbox_read_does_not_relabel_provider_outcome_or_expose_claim(pool:
         &pool,
         sent_id,
         UserId::from(uid(DOCTOR1_USER_ID)),
-        "EARNING_CREDITED",
+        "BOOKING_CANCELLED",
         "Synthetic",
         "Synthetic",
         None,
@@ -776,7 +776,7 @@ async fn test_campaign_cancellation_fences_inflight_ack_and_preserves_uncertaint
 #[sqlx::test(migrations = "./migrations")]
 async fn test_provider_timeout_is_retryable_and_uncertain_not_accepted(pool: PgPool) {
     let transport = Arc::new(ControlledTransport::new(0));
-    let (_app, pool, state, id) = fixture(pool, transport.clone(), "EARNING_CREDITED").await;
+    let (_app, pool, state, id) = fixture(pool, transport.clone(), "BOOKING_CANCELLED").await;
     tokio::time::timeout(
         std::time::Duration::from_secs(55),
         run_push_delivery_pass(&state),
@@ -838,7 +838,7 @@ async fn test_campaign_cancel_audit_failure_rolls_back_all_dependent_state(pool:
 #[sqlx::test(migrations = "./migrations")]
 async fn test_inflight_read_all_fences_ack_without_cross_account_changes(pool: PgPool) {
     let transport = Arc::new(ControlledTransport::new(0));
-    let (app, pool, state, id) = fixture(pool, transport.clone(), "EARNING_CREDITED").await;
+    let (app, pool, state, id) = fixture(pool, transport.clone(), "BOOKING_CANCELLED").await;
     let worker_state = state.clone();
     let worker = tokio::spawn(async move { run_push_delivery_pass(&worker_state).await });
     transport.wait_for_send().await;

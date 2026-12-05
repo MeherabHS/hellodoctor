@@ -1,21 +1,14 @@
-//! Regression coverage for `FINANCIAL_MODULE_MODE=deferred|enabled`
-//! (`config.rs::FinancialModuleMode`, `AppointmentService::book_appointment`/
-//! `book_appointment_deferred`, migrations 20261210000001/20261210000002).
+//! Free booking: every booking is CONFIRMED at once with no payment step
+//! (`AppointmentService::book_appointment`; payment integration removed in
+//! migration 20261222000024).
 //! `use super::*;` pulls in `test_app`/`test_app_with_config`, `test_config`,
 //! the HTTP helpers, and the seeded `DOCTOR1_*`/`PATIENT_*` identities, the
 //! same way `profile_pictures.rs`/`schedule_exclusivity.rs` do.
 use super::*;
 
-fn deferred_config() -> AppConfig {
-    AppConfig {
-        financial_module_mode: hellodoctor_backend::config::FinancialModuleMode::Deferred,
-        ..test_config()
-    }
-}
-
 #[sqlx::test(migrations = "./migrations")]
-async fn test_deferred_booking_requires_no_gateway_and_creates_no_transaction(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+async fn test_free_booking_requires_no_gateway_and_creates_no_transaction(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
     let patient_token = fresh_patient_token(&pool).await;
 
     let res_slots = get(
@@ -32,7 +25,6 @@ async fn test_deferred_booking_requires_no_gateway_and_creates_no_transaction(po
     )
     .unwrap();
 
-    // Deliberately no "gateway" and no "payment_method_id" at all.
     let res_book = post_idem(
         &app,
         "/api/v1/appointments/book",
@@ -41,7 +33,7 @@ async fn test_deferred_booking_requires_no_gateway_and_creates_no_transaction(po
             "doctor_id": DOCTOR1_PROFILE_ID,
             "slot_id": slot_id,
             "modality": "VIDEO",
-            "chief_complaint": "Deferred-mode booking"
+            "chief_complaint": "Free booking"
         }),
         &Uuid::new_v4().to_string(),
     )
@@ -49,10 +41,19 @@ async fn test_deferred_booking_requires_no_gateway_and_creates_no_transaction(po
     assert_eq!(res_book.status(), StatusCode::CREATED);
     let body = json_body(res_book).await;
     assert_eq!(body["data"]["status"], "CONFIRMED");
-    assert_eq!(body["data"]["payment_policy"], "NOT_REQUIRED");
-    assert!(body["data"]["payment_session_id"].is_null());
-    assert!(body["data"]["payment_redirect_url"].is_null());
-    assert!(body["data"]["hold_expires_at"].is_null());
+    // The booking contract carries no payment fields at all.
+    for key in [
+        "payment_policy",
+        "payment_session_id",
+        "payment_redirect_url",
+        "amount",
+        "hold_expires_at",
+    ] {
+        assert!(
+            body["data"].get(key).is_none(),
+            "unexpected {key} in booking response"
+        );
+    }
 
     let apt_id = Uuid::parse_str(body["data"]["appointment_id"].as_str().unwrap()).unwrap();
     let apt = appointment_repo::find_by_id(&pool, apt_id)
@@ -60,15 +61,17 @@ async fn test_deferred_booking_requires_no_gateway_and_creates_no_transaction(po
         .unwrap()
         .unwrap();
     assert_eq!(apt.status, AppointmentStatus::Confirmed);
-    assert_eq!(apt.payment_policy, PaymentPolicy::NotRequired);
 
-    // No transaction of any kind was ever created for this appointment — not
-    // even a placeholder. Never forge a paid status or fabricate a payment
-    // event.
-    let txn = hellodoctor_backend::repository::transaction_repo::find_by_appointment(&pool, apt_id)
-        .await
-        .unwrap();
-    assert!(txn.is_none());
+    // The payment schema is gone, not merely unused.
+    let payment_tables: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename IN \
+         ('transactions','doctor_wallets','payment_events','patient_payment_methods', \
+          'platform_payment_methods','disbursement_items','financial_refund_requests')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(payment_tables, 0);
 
     let slot_status: String =
         sqlx::query_scalar("SELECT status::text FROM doctor_schedule_slots WHERE id=$1")
@@ -78,7 +81,7 @@ async fn test_deferred_booking_requires_no_gateway_and_creates_no_transaction(po
             .unwrap();
     assert_eq!(slot_status, "BOOKED");
 
-    // The listing endpoint surfaces the same policy for history display.
+    // The listing endpoint carries no fee or payment policy either.
     let res_list = get(
         &app,
         "/api/v1/patients/me/appointments?status=upcoming",
@@ -92,12 +95,13 @@ async fn test_deferred_booking_requires_no_gateway_and_creates_no_transaction(po
         .iter()
         .find(|r| r["id"] == apt_id.to_string())
         .unwrap();
-    assert_eq!(row["payment_policy"], "NOT_REQUIRED");
+    assert_eq!(row["status"], "CONFIRMED");
+    assert!(row.get("payment_policy").is_none() && row.get("consultation_fee").is_none());
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_deferred_booking_still_rejects_double_booking_the_same_slot(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+async fn test_free_booking_still_rejects_double_booking_the_same_slot(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
     let patient_token = fresh_patient_token(&pool).await;
     let res_slots = get(
         &app,
@@ -134,21 +138,14 @@ async fn test_deferred_booking_still_rejects_double_booking_the_same_slot(pool: 
     assert_eq!(second.status(), StatusCode::CONFLICT);
 }
 
-/// Full deferred-mode clinical lifecycle: booking is immediately eligible
+/// Full free-booking clinical lifecycle: booking is immediately eligible
 /// for Agora joining under the same existing consultation-authorization
-/// rules, and completes with no earnings/ledger/settlement record created.
+/// rules, and completes.
 #[sqlx::test(migrations = "./migrations")]
-async fn test_deferred_booking_can_join_agora_and_complete_with_no_earnings(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+async fn test_free_booking_can_join_agora_and_complete(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
     let patient_token = fresh_patient_token(&pool).await;
     let doctor1_token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-
-    let wallet_before: Option<(sqlx::types::BigDecimal,)> =
-        sqlx::query_as("SELECT lifetime_gross FROM doctor_wallets WHERE doctor_id=$1")
-            .bind(uid(DOCTOR1_PROFILE_ID))
-            .fetch_optional(&pool)
-            .await
-            .unwrap();
 
     let res_slots = get(
         &app,
@@ -206,30 +203,8 @@ async fn test_deferred_booking_can_join_agora_and_complete_with_no_earnings(pool
         .unwrap();
     assert_eq!(apt.status, AppointmentStatus::Completed);
 
-    // No transaction, no wallet credit — the existing earnings pipeline is
-    // keyed strictly off real transactions.payment_status rows, so a
-    // payment-less appointment is naturally invisible to it; assert that
-    // invariant directly rather than trusting it implicitly.
-    assert!(
-        hellodoctor_backend::repository::transaction_repo::find_by_appointment(&pool, apt_id)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    let wallet_after: Option<(sqlx::types::BigDecimal,)> =
-        sqlx::query_as("SELECT lifetime_gross FROM doctor_wallets WHERE doctor_id=$1")
-            .bind(uid(DOCTOR1_PROFILE_ID))
-            .fetch_optional(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        wallet_before, wallet_after,
-        "completing a NOT_REQUIRED appointment must never move the doctor's wallet balance"
-    );
-
-    // Retrying completion with the same outcome stays idempotent (ALREADY_
-    // COMPLETED maps to a plain success, same as the paid path) — not a
-    // second attempted settlement.
+    // Retrying completion with the same outcome stays idempotent
+    // (ALREADY_COMPLETED maps to a plain success).
     let res_retry = post(
         &app,
         &format!("/api/v1/consultations/{apt_id}/complete"),
@@ -238,127 +213,6 @@ async fn test_deferred_booking_can_join_agora_and_complete_with_no_earnings(pool
     )
     .await;
     assert_eq!(res_retry.status(), StatusCode::OK);
-
-    let wallet_after_retry: Option<(sqlx::types::BigDecimal,)> =
-        sqlx::query_as("SELECT lifetime_gross FROM doctor_wallets WHERE doctor_id=$1")
-            .bind(uid(DOCTOR1_PROFILE_ID))
-            .fetch_optional(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        wallet_before, wallet_after_retry,
-        "an idempotent retry must never move the wallet balance either"
-    );
-}
-
-/// `FinancialModuleMode::Enabled` (the default) must keep today's exact
-/// behavior: a booking with neither `gateway` nor `payment_method_id` is
-/// still rejected, never silently treated as payment-not-required.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_enabled_mode_still_requires_gateway_or_payment_method(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient_token = fresh_patient_token(&pool).await;
-    let res_slots = get(
-        &app,
-        &format!("/api/v1/doctors/{DOCTOR1_PROFILE_ID}/slots"),
-        Some(&patient_token),
-    )
-    .await;
-    let slot_id = Uuid::parse_str(
-        json_body(res_slots).await["data"][0]["id"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
-    let res = post(
-        &app,
-        "/api/v1/appointments/book",
-        Some(&patient_token),
-        &serde_json::json!({"doctor_id": DOCTOR1_PROFILE_ID, "slot_id": slot_id, "modality": "VIDEO"}),
-    )
-    .await;
-    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn test_booking_policy_endpoint_reports_deferred(pool: PgPool) {
-    let token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let (app, _pool) = test_app_with_config(pool, deferred_config()).await;
-    let res = get(&app, "/api/v1/config/booking-policy", Some(&token)).await;
-    assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(json_body(res).await["data"]["payment_required"], false);
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn test_booking_policy_endpoint_reports_enabled_by_default(pool: PgPool) {
-    let token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let (app, _pool) = test_app(pool).await;
-    let res = get(&app, "/api/v1/config/booking-policy", Some(&token)).await;
-    assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(json_body(res).await["data"]["payment_required"], true);
-}
-
-/// Structural defense-in-depth: a replayed/forged payment webhook can never
-/// mutate a deferred-mode appointment, because one never has a
-/// `payment_session_id`/`transactions` row for the webhook to match against
-/// in the first place — not because of an extra check, but because none was
-/// ever created.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_payment_webhook_cannot_match_a_deferred_appointment(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
-    let patient_token = fresh_patient_token(&pool).await;
-    let res_slots = get(
-        &app,
-        &format!("/api/v1/doctors/{DOCTOR1_PROFILE_ID}/slots"),
-        Some(&patient_token),
-    )
-    .await;
-    let slot_id = Uuid::parse_str(
-        json_body(res_slots).await["data"][0]["id"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
-    post(
-        &app,
-        "/api/v1/appointments/book",
-        Some(&patient_token),
-        &serde_json::json!({"doctor_id": DOCTOR1_PROFILE_ID, "slot_id": slot_id, "modality": "VIDEO"}),
-    )
-    .await;
-
-    // No real payment_session_id ever existed for this booking; a forged
-    // one naturally finds no transaction to confirm.
-    let forged_session = Uuid::new_v4();
-    let webhook_payload = serde_json::json!({
-        "payment_session_id": forged_session,
-        "transaction_reference": format!("FORGED-{}", Uuid::new_v4()),
-        "status": "SUCCESS",
-        "event_timestamp": chrono::Utc::now().to_rfc3339(),
-        "provider_event_id": Uuid::new_v4().to_string(),
-    });
-    let body_str = serde_json::to_string(&webhook_payload).unwrap();
-    let sig = sign_webhook_body(&body_str, TEST_WEBHOOK_SECRET);
-    let res_webhook = send_webhook(&app, &body_str, &sig).await;
-    assert_eq!(res_webhook.status(), StatusCode::NOT_FOUND);
-}
-
-// ---------------------------------------------------------------------------
-// P0 regression: "This doctor hasn't set up consultation booking yet."
-// Self-registered doctors are created with consultation fees of 0
-// (auth_handlers.rs). In deferred mode no fee is charged, so such a doctor
-// must still be discoverable (VIDEO filter) and bookable; in enabled mode the
-// fee remains the offering signal, exactly as before.
-// ---------------------------------------------------------------------------
-
-async fn unprice_doctor1(pool: &PgPool) {
-    sqlx::query(
-        "UPDATE doctor_profiles SET consultation_fee_video = 0, consultation_fee_chat = 0 WHERE id = $1",
-    )
-    .bind(Uuid::parse_str(DOCTOR1_PROFILE_ID).unwrap())
-    .execute(pool)
-    .await
-    .unwrap();
 }
 
 async fn first_bookable_slot(app: &axum::Router, token: &str) -> Uuid {
@@ -373,9 +227,8 @@ async fn first_bookable_slot(app: &axum::Router, token: &str) -> Uuid {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_deferred_unpriced_doctor_is_listed_and_bookable(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
-    unprice_doctor1(&pool).await;
+async fn test_verified_doctor_is_listed_for_both_modalities_and_bookable(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
     let patient_token = fresh_patient_token(&pool).await;
 
     let listed = get(&app, "/api/v1/doctors?modality=VIDEO", Some(&patient_token)).await;
@@ -386,7 +239,7 @@ async fn test_deferred_unpriced_doctor_is_listed_and_bookable(pool: PgPool) {
             .unwrap()
             .iter()
             .any(|d| d["id"] == DOCTOR1_PROFILE_ID),
-        "deferred mode must not hide an unpriced verified doctor from the VIDEO directory"
+        "a verified doctor is listed for VIDEO"
     );
 
     let slot_id = first_bookable_slot(&app, &patient_token).await;
@@ -400,34 +253,11 @@ async fn test_deferred_unpriced_doctor_is_listed_and_bookable(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::CREATED);
     let body = json_body(res).await;
     assert_eq!(body["data"]["status"], "CONFIRMED");
-    assert_eq!(body["data"]["payment_policy"], "NOT_REQUIRED");
-    let apt_id = Uuid::parse_str(body["data"]["appointment_id"].as_str().unwrap()).unwrap();
-    assert!(
-        hellodoctor_backend::repository::transaction_repo::find_by_appointment(&pool, apt_id)
-            .await
-            .unwrap()
-            .is_none(),
-        "deferred booking must never create a transaction"
-    );
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_enabled_mode_unpriced_doctor_stays_unlisted_for_video(pool: PgPool) {
+async fn test_free_booking_rejects_expired_cancelled_and_blocked_slots(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
-    unprice_doctor1(&pool).await;
-    let patient_token = fresh_patient_token(&pool).await;
-    let listed = get(&app, "/api/v1/doctors?modality=VIDEO", Some(&patient_token)).await;
-    assert_eq!(listed.status(), StatusCode::OK);
-    assert!(!json_body(listed).await["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|d| d["id"] == DOCTOR1_PROFILE_ID));
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn test_deferred_booking_rejects_expired_cancelled_and_blocked_slots(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
     let patient_token = fresh_patient_token(&pool).await;
     let doctor = Uuid::parse_str(DOCTOR1_PROFILE_ID).unwrap();
 
@@ -481,8 +311,8 @@ async fn test_deferred_booking_rejects_expired_cancelled_and_blocked_slots(pool:
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_deferred_booking_requires_authentication(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+async fn test_free_booking_requires_authentication(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
     let patient_token = fresh_patient_token(&pool).await;
     let slot_id = first_bookable_slot(&app, &patient_token).await;
     let res = post(
@@ -496,15 +326,13 @@ async fn test_deferred_booking_requires_authentication(pool: PgPool) {
 }
 
 // ---------------------------------------------------------------------------
-// Payment-free consultation activation (P0-B, 2026-11-13). Before this, the
-// chat conversation was created only by the payment webhook, so every
-// deferred booking had none: chat consultations could never start and the
-// post-video chat was missing. `AppointmentService::ensure_consultation_activated`
-// is now shared by the webhook, the deferred booking and the
-// participant-authorized repair in `GET /appointments/:id/conversation`.
+// Consultation activation at booking (P0-B, 2026-11-13).
+// `AppointmentService::ensure_consultation_activated` runs after every
+// booking and in the participant-authorized repair in
+// `GET /appointments/:id/conversation`.
 // ---------------------------------------------------------------------------
 
-async fn book_deferred(app: &axum::Router, token: &str, modality: &str) -> (Uuid, Uuid) {
+async fn book_free(app: &axum::Router, token: &str, modality: &str) -> (Uuid, Uuid) {
     let slot_id = first_bookable_slot(app, token).await;
     let res = post_idem(
         app,
@@ -517,7 +345,6 @@ async fn book_deferred(app: &axum::Router, token: &str, modality: &str) -> (Uuid
     assert_eq!(res.status(), StatusCode::CREATED);
     let body = json_body(res).await;
     assert_eq!(body["data"]["status"], "CONFIRMED");
-    assert_eq!(body["data"]["payment_policy"], "NOT_REQUIRED");
     (
         Uuid::parse_str(body["data"]["appointment_id"].as_str().unwrap()).unwrap(),
         slot_id,
@@ -525,7 +352,7 @@ async fn book_deferred(app: &axum::Router, token: &str, modality: &str) -> (Uuid
 }
 
 /// Fixture-only: returns an appointment to the state of one confirmed before
-/// payment-free activation existed (no conversation, no activation trace).
+/// booking-time activation existed (no conversation, no activation trace).
 async fn remove_conversation_as_if_legacy(pool: &PgPool, apt_id: Uuid) {
     sqlx::query(
         "DELETE FROM consultation_trace_events WHERE conversation_id IN \
@@ -562,15 +389,14 @@ async fn conversation_id_for(app: &axum::Router, token: &str, apt_id: Uuid) -> U
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_deferred_chat_booking_activates_conversation_and_both_parties_exchange_messages(
+async fn test_free_chat_booking_activates_conversation_and_both_parties_exchange_messages(
     pool: PgPool,
 ) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
-    unprice_doctor1(&pool).await;
+    let (app, pool) = test_app(pool).await;
     let patient = fresh_patient_token(&pool).await;
     let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
 
-    // A zero-fee verified doctor is discoverable for CHAT in deferred mode.
+    // A verified doctor is discoverable for CHAT.
     let listed = get(&app, "/api/v1/doctors?modality=CHAT", Some(&patient)).await;
     assert!(json_body(listed).await["data"]
         .as_array()
@@ -578,7 +404,7 @@ async fn test_deferred_chat_booking_activates_conversation_and_both_parties_exch
         .iter()
         .any(|d| d["id"] == DOCTOR1_PROFILE_ID));
 
-    let (apt_id, slot_id) = book_deferred(&app, &patient, "CHAT").await;
+    let (apt_id, slot_id) = book_free(&app, &patient, "CHAT").await;
     assert_eq!(conversation_count(&pool, apt_id).await, 1);
 
     // A CHAT consultation can be messaged for 24 hours after its booked slot
@@ -622,10 +448,10 @@ async fn test_deferred_chat_booking_activates_conversation_and_both_parties_exch
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_deferred_conversation_is_not_reachable_by_unrelated_accounts(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+async fn test_free_conversation_is_not_reachable_by_unrelated_accounts(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
     let patient = fresh_patient_token(&pool).await;
-    let (apt_id, _) = book_deferred(&app, &patient, "CHAT").await;
+    let (apt_id, _) = book_free(&app, &patient, "CHAT").await;
     let conv = conversation_id_for(&app, &patient, apt_id).await;
 
     let stranger = fresh_patient_token(&pool).await;
@@ -666,10 +492,10 @@ async fn test_deferred_conversation_is_not_reachable_by_unrelated_accounts(pool:
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_deferred_video_booking_gets_session_and_post_video_conversation(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+async fn test_free_video_booking_gets_session_and_post_video_conversation(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
     let patient = fresh_patient_token(&pool).await;
-    let (apt_id, _) = book_deferred(&app, &patient, "VIDEO").await;
+    let (apt_id, _) = book_free(&app, &patient, "VIDEO").await;
     assert_eq!(conversation_count(&pool, apt_id).await, 1);
     let sessions: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM consultation_sessions WHERE appointment_id = $1")
@@ -694,11 +520,11 @@ async fn test_deferred_video_booking_gets_session_and_post_video_conversation(po
 async fn test_conversation_activation_is_idempotent_and_repairs_missing_conversations(
     pool: PgPool,
 ) {
-    let (app, pool, state) = test_app_and_state_with_config(pool, deferred_config()).await;
+    let (app, pool, state) = test_app_and_state(pool).await;
     let patient = fresh_patient_token(&pool).await;
-    let (apt_id, _) = book_deferred(&app, &patient, "CHAT").await;
+    let (apt_id, _) = book_free(&app, &patient, "CHAT").await;
 
-    // Simulate an appointment confirmed before payment-free activation existed.
+    // Simulate an appointment confirmed before booking-time activation existed.
     remove_conversation_as_if_legacy(&pool, apt_id).await;
 
     // An unrelated account cannot trigger activation through this appointment.
@@ -738,24 +564,10 @@ async fn test_conversation_activation_is_idempotent_and_repairs_missing_conversa
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_enabled_mode_unpriced_doctor_stays_unlisted_for_chat(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    unprice_doctor1(&pool).await;
-    let patient = fresh_patient_token(&pool).await;
-    let listed = get(&app, "/api/v1/doctors?modality=CHAT", Some(&patient)).await;
-    assert_eq!(listed.status(), StatusCode::OK);
-    assert!(!json_body(listed).await["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|d| d["id"] == DOCTOR1_PROFILE_ID));
-}
-
-#[sqlx::test(migrations = "./migrations")]
 async fn test_appointment_detail_carries_routing_fields_for_owner_only(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+    let (app, pool) = test_app(pool).await;
     let patient = fresh_patient_token(&pool).await;
-    let (apt_id, slot_id) = book_deferred(&app, &patient, "CHAT").await;
+    let (apt_id, slot_id) = book_free(&app, &patient, "CHAT").await;
 
     let res = get(
         &app,
@@ -795,18 +607,18 @@ async fn test_appointment_detail_carries_routing_fields_for_owner_only(pool: PgP
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
-/// With payments deferred the booking still emails both sides: the patient's
+/// The booking emails both sides: the patient's
 /// confirmation and the Doctor's "new consultation booked". The Doctor's
 /// email shows the time and reference, never the complaint or patient name.
 #[sqlx::test(migrations = "./migrations")]
-async fn test_deferred_booking_emails_the_patient_and_the_doctor(pool: PgPool) {
-    let (_, pool, mut state) = test_app_and_state_with_config(pool, deferred_config()).await;
+async fn test_free_booking_emails_the_patient_and_the_doctor(pool: PgPool) {
+    let (_, pool, mut state) = test_app_and_state(pool).await;
     let transport = capture_transport();
     state.email_transport = transport.clone();
     let app = hellodoctor_backend::api::create_router(state);
     let patient_token = fresh_patient_token(&pool).await;
     sqlx::query(
-        "UPDATE users SET email = 'deferred.patient@example.test' \
+        "UPDATE users SET email = 'free.patient@example.test' \
           WHERE id = (SELECT user_id FROM patient_profiles WHERE full_name = 'Race Test Patient' \
                       ORDER BY created_at DESC LIMIT 1)",
     )
@@ -858,7 +670,7 @@ async fn test_deferred_booking_emails_the_patient_and_the_doctor(pool: PgPool) {
             ),
             (
                 "CONSULTATION_CONFIRMED".to_string(),
-                "deferred.patient@example.test".to_string()
+                "free.patient@example.test".to_string()
             ),
         ]
     );
@@ -882,28 +694,25 @@ async fn test_deferred_booking_emails_the_patient_and_the_doctor(pool: PgPool) {
         );
         assert!(body.contains("Video consultation") && body.contains("EAT"));
     }
-    assert!(sent
-        .iter()
-        .any(|m| m.0 == "deferred.patient@example.test"
-            && m.1 == "You're booked! Your care, your way."));
+    assert!(sent.iter().any(
+        |m| m.0 == "free.patient@example.test" && m.1 == "You're booked! Your care, your way."
+    ));
 }
 
-/// Production runs with payments deferred, so this is the path real patients
-/// take. Several different patients press "Book" on the same slot at the
+/// Several different patients press "Book" on the same slot at the
 /// same instant: the slot's row lock (`doctor_repo::try_lock_slot`) admits
 /// exactly one; every other attempt gets 409 (or is shed by admission
-/// control before reaching the database). No duplicate appointment, no
-/// payment record, and the slot ends BOOKED. Added 2026-11-17: the existing
-/// deferred double-booking test books twice as one patient, one after the
+/// control before reaching the database). No duplicate appointment, and the
+/// slot ends BOOKED. Added 2026-11-17: the existing double-booking test books twice as one patient, one after the
 /// other, so simultaneous attempts by different patients were untested.
-async fn deferred_simultaneous_bookings_have_one_winner(pool: PgPool, attempts: usize) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+async fn free_simultaneous_bookings_have_one_winner(pool: PgPool, attempts: usize) {
+    let (app, pool) = test_app(pool).await;
     let slot_id = schedule_slot_fixture(&app, &pool, "AVAILABLE", 0).await;
     let mut tokens = Vec::with_capacity(attempts);
     for _ in 0..attempts {
         tokens.push(fresh_patient_token(&pool).await);
     }
-    // The Patient app's own payload: no gateway, no payment method.
+    // The Patient app's own payload.
     let payload = serde_json::json!({
         "doctor_id": DOCTOR1_PROFILE_ID,
         "slot_id": slot_id,
@@ -932,7 +741,6 @@ async fn deferred_simultaneous_bookings_have_one_winner(pool: PgPool, attempts: 
             StatusCode::CREATED => {
                 let body = json_body(response).await;
                 assert_eq!(body["data"]["status"], "CONFIRMED");
-                assert!(body["data"]["payment_session_id"].is_null());
                 created += 1;
             }
             StatusCode::CONFLICT => conflicts += 1,
@@ -967,28 +775,16 @@ async fn deferred_simultaneous_bookings_have_one_winner(pool: PgPool, attempts: 
             .await
             .unwrap();
     assert_eq!(appointments, 1, "no duplicate appointment for the slot");
-    let transactions: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM transactions t JOIN appointments a ON a.id = t.appointment_id \
-         WHERE a.slot_id = $1",
-    )
-    .bind(slot_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        transactions, 0,
-        "payments are deferred: no payment record at all"
-    );
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_deferred_two_patients_booking_one_slot_at_once_one_wins(pool: PgPool) {
-    deferred_simultaneous_bookings_have_one_winner(pool, 2).await;
+async fn test_free_two_patients_booking_one_slot_at_once_one_wins(pool: PgPool) {
+    free_simultaneous_bookings_have_one_winner(pool, 2).await;
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_deferred_fifty_patients_booking_one_slot_at_once_one_wins(pool: PgPool) {
-    deferred_simultaneous_bookings_have_one_winner(pool, 50).await;
+async fn test_free_fifty_patients_booking_one_slot_at_once_one_wins(pool: PgPool) {
+    free_simultaneous_bookings_have_one_winner(pool, 50).await;
 }
 
 /// Sends a chat message and returns its id and server send time.
@@ -1048,11 +844,10 @@ async fn mark_read(
 /// row is modified (messages are immutable clinical records).
 #[sqlx::test(migrations = "./migrations")]
 async fn test_chat_read_receipt_reaches_the_sender_on_their_next_poll(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
-    unprice_doctor1(&pool).await;
+    let (app, pool) = test_app(pool).await;
     let patient = fresh_patient_token(&pool).await;
     let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let (apt_id, _) = book_deferred(&app, &patient, "CHAT").await;
+    let (apt_id, _) = book_free(&app, &patient, "CHAT").await;
     let conv = conversation_id_for(&app, &patient, apt_id).await;
 
     let (first, first_at) = send_chat(&app, &patient, conv, "First").await;
@@ -1099,12 +894,11 @@ async fn test_chat_read_receipt_reaches_the_sender_on_their_next_poll(pool: PgPo
 /// (403), and a message id from another conversation is refused (404).
 #[sqlx::test(migrations = "./migrations")]
 async fn test_chat_read_receipts_refuse_outsiders_admins_and_foreign_messages(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
-    unprice_doctor1(&pool).await;
+    let (app, pool) = test_app(pool).await;
     let patient = fresh_patient_token(&pool).await;
     let other = fresh_patient_token(&pool).await;
     let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let (apt_id, _) = book_deferred(&app, &patient, "CHAT").await;
+    let (apt_id, _) = book_free(&app, &patient, "CHAT").await;
     let conv = conversation_id_for(&app, &patient, apt_id).await;
     let (msg, _) = send_chat(&app, &patient, conv, "Hello").await;
 
@@ -1117,7 +911,7 @@ async fn test_chat_read_receipts_refuse_outsiders_admins_and_foreign_messages(po
         StatusCode::FORBIDDEN
     );
 
-    let (other_apt, _) = book_deferred(&app, &other, "CHAT").await;
+    let (other_apt, _) = book_free(&app, &other, "CHAT").await;
     let other_conv = conversation_id_for(&app, &other, other_apt).await;
     let (foreign, _) = send_chat(&app, &other, other_conv, "Elsewhere").await;
     assert_eq!(

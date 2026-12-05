@@ -23,8 +23,6 @@ void main() {
         status: 'COMPLETED',
         startTime: DateTime.utc(2026, 11, 12, 7),
         endTime: DateTime.utc(2026, 11, 12, 7, 25),
-        fee: null,
-        paymentPolicy: 'NOT_REQUIRED',
       );
 
   Future<void> pump(WidgetTester tester, Size size, double scale,

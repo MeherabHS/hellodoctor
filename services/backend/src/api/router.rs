@@ -366,8 +366,8 @@ async fn recovery_status(State(state): State<AppState>, headers: HeaderMap) -> R
 
 /// Explicit, auditable allow-list of routes reachable with no bearer token at
 /// all: OTP/password login steps (there is no caller identity yet to
-/// authenticate — that's the whole point), token refresh, and payment
-/// webhooks (authorized instead by their own HMAC signature check, see
+/// authenticate — that's the whole point), token refresh, and the Agora
+/// webhook (authorized instead by its own signature check, see
 /// `webhook_handlers`). Everything else lives in `protected_routes` and is
 /// gated by `auth_middleware` as a group — adding a new route here is a
 /// deliberate, visible choice to make it public, not an accident.
@@ -459,10 +459,6 @@ fn public_routes() -> Router<AppState> {
         .route(
             "/auth/admin/invitations/accept",
             axum::routing::post(admin_team_handlers::accept),
-        )
-        .route(
-            "/webhooks/payment/:provider",
-            axum::routing::post(webhook_handlers::handle_payment_webhook),
         )
         .route(
             "/webhooks/agora/presence",
@@ -583,6 +579,8 @@ fn protected_routes() -> Router<AppState> {
         .route("/peer-chats/:id/attachments", axum::routing::post(crate::api::v1::peer_chat_handlers::upload_image))
         .route("/peer-chats/:id/messages/:message_id/attachment", get(crate::api::v1::peer_chat_handlers::view_image))
         .route("/peer-chats/:id/read", axum::routing::post(crate::api::v1::peer_chat_handlers::mark_read))
+        .route("/peer-chats/:id/referrals", axum::routing::post(crate::api::v1::peer_chat_handlers::refer))
+        .route("/peer/referral-doctors", get(crate::api::v1::peer_handlers::referral_doctors))
         .route("/peer/requests/:id/:action", axum::routing::post(crate::api::v1::peer_handlers::decide_request))
         .route("/doctor/slots/:slot_id", axum::routing::delete(doctor_handlers::cancel_own_slot).patch(doctor_handlers::update_own_slot))
         .route("/doctor/appointments", get(doctor_handlers::list_own_appointments))
@@ -602,7 +600,6 @@ fn protected_routes() -> Router<AppState> {
         .route("/doctor/appointments/:current_appointment_id/patient-history", get(doctor_handlers::list_patient_history))
         .route("/doctor/appointments/:current_appointment_id/patient-history/:historical_consultation_id", get(doctor_handlers::get_patient_history_detail))
         .route("/doctor/consultations/:appointment_id/summary", get(doctor_handlers::consultation_summary))
-        .route("/doctor/wallet/ledger", get(doctor_handlers::wallet_ledger))
         .route("/doctor/qna/questions", get(doctor_handlers::list_open_questions))
         .route("/doctor/qna/questions/:question_id/answers", axum::routing::post(doctor_handlers::answer_question))
         .route("/doctor/legal/acceptances", get(legal_handlers::get_own_acceptances))
@@ -623,13 +620,6 @@ fn protected_routes() -> Router<AppState> {
         .route("/patients/me/qna/questions", get(patient_handlers::list_answered_questions).post(patient_handlers::submit_question))
         .route("/patients/me/profiles", get(patient_handlers::list_profiles).post(patient_handlers::create_dependent_profile))
         .route("/patients/me/profiles/:id", axum::routing::patch(patient_handlers::update_dependent_profile))
-        .route("/patients/me/payment-methods", axum::routing::get(patient_handlers::list_own_payment_methods).post(patient_handlers::save_payment_method))
-        .route("/patients/me/payment-methods/:id", axum::routing::delete(patient_handlers::remove_payment_method))
-        .route("/patients/me/payment-methods/:id/set-primary", axum::routing::post(patient_handlers::set_primary_payment_method))
-        .route(
-            "/config/booking-policy",
-            get(config_handlers::booking_policy),
-        )
         .route("/config/app-version", get(config_handlers::app_version))
         // Appointments
         .route(
@@ -661,7 +651,6 @@ fn protected_routes() -> Router<AppState> {
             "/appointments/:id/documents/:document_id",
             get(prescription_handlers::get_document_download_url),
         )
-        .route("/appointments/:id/payment", axum::routing::post(appointment_handlers::initiate_payment))
         .route("/chat/:id/attachments", axum::routing::post(crate::api::v1::chat_attachment_handlers::upload))
         .route("/chat/:id/messages/:message_id/attachment", get(crate::api::v1::chat_attachment_handlers::view))
         // Consultations & Agora
@@ -708,44 +697,10 @@ fn protected_routes() -> Router<AppState> {
             "/chat/:conversation_id/read",
             axum::routing::post(chat_handlers::mark_chat_read),
         )
-        // Doctor Wallet
-        .route(
-            "/doctor/wallet/summary",
-            get(wallet_handlers::get_doctor_wallet),
-        )
-        .route(
-            "/doctor/wallet/payout-method",
-            axum::routing::get(wallet_handlers::get_payout_method)
-                .put(wallet_handlers::set_payout_method),
-        )
-        .route(
-            "/doctor/wallet/payout-methods",
-            get(wallet_handlers::list_payout_destinations),
-        )
-        .route(
-            "/doctor/wallet/payout-methods/dev-bind",
-            axum::routing::post(wallet_handlers::dev_bind_payout_method),
-        )
-        .route(
-            "/doctor/wallet/payout-methods/bind",
-            axum::routing::post(wallet_handlers::bind_payout_destination),
-        )
-        .route(
-            "/doctor/wallet/payout-methods/set-primary",
-            axum::routing::post(wallet_handlers::set_primary_payout_destination),
-        )
-        .route(
-            "/doctor/wallet/statements",
-            get(wallet_handlers::get_monthly_statement),
-        )
         // Grievances
         .route(
             "/grievances",
             axum::routing::post(grievance_handlers::submit_grievance),
-        )
-        .route(
-            "/admin/grievances/:id/refund",
-            axum::routing::post(grievance_handlers::adjudicate_refund),
         )
         .route(
             "/admin/grievances/:id/warn",
@@ -786,16 +741,10 @@ fn protected_routes() -> Router<AppState> {
             "/admin/qna/answers/:id/reviews",
             get(qna_audit_handlers::list_reviews).post(qna_audit_handlers::review_answer),
         )
-        .route(
-            "/admin/finance/refund-requests",
-            get(grievance_handlers::list_refund_requests),
-        )
-        .route(
-            "/admin/finance/refund-requests/:id/transition",
-            axum::routing::post(grievance_handlers::transition_refund_request),
-        )
         // Admin & Telemetry & Governance
         .route("/admin/overview", get(admin_handlers::get_admin_overview))
+        .route("/admin/programme-kpis", get(admin_handlers::get_programme_kpis))
+        .route("/admin/programme-kpis/history", get(admin_handlers::get_programme_history))
         .route("/admin/peers", get(crate::api::v1::peer_handlers::admin_list))
         .route("/admin/peer-directory", get(crate::api::v1::peer_handlers::admin_directory))
         .route("/admin/patients/:id/peer-sessions", get(crate::api::v1::peer_handlers::admin_patient_sessions))
@@ -809,34 +758,6 @@ fn protected_routes() -> Router<AppState> {
         .route(
             "/admin/doctors/:id/dossier",
             get(admin_handlers::get_doctor_dossier),
-        )
-        .route(
-            "/admin/disbursements/initiate",
-            axum::routing::post(admin_handlers::initiate_disbursement),
-        )
-        .route(
-            "/admin/disbursements/:item_id/approve",
-            axum::routing::post(admin_handlers::approve_disbursement_item),
-        )
-        .route(
-            "/admin/disbursements/:item_id/confirm-paid",
-            axum::routing::post(admin_handlers::confirm_disbursement_item_paid),
-        )
-        .route(
-            "/admin/finance/summary",
-            get(admin_handlers::get_finance_summary),
-        )
-        .route(
-            "/admin/finance/transactions",
-            get(admin_handlers::list_admin_transactions),
-        )
-        .route(
-            "/admin/finance/payout-routing",
-            get(admin_handlers::list_payout_routing),
-        )
-        .route(
-            "/admin/finance/periods/finalize",
-            axum::routing::post(admin_handlers::finalize_financial_period),
         )
         .route(
             "/admin/command/telemetry",
@@ -924,19 +845,6 @@ fn protected_routes() -> Router<AppState> {
         .route(
             "/admin/consultations/live-reservations/release",
             axum::routing::post(admin_handlers::release_live_reservation),
-        )
-        .route(
-            "/admin/platform-payment-methods",
-            axum::routing::get(admin_handlers::list_platform_payment_methods)
-                .post(admin_handlers::save_platform_payment_method),
-        )
-        .route(
-            "/admin/platform-payment-methods/:id/set-primary",
-            axum::routing::post(admin_handlers::set_primary_platform_payment_method),
-        )
-        .route(
-            "/admin/platform-payment-methods/:id",
-            axum::routing::delete(admin_handlers::deactivate_platform_payment_method),
         )
         // Admin Campaigns (Milestone 6B — draft/review/approval only, no dispatch)
         .route(

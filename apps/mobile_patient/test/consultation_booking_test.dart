@@ -20,7 +20,6 @@ class ControlledBooking extends FakeBookingRepository {
       {required String doctorId,
       required String slotId,
       required String modality,
-      required String? paymentMethodId,
       String? chiefComplaint,
       String? profileId}) {
     calls++;
@@ -42,18 +41,14 @@ void main() {
     final cubit = BookingCubit(repo, doctorId: 'doctor', modality: 'CHAT');
     cubit.emit(BookingState(
         selectedDate: DateTime(2026, 11, 1),
-        selectedSlotId: 'slot',
-        loadingPolicy: false,
-        paymentRequired: false));
+        selectedSlotId: 'slot'));
     final first = cubit.submit();
     expect(await cubit.submit(), isFalse);
     expect(repo.calls, 1);
     repo.pending.complete(const BookingResultDto(
         appointmentId: 'a',
         appointmentNumber: 'HD1',
-        status: 'CONFIRMED',
-        paymentPolicy: 'NOT_REQUIRED',
-        amount: '0'));
+        status: 'CONFIRMED'));
     expect(await first, isTrue);
     expect(cubit.state.canProceed, isFalse);
     expect(await cubit.submit(), isFalse);
@@ -62,28 +57,23 @@ void main() {
   });
   test('only confirmed backend appointment states unlock consultation', () {
     for (final status in [
-      'PENDING_PAYMENT',
       'CANCELLED',
-      'REFUNDED',
       'EXPIRED',
       'PREMATURE_TERMINATION',
       'DISPUTED',
     ]) {
       expect(
           AppointmentDetailDto.fromJson(
-                  {'id': 'a', 'status': status, 'payment_status': 'INITIATED'})
+                  {'id': 'a', 'status': status})
               .isReady,
           isFalse);
     }
-    final ready = AppointmentDetailDto.fromJson(
-        {'id': 'a', 'status': 'CONFIRMED', 'payment_status': 'PAYMENT_HELD'});
+    final ready =
+        AppointmentDetailDto.fromJson({'id': 'a', 'status': 'CONFIRMED'});
     expect(ready.isReady, isTrue);
-    expect(ready.paymentStatus, 'PAYMENT_HELD');
-    expect(AppointmentSummaryDto.fromJson({'consultation_fee': '750.00'}).fee,
-        '750.00');
   });
-  // Payment-free status page: every state is shown from the server's
-  // appointment status, with no price, payment status or checkout.
+  // Every state is shown from the server's appointment status, with no
+  // price, payment status or checkout.
   final cases = <(String, String, String, String)>[
     ('CONFIRMED', 'CHAT', 'Consultation confirmed', 'Open chat waiting room'),
     ('CONFIRMED', 'VIDEO', 'Consultation confirmed', 'Open waiting room'),
@@ -95,12 +85,6 @@ void main() {
     ),
     ('COMPLETED', 'CHAT', 'Consultation completed', 'View outcome'),
     ('CANCELLED', 'CHAT', 'This consultation is closed', 'View messages'),
-    (
-      'PENDING_PAYMENT',
-      'CHAT',
-      'This booking is not active',
-      'Book a new consultation'
-    ),
   ];
   for (final (status, modality, title, action) in cases) {
     testWidgets('$status $modality shows its real state and no payment text',
@@ -111,8 +95,8 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final family =
           FamilyProfilesCubit(FamilyProfilesRepository(ApiClient(dio: Dio())));
-      final repo = StatusRepository(AppointmentDetailDto(
-          id: 'a', status: status, paymentPolicy: 'NOT_REQUIRED'));
+      final repo =
+          StatusRepository(AppointmentDetailDto(id: 'a', status: status));
       await tester.pumpWidget(MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
@@ -126,8 +110,7 @@ void main() {
                   modality: modality,
                   status: status,
                   startTime: DateTime(2026, 11, 1),
-                  endTime: DateTime(2026, 11, 1, 1),
-                  fee: '750'),
+                  endTime: DateTime(2026, 11, 1, 1)),
               repo: repo,
               familyProfilesCubit: family)));
       await tester.pump();

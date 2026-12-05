@@ -6,16 +6,6 @@ String textOf(dynamic value, [String fallback = '']) =>
     value == null ? fallback : value.toString();
 String? optionalText(dynamic value) => value?.toString();
 
-/// Server-authoritative `FINANCIAL_MODULE_MODE`. A doctor client must never
-/// decide this independently — see `GET /config/booking-policy`.
-class BookingPolicyDto {
-  const BookingPolicyDto({required this.paymentRequired});
-  final bool paymentRequired;
-
-  factory BookingPolicyDto.fromJson(Json j) =>
-      BookingPolicyDto(paymentRequired: j['payment_required'] != false);
-}
-
 class AppointmentDto {
   const AppointmentDto(
       {required this.id,
@@ -43,8 +33,15 @@ class AppointmentDto {
       this.join,
       this.clinicalOutcome,
       this.rx,
+      this.missedAt,
       this.queueActionable = true});
   final bool queueActionable;
+
+  /// Recorded by the server once the joining window closed and the
+  /// consultation never took place (`missed_at`); the status stays CONFIRMED.
+  final DateTime? missedAt;
+  bool get isMissed =>
+      missedAt != null && const ['CONFIRMED', 'WAITING'].contains(status);
 
   /// The server's prescription decision for this consultation (`rx` on the
   /// doctor queue); `null` from an older backend.
@@ -142,6 +139,7 @@ class AppointmentDto {
       join: JoinEligibility.tryParse(j['join']),
       clinicalOutcome: optionalText(j['clinical_outcome']),
       rx: RxEligibility.tryParse(j['rx']),
+      missedAt: DateTime.tryParse(textOf(j['missed_at'])),
       queueActionable: j['queue_actionable'] == true);
 }
 
@@ -219,11 +217,9 @@ class ChatDto {
       (DateTime.tryParse(expiresAt ?? '')?.isBefore(DateTime.now()) ?? false) ||
       const [
         'CANCELLED',
-        'REFUNDED',
         'EXPIRED',
         'PREMATURE_TERMINATION',
         'DISPUTED',
-        'PENDING_PAYMENT'
       ].contains(appointmentStatus);
   String get actionLabel => isClosed
       ? 'View consultation history'
@@ -284,43 +280,6 @@ class QnaDto {
       answer: optionalText(j['answer_text']),
       answeringDoctor: optionalText(j['answering_doctor']),
       answeredAt: optionalText(j['answered_at']));
-}
-
-class WalletDto {
-  const WalletDto(
-      {this.doctorName,
-      this.currency = 'KES',
-      this.gross,
-      this.withheld,
-      this.net,
-      this.pending,
-      this.finalizedUnpaid,
-      this.scheduledUnpaid,
-      this.totalPaid,
-      this.basis,
-      this.platformChargePercent,
-      this.lastDisbursementAt,
-      this.lastDisbursementAmount});
-  final String? doctorName, currency, basis;
-  final String? gross, withheld, net, pending;
-  final String? finalizedUnpaid, scheduledUnpaid, totalPaid;
-  factory WalletDto.fromJson(Json j) => WalletDto(
-      doctorName: optionalText(j['doctor_name']),
-      currency: optionalText(j['currency']),
-      gross: optionalText(j['total_gross']),
-      withheld: optionalText(j['withheld_fee']),
-      net: optionalText(j['final_net']),
-      pending: optionalText(j['pending_disbursement']),
-      finalizedUnpaid: optionalText(j['finalized_unpaid']),
-      scheduledUnpaid: optionalText(j['scheduled_unpaid']),
-      totalPaid: optionalText(j['total_paid']),
-      basis: optionalText(j['basis_note']),
-      platformChargePercent: j['platform_charge_percent']?.toString(),
-      lastDisbursementAt: optionalText(j['last_disbursement_at']),
-      lastDisbursementAmount: optionalText(j['last_disbursement_amount']));
-  final String? platformChargePercent,
-      lastDisbursementAt,
-      lastDisbursementAmount;
 }
 
 class ProfileDto {

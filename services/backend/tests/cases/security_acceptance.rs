@@ -9,43 +9,6 @@ use hellodoctor_backend::services::auth_service::{device_proof, AuthService};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
-#[sqlx::test(migrations = "./migrations")]
-async fn every_capability_role_is_denied_direct_economic_journal_mutation(pool: PgPool) {
-    let (_, pool, state) = test_app_and_state(pool).await;
-    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM financial_economic_effects")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    for role_pool in [
-        &state.db,
-        &state.auth_db,
-        &state.payment_db,
-        &state.system_db,
-        &state.finance_db,
-    ] {
-        for statement in [
-            "INSERT INTO financial_economic_effects DEFAULT VALUES",
-            "UPDATE financial_economic_effects SET effect_type=effect_type",
-            "DELETE FROM financial_economic_effects",
-        ] {
-            let error = sqlx::query(statement).execute(role_pool).await.unwrap_err();
-            assert_eq!(
-                error.as_database_error().and_then(|e| e.code()).as_deref(),
-                Some("42501"),
-                "application capability roles must not write the economic journal directly"
-            );
-        }
-    }
-    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM financial_economic_effects")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(before, after);
-    let forced: bool = sqlx::query_scalar("SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid='financial_economic_effects'::regclass")
-        .fetch_one(&pool).await.unwrap();
-    assert!(forced);
-}
-
 const SYNTHETIC_OTP: &str = "123456";
 const SYNTHETIC_WEB_AUTH_ASSERTION_SECRET: &str =
     "test-web-auth-assertion-secret-dev-only-not-real";

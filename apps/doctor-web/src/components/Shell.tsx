@@ -5,14 +5,14 @@ import { Avatar } from './Common';
 import { Profile } from '../lib/contracts';
 import { isProfessionallyVerified, professionalVerificationLabel } from '../lib/professionalVerification';
 
-export type Page = 'dashboard' | 'appointments' | 'schedule' | 'telehealth' | 'rx' | 'consultation-history' | 'patients' | 'chat' | 'qna' | 'articles' | 'wallet' | 'settings';
+export type Page = 'dashboard' | 'appointments' | 'schedule' | 'telehealth' | 'rx' | 'consultation-history' | 'patients' | 'chat' | 'qna' | 'articles' | 'settings';
 type NavItem = { page: Page; label: string; icon: IconName; count?: number };
 
-export function Shell({ profile, photo, page, go, navOpen, setNavOpen, search, onSearch, duty, onDuty, unread, onNotifications, onProfile, onSettings, onLogout, paymentRequired, liveCount, openQuestions, offline, children }: {
+export function Shell({ profile, photo, page, go, navOpen, setNavOpen, search, onSearch, duty, onDuty, unread, onNotifications, onProfile, onSettings, onLogout, liveCount, openQuestions, offline, children }: {
   profile: Profile; photo?: string; page: Page; go: (page: Page) => void; navOpen: boolean; setNavOpen: (open: boolean) => void;
   search: string; onSearch: (value: string) => void; duty: { value?: boolean; busy: boolean; error: string }; onDuty: () => void;
   unread?: number; onNotifications: () => void; onProfile: () => void; onSettings: () => void; onLogout: () => void;
-  paymentRequired: boolean; liveCount: number; openQuestions?: number; offline: boolean; children: React.ReactNode;
+  liveCount: number; openQuestions?: number; offline: boolean; children: React.ReactNode;
 }) {
   const groups: { label: string; items: NavItem[] }[] = [
     { label: 'Overview', items: [{ page: 'dashboard', label: 'Dashboard', icon: 'dashboard' }] },
@@ -31,7 +31,6 @@ export function Shell({ profile, photo, page, go, navOpen, setNavOpen, search, o
       { page: 'articles', label: 'My Articles', icon: 'book' },
     ] },
     { label: 'Account', items: [
-      ...(paymentRequired ? [{ page: 'wallet' as Page, label: 'Earnings', icon: 'wallet' as IconName }] : []),
       { page: 'settings', label: 'Settings', icon: 'settings' },
     ] },
   ];

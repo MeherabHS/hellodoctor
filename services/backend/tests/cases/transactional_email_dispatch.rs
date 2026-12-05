@@ -4,8 +4,7 @@
 //! recovery, and cancellation/supersession. `transactional_email_triggers.rs`
 //! already covers "does the right event trigger the right template"; this
 //! file covers the delivery machinery itself, plus the two events that file
-//! doesn't (consultation confirmed/rescheduled, payment confirmed, refund
-//! processed, patient welcome).
+//! doesn't (consultation confirmed/rescheduled, patient welcome).
 use super::*;
 use async_trait::async_trait;
 use hellodoctor_backend::repository::email_outbox_repo;
@@ -120,7 +119,7 @@ async fn wait_for_terminal(
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn booking_confirmation_enqueues_and_sends_confirmed_and_payment_emails(pool: PgPool) {
+async fn booking_confirmation_enqueues_and_sends_confirmed_email(pool: PgPool) {
     let (_, pool, mut state) = test_app_and_state(pool).await;
     set_patient_email(&pool, "amani.booking@example.invalid").await;
     state.email_transport = scripted(vec![
@@ -139,15 +138,6 @@ async fn booking_confirmation_enqueues_and_sends_confirmed_and_payment_emails(po
     let confirmed = wait_for_terminal(&pool, "CONSULTATION_CONFIRMED", apt_id).await;
     assert_eq!(confirmed.delivery_status, "SENT_TO_PROVIDER");
     assert_eq!(confirmed.recipient_email, "amani.booking@example.invalid");
-
-    let txn_id: Uuid = sqlx::query_scalar("SELECT id FROM transactions WHERE appointment_id=$1")
-        .bind(apt_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    let payment = wait_for_terminal(&pool, "PAYMENT_CONFIRMED", txn_id).await;
-    assert_eq!(payment.delivery_status, "SENT_TO_PROVIDER");
-    assert_eq!(payment.recipient_email, "amani.booking@example.invalid");
 }
 
 /// Consultation ID correctness + no clinical content: the rendered
@@ -183,9 +173,9 @@ async fn consultation_confirmed_email_carries_the_real_consultation_id_never_the
     let sent = transport.sent.lock().unwrap().clone();
     let confirmed_body = sent
         .iter()
-        .find(|(_, subject, _)| !subject.to_lowercase().contains("payment"))
+        .find(|(to, _, _)| to == "amani.content@example.invalid")
         .map(|(_, _, body)| body.clone())
-        .expect("a non-payment (consultation confirmed) email must have been sent");
+        .expect("the patient's consultation confirmed email must have been sent");
     assert!(
         confirmed_body.contains(&appointment_number),
         "confirmed email must carry the real consultation/appointment id"
@@ -212,14 +202,6 @@ async fn booking_without_patient_email_enqueues_no_confirmation_emails(pool: PgP
     let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
 
     assert!(outbox_row(&pool, "CONSULTATION_CONFIRMED", apt_id)
-        .await
-        .is_none());
-    let txn_id: Uuid = sqlx::query_scalar("SELECT id FROM transactions WHERE appointment_id=$1")
-        .bind(apt_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert!(outbox_row(&pool, "PAYMENT_CONFIRMED", txn_id)
         .await
         .is_none());
 }
@@ -334,95 +316,6 @@ async fn reschedule_supersedes_a_still_pending_confirmed_email(pool: PgPool) {
         rescheduled.is_none(),
         "CONSULTATION_RESCHEDULED is keyed by the reschedule event id, not the appointment id"
     );
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn refund_processed_email_is_sent_only_once_the_refund_actually_completes(pool: PgPool) {
-    let (_, pool, mut state) = test_app_and_state(pool).await;
-    set_patient_email(&pool, "amani.refund@example.invalid").await;
-    state.email_transport = scripted(vec![
-        EmailOutcome::SentToProvider {
-            provider_message_id: None,
-        },
-        EmailOutcome::SentToProvider {
-            provider_message_id: None,
-        },
-        EmailOutcome::SentToProvider {
-            provider_message_id: None,
-        },
-    ]);
-    let app = hellodoctor_backend::api::create_router(state);
-    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let admin_token = make_token(uid(ADMIN_USER_ID), "ADMIN");
-
-    let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
-    let session =
-        hellodoctor_backend::repository::consultation_repo::find_by_appointment(&pool, apt_id)
-            .await
-            .unwrap()
-            .unwrap();
-    let grievance = json_body(
-        post(
-            &app,
-            "/api/v1/grievances",
-            Some(&patient_token),
-            &serde_json::json!({
-                "consultation_id": session.id,
-                "target": "DOCTOR",
-                "category": "Rushed Consultation / Ended Abruptly",
-                "claim_summary": "Doctor disconnected after 45 seconds",
-            }),
-        )
-        .await,
-    )
-    .await;
-    let grv_id = Uuid::parse_str(grievance["data"]["grievance_id"].as_str().unwrap()).unwrap();
-    post(
-        &app,
-        &format!("/api/v1/admin/grievances/{grv_id}/refund"),
-        Some(&admin_token),
-        &serde_json::json!({ "audit_notes": "Substantiated." }),
-    )
-    .await;
-    let list = json_body(
-        get(
-            &app,
-            "/api/v1/admin/finance/refund-requests",
-            Some(&admin_token),
-        )
-        .await,
-    )
-    .await;
-    let refund_id = Uuid::parse_str(list["data"][0]["id"].as_str().unwrap()).unwrap();
-
-    // APPROVED -> PROCESSING must not send anything yet.
-    let processing = post(
-        &app,
-        &format!("/api/v1/admin/finance/refund-requests/{refund_id}/transition"),
-        Some(&admin_token),
-        &serde_json::json!({ "status": "PROCESSING" }),
-    )
-    .await;
-    assert_eq!(processing.status(), StatusCode::OK);
-    assert!(
-        outbox_row(&pool, "REFUND_PROCESSED", refund_id)
-            .await
-            .is_none(),
-        "no refund email before the refund actually completes"
-    );
-
-    // PROCESSING -> REFUNDED is the real completion and must send.
-    let refunded = post(
-        &app,
-        &format!("/api/v1/admin/finance/refund-requests/{refund_id}/transition"),
-        Some(&admin_token),
-        &serde_json::json!({ "status": "REFUNDED", "provider_reference": "MPESA-CONF-998877" }),
-    )
-    .await;
-    assert_eq!(refunded.status(), StatusCode::OK);
-    let row = wait_for_terminal(&pool, "REFUND_PROCESSED", refund_id).await;
-    assert_eq!(row.delivery_status, "SENT_TO_PROVIDER");
-    assert_eq!(row.recipient_email, "amani.refund@example.invalid");
 }
 
 /// Atomic rollback: if the business transaction that enqueued the row never

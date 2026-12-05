@@ -113,7 +113,7 @@ void main() {
         expect(destinationFor(s), AppointmentDestinationKind.waitingRoom);
       }
       expect(destinationFor('COMPLETED'), AppointmentDestinationKind.outcome);
-      for (final s in ['CANCELLED', 'EXPIRED', 'PENDING_PAYMENT', 'REFUNDED']) {
+      for (final s in ['CANCELLED', 'EXPIRED']) {
         expect(destinationFor(s), AppointmentDestinationKind.status);
       }
     });

@@ -29,7 +29,7 @@ With care,
 ---
 
 AfyaMkononi  
-Operated by Global Health Initiatives (GHI)  
+Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 Need help? support@hellodoctor.asia
@@ -66,7 +66,7 @@ Warm regards,
 AfyaMkononi  
 *Your Health. Your Space. Your Way.*
 
-Operated by Global Health Initiatives (GHI)  
+Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 Questions? support@hellodoctor.asia
@@ -111,7 +111,7 @@ Warm regards,
 AfyaMkononi  
 *Your Health. Your Space. Your Way.*
 
-Operated by Global Health Initiatives (GHI)  
+Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 Professional support: support@hellodoctor.asia
@@ -146,7 +146,7 @@ Sincerely,
 AfyaMkononi  
 *Your Health. Your Space. Your Way.*
 
-Operated by Global Health Initiatives (GHI)  
+Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 5.Patient consultation confirmed mail
@@ -190,7 +190,7 @@ With care,
 
 **AfyaMkononi**
 
-Operated by **Global Health Initiatives (GHI)**  
+Operated by **Global Health Innovations (GHI)**  
 Technology Partner: **Research and Management Consultants Ltd. (RMCL)**
 
 Need help? support@hellodoctor.asia
@@ -230,7 +230,7 @@ With care,
 
 ---
 
-Operated by Global Health Initiatives (GHI)  
+Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 Need help? support@hellodoctor.asia
@@ -269,7 +269,7 @@ With care,
 
 ---
 
-Operated by Global Health Initiatives (GHI)  
+Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 Need assistance? support@hellodoctor.asia
@@ -307,7 +307,7 @@ With care,
 
 ---
 
-Operated by Global Health Initiatives (GHI)  
+Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 Payment support: support@hellodoctor.asia
@@ -348,7 +348,7 @@ Warm regards,
 
 ---
 
-Operated by Global Health Initiatives (GHI)  
+Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 Payment support: support@hellodoctor.asia
@@ -380,7 +380,7 @@ Stay safe,
 
 ---
 
-Operated by Global Health Initiatives (GHI)  
+Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 Security assistance: support@hellodoctor.asia
@@ -412,7 +412,7 @@ Stay safe,
 
 ---
 
-Operated by Global Health Initiatives (GHI)  
+Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 Security assistance: support@hellodoctor.asia
@@ -445,7 +445,7 @@ Stay secure,
 
 ---
 
-Operated by Global Health Initiatives (GHI)  
+Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 Security support: support@hellodoctor.asia
@@ -480,7 +480,7 @@ With care,
 
 ---
 
-Operated by Global Health Initiatives (GHI)  
+Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 Security support: support@hellodoctor.asia
@@ -515,7 +515,7 @@ Best regards,
 
 ---
 
-Operated by Global Health Initiatives (GHI)  
+Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 Support: support@hellodoctor.asia
@@ -551,7 +551,7 @@ Regards,
 
 ---
 
-AfyaMkononi — Operated by Global Health Initiatives (GHI)  
+AfyaMkononi — Operated by Global Health Innovations (GHI)  
 Technology Partner: Research and Management Consultants Ltd. (RMCL)
 
 Security support: support@hellodoctor.asia

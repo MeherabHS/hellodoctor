@@ -85,9 +85,6 @@ class _StubScheduleRepository extends DoctorRepository {
   @override
   Future<List<QnaDto>> questions({int limit = 25, int offset = 0}) async => [];
   @override
-  Future<WalletDto> wallet() async =>
-      const WalletDto(gross: '0', net: '0', pending: '0');
-  @override
   Future<Json> duty() async => {'is_on_duty': false};
   @override
   Future<Uint8List?> fetchPhotoBytes() async => null;
@@ -410,88 +407,6 @@ void main() {
     expect(find.text('Cancel Slot ✕'), findsOneWidget);
   });
 
-  testWidgets(
-      'wallet shows real settlement breakdown, business-rule wording, no overflow',
-      (tester) async {
-    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
-    const wallet = WalletDto(
-        gross: '35562.50',
-        withheld: '7112.50',
-        net: '28450.00',
-        pending: '0',
-        platformChargePercent: '20');
-
-    for (final width in [360.0, 390.0, 412.0]) {
-      await tester.binding.setSurfaceSize(Size(width, 900));
-      // Pumping EarningsBreakdownCard directly (not WalletPage) — WalletPage
-      // also kicks off a real repo.ledger() network call in initState that
-      // this plain MaterialApp harness can't serve and would otherwise hang.
-      // The breakdown card is the actual business-rule-critical unit here
-      // and renders entirely off its own `wallet` input.
-      await tester.pumpWidget(const MaterialApp(
-          home: Scaffold(
-              body: SingleChildScrollView(
-                  child: EarningsBreakdownCard(
-                      wallet: wallet, consultCount: 4)))));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull, reason: 'width=$width');
-      expect(find.text('Settlement Breakdown'), findsOneWidget,
-          reason: 'width=$width');
-      expect(
-          find.textContaining(
-              'Total calculation is based including the platform charge 20%'),
-          findsOneWidget,
-          reason: 'width=$width');
-      // Forbidden business-rule-violating wording must never appear.
-      expect(find.textContaining('Transfer to bKash'), findsNothing,
-          reason: 'width=$width');
-      expect(find.textContaining('Escrow Cleared'), findsNothing,
-          reason: 'width=$width');
-      expect(find.textContaining('withdrawal'), findsNothing,
-          reason: 'width=$width');
-      expect(find.text('Scheduled by Finance'), findsOneWidget,
-          reason: 'width=$width');
-    }
-    await tester.binding.setSurfaceSize(null);
-  });
-
-  testWidgets(
-      'payout method card shows real configured state, not a placeholder',
-      (tester) async {
-    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
-    await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-            body: PayoutMethodCard(
-                payoutMethod: null, loading: false, onTap: () {}))));
-    expect(find.textContaining('Payout Setup Required'), findsOneWidget);
-
-    await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-            body: PayoutMethodCard(payoutMethod: const {
-      'configured': true,
-      'display_label': 'M-Pesa •••• 5678',
-    }, loading: false, onTap: () {}))));
-    expect(find.textContaining('M-Pesa •••• 5678'), findsOneWidget);
-    expect(find.textContaining('Payout Setup Required'), findsNothing);
-  });
-
-  test(
-      'ledger payment_status maps honestly — PAYMENT_HELD is never shown as settled/escrow',
-      () {
-    // PAYMENT_HELD is a real, non-final transaction state (CLAUDE.md:
-    // "PAYMENT_HELD is NOT legal escrow"). Getting this wrong means telling a
-    // doctor money is theirs before it actually is.
-    final (heldLabel, _, _) = settlementBadge('PAYMENT_HELD');
-    expect(heldLabel, 'Held');
-    expect(heldLabel.toLowerCase(), isNot(contains('settled')));
-    expect(heldLabel.toLowerCase(), isNot(contains('escrow')));
-
-    final (settledLabel, _, _) = settlementBadge('SETTLED_TO_DOCTOR');
-    expect(settledLabel, 'Settled ✓');
-    final (failedLabel, _, _) = settlementBadge('FAILED');
-    expect(failedLabel, 'Failed');
-  });
-
   testWidgets('Q&A shows real unanswered questions, quick presets, no overflow',
       (tester) async {
     addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
@@ -643,20 +558,4 @@ void main() {
     expect(find.text('Block'), findsNothing);
   });
 
-  testWidgets(
-      'deferred financial module notice replaces earnings UI with no fabricated data',
-      (tester) async {
-    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
-    await tester.pumpWidget(const MaterialApp(home: DeferredWalletNotice()));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Financial module not yet active'), findsOneWidget);
-    expect(find.text('Payment collection is not yet active for this launch.'),
-        findsOneWidget);
-    expect(find.textContaining('Consultations are proceeding without charge'),
-        findsOneWidget);
-    // No earnings/ledger/payout UI must leak through this branch.
-    expect(find.text('Settlement Breakdown'), findsNothing);
-    expect(find.textContaining('KES'), findsNothing);
-  });
 }

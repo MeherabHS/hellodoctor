@@ -292,8 +292,6 @@ async fn resolve_and_render(
             resolve_peer_session(state, &claim.email_type, claim.related_entity_id).await
         }
         "CONSULTATION_RESCHEDULED" => resolve_rescheduled(state, claim.related_entity_id).await,
-        "PAYMENT_CONFIRMED" => resolve_payment_confirmed(state, claim.related_entity_id).await,
-        "REFUND_PROCESSED" => resolve_refund_processed(state, claim.related_entity_id).await,
         other => {
             tracing::error!(
                 email_type = other,
@@ -490,107 +488,6 @@ async fn resolve_rescheduled(
         doctor_name: &details.doctor_name,
     };
     Ok(Some(tmpl::render_consultation_rescheduled(
-        &params,
-        &state.email_assets,
-        &state.email_links,
-    )))
-}
-
-async fn resolve_payment_confirmed(
-    state: &AppState,
-    transaction_id: Uuid,
-) -> Result<Option<RenderedEmail>, AppError> {
-    #[derive(sqlx::FromRow)]
-    struct Row {
-        appointment_id: Uuid,
-        transaction_number: String,
-        currency: String,
-        gross_amount: bigdecimal::BigDecimal,
-    }
-    let row: Option<Row> = sqlx::query_as(
-        "SELECT appointment_id, transaction_number, currency, gross_amount \
-         FROM transactions WHERE id=$1",
-    )
-    .bind(transaction_id)
-    .fetch_optional(&state.system_db)
-    .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let Some(details) =
-        crate::services::AppointmentService::consultation_email_details(state, row.appointment_id)
-            .await?
-    else {
-        return Ok(None);
-    };
-    let params = tmpl::PaymentConfirmedParams {
-        first_name: &details.patient_name,
-        transaction_id: &row.transaction_number,
-        consultation_id: &details.appointment_number,
-        currency: &row.currency,
-        amount_paid: &format!("{}", row.gross_amount),
-        payment_date: &details.date_label,
-    };
-    Ok(Some(tmpl::render_payment_confirmed(
-        &params,
-        &state.email_assets,
-        &state.email_links,
-    )))
-}
-
-async fn resolve_refund_processed(
-    state: &AppState,
-    refund_request_id: Uuid,
-) -> Result<Option<RenderedEmail>, AppError> {
-    let Some(refund) =
-        crate::repository::grievance_repo::find_refund_request(&state.system_db, refund_request_id)
-            .await?
-    else {
-        return Ok(None);
-    };
-    // Defense in depth: the enqueueing call site only ever enqueues this
-    // email_type when `to_status == "REFUNDED"`, but re-checking the live
-    // row here means a row that was somehow later reverted (there is no
-    // such transition today, but this never trusts that absence) is never
-    // mis-rendered as "your refund was processed."
-    if refund.status != "REFUNDED" {
-        return Ok(None);
-    }
-    #[derive(sqlx::FromRow)]
-    struct TxnRow {
-        appointment_id: Uuid,
-        transaction_number: String,
-    }
-    let txn: Option<TxnRow> =
-        sqlx::query_as("SELECT appointment_id, transaction_number FROM transactions WHERE id=$1")
-            .bind(refund.transaction_id)
-            .fetch_optional(&state.system_db)
-            .await?;
-    let Some(txn) = txn else {
-        return Ok(None);
-    };
-    let Some(details) =
-        crate::services::AppointmentService::consultation_email_details(state, txn.appointment_id)
-            .await?
-    else {
-        return Ok(None);
-    };
-    let refund_date = refund
-        .refunded_at
-        .unwrap_or_else(Utc::now)
-        .with_timezone(&crate::services::notification_service::nairobi_offset())
-        .format("%A, %d %B %Y")
-        .to_string();
-    let params = tmpl::RefundProcessedParams {
-        first_name: &details.patient_name,
-        refund_reference: refund.provider_reference.as_deref().unwrap_or_default(),
-        transaction_id: &txn.transaction_number,
-        consultation_id: &details.appointment_number,
-        currency: &refund.currency,
-        refund_amount: &format!("{}", refund.amount),
-        refund_date: &refund_date,
-    };
-    Ok(Some(tmpl::render_refund_processed(
         &params,
         &state.email_assets,
         &state.email_links,

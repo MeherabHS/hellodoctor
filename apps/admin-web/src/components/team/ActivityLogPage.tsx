@@ -15,7 +15,7 @@ import {Card,Chip,EmptyState,PageHead,SearchField,StatTile,Tabs,type ChipTone} f
 const POLL_MS = 10_000;
 const AREAS: {id: ActivityArea; label: string}[] = [
   {id: 'all', get label(){return tr('ui.all')}}, {id: 'content', get label(){return tr('ui.content')}}, {id: 'people', get label(){return tr('ui.peopleCare')}},
-  {id: 'operations', get label(){return tr('ui.operations')}}, {id: 'campaigns', get label(){return tr('ui.campaigns')}}, {id: 'finance', get label(){return tr('ui.finance')}},
+  {id: 'operations', get label(){return tr('ui.operations')}}, {id: 'campaigns', get label(){return tr('ui.campaigns')}},
   {id: 'security', get label(){return tr('ui.signIns')}}, {id: 'team', get label(){return tr('ui.adminTeam')}},
 ];
 const ROLE_LABEL: Record<string, string> = {get ADMIN(){return tr('ui2.admin')}, get DOCTOR(){return tr('ui2.aDoctor')}, get PATIENT(){return tr('ui2.aPatient')}, get SYSTEM(){return tr('ui2.system')}};

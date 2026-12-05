@@ -24,8 +24,6 @@ class PublicDoctorDto {
     required this.experienceYears,
     required this.currentHospital,
     required this.qualifications,
-    required this.consultationFeeVideo,
-    required this.consultationFeeChat,
     required this.isOnDuty,
     required this.hasPhoto,
     required this.photoUpdatedAt,
@@ -37,9 +35,7 @@ class PublicDoctorDto {
       licenseAuthority,
       licenseCountry,
       primarySpecialty,
-      currentHospital,
-      consultationFeeVideo,
-      consultationFeeChat;
+      currentHospital;
   final int experienceYears;
   final List<String> qualifications;
   final bool isOnDuty;
@@ -51,14 +47,10 @@ class PublicDoctorDto {
   final bool hasPhoto;
   final DateTime? photoUpdatedAt;
 
-  /// The patient app is payment-free (product decision, 2026-11-13): every
-  /// doctor the server lists is approved and offers both video and chat,
-  /// whatever fee is configured. Fees are never shown or used to decide
-  /// availability; the server's directory decides who is listed, and booking
-  /// refuses with a configuration error if the server ever requires payment.
+  /// Consultations are free: every doctor the server lists is approved and
+  /// offers both video and chat.
   bool get supportsVideo => true;
   bool get supportsChat => true;
-  bool videoBookable({required bool paymentRequired}) => true;
 
   String get displayName => patientDoctorName(fullName);
 
@@ -79,8 +71,6 @@ class PublicDoctorDto {
         qualifications: (j['qualifications'] as List? ?? const [])
             .map((e) => e.toString())
             .toList(),
-        consultationFeeVideo: _textOf(j['consultation_fee_video'], '0'),
-        consultationFeeChat: _textOf(j['consultation_fee_chat'], '0'),
         isOnDuty: j['is_on_duty'] == true,
         hasPhoto: j['profile_picture_size_bytes'] != null,
         photoUpdatedAt:

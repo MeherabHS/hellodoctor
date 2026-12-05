@@ -63,8 +63,17 @@ class PatientPeerRequestDto {
       required this.status,
       this.declineNote,
       this.conversationId,
-      this.callClosed = false});
+      this.callClosed = false,
+      this.missedAt});
   final String id, peerId, peerName, supportType, topic, status;
+
+  /// Recorded by the server once the joining window closed and the session
+  /// never took place; cleared if it is completed later.
+  final DateTime? missedAt;
+
+  /// The status to show: an accepted session that was missed reads MISSED.
+  String get displayStatus =>
+      status == 'ACCEPTED' && missedAt != null ? 'MISSED' : status;
 
   /// Server-decided: the session's call window has passed or the call was
   /// hung up, so no call can be started for it.
@@ -84,7 +93,10 @@ class PatientPeerRequestDto {
       status: _text(j['status']),
       declineNote: j['decline_note']?.toString(),
       conversationId: j['conversation_id']?.toString(),
-      callClosed: j['call_closed'] == true);
+      callClosed: j['call_closed'] == true,
+      missedAt: j['missed_at'] == null
+          ? null
+          : DateTime.tryParse(j['missed_at'].toString()));
 }
 
 class PeerChatSummaryDto {
@@ -128,10 +140,14 @@ class PeerChatMessageDto {
       required this.content,
       required this.sentAt,
       required this.hasImage,
-      this.isRead = false});
+      this.isRead = false,
+      this.referral});
   final String id, senderId, content;
   final DateTime sentAt;
   final bool hasImage;
+
+  /// Set when the message is a doctor referral from the peer navigator.
+  final PeerReferralDto? referral;
 
   /// The other party has read it (shown as ticks on the patient's own).
   final bool isRead;
@@ -141,7 +157,37 @@ class PeerChatMessageDto {
       content: _text(j['content']),
       sentAt: _time(j['sent_at']),
       hasImage: j['attachment'] != null,
-      isRead: j['is_read'] == true);
+      isRead: j['is_read'] == true,
+      referral: j['referral'] is Map
+          ? PeerReferralDto.fromJson(
+              Map<String, dynamic>.from(j['referral'] as Map))
+          : null);
+}
+
+/// A doctor referral card (product owner board "Dual-Sided Doctor Referral
+/// Chat", 2026-12-04): who referred, the doctor, and how to book.
+class PeerReferralDto {
+  const PeerReferralDto(
+      {required this.id,
+      required this.doctorId,
+      required this.doctorName,
+      required this.specialty,
+      this.peerName,
+      this.doctorHasPhoto = false,
+      this.recommendedWithinDays = 7});
+  final String id, doctorId, doctorName, specialty;
+  final String? peerName;
+  final bool doctorHasPhoto;
+  final int recommendedWithinDays;
+  factory PeerReferralDto.fromJson(Json j) => PeerReferralDto(
+      id: _text(j['id']),
+      doctorId: _text(j['doctor_id']),
+      doctorName: _text(j['doctor_name']),
+      specialty: _text(j['doctor_specialty']),
+      peerName: j['peer_name']?.toString(),
+      doctorHasPhoto: j['doctor_has_photo'] == true,
+      recommendedWithinDays:
+          (j['recommended_within_days'] as num?)?.toInt() ?? 7);
 }
 
 /// The Patient app's Peer Navigator API (backend Phase 1-3).

@@ -29,6 +29,17 @@ if (internalTestKeystorePropertiesFile.exists()) {
     internalTestKeystorePropertiesFile.inputStream().use { stream -> internalTestKeystoreProperties.load(stream) }
 }
 
+// Google Play upload key: same "only when a real file is present" pattern.
+// upload-keystore.properties and the .jks it names are never committed
+// (see android/.gitignore); the Play release workflow writes them from
+// secrets. When present it takes precedence over the internal-test key, so a
+// Play bundle can never be signed with the test or debug key by accident.
+val uploadKeystoreProperties = Properties()
+val uploadKeystorePropertiesFile = file("upload-keystore.properties")
+if (uploadKeystorePropertiesFile.exists()) {
+    uploadKeystorePropertiesFile.inputStream().use { stream -> uploadKeystoreProperties.load(stream) }
+}
+
 android {
     namespace = "com.hellodoctor.patient"
     // Matches apps/mobile's working configuration. The file_picker-driven
@@ -58,6 +69,14 @@ android {
     }
 
     signingConfigs {
+        if (uploadKeystorePropertiesFile.exists()) {
+            create("playUpload") {
+                storeFile = file(uploadKeystoreProperties.getProperty("storeFile"))
+                storePassword = uploadKeystoreProperties.getProperty("storePassword")
+                keyAlias = uploadKeystoreProperties.getProperty("keyAlias")
+                keyPassword = uploadKeystoreProperties.getProperty("keyPassword")
+            }
+        }
         if (internalTestKeystorePropertiesFile.exists()) {
             create("internalTesting") {
                 storeFile = file(internalTestKeystoreProperties.getProperty("storeFile"))
@@ -75,7 +94,9 @@ android {
             // `flutter run --release`), so this is a strictly additive,
             // zero-behavior-change-by-default signing path. Replace with a
             // real Play Store signing config before any real distribution.
-            signingConfig = if (internalTestKeystorePropertiesFile.exists())
+            signingConfig = if (uploadKeystorePropertiesFile.exists())
+                signingConfigs.getByName("playUpload")
+            else if (internalTestKeystorePropertiesFile.exists())
                 signingConfigs.getByName("internalTesting")
             else
                 signingConfigs.getByName("debug")

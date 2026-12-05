@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/network/api_client.dart';
 import '../../core/widgets/person_photo.dart';
 import 'peer_chats.dart';
+import 'peer_referral.dart';
 import 'peer_repository.dart';
 import 'peer_ui.dart';
 
@@ -365,7 +366,7 @@ class _RequestCard extends StatelessWidget {
                   if (r.ageRange != null) _AgeChip(r.ageRange!),
                 ])),
             const SizedBox(width: 8),
-            PeerStatusPill(r.status),
+            PeerStatusPill(r.displayStatus),
           ]),
           const SizedBox(height: 10),
           Container(
@@ -474,6 +475,33 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
     }
   }
 
+  /// Doctor referral: the same three-step flow as the chat's + menu; the
+  /// referral card lands in the session's chat.
+  Future<void> _refer() async {
+    final chat = r.conversationId;
+    if (chat == null) return;
+    final sent = await Navigator.of(context).push<PeerChatMessage>(
+        MaterialPageRoute(
+            builder: (_) => PeerReferralFlow(
+                repo: widget.repo, chatId: chat, patientName: r.patientName)));
+    if (sent == null || !mounted) return;
+    setState(() => r = PeerInboxItem(
+        id: r.id,
+        patientName: r.patientName,
+        ageRange: r.ageRange,
+        start: r.start,
+        end: r.end,
+        supportType: r.supportType,
+        topic: r.topic,
+        status: r.status,
+        conversationId: r.conversationId,
+        callClosed: r.callClosed,
+        missedAt: r.missedAt,
+        referredAt: sent.sentAt));
+    peerToast(
+        context, 'Referral sent to ${r.patientName}. It is in your chat.');
+  }
+
   Future<void> _decline() async {
     setState(() => busy = true);
     final done = await peerDecline(context, widget.repo, r);
@@ -565,7 +593,7 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                             _AgeChip(r.ageRange!),
                           ],
                         ])),
-                    PeerStatusPill(r.status, pendingLabel: 'Waiting'),
+                    PeerStatusPill(r.displayStatus, pendingLabel: 'Waiting'),
                   ]))),
           Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -610,7 +638,9 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                                       color: PeerTokens.navy)),
                               const SizedBox(height: 4),
                               Text(
-                                  switch (r.status) {
+                                  switch (r.displayStatus) {
+                                    'MISSED' =>
+                                      'This session was missed: its time passed without a call or chat. You can still message them.',
                                     'PENDING' =>
                                       'The user has requested a peer support ${r.isCall ? 'call' : 'chat'} session on the topic above. You can accept to start a conversation or decline if you\'re not available.',
                                     'ACCEPTED' =>
@@ -710,6 +740,55 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                                         style: TextStyle(
                                             fontSize: 16,
                                             fontWeight: FontWeight.w800)))),
+                          ],
+                          // GHI programme: refer the patient to a doctor
+                          // (product owner, 2026-12-04). The referral card
+                          // goes into the session's chat.
+                          if ((accepted || r.status == 'COMPLETED') &&
+                              r.conversationId != null) ...[
+                            const SizedBox(height: 12),
+                            if (r.referredAt != null)
+                              Container(
+                                  key: const ValueKey('peer-referred'),
+                                  padding: const EdgeInsets.all(14),
+                                  decoration: BoxDecoration(
+                                      color: PeerTokens.mint,
+                                      borderRadius: BorderRadius.circular(16)),
+                                  child: const Row(children: [
+                                    Icon(Icons.medical_services_rounded,
+                                        color: PeerTokens.green),
+                                    SizedBox(width: 12),
+                                    Expanded(
+                                        child: Text(
+                                            'Referred to a doctor. The referral card is in your chat.',
+                                            style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
+                                                color: PeerTokens.navy))),
+                                  ])),
+                            if (r.referredAt != null)
+                              const SizedBox(height: 12),
+                            SizedBox(
+                                height: 52,
+                                child: OutlinedButton.icon(
+                                    key: const ValueKey('peer-detail-refer'),
+                                    style: OutlinedButton.styleFrom(
+                                        foregroundColor: PeerTokens.navy,
+                                        side: const BorderSide(
+                                            color: PeerTokens.line),
+                                        shape: RoundedRectangleBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(16))),
+                                    onPressed: busy ? null : _refer,
+                                    icon: const Icon(
+                                        Icons.medical_services_outlined),
+                                    label: Text(
+                                        r.referredAt == null
+                                            ? 'Refer to a Doctor'
+                                            : 'Refer to Another Doctor',
+                                        style: const TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w700)))),
                           ],
                         ])),
         ])));

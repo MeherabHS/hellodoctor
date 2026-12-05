@@ -31,34 +31,6 @@ impl StorageProvider {
 pub const LOCAL_STORAGE_CLINICAL_DIR: &str = "clinical";
 pub const LOCAL_STORAGE_ARTICLE_MEDIA_DIR: &str = "article-media";
 
-/// Formal production product decision (not a development bypass): whether
-/// appointment booking requires a real payment transaction before a
-/// consultation may proceed clinically. `Enabled` is the default and
-/// preserves every existing payment/earnings/settlement requirement
-/// unchanged, including this backend's current real-world behavior of
-/// refusing to book at all outside `development` (no payment gateway is
-/// actually integrated yet — see `AppointmentService::book_appointment`).
-/// `Deferred` is an explicit operator opt-in that lets booking skip payment
-/// entirely for a production launch, while every existing financial code
-/// path (wallet, settlement, payouts, refunds) remains fully intact and
-/// untouched for later re-enablement — see docs/PROGRESS.md for the
-/// accompanying design note.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FinancialModuleMode {
-    Deferred,
-    Enabled,
-}
-
-impl FinancialModuleMode {
-    fn parse(value: &str) -> Result<Self, &'static str> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "enabled" => Ok(Self::Enabled),
-            "deferred" => Ok(Self::Deferred),
-            _ => Err("FINANCIAL_MODULE_MODE must be enabled or deferred."),
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct AppConfig {
     pub port: u16,
@@ -95,13 +67,6 @@ pub struct AppConfig {
     /// NOT affect the Auth/Payment/System/Finance role pools, which always
     /// use `db_pool_max_connections_per_role` regardless of this override.
     pub db_pool_max_connections_api_role_override: Option<u32>,
-    /// h23 remediation: how long a `PendingPayment` appointment's
-    /// `LOCKED_IN_PAYMENT` slot hold may sit unpaid before `book_appointment`
-    /// opportunistically reclaims it for the next booker. No product-level
-    /// checkout-abandonment SLA exists yet in the docs this repository ships
-    /// with, so this default is a `PENDING_PRODUCT_DECISION` placeholder,
-    /// not a specified requirement — override via env for real deployments.
-    pub payment_reservation_window_secs: i64,
     /// Controlled admission cap on NEW user activation only (patient
     /// self-registration, admin-created doctor accounts) — existing users'
     /// sessions, bookings, and consultations are never affected once this is
@@ -153,7 +118,6 @@ pub struct AppConfig {
     /// docs/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md §7 — approved at
     /// 6 hours (21600s) for this implementation.
     pub consultation_live_reservation_max_secs: i64,
-    pub webhook_hmac_secret: String,
     /// Dedicated HMAC key for provider-confirmed Agora presence callbacks.
     /// Empty in development means callback ingestion fails closed until the
     /// provider integration is actually configured.
@@ -188,11 +152,6 @@ pub struct AppConfig {
     /// of its own.
     pub azure_storage_account_key_risk_acknowledged: bool,
     pub public_api_base_url: String,
-    /// See `FinancialModuleMode`. Defaults to `Enabled` (today's exact
-    /// behavior) unless `FINANCIAL_MODULE_MODE=deferred` is explicitly set —
-    /// never silently defaulted to deferred, since that would silently stop
-    /// collecting payment.
-    pub financial_module_mode: FinancialModuleMode,
     pub environment: String,
     pub seed_dev_data: bool,
     pub dev_auth_otp_enabled: bool,
@@ -319,10 +278,6 @@ impl std::fmt::Debug for AppConfig {
                 "db_pool_max_connections_api_role_override",
                 &self.db_pool_max_connections_api_role_override,
             )
-            .field(
-                "payment_reservation_window_secs",
-                &self.payment_reservation_window_secs,
-            )
             .field("max_active_users", &self.max_active_users)
             .field(
                 "consultation_trace_retention_days",
@@ -367,7 +322,6 @@ impl std::fmt::Debug for AppConfig {
                 "consultation_live_reservation_max_secs",
                 &self.consultation_live_reservation_max_secs,
             )
-            .field("webhook_hmac_secret", &secret(&self.webhook_hmac_secret))
             .field(
                 "agora_webhook_hmac_secret",
                 &secret(&self.agora_webhook_hmac_secret),
@@ -410,7 +364,6 @@ impl std::fmt::Debug for AppConfig {
                 &self.azure_storage_account_key_risk_acknowledged,
             )
             .field("public_api_base_url", &self.public_api_base_url)
-            .field("financial_module_mode", &self.financial_module_mode)
             .field("environment", &self.environment)
             .field("seed_dev_data", &self.seed_dev_data)
             .field("dev_auth_otp_enabled", &self.dev_auth_otp_enabled)
@@ -499,16 +452,6 @@ impl AppConfig {
         )
         .unwrap_or_else(|error| panic!("FATAL: {error}"));
 
-        // Defaults to "enabled" (today's existing behavior, unchanged) —
-        // only an explicit FINANCIAL_MODULE_MODE=deferred unlocks the new
-        // payment-optional booking path. An invalid value fails closed at
-        // startup, same as STORAGE_PROVIDER above, never silently falling
-        // back to either mode.
-        let financial_module_mode = FinancialModuleMode::parse(
-            &env::var("FINANCIAL_MODULE_MODE").unwrap_or_else(|_| "enabled".into()),
-        )
-        .unwrap_or_else(|error| panic!("FATAL: {error}"));
-
         // No implicit local storage installation or development credentials.
         let storage_setting = |name: &str| -> String {
             if environment == "development"
@@ -581,15 +524,6 @@ impl AppConfig {
                     )
                 })
             }),
-            payment_reservation_window_secs: env::var("PAYMENT_RESERVATION_WINDOW_SECS")
-                .map(|p| {
-                    p.parse().unwrap_or_else(|_| {
-                        panic!(
-                            "FATAL: PAYMENT_RESERVATION_WINDOW_SECS must be a valid integer."
-                        )
-                    })
-                })
-                .unwrap_or(600),
             consultation_trace_retention_days: env::var("CONSULTATION_TRACE_RETENTION_DAYS")
                 .map(|v| {
                     v.parse::<u32>()
@@ -658,7 +592,6 @@ impl AppConfig {
                 })
             })
             .unwrap_or(21_600),
-            webhook_hmac_secret: require("WEBHOOK_HMAC_SECRET"),
             agora_webhook_hmac_secret: env::var("AGORA_WEBHOOK_HMAC_SECRET").unwrap_or_default(),
             storage_bucket: if storage_provider == StorageProvider::Azure {
                 env::var("AZURE_STORAGE_CLINICAL_CONTAINER")
@@ -705,7 +638,6 @@ impl AppConfig {
                     require("PUBLIC_API_BASE_URL")
                 }
             }),
-            financial_module_mode,
             environment,
             seed_dev_data,
             dev_auth_otp_enabled: boolean("DEV_AUTH_OTP_ENABLED"),
@@ -787,10 +719,6 @@ impl AppConfig {
     /// single "can a code be delivered at all" check the OTP paths use.
     pub fn email_configured(&self) -> bool {
         self.resend_api_key.is_some() && self.resend_sender.is_some()
-    }
-
-    pub fn financial_module_deferred(&self) -> bool {
-        matches!(self.financial_module_mode, FinancialModuleMode::Deferred)
     }
 
     /// Remediation E1: decoded erasure-journal secrets, when configured.
@@ -1380,7 +1308,7 @@ fn validate_storage_configuration(config: &AppConfig) -> Result<(), &'static str
 mod startup_mode_tests {
     use super::{
         valid_recovery_operator_digest, valid_storage_name, validate_password_reset_policy,
-        validate_startup_mode, FinancialModuleMode, StorageProvider,
+        validate_startup_mode, StorageProvider,
     };
 
     #[test]
@@ -1466,24 +1394,6 @@ mod startup_mode_tests {
     }
 
     #[test]
-    fn financial_module_mode_selection_is_explicit() {
-        assert_eq!(
-            FinancialModuleMode::parse("enabled"),
-            Ok(FinancialModuleMode::Enabled)
-        );
-        assert_eq!(
-            FinancialModuleMode::parse("deferred"),
-            Ok(FinancialModuleMode::Deferred)
-        );
-        assert_eq!(
-            FinancialModuleMode::parse("ENABLED"),
-            Ok(FinancialModuleMode::Enabled)
-        );
-        assert!(FinancialModuleMode::parse("off").is_err());
-        assert!(FinancialModuleMode::parse("").is_err());
-    }
-
-    #[test]
     fn azure_names_follow_storage_service_constraints() {
         assert!(valid_storage_name("hellodoctor", 24));
         assert!(valid_storage_name("article-media", 63));
@@ -1508,8 +1418,8 @@ mod startup_mode_tests {
 #[cfg(test)]
 pub(crate) mod remediation_e3_tests {
     use super::{
-        validate_email_configuration, validate_storage_configuration, AppConfig,
-        FinancialModuleMode, StorageProvider, STANDARD,
+        validate_email_configuration, validate_storage_configuration, AppConfig, StorageProvider,
+        STANDARD,
     };
     use base64::Engine as _;
 
@@ -1533,7 +1443,6 @@ pub(crate) mod remediation_e3_tests {
             db_finance_worker_password: "SYNTH_FINANCE_PW_555555".into(),
             db_pool_max_connections_per_role: 10,
             db_pool_max_connections_api_role_override: None,
-            payment_reservation_window_secs: 600,
             max_active_users: 1200,
             consultation_trace_retention_days: 5,
             global_ip_rate_limit_per_min: 120,
@@ -1549,7 +1458,6 @@ pub(crate) mod remediation_e3_tests {
             doctor_app_min_build: 0,
             agora_token_window_after_mins: 60,
             consultation_live_reservation_max_secs: 21_600,
-            webhook_hmac_secret: "SYNTH_WEBHOOK_HMAC_BBBBBB".into(),
             agora_webhook_hmac_secret: "SYNTH_AGORA_WEBHOOK_HMAC_CCCCCC".into(),
             storage_bucket: "helodoc-medical-records".into(),
             storage_endpoint: "https://example-endpoint.invalid".into(),
@@ -1568,7 +1476,6 @@ pub(crate) mod remediation_e3_tests {
             storage_local_root: None,
             azure_storage_account_key_risk_acknowledged: true,
             public_api_base_url: "https://api.example.invalid".into(),
-            financial_module_mode: FinancialModuleMode::Enabled,
             environment: "production".into(),
             seed_dev_data: false,
             dev_auth_otp_enabled: false,
@@ -1613,7 +1520,6 @@ pub(crate) mod remediation_e3_tests {
             "SYNTH_JWT_PRIVATE_777777",
             "SYNTH_TOTP_KEY_999999",
             "SYNTH_AGORA_CERT_AAAAAA",
-            "SYNTH_WEBHOOK_HMAC_BBBBBB",
             "SYNTH_AGORA_WEBHOOK_HMAC_CCCCCC",
             "SYNTH_STORAGE_ACCESS_KEY_DDDDDD",
             "SYNTH_STORAGE_SECRET_KEY_EEEEEE",

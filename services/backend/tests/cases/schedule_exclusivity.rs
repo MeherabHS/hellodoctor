@@ -8,10 +8,8 @@
 //!   4/5. Concurrent booking across genuinely independent DB transactions
 //!   6. Rescheduling into a conflicting Patient appointment
 //!   7. Rescheduling into a conflicting Doctor appointment
-//!   8. Rejected reschedule preserves the original booking + its finances
-//!   9. Expired payment-hold reclamation
-//!  10. Concurrent hold-expiry workers (SKIP LOCKED partitioning)
-//!  11. Payment confirmation racing hold expiration
+//!   8. Rejected reschedule preserves the original booking
+//!  (9-11, payment-hold expiry, were removed with the payment integration.)
 //!  12. Doctor-slot time change that would create a conflict
 //!  13/14. Migration preflight fail-closed + rollback/reapply data safety
 //!  15. RLS: the new columns stay scoped by the existing Patient-ownership policy
@@ -38,12 +36,8 @@ use super::*;
 use chrono::SubsecRound;
 use chrono::TimeZone;
 use hellodoctor_backend::error::AppError;
-use hellodoctor_backend::services::{
-    document_storage_service::DocumentStorageService,
-    notification_scheduler::{
-        run_expired_upload_cleanup, run_greeting_pass, run_health_education_pass,
-        run_hold_expiry_sweep, run_hold_notification_pass, run_holiday_pass,
-    },
+use hellodoctor_backend::services::notification_scheduler::{
+    run_greeting_pass, run_health_education_pass, run_holiday_pass,
 };
 
 // ============================================================================
@@ -96,10 +90,18 @@ async fn new_doctor(pool: &PgPool) -> Uuid {
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO doctor_profiles (id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, consultation_fee_video, consultation_fee_chat, residential_address, verified_phone, is_verified, created_at, updated_at) \
-         VALUES ($1,$2,'Schedule Exclusivity Test Doctor',$3,'KMPDC','KE','General Practice',5,'Test Hospital',500.00,300.00,'Test Address','+254700000000',true,NOW(),NOW())",
-    )
+    // The migration tests below run this on schemas older than
+    // 20261222000024_remove_payments, where the fee columns are NOT NULL.
+    let fees = if has_column(pool, "doctor_profiles", "consultation_fee_video").await {
+        (", consultation_fee_video, consultation_fee_chat", ",0,0")
+    } else {
+        ("", "")
+    };
+    sqlx::query(&format!(
+        "INSERT INTO doctor_profiles (id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, residential_address, verified_phone, is_verified, created_at, updated_at{}) \
+         VALUES ($1,$2,'Schedule Exclusivity Test Doctor',$3,'KMPDC','KE','General Practice',5,'Test Hospital','Test Address','+254700000000',true,NOW(),NOW(){})",
+        fees.0, fees.1
+    ))
     .bind(profile_id)
     .bind(user_id)
     .bind(format!("LIC-{}", profile_id.to_string()[0..12].to_uppercase()))
@@ -107,6 +109,19 @@ async fn new_doctor(pool: &PgPool) -> Uuid {
     .await
     .unwrap();
     profile_id
+}
+
+/// Whether `table.column` exists in the schema the test is running against.
+async fn has_column(pool: &PgPool, table: &str, column: &str) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM information_schema.columns \
+         WHERE table_schema='public' AND table_name=$1 AND column_name=$2)",
+    )
+    .bind(table)
+    .bind(column)
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }
 
 /// Inserts an `AVAILABLE` slot directly, bypassing `POST /doctor/slots`'s own
@@ -137,8 +152,7 @@ async fn raw_slot(
 }
 
 /// Books `slot_id` for `doctor_id` through the real HTTP booking endpoint and
-/// immediately confirms it via a signed payment webhook, landing the
-/// appointment in `CONFIRMED`. Unlike `book_and_confirm`/`milestone_book_chat`
+/// lands the appointment in `CONFIRMED` (bookings are free). Unlike `book_and_confirm`/`milestone_book_chat`
 /// this lets the caller pick exactly which slot (and therefore which time) is
 /// booked, which every overlap scenario below depends on.
 async fn book_and_confirm_at(
@@ -151,11 +165,10 @@ async fn book_and_confirm_at(
         "doctor_id": doctor_id,
         "slot_id": slot_id,
         "modality": "VIDEO",
-        "gateway": "MPESA",
         "chief_complaint": "Schedule exclusivity regression fixture"
     });
     let idem_key = Uuid::new_v4().to_string();
-    // `role_pool` (this file) gives each test's payment-worker pool a 100ms
+    // `role_pool` (this file) gives each test's booking-worker pool a 100ms
     // idle timeout, and `begin_authed_as` (production) fails a connection
     // acquire closed after 250ms. On a host where establishing a fresh
     // Postgres connection is itself slow, the pool's one warm connection can
@@ -185,20 +198,6 @@ async fn book_and_confirm_at(
     unreachable!()
 }
 
-async fn confirm_via_webhook(app: &axum::Router, payment_session_id: Uuid) {
-    let payload = serde_json::json!({
-        "payment_session_id": payment_session_id,
-        "transaction_reference": format!("MPESA-TEST-{}", Uuid::new_v4()),
-        "status": "SUCCESS",
-        "event_timestamp": chrono::Utc::now().to_rfc3339(),
-        "provider_event_id": Uuid::new_v4().to_string(),
-    });
-    let body_str = serde_json::to_string(&payload).unwrap();
-    let sig = sign_webhook_body(&body_str, TEST_WEBHOOK_SECRET);
-    let res = send_webhook_provider(app, "mpesa", &body_str, &sig).await;
-    assert_eq!(res.status(), StatusCode::OK);
-}
-
 /// End-to-end booking fixture: books `slot_id` for `doctor_id` and confirms
 /// it, returning the new `appointment_id`. Fails the test loudly if either
 /// step is rejected, since every test using this expects the setup itself to
@@ -217,16 +216,14 @@ async fn book_confirmed(
         StatusCode::CREATED,
         "fixture booking failed: {body}"
     );
-    let appointment_id = uid(body["data"]["appointment_id"].as_str().unwrap());
-    let payment_session_id = uid(body["data"]["payment_session_id"].as_str().unwrap());
-    confirm_via_webhook(app, payment_session_id).await;
-    appointment_id
+    assert_eq!(body["data"]["status"], "CONFIRMED");
+    uid(body["data"]["appointment_id"].as_str().unwrap())
 }
 
 /// Directly inserts a `CONFIRMED` appointment for `(patient_id, doctor_id,
 /// slot_id)`, exercising the `appointments_slot_period` trigger and the two
-/// exclusion constraints exactly as a real booking would, without the HTTP/
-/// payment machinery around it. Used by the low-level concurrency and
+/// exclusion constraints exactly as a real booking would, without the HTTP
+/// machinery around it. Used by the low-level concurrency and
 /// trigger tests, which need to isolate the constraint itself.
 async fn insert_confirmed<'e, E: sqlx::PgExecutor<'e>>(
     executor: E,
@@ -236,8 +233,8 @@ async fn insert_confirmed<'e, E: sqlx::PgExecutor<'e>>(
 ) -> Result<Uuid, sqlx::Error> {
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, consultation_fee, created_at, updated_at) \
-         VALUES ($1,$2,$3,$4,$5,'VIDEO','CONFIRMED',100.00,clock_timestamp(),clock_timestamp())",
+        "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, created_at, updated_at) \
+         VALUES ($1,$2,$3,$4,$5,'VIDEO','CONFIRMED',clock_timestamp(),clock_timestamp())",
     )
     .bind(id)
     .bind(format!("APT-TEST-{}", id.to_string()[0..8].to_uppercase()))
@@ -288,7 +285,7 @@ async fn test_same_patient_overlapping_appointment_with_different_doctor_rejecte
 
     let active_for_patient: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM appointments WHERE patient_id=(SELECT patient_id FROM appointments WHERE slot_id=$1) \
-         AND status IN ('PENDING_PAYMENT','CONFIRMED','WAITING','IN_CONSULTATION')",
+         AND status IN ('CONFIRMED','WAITING','IN_CONSULTATION')",
     )
     .bind(d1_slot)
     .fetch_one(&pool)
@@ -350,7 +347,7 @@ async fn test_partial_overlap_rejected_adjacent_interval_allowed(pool: PgPool) {
 
     let active_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM appointments a JOIN patient_profiles p ON p.id=a.patient_id \
-         WHERE p.full_name='Schedule Exclusivity Test Patient' AND a.status IN ('PENDING_PAYMENT','CONFIRMED','WAITING','IN_CONSULTATION')",
+         WHERE p.full_name='Schedule Exclusivity Test Patient' AND a.status IN ('CONFIRMED','WAITING','IN_CONSULTATION')",
     )
     .fetch_one(&pool)
     .await
@@ -419,7 +416,7 @@ async fn test_same_doctor_double_booking_across_distinct_slots_rejected_at_db_le
     );
 
     let doctor_active: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM appointments WHERE doctor_id=$1 AND status IN ('PENDING_PAYMENT','CONFIRMED','WAITING','IN_CONSULTATION')",
+        "SELECT COUNT(*) FROM appointments WHERE doctor_id=$1 AND status IN ('CONFIRMED','WAITING','IN_CONSULTATION')",
     )
     .bind(subject_doctor)
     .fetch_one(&pool)
@@ -666,12 +663,6 @@ async fn test_reschedule_into_conflicting_patient_appointment_rejected_preserves
             .fetch_one(&pool)
             .await
             .unwrap();
-    let original_transactions: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM transactions WHERE appointment_id=$1")
-            .bind(appointment1)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
 
     // A new slot for Doctor1 that overlaps appointment2's (Doctor2) time.
     let conflicting_target = raw_slot(
@@ -708,10 +699,8 @@ async fn test_reschedule_into_conflicting_patient_appointment_rejected_preserves
         schedule_slot_status(&pool, conflicting_target).await,
         "AVAILABLE"
     );
-    // "BOOKED", not "LOCKED_IN_PAYMENT": appointment1 was confirmed via the
-    // real payment webhook (`book_confirmed`), which transitions the slot
-    // past the payment-hold state. The rejected reschedule must not move it
-    // off that state either way.
+    // appointment1 was booked (`book_confirmed`); the rejected reschedule
+    // must not move its slot off BOOKED.
     assert_eq!(
         schedule_slot_status(&pool, d1_slot).await,
         "BOOKED".to_string()
@@ -726,17 +715,6 @@ async fn test_reschedule_into_conflicting_patient_appointment_rejected_preserves
     assert_eq!(
         reschedule_rows, 0,
         "no reschedule record may be written for a rejected attempt"
-    );
-
-    let transactions_after: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM transactions WHERE appointment_id=$1")
-            .bind(appointment1)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        transactions_after, original_transactions,
-        "financial state for the untouched appointment must not change just because a reschedule was attempted and rejected"
     );
 
     let _ = appointment2;
@@ -784,8 +762,7 @@ async fn test_reschedule_into_doctor_already_booked_slot_rejected_preserves_orig
         .await
         .unwrap();
     assert_eq!(after, original);
-    // "BOOKED", not "LOCKED_IN_PAYMENT": appointment2 was confirmed via the
-    // real payment webhook (`book_confirmed`).
+    // appointment2 was booked (`book_confirmed`).
     assert_eq!(
         schedule_slot_status(&pool, busy_slot).await,
         "BOOKED",
@@ -798,399 +775,6 @@ async fn test_reschedule_into_doctor_already_booked_slot_rejected_preserves_orig
             .await
             .unwrap();
     assert_eq!(reschedule_rows, 0);
-}
-
-// ============================================================================
-// 9. Expired payment-hold reclamation.
-// ============================================================================
-#[sqlx::test(migrations = "./migrations")]
-async fn test_expired_payment_hold_reclaimed_by_new_booking(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let (abandoner_id, _) = new_patient(&pool).await;
-    let (_newcomer_id, newcomer_token) = new_patient(&pool).await;
-
-    let start = Utc::now() + Duration::days(47);
-    let slot = raw_slot(&pool, doctor1(), start, start + Duration::minutes(30)).await;
-
-    // A stale, already-due hold: its explicit deadline is in the past, so the
-    // sweep/reclaim predicate (`COALESCE(hold_expires_at, ...) <=
-    // clock_timestamp()`) must treat it as abandoned.
-    let abandoned_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, consultation_fee, created_at, updated_at, hold_expires_at) \
-         VALUES ($1,$2,$3,$4,$5,'VIDEO','PENDING_PAYMENT',100.00,clock_timestamp()-interval '1 hour',clock_timestamp()-interval '1 hour',clock_timestamp()-interval '30 minutes')",
-    )
-    .bind(abandoned_id)
-    .bind(format!("APT-TEST-{}", abandoned_id.to_string()[0..8].to_uppercase()))
-    .bind(abandoner_id)
-    .bind(doctor1())
-    .bind(slot)
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query("UPDATE doctor_schedule_slots SET status='LOCKED_IN_PAYMENT' WHERE id=$1")
-        .bind(slot)
-        .execute(&pool)
-        .await
-        .unwrap();
-
-    let response = book_and_confirm_at(&app, &newcomer_token, doctor1(), slot).await;
-    let status = response.status();
-    let body = json_body(response).await;
-    assert_eq!(
-        status,
-        StatusCode::CREATED,
-        "a new booking must reclaim an abandoned, already-due hold on the slot it targets: {body}"
-    );
-
-    let abandoned_status: String =
-        sqlx::query_scalar("SELECT status::text FROM appointments WHERE id=$1")
-            .bind(abandoned_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(abandoned_status, "EXPIRED");
-
-    let new_appointment_id = uid(body["data"]["appointment_id"].as_str().unwrap());
-    let payment_session_id = uid(body["data"]["payment_session_id"].as_str().unwrap());
-    confirm_via_webhook(&app, payment_session_id).await;
-    let new_status: String =
-        sqlx::query_scalar("SELECT status::text FROM appointments WHERE id=$1")
-            .bind(new_appointment_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(new_status, "CONFIRMED");
-    assert_eq!(schedule_slot_status(&pool, slot).await, "BOOKED");
-}
-
-// ============================================================================
-// 10. Concurrent hold-expiry workers (multi-instance-safe sweep).
-// ============================================================================
-#[sqlx::test(migrations = "./migrations")]
-async fn test_concurrent_hold_expiry_workers_partition_without_double_processing(pool: PgPool) {
-    seed::seed_dev_data(&pool).await.expect("seed dev data");
-    const DUE_HOLDS: usize = 8;
-    const WORKERS: usize = 4;
-    let start = Utc::now() + Duration::days(48);
-    let mut appointment_ids = Vec::with_capacity(DUE_HOLDS);
-    let mut slot_ids = Vec::with_capacity(DUE_HOLDS);
-    for i in 0..DUE_HOLDS {
-        let (patient_id, _) = new_patient(&pool).await;
-        // Non-overlapping times/doctors: this test's subject is the sweep's
-        // own SKIP LOCKED partitioning, not the exclusion constraints, so no
-        // two fixtures here should ever contend with each other.
-        let doctor = if i % 2 == 0 { doctor1() } else { doctor2() };
-        let slot_start = start + Duration::hours(i as i64);
-        let slot = raw_slot(
-            &pool,
-            doctor,
-            slot_start,
-            slot_start + Duration::minutes(30),
-        )
-        .await;
-        let apt_id = Uuid::new_v4();
-        sqlx::query(
-            "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, consultation_fee, created_at, updated_at, hold_expires_at) \
-             VALUES ($1,$2,$3,$4,$5,'VIDEO','PENDING_PAYMENT',100.00,clock_timestamp()-interval '1 hour',clock_timestamp()-interval '1 hour',clock_timestamp()-interval '1 minute')",
-        )
-        .bind(apt_id)
-        .bind(format!("APT-TEST-{}", apt_id.to_string()[0..8].to_uppercase()))
-        .bind(patient_id)
-        .bind(doctor)
-        .bind(slot)
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query("UPDATE doctor_schedule_slots SET status='LOCKED_IN_PAYMENT' WHERE id=$1")
-            .bind(slot)
-            .execute(&pool)
-            .await
-            .unwrap();
-        appointment_ids.push(apt_id);
-        slot_ids.push(slot);
-    }
-
-    // WORKERS concurrent "scheduler instances", each repeatedly draining the
-    // due-hold queue with `FOR UPDATE SKIP LOCKED` until it sees nothing left.
-    let mut handles = Vec::with_capacity(WORKERS);
-    for _ in 0..WORKERS {
-        let pool = pool.clone();
-        handles.push(tokio::spawn(async move {
-            let mut expired_by_this_worker = Vec::new();
-            loop {
-                let mut tx = pool.begin().await.unwrap();
-                let batch = appointment_repo::expire_due_holds_batch(&mut tx, 900, 2)
-                    .await
-                    .unwrap();
-                tx.commit().await.unwrap();
-                if batch.is_empty() {
-                    break;
-                }
-                expired_by_this_worker.extend(batch);
-            }
-            expired_by_this_worker
-        }));
-    }
-    let mut all_expired = Vec::new();
-    for h in handles {
-        all_expired.extend(h.await.unwrap());
-    }
-
-    assert_eq!(
-        all_expired.len(),
-        DUE_HOLDS,
-        "every due hold must be expired exactly once across all concurrent workers combined"
-    );
-    let mut unique = all_expired.clone();
-    unique.sort();
-    unique.dedup();
-    assert_eq!(
-        unique.len(),
-        DUE_HOLDS,
-        "SKIP LOCKED must partition the work: no hold may be claimed and processed by two workers"
-    );
-
-    for apt_id in &appointment_ids {
-        let status: String =
-            sqlx::query_scalar("SELECT status::text FROM appointments WHERE id=$1")
-                .bind(apt_id)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(status, "EXPIRED");
-    }
-    for slot_id in &slot_ids {
-        assert_eq!(schedule_slot_status(&pool, *slot_id).await, "AVAILABLE");
-    }
-}
-
-// ============================================================================
-// 10b. Expired unpaid clinical records are purged from DB and storage.
-// ============================================================================
-#[sqlx::test(migrations = "./migrations")]
-async fn test_expired_unpaid_hold_purges_intake_metadata_and_objects(pool: PgPool) {
-    let (_app, pool, state) = test_app_and_state(pool).await;
-    let (patient_id, _) = new_patient(&pool).await;
-    let start = Utc::now() + Duration::days(51);
-    let slot = raw_slot(&pool, doctor1(), start, start + Duration::minutes(30)).await;
-    let appointment_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, consultation_fee, created_at, updated_at, hold_expires_at) \
-         VALUES ($1,$2,$3,$4,$5,'VIDEO','PENDING_PAYMENT',100.00,clock_timestamp()-interval '1 hour',clock_timestamp()-interval '1 hour',clock_timestamp()-interval '1 minute')",
-    )
-    .bind(appointment_id)
-    .bind(format!("APT-TEST-{}", &appointment_id.to_string()[0..8]))
-    .bind(patient_id)
-    .bind(doctor1())
-    .bind(slot)
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query("UPDATE doctor_schedule_slots SET status='LOCKED_IN_PAYMENT' WHERE id=$1")
-        .bind(slot)
-        .execute(&pool)
-        .await
-        .unwrap();
-
-    let key = format!("intake/{appointment_id}/purge-test.bin");
-    DocumentStorageService::put(&state, &key, b"temporary clinical record")
-        .await
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO appointment_clinical_intake (appointment_id,patient_id,chief_complaint,created_at,updated_at) VALUES ($1,$2,'temporary',$3,$3)",
-    )
-    .bind(appointment_id)
-    .bind(patient_id)
-    .bind(Utc::now())
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO prescription_intake_documents (id,appointment_id,patient_id,page_number,object_bucket,object_key,content_hash,file_size_bytes,mime_type,security_status) VALUES ($1,$2,$3,1,$4,$5,'hash',24,'image/jpeg','CLEAN')",
-    )
-    .bind(Uuid::new_v4())
-    .bind(appointment_id)
-    .bind(patient_id)
-    .bind(&state.config.storage_bucket)
-    .bind(&key)
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    assert_eq!(run_hold_expiry_sweep(&state).await.unwrap(), 1);
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM appointment_clinical_intake WHERE appointment_id=$1",
-        )
-        .bind(appointment_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap(),
-        0
-    );
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM prescription_intake_documents WHERE appointment_id=$1",
-        )
-        .bind(appointment_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap(),
-        0
-    );
-
-    run_expired_upload_cleanup(&state).await.unwrap();
-    run_hold_notification_pass(&state).await.unwrap();
-    run_hold_notification_pass(&state).await.unwrap();
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM notifications WHERE dedup_key=$1",)
-            .bind(format!("booking-hold-expired:{appointment_id}"))
-            .fetch_one(&pool)
-            .await
-            .unwrap(),
-        1
-    );
-    let storage = state.object_storage.as_ref().unwrap();
-    let missing = storage.get(&object_store::path::Path::from(key)).await;
-    assert!(matches!(missing, Err(object_store::Error::NotFound { .. })));
-    assert_eq!(
-        sqlx::query_scalar::<_, String>("SELECT status::text FROM appointments WHERE id=$1")
-            .bind(appointment_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap(),
-        "EXPIRED"
-    );
-
-    // A confirmed appointment's clinical record is outside the expiry job's
-    // predicate and must remain in both stores.
-    let confirmed_id = Uuid::new_v4();
-    let confirmed_slot = raw_slot(
-        &pool,
-        doctor1(),
-        start + Duration::days(1),
-        start + Duration::days(1) + Duration::minutes(30),
-    )
-    .await;
-    let confirmed_key = format!("intake/{confirmed_id}/retained.bin");
-    sqlx::query(
-        "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, consultation_fee, created_at, updated_at, hold_expires_at) VALUES ($1,$2,$3,$4,$5,'VIDEO','CONFIRMED',100.00,NOW(),NOW(),NULL)",
-    )
-    .bind(confirmed_id)
-    .bind(format!("APT-TEST-{}", &confirmed_id.to_string()[0..8]))
-    .bind(patient_id)
-    .bind(doctor1())
-    .bind(confirmed_slot)
-    .execute(&pool)
-    .await
-    .unwrap();
-    DocumentStorageService::put(&state, &confirmed_key, b"confirmed clinical record")
-        .await
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO prescription_intake_documents (id,appointment_id,patient_id,page_number,object_bucket,object_key,content_hash,file_size_bytes,mime_type,security_status) VALUES ($1,$2,$3,1,$4,$5,'hash',25,'image/jpeg','CLEAN')",
-    )
-    .bind(Uuid::new_v4())
-    .bind(confirmed_id)
-    .bind(patient_id)
-    .bind(&state.config.storage_bucket)
-    .bind(&confirmed_key)
-    .execute(&pool)
-    .await
-    .unwrap();
-    run_expired_upload_cleanup(&state).await.unwrap();
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM prescription_intake_documents WHERE appointment_id=$1",
-        )
-        .bind(confirmed_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap(),
-        1
-    );
-    assert!(state
-        .object_storage
-        .as_ref()
-        .unwrap()
-        .get(&object_store::path::Path::from(confirmed_key))
-        .await
-        .is_ok());
-}
-
-// ============================================================================
-// 11. Payment confirmation racing hold expiration.
-// ============================================================================
-#[sqlx::test(migrations = "./migrations")]
-async fn test_payment_confirmation_races_hold_expiration_exactly_one_outcome(pool: PgPool) {
-    seed::seed_dev_data(&pool).await.expect("seed dev data");
-    const TRIALS: usize = 10;
-    for trial in 0..TRIALS {
-        let (patient_id, _) = new_patient(&pool).await;
-        let start = Utc::now() + Duration::days(49) + Duration::hours(trial as i64);
-        let slot = raw_slot(&pool, doctor1(), start, start + Duration::minutes(30)).await;
-        let apt_id = Uuid::new_v4();
-        sqlx::query(
-            "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, consultation_fee, created_at, updated_at, hold_expires_at) \
-             VALUES ($1,$2,$3,$4,$5,'VIDEO','PENDING_PAYMENT',100.00,clock_timestamp()-interval '1 hour',clock_timestamp()-interval '1 hour',clock_timestamp()-interval '1 minute')",
-        )
-        .bind(apt_id)
-        .bind(format!("APT-TEST-{}", apt_id.to_string()[0..8].to_uppercase()))
-        .bind(patient_id)
-        .bind(doctor1())
-        .bind(slot)
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query("UPDATE doctor_schedule_slots SET status='LOCKED_IN_PAYMENT' WHERE id=$1")
-            .bind(slot)
-            .execute(&pool)
-            .await
-            .unwrap();
-
-        let confirm_pool = pool.clone();
-        let expire_pool = pool.clone();
-        let confirm = tokio::spawn(async move {
-            let mut tx = confirm_pool.begin().await.unwrap();
-            let confirmed = appointment_repo::confirm_payment_if_pending(&mut *tx, apt_id, 900)
-                .await
-                .unwrap();
-            tx.commit().await.unwrap();
-            confirmed
-        });
-        let expire = tokio::spawn(async move {
-            let mut tx = expire_pool.begin().await.unwrap();
-            let expired = appointment_repo::expire_abandoned_hold_for_slot(&mut tx, slot, 900)
-                .await
-                .unwrap();
-            tx.commit().await.unwrap();
-            !expired.is_empty()
-        });
-        let (confirmed, expired) = tokio::join!(confirm, expire);
-        let confirmed = confirmed.unwrap();
-        let expired = expired.unwrap();
-
-        assert!(
-            confirmed ^ expired,
-            "exactly one of {{confirm, expire}} must win this race on trial {trial}, never both and never neither"
-        );
-
-        let final_status: String =
-            sqlx::query_scalar("SELECT status::text FROM appointments WHERE id=$1")
-                .bind(apt_id)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        let slot_status = schedule_slot_status(&pool, slot).await;
-        if confirmed {
-            assert_eq!(final_status, "CONFIRMED", "trial {trial}");
-            assert_eq!(slot_status, "LOCKED_IN_PAYMENT", "trial {trial}: a confirmed booking's slot stays locked for the consultation, it is not re-opened");
-        } else {
-            assert_eq!(final_status, "EXPIRED", "trial {trial}");
-            assert_eq!(slot_status, "AVAILABLE", "trial {trial}");
-        }
-    }
 }
 
 // ============================================================================
@@ -1348,10 +932,16 @@ async fn legacy_appointment(
     status: &str,
 ) -> Uuid {
     let id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, consultation_fee, created_at, updated_at) \
-         VALUES ($1,$2,$3,$4,$5,'VIDEO',$6::appointment_status_enum,100.00,clock_timestamp(),clock_timestamp())",
-    )
+    let fee = if has_column(pool, "appointments", "consultation_fee").await {
+        (", consultation_fee", ",0")
+    } else {
+        ("", "")
+    };
+    sqlx::query(&format!(
+        "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, created_at, updated_at{}) \
+         VALUES ($1,$2,$3,$4,$5,'VIDEO',$6::appointment_status_enum,clock_timestamp(),clock_timestamp(){})",
+        fee.0, fee.1
+    ))
     .bind(id)
     .bind(format!("APT-LEGACY-{}", id.to_string()[0..8].to_uppercase()))
     .bind(patient_id)
@@ -1520,7 +1110,7 @@ async fn test_schedule_exclusivity_migration_rollback_and_reapply_preserves_data
 
 // ============================================================================
 // 15. RLS: the new columns stay scoped by the existing Patient-ownership
-// policy — adding slot_period/hold_expires_at must not widen what a Patient
+// policy — adding slot_period must not widen what a Patient
 // can see of someone else's appointment.
 // ============================================================================
 #[sqlx::test(migrations = "./migrations")]
@@ -1541,17 +1131,15 @@ async fn test_schedule_exclusivity_columns_respect_existing_patient_rls(pool: Pg
     let other_ctx = isolation_ctx(UserId::from(other_user), UserRole::Patient);
     let mut tx = state.begin_authed(&other_ctx).await.unwrap();
     #[allow(clippy::type_complexity)]
-    let visible: Option<(
-        sqlx::postgres::types::PgRange<DateTime<Utc>>,
-        Option<DateTime<Utc>>,
-    )> = sqlx::query_as("SELECT slot_period, hold_expires_at FROM appointments WHERE id=$1")
-        .bind(appointment_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .unwrap();
+    let visible: Option<(sqlx::postgres::types::PgRange<DateTime<Utc>>,)> =
+        sqlx::query_as("SELECT slot_period FROM appointments WHERE id=$1")
+            .bind(appointment_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .unwrap();
     assert!(
         visible.is_none(),
-        "a different Patient must not be able to read even the new slot_period/hold_expires_at columns of someone else's appointment — row-level security covers the whole row, not just the pre-existing columns"
+        "a different Patient must not be able to read even the new slot_period column of someone else's appointment — row-level security covers the whole row, not just the pre-existing columns"
     );
 }
 
@@ -1567,249 +1155,6 @@ async fn test_schedule_exclusivity_columns_respect_existing_patient_rls(pool: Pg
 // two boolean columns) is simple enough that correctness of its end state
 // is the meaningful thing to verify.
 // ============================================================================
-
-/// Inserts a `PENDING_PAYMENT` appointment directly, with a caller-chosen
-/// `hold_expires_at`, bypassing the booking API — these tests care about the
-/// scheduler pass's own behavior, not the booking flow that normally creates
-/// this state.
-async fn pending_hold_appointment(
-    pool: &PgPool,
-    patient_id: Uuid,
-    hold_expires_at: DateTime<Utc>,
-) -> Uuid {
-    // One hour apart per call: random starts could overlap the same Doctor's
-    // earlier slot in this test (no_overlapping_slots), a ~1% CI flake.
-    static NEXT_HOUR: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-    let hour = NEXT_HOUR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let start = Utc::now() + Duration::days(60) + Duration::hours(hour);
-    let slot = raw_slot(pool, doctor1(), start, start + Duration::minutes(30)).await;
-    let appointment_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, consultation_fee, created_at, updated_at, hold_expires_at) \
-         VALUES ($1,$2,$3,$4,$5,'VIDEO','PENDING_PAYMENT',100.00,clock_timestamp(),clock_timestamp(),$6)",
-    )
-    .bind(appointment_id)
-    .bind(format!("APT-TEST-{}", &appointment_id.to_string()[0..8]))
-    .bind(patient_id)
-    .bind(doctor1())
-    .bind(slot)
-    .bind(hold_expires_at)
-    .execute(pool)
-    .await
-    .unwrap();
-    appointment_id
-}
-
-async fn hold_created_count(pool: &PgPool, appointment_id: Uuid) -> i64 {
-    sqlx::query_scalar("SELECT COUNT(*) FROM notifications WHERE dedup_key=$1")
-        .bind(format!("booking-hold-created:{appointment_id}"))
-        .fetch_one(pool)
-        .await
-        .unwrap()
-}
-
-/// Test 1 + 2 (combined): a brand-new pending hold gets exactly one
-/// notification on the first eligible tick, and a second tick neither
-/// duplicates it nor leaves the underlying "needs notification" signal
-/// still set — i.e. the scheduler's own SELECT now correctly reports this
-/// appointment as already handled, which is the actual mechanism under test.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_hold_notification_first_tick_creates_second_tick_sees_nothing_to_do(pool: PgPool) {
-    let (_app, pool, state) = test_app_and_state(pool).await;
-    let (patient_id, _) = new_patient(&pool).await;
-    let appointment_id =
-        pending_hold_appointment(&pool, patient_id, Utc::now() + Duration::minutes(8)).await;
-
-    run_hold_notification_pass(&state).await.unwrap();
-    assert_eq!(
-        hold_created_count(&pool, appointment_id).await,
-        1,
-        "first eligible tick must create exactly one booking-hold-created notification"
-    );
-
-    let needs_after_first: bool = sqlx::query_scalar(
-        "SELECT NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedup_key = 'booking-hold-created:' || $1::uuid::text)",
-    )
-    .bind(appointment_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert!(
-        !needs_after_first,
-        "the scheduler's own SELECT must now report this appointment as not needing the hold-created notification — this is the exact condition that lets the Rust loop skip user_language()/render()/insert_if_new() entirely on the next tick"
-    );
-
-    run_hold_notification_pass(&state).await.unwrap();
-    assert_eq!(
-        hold_created_count(&pool, appointment_id).await,
-        1,
-        "a second tick must not create a duplicate row (belt-and-suspenders: both the new skip-logic and the pre-existing dedup_key unique constraint protect this)"
-    );
-}
-
-/// Test 3: multiple simultaneously-pending holds each get their own,
-/// correctly-targeted notification in one pass — the new NOT EXISTS columns
-/// must be evaluated per-row, not accidentally shared/cached across rows.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_hold_notification_multiple_pending_holds_each_get_own_notification(pool: PgPool) {
-    let (_app, pool, state) = test_app_and_state(pool).await;
-    let (patient_a, _) = new_patient(&pool).await;
-    let (patient_b, _) = new_patient(&pool).await;
-    let (patient_c, _) = new_patient(&pool).await;
-    let apt_a = pending_hold_appointment(&pool, patient_a, Utc::now() + Duration::minutes(9)).await;
-    let apt_b = pending_hold_appointment(&pool, patient_b, Utc::now() + Duration::minutes(7)).await;
-    let apt_c = pending_hold_appointment(&pool, patient_c, Utc::now() + Duration::minutes(5)).await;
-
-    run_hold_notification_pass(&state).await.unwrap();
-
-    for apt in [apt_a, apt_b, apt_c] {
-        assert_eq!(
-            hold_created_count(&pool, apt).await,
-            1,
-            "each independently pending hold must receive exactly its own notification"
-        );
-    }
-    // Cross-check isolation: appointment A's notification must reference
-    // appointment A specifically, not bleed onto B or C.
-    let linked_appointment: Uuid =
-        sqlx::query_scalar("SELECT related_entity_id FROM notifications WHERE dedup_key=$1")
-            .bind(format!("booking-hold-created:{apt_a}"))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(linked_appointment, apt_a);
-}
-
-/// Test 4: two scheduler passes racing concurrently (simulating two
-/// instances, or an overlapping tick) must still leave exactly one
-/// notification row — the dedup_key unique constraint (insert_if_new's
-/// 23505 catch) remains the authoritative safeguard; the new skip-logic is
-/// purely an optimization on top of it, never a replacement for it.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_hold_notification_concurrent_passes_no_duplicate(pool: PgPool) {
-    let (_app, pool, state) = test_app_and_state(pool).await;
-    let (patient_id, _) = new_patient(&pool).await;
-    let appointment_id =
-        pending_hold_appointment(&pool, patient_id, Utc::now() + Duration::minutes(8)).await;
-
-    let (r1, r2) = tokio::join!(
-        run_hold_notification_pass(&state),
-        run_hold_notification_pass(&state)
-    );
-    r1.unwrap();
-    r2.unwrap();
-
-    assert_eq!(
-        hold_created_count(&pool, appointment_id).await,
-        1,
-        "concurrent scheduler passes must never persist more than one notification for the same hold"
-    );
-}
-
-/// Test 6: a freshly created hold notification is left in the normal
-/// pending-delivery state — this optimization only touches when creation is
-/// *attempted*, never the delivery/retry pipeline that follows creation.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_hold_notification_creation_leaves_normal_delivery_state(pool: PgPool) {
-    let (_app, pool, state) = test_app_and_state(pool).await;
-    let (patient_id, _) = new_patient(&pool).await;
-    let appointment_id =
-        pending_hold_appointment(&pool, patient_id, Utc::now() + Duration::minutes(8)).await;
-
-    run_hold_notification_pass(&state).await.unwrap();
-
-    let delivery_status: String =
-        sqlx::query_scalar("SELECT delivery_status::text FROM notifications WHERE dedup_key=$1")
-            .bind(format!("booking-hold-created:{appointment_id}"))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        delivery_status, "CREATED",
-        "creation-time skip-logic must not touch delivery_status — the existing delivery worker must still see this as a normal, undelivered notification (its default pre-claim state) eligible for its own retry mechanism"
-    );
-}
-
-/// Test 8: the unbounded-growth half of the bug (the EXPIRED-hold loop,
-/// which re-selected every historically-expired appointment forever since
-/// `appointment_expiry_cleanup_jobs` rows are never deleted). An appointment
-/// that already has its BOOKING_HOLD_EXPIRED notification (simulating
-/// deployment onto a database with real production history) must not be
-/// touched again, while a genuinely new expiry is still processed normally.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_expired_hold_pass_skips_historical_already_notified_processes_new(pool: PgPool) {
-    let (_app, pool, state) = test_app_and_state(pool).await;
-
-    async fn expired_appointment_with_cleanup_job(pool: &PgPool, patient_id: Uuid) -> Uuid {
-        let start = Utc::now()
-            + Duration::days(61)
-            + Duration::seconds(rand::thread_rng().gen_range(0..1_000_000));
-        let slot = raw_slot(pool, doctor1(), start, start + Duration::minutes(30)).await;
-        let appointment_id = Uuid::new_v4();
-        sqlx::query(
-            "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, consultation_fee, created_at, updated_at, hold_expires_at) \
-             VALUES ($1,$2,$3,$4,$5,'VIDEO','EXPIRED',100.00,clock_timestamp()-interval '1 hour',clock_timestamp()-interval '1 hour',clock_timestamp()-interval '1 minute')",
-        )
-        .bind(appointment_id)
-        .bind(format!("APT-TEST-{}", &appointment_id.to_string()[0..8]))
-        .bind(patient_id)
-        .bind(doctor1())
-        .bind(slot)
-        .execute(pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO appointment_expiry_cleanup_jobs (appointment_id, object_bucket, object_keys) VALUES ($1,'test-bucket','{}')",
-        )
-        .bind(appointment_id)
-        .execute(pool)
-        .await
-        .unwrap();
-        appointment_id
-    }
-
-    let (historical_patient, _) = new_patient(&pool).await;
-    let historical_apt = expired_appointment_with_cleanup_job(&pool, historical_patient).await;
-    // Simulate this appointment having already been notified in the past,
-    // exactly like the 16,902 real rows found live in the benchmark dataset.
-    sqlx::query(
-        "INSERT INTO notifications (id, user_id, type, title, body, related_entity_type, related_entity_id, dedup_key) \
-         SELECT gen_random_uuid(), p.user_id, 'BOOKING_HOLD_EXPIRED', 'x', 'x', 'APPOINTMENT', $1, $2 \
-         FROM appointments a JOIN patient_profiles p ON p.id=a.patient_id WHERE a.id=$1",
-    )
-    .bind(historical_apt)
-    .bind(format!("booking-hold-expired:{historical_apt}"))
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    let (new_patient_id, _) = new_patient(&pool).await;
-    let new_apt = expired_appointment_with_cleanup_job(&pool, new_patient_id).await;
-
-    run_hold_notification_pass(&state).await.unwrap();
-
-    let historical_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM notifications WHERE dedup_key=$1")
-            .bind(format!("booking-hold-expired:{historical_apt}"))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        historical_count, 1,
-        "an already-notified historical expiry must not be re-rendered/re-inserted — this is the unbounded-growth half of the bug (16,902 live rows affected at discovery time)"
-    );
-
-    let new_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM notifications WHERE dedup_key=$1")
-            .bind(format!("booking-hold-expired:{new_apt}"))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        new_count, 1,
-        "a genuinely new expiry (no pre-existing notification) must still be processed normally in the same pass"
-    );
-}
 
 // ============================================================================
 // Milestone 8 Phase 6 (continued): the same "coarse once-per-period gate

@@ -27,7 +27,7 @@ $baseUrl = "http://${ip}:${Port}/api/v1"
 Write-Host "Building release APK against $baseUrl" -ForegroundColor Cyan
 Write-Host "(Make sure the backend is actually listening on 0.0.0.0, not just 127.0.0.1, and the phone is on the same network.)" -ForegroundColor Yellow
 
-flutter build apk --release --target-platform android-arm64 --split-per-abi --dart-define="API_BASE_URL=$baseUrl" --dart-define=ALLOW_INSECURE_HTTP=true --dart-define=DEV_PAYOUT_BINDING=true
+flutter build apk --release --target-platform android-arm64 --split-per-abi --dart-define="API_BASE_URL=$baseUrl" --dart-define=ALLOW_INSECURE_HTTP=true
 
 if ($LASTEXITCODE -eq 0) {
     Write-Host "`nBuilt APKs:" -ForegroundColor Green

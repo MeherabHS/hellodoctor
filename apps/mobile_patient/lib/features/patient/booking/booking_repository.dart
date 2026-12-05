@@ -56,20 +56,10 @@ class BookingRepository {
   /// [modality]: `'VIDEO'` or `'CHAT'`. [profileId]: `null` books for the
   /// caller's own self profile; a dependent's id scopes the appointment to
   /// that dependent instead (§5b — `AuthContext::acting_patient_profile_id`).
-  /// [paymentMethodId] must be a previously-saved `patient_payment_methods`
-  /// row's id (see [paymentMethods]/[addMpesaPaymentMethod]) — the backend
-  /// (`appointment_handlers::book_appointment`) resolves the real gateway
-  /// from it server-side and re-validates ownership, so this app never needs
-  /// to send a bare `gateway` string or re-collect payment details at
-  /// booking time once a method is saved. `null` is only valid when
-  /// [bookingPolicy] reported `paymentRequired == false` — the backend
-  /// itself is the only authority on that, and rejects a `null` method when
-  /// payment actually is required.
   Future<BookingResultDto> book({
     required String doctorId,
     required String slotId,
     required String modality,
-    required String? paymentMethodId,
     String? chiefComplaint,
     String? profileId,
   }) async {
@@ -80,7 +70,6 @@ class BookingRepository {
         'doctor_id': doctorId,
         'slot_id': slotId,
         'modality': modality,
-        if (paymentMethodId != null) 'payment_method_id': paymentMethodId,
         if (chiefComplaint != null && chiefComplaint.trim().isNotEmpty)
           'chief_complaint': chiefComplaint.trim(),
         if (profileId != null) 'profile_id': profileId,
@@ -91,84 +80,6 @@ class BookingRepository {
           screen: 'Booking', operation: 'book_appointment');
       rethrow;
     }
-  }
-
-  /// `GET /config/booking-policy` — the single server-controlled source of
-  /// truth for whether a booking about to be made requires payment. Checked
-  /// before the Fee/Payment-method UI is shown at all, never inferred
-  /// client-side.
-  Future<BookingPolicyDto> bookingPolicy() async {
-    try {
-      requireOnline();
-      final raw = _data(await api.get('/config/booking-policy'));
-      return BookingPolicyDto.fromJson(Map<String, dynamic>.from(raw as Map));
-    } catch (error, stack) {
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Booking', operation: 'load_booking_policy');
-      rethrow;
-    }
-  }
-
-  /// `GET /patients/me/payment-methods` — the patient's own saved payment
-  /// instruments (scoped to [profileId] — `null` means the caller's own self
-  /// profile, a dependent's id means that dependent's own saved methods;
-  /// both are visible to whichever account guardians them, per
-  /// `fn_patient_profile_owned_by_caller`).
-  Future<List<PatientPaymentMethodDto>> paymentMethods(
-      {String? profileId}) async {
-    try {
-      requireOnline();
-      final raw = _listData(_data(await api.get('/patients/me/payment-methods',
-          query: profileId != null ? {'profile_id': profileId} : null)));
-      return raw
-          .map((e) => PatientPaymentMethodDto.fromJson(
-              Map<String, dynamic>.from(e as Map)))
-          .toList();
-    } catch (error, stack) {
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Booking', operation: 'load_payment_methods');
-      rethrow;
-    }
-  }
-
-  /// `POST /patients/me/payment-methods` — saves a new M-Pesa number. The
-  /// backend hard-stops (409) if the platform has no active M-Pesa provider
-  /// configured yet (`payment_provider_verification::verify_patient_payment_method`);
-  /// this call surfaces that honestly rather than pretending the method was
-  /// verified.
-  Future<PatientPaymentMethodDto> addMpesaPaymentMethod(String phoneNumber,
-      {String? profileId}) async {
-    try {
-      requireOnline();
-      final raw = _data(await api
-          .post('/patients/me/payment-methods', idempotent: true, data: {
-        'gateway': 'MPESA',
-        'account_identifier': phoneNumber,
-        if (profileId != null) 'profile_id': profileId,
-      }));
-      return PatientPaymentMethodDto.fromJson(
-          Map<String, dynamic>.from(raw as Map));
-    } catch (error, stack) {
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Booking', operation: 'add_payment_method');
-      rethrow;
-    }
-  }
-
-  /// Resume an owned booking's existing attempt. No client-created checkout URL.
-  Future<Uri> initiatePayment(String appointmentId) async {
-    requireOnline();
-    final raw = _data(await api.post('/appointments/$appointmentId/payment',
-        idempotent: true));
-    final uri = Uri.tryParse((raw as Map)['checkout_url']?.toString() ?? '');
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        uri.host.isEmpty ||
-        uri.host.endsWith('.invalid')) {
-      throw const ApiException(409,
-          'Payment service is currently unavailable. Please try again later.');
-    }
-    return uri;
   }
 
   /// `POST /appointments/:id/prescriptions` — `idempotent: true` since a

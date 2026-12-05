@@ -1,8 +1,8 @@
 //! Realistic multi-endpoint load test against a *running* `cargo run` server
 //! (not a unit/integration test — this hits real HTTP over the network stack,
 //! same as a real client would). Exercises the flows named in the user's
-//! load-testing brief: login, directory, slots, booking + payment init, RTC
-//! token issuance, chat, wallet reads, and an admin/"queue" read — not just
+//! load-testing brief: login, directory, slots, booking, RTC
+//! token issuance, chat, doctor reads, and an admin/"queue" read — not just
 //! `/healthz`.
 //!
 //! Usage (from services/backend/, with `cargo run` already serving on :8080,
@@ -138,7 +138,7 @@ async fn main() {
     // The JWT subject must be the doctor's `users.id`, not `doctor_profiles.id` —
     // every handler resolves `doctor_profiles` by `user_id = ctx.user_id`, so minting
     // with the profile id here silently 404s every doctor-scoped request (confirmed:
-    // this made 100% of "GET wallet summary" requests fail in an earlier run).
+    // this made 100% of doctor-scoped requests fail in an earlier run).
     let doctor_user_id = fetch_doctor_user_id(&pg, doctor_ids[0]).await;
     sqlx::query("INSERT INTO auth_sessions(id,user_id,token_family_id,refresh_token_hash,created_at,last_used_at,expires_at) SELECT gen_random_uuid(),id,id,'load-fixture-session-'||id::text,NOW(),NOW(),NOW()+INTERVAL '7 days' FROM users WHERE id=$1 OR id=$2 ON CONFLICT DO NOTHING")
         .bind(doctor_user_id).bind(Uuid::parse_str(hellodoctor_backend::seed::ADMIN_USER_ID).unwrap()).execute(&pg).await.expect("synthetic load-test sessions");
@@ -308,8 +308,8 @@ async fn main() {
                     local_samples.push(
                         timed_get(
                             &client,
-                            "GET wallet summary",
-                            "/api/v1/doctor/wallet/summary",
+                            "GET doctor duty",
+                            "/api/v1/doctor/duty",
                             &doctor_token,
                         )
                         .await,
@@ -477,7 +477,7 @@ async fn book_and_pay(
         .post(format!("{BASE_URL}/api/v1/appointments/book"))
         .bearer_auth(token)
         .header("Idempotency-Key", Uuid::new_v4().to_string())
-        .json(&json!({ "doctor_id": doctor_id, "slot_id": slot_id, "modality": "VIDEO", "gateway": "BKASH", "chief_complaint": "Load-test booking" }))
+        .json(&json!({ "doctor_id": doctor_id, "slot_id": slot_id, "modality": "VIDEO", "chief_complaint": "Load-test booking" }))
         .send()
         .await
     else {
@@ -510,49 +510,9 @@ async fn book_and_pay(
     else {
         return;
     };
-    let Some(payment_session_id) = book_body["data"]["payment_session_id"].as_str() else {
-        return;
-    };
 
-    let webhook_secret = env::var("WEBHOOK_HMAC_SECRET").unwrap_or_default();
-    let webhook_body = json!({
-        "payment_session_id": payment_session_id,
-        "transaction_reference": format!("LOADTEST-{}", Uuid::new_v4()),
-        "status": "SUCCESS",
-        "event_timestamp": Utc::now().to_rfc3339(),
-        "provider_event_id": Uuid::new_v4().to_string(),
-    });
-    let body_str = serde_json::to_string(&webhook_body).unwrap();
-    let sig = hmac_sign(&body_str, &webhook_secret);
-
-    let start = Instant::now();
-    let Ok(res) = client
-        .post(format!("{BASE_URL}/api/v1/webhooks/payment/bkash"))
-        .header("Content-Type", "application/json")
-        .header("X-Signature", sig)
-        .body(body_str)
-        .send()
-        .await
-    else {
-        samples.push(Sample {
-            label: "POST webhook confirm",
-            elapsed: start.elapsed(),
-            status: 0,
-        });
-        return;
-    };
-    let status = res.status().as_u16();
-    let ok = res.status().is_success();
-    samples.push(Sample {
-        label: "POST webhook confirm",
-        elapsed: start.elapsed(),
-        status,
-    });
-    if !ok {
-        return;
-    }
-
-    // The webhook handler creates the chat conversation as a side effect —
+    // The booking is CONFIRMED at once and its chat conversation is created
+    // right after commit —
     // look it up directly (this is test-harness orchestration, not something
     // a real client would do; a real client would discover it via its own
     // appointment-detail view).
@@ -569,13 +529,6 @@ async fn book_and_pay(
     booked.push((apt_id, conv_id));
 }
 
-fn hmac_sign(body: &str, secret: &str) -> String {
-    use hmac::{Hmac, Mac};
-    use sha2::Sha256;
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(secret.as_bytes()).unwrap();
-    mac.update(body.as_bytes());
-    hex::encode(mac.finalize().into_bytes())
-}
 
 async fn timed_get(
     client: &reqwest::Client,

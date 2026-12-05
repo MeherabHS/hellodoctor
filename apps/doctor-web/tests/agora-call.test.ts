@@ -15,9 +15,8 @@ test('no appointment selected shows the empty state regardless of call phase', (
 });
 
 test('an ineligible appointment is described by its own status, never by stale call phase', () => {
-  assert.equal(callStatusText(appointment({ status: 'PENDING_PAYMENT' }), false, 'connected', true), 'Waiting for payment confirmation');
   assert.equal(callStatusText(appointment({ status: 'COMPLETED' }), false, 'connected', true), 'Consultation completed');
-  for (const status of ['CANCELLED', 'EXPIRED', 'PREMATURE_TERMINATION', 'DISPUTED', 'REFUNDED'])
+  for (const status of ['CANCELLED', 'EXPIRED', 'PREMATURE_TERMINATION', 'DISPUTED'])
     assert.equal(callStatusText(appointment({ status }), false, 'connected', true), 'Call ended');
   assert.equal(callStatusText(appointment({ status: 'WAITING' }), false, 'connected', true), 'Upcoming appointment');
   assert.equal(callStatusTone('connected', false), 'slate', 'an ineligible appointment is never shown as green even mid-phase');

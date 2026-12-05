@@ -199,14 +199,13 @@ void validateMobileDeployment({
   required Uri baseUri,
   required bool allowHttp,
   required bool devOtp,
-  required bool devPayoutBinding,
 }) {
   if (!release && environment.isEmpty) return;
   if (!['development', 'test', 'staging', 'production'].contains(environment)) {
     throw StateError('An explicit valid ENVIRONMENT is required.');
   }
   if (environment != 'development' &&
-      (allowHttp || devOtp || devPayoutBinding)) {
+      (allowHttp || devOtp)) {
     throw StateError('Development flags are forbidden outside development.');
   }
   if (!allowsInsecureHttp(
@@ -257,7 +256,6 @@ class ApiClient {
         baseUri: baseUri,
         allowHttp: allowInsecureHttp,
         devOtp: const bool.fromEnvironment('DEV_AUTH_OTP_ENABLED'),
-        devPayoutBinding: const bool.fromEnvironment('DEV_PAYOUT_BINDING'),
       );
     }
     // API redirects must not downgrade transport or forward credentials to a
@@ -610,7 +608,7 @@ class ApiClient {
   /// consequential, not-already-structurally-safe mutations (schedule slot
   /// creation, chat send, prescription upload, consultation completion);
   /// skip it for naturally idempotent "set to this value" calls (duty,
-  /// profile, payout method) and reads.
+  /// profile) and reads.
   Future<Response<dynamic>> post(
     String path, {
     Object? data,

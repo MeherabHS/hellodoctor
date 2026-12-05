@@ -14,11 +14,7 @@
   (`debug_otp_code`) instead of actually dispatching SMS/email, precisely so
   this kind of local/device testing doesn't need a real SMS/email gateway.
 
-  Payment is confirmed the same way a real gateway webhook would: this script
-  computes the HMAC-SHA256 signature over the exact webhook body using
-  WEBHOOK_HMAC_SECRET read locally from .env (never printed), matching
-  handle_payment_webhook's real signature verification — no payment-flow code
-  is bypassed or weakened.
+  Bookings are free and CONFIRMED at once; there is no payment step.
 
   Usage: ./phonetest_seed_appointment.ps1 [-BaseUrl http://127.0.0.1:8380] [-LeadMinutes 8] [-DurationMinutes 20]
 #>
@@ -97,37 +93,12 @@ $booking = Invoke-Api -Method Post -Path "/appointments/book" -Token $patientTok
     doctor_id       = $doctorProfileId
     slot_id         = $slotId
     modality        = "VIDEO"
-    gateway         = "MPESA"
     chief_complaint = "Synthetic physical-device test consultation - no real clinical content."
 }
 $appointmentId = $booking.data.appointment_id
-$paymentSessionId = $booking.data.payment_session_id
-Write-Host "  Appointment $appointmentId booked, status PENDING_PAYMENT. payment_session_id=$paymentSessionId" -ForegroundColor Green
+Write-Host "  Appointment $appointmentId booked, status $($booking.data.status)." -ForegroundColor Green
 
-Write-Host "=== 5. Confirm payment via signed webhook (dev-mode HMAC, same as a real gateway callback) ===" -ForegroundColor Cyan
-$secret = Read-EnvValue "WEBHOOK_HMAC_SECRET"
-$eventTime = (Get-Date).ToUniversalTime().ToString($iso)
-$txnRef = "TEST-TXN-$([guid]::NewGuid())"
-$eventId = "TEST-EVT-$([guid]::NewGuid())"
-# Field order matches PaymentWebhookPayload's declaration; raw byte-for-byte
-# body is what's signed and what's sent, so no server-side/client-side JSON
-# re-serialization can ever disagree with the signature.
-$bodyObj = [ordered]@{
-    payment_session_id    = $paymentSessionId
-    transaction_reference = $txnRef
-    status                = "SUCCESS"
-    event_timestamp       = $eventTime
-    provider_event_id     = $eventId
-}
-$rawBody = $bodyObj | ConvertTo-Json -Compress
-$hmac = [System.Security.Cryptography.HMACSHA256]::new()
-$hmac.Key = [System.Text.Encoding]::UTF8.GetBytes($secret)
-$sigBytes = $hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($rawBody))
-$signature = ($sigBytes | ForEach-Object { $_.ToString("x2") }) -join ''
-$webhookResp = Invoke-RestMethod -Method Post -Uri "$Api/webhooks/payment/mpesa" -Headers @{ "X-Signature" = $signature } -ContentType "application/json" -Body $rawBody
-Write-Host "  Webhook accepted. Appointment status now: $($webhookResp.data.status)" -ForegroundColor Green
-
-Write-Host "=== 6. Verify appointment is CONFIRMED and Agora tokens mint for both participants ===" -ForegroundColor Cyan
+Write-Host "=== 5. Verify appointment is CONFIRMED and Agora tokens mint for both participants ===" -ForegroundColor Cyan
 $aptAsPatient = Invoke-Api -Method Get -Path "/appointments/$appointmentId" -Token $patientToken
 if ($aptAsPatient.data.status -ne "CONFIRMED") {
     throw "Expected CONFIRMED, got $($aptAsPatient.data.status)"

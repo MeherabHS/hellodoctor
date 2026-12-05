@@ -20,15 +20,12 @@ export interface ApiResponse<T> {
 }
 
 export interface AdminOverview {
-  modality_split?:{videoCount:number;chatCount:number;videoRevenue:string;chatRevenue:string};
+  modality_split?:{videoCount:number;chatCount:number};
   total_doctors: number;
   on_duty_doctors: number;
   pending_professional_verification: number;
   active_consultations: number;
   total_patients: number;
-  gross_volume: string;
-  platform_fees: string;
-  pending_disbursement: string;
   pending_grievances: number;
   unresolved_traces: number;
   system_health: "OPTIMAL" | "DEGRADED";
@@ -46,19 +43,11 @@ export interface AdminDoctor {
   residential_address: string;
   verified_phone: string;
   qualifications: string[];
-  consultation_fee_video: string;
-  consultation_fee_chat: string;
   is_on_duty: boolean;
   is_verified: boolean; // derived compatibility only
   professional_verification_status: "PENDING" | "VERIFIED" | "REJECTED";
   license_country: string;
   consultations_count: number;
-  lifetime_gross: string;
-  lifetime_fee_withheld: string;
-  lifetime_net: string;
-  pending_disbursement: string;
-  last_disbursement_at: string | null;
-  last_disbursement_amount: string;
 }
 
 export interface DoctorDossier {
@@ -73,77 +62,19 @@ export interface DoctorDossier {
   residential_address: string;
   verified_phone: string;
   qualifications: string[];
-  consultation_fee_video: string;
-  consultation_fee_chat: string;
   is_on_duty: boolean;
   is_verified: boolean; // derived compatibility only
   professional_verification_status: "PENDING" | "VERIFIED" | "REJECTED";
-  wallet: {
-    lifetime_gross: string;
-    lifetime_fee_withheld: string;
-    lifetime_net: string;
-    pending_disbursement: string;
-    last_disbursement_at: string | null;
-    last_disbursement_amount: string;
-  };
   encounters: Array<{
     appointment_id: string;
     appointment_number: string;
     patient_name: string;
     modality: string;
     status: string;
-    consultation_fee: string;
     created_at: string;
     clinical_outcome: string | null;
   }>;
-  disbursements: Array<{
-    id: string;
-    batch_id: string;
-    gross_amount: string;
-    platform_fee: string;
-    net_amount: string;
-    status: string;
-    created_at: string;
-  }>;
   disciplinary_warnings: string[];
-}
-
-export interface AdminTransaction {
-  id: string;
-  transaction_number: string;
-  appointment_id: string;
-  payment_session_id: string;
-  patient_name: string;
-  doctor_name: string;
-  gateway: "BKASH" | "NAGAD" | "CARD" | "MPESA" | "BANK_TRANSFER";
-  gateway_reference: string | null;
-  gross_amount: string;
-  platform_fee_amount: string;
-  net_amount: string;
-  payment_status:
-    | "INITIATED"
-    | "PAYMENT_HELD"
-    | "SETTLED_TO_DOCTOR"
-    | "DISBURSED"
-    | "REFUNDED_TO_PATIENT"
-    | "REFUND_PENDING"
-    | "FAILED";
-  reconciliation_required?: boolean;
-  created_at: string;
-  settled_at: string | null;
-}
-
-export interface FinanceSummary {
-  total_gross: string;
-  total_platform_fee: string;
-  total_net: string;
-  pending_disbursement: string;
-  // Kenya/KES-only deployment — bKash/Nagad are not live gateways here (see
-  // services/backend/src/api/v1/admin_handlers.rs::get_finance_summary).
-  gateway_volume: {
-    card: string;
-    mpesa: string;
-  };
 }
 
 export interface CommandTelemetry {
@@ -169,7 +100,6 @@ export interface CommandTelemetry {
     patient_presence_sequence?: number;
     doctor_presence_sequence?: number;
     needs_review?: boolean;
-    payment_status?: string | null;
     timeline_url?: string;
     /** Join window closed and nobody in the room: not live, left unclosed. */
     room_closed?: boolean;
@@ -227,7 +157,7 @@ export interface AdminSlot {
   doctor_name: string;
   start_time: string;
   end_time: string;
-  status: "AVAILABLE" | "BLOCKED" | "LOCKED_IN_PAYMENT" | "BOOKED" | "CANCELLED";
+  status: "AVAILABLE" | "BLOCKED" | "BOOKED" | "CANCELLED";
   created_at: string;
 }
 
@@ -253,7 +183,6 @@ export interface PatientDossier {
     doctor_name: string;
     modality: string;
     status: string;
-    fee: string;
     created_at: string;
     clinical_outcome: string | null;
   }>;
@@ -319,7 +248,7 @@ export interface AdminGrievance {
   target_type: "DOCTOR" | "SYSTEM";
   category: string;
   claim_summary: string;
-  status: "PENDING_REVIEW" | "UNDER_INVESTIGATION" | "REFUNDED" | "WARNED" | "DISMISSED";
+  status: "PENDING_REVIEW" | "UNDER_INVESTIGATION" | "WARNED" | "DISMISSED";
   created_at: string;
   telemetry: {
     duration_seconds: number;
@@ -409,6 +338,52 @@ export async function getAdminOverview(): Promise<AdminOverview> {
   return request<AdminOverview>("/admin/overview");
 }
 
+/** Referrals per Peer Navigator (staff name and counts; never a patient). */
+export interface PeerReferralRow { peer_id: string; peer_name: string; referrals: number; booked: number; held: number; held_percent: number | null }
+
+/** GHI Programme Dashboard: anonymised counts only (no identifiers). */
+export interface ProgrammeKpis {
+  period: { kind: 'days' | 'all' | 'range'; days: number | null; from: string; to: string; first_activity?: string | null };
+  peer: {
+    contacts: number; sessions_held: number; missed: number;
+    attendance_percent: number | null; patients_reached: number; referrals: number; referrals_booked: number;
+    referrals_held: number; referrals_held_percent: number | null; referrals_by_peer: PeerReferralRow[];
+    retention_cohort: number; retention_returned: number; retention_percent: number | null;
+  };
+  doctor: {
+    booked: number; attended: number; missed: number; cancelled: number;
+    attendance_percent: number | null; patients_reached: number; doctors_active: number;
+    retention_cohort: number; retention_returned: number; retention_percent: number | null;
+  };
+}
+
+/** The last N days, all history, or a range of Kenya calendar days (YYYY-MM-DD). */
+export type ProgrammePeriodQuery = { days: number } | { all: true } | { from: string; to: string };
+
+export function programmeQueryString(q: ProgrammePeriodQuery): string {
+  const params = new URLSearchParams();
+  if ('days' in q) params.set('days', String(q.days));
+  else if ('all' in q) params.set('period', 'all');
+  else { params.set('from', q.from); params.set('to', q.to); }
+  return params.toString();
+}
+
+export async function getProgrammeKpis(q: ProgrammePeriodQuery): Promise<ProgrammeKpis> {
+  return request<ProgrammeKpis>(`/admin/programme-kpis?${programmeQueryString(q)}`);
+}
+
+/** One Kenya calendar month of the GHI indicators (counts only). */
+export interface ProgrammeMonth {
+  month: string; from: string; to: string; in_progress: boolean;
+  peer: Omit<ProgrammeKpis['peer'], 'referrals_by_peer'>;
+  doctor: ProgrammeKpis['doctor'];
+}
+export interface ProgrammeHistory { first_activity: string | null; months: ProgrammeMonth[] }
+
+export async function getProgrammeHistory(): Promise<ProgrammeHistory> {
+  return request<ProgrammeHistory>('/admin/programme-kpis/history');
+}
+
 export async function getAdminDoctors(): Promise<AdminDoctor[]> {
   return request<AdminDoctor[]>("/admin/doctors");
 }
@@ -420,8 +395,6 @@ export async function createDoctor(payload: {
   experience_years: number;
   current_hospital: string;
   verified_phone: string;
-  consultation_fee_video: number;
-  consultation_fee_chat: number;
   residential_address?: string;
   qualifications?: string[];
 }): Promise<any> {
@@ -435,93 +408,13 @@ export async function getDoctorDossier(id: string): Promise<DoctorDossier> {
   return request<DoctorDossier>(`/admin/doctors/${id}/dossier`);
 }
 
-export async function initiateDisbursement(
-  period_start: string,
-  period_end: string
-): Promise<any> {
-  return request<any>("/admin/disbursements/initiate", {
-    method: "POST",
-    body: JSON.stringify({ period_start, period_end }),
-  });
-}
-
-export async function approveDisbursementItem(itemId: string): Promise<any> {
-  return request<any>(`/admin/disbursements/${encodeURIComponent(itemId)}/approve`, {
-    method: "POST",
-  });
-}
-
-export async function getAdminTransactions(month?: string): Promise<AdminTransaction[]> {
-  const query = month ? `?month=${encodeURIComponent(month)}` : '';
-  return request<AdminTransaction[]>(`/admin/finance/transactions${query}`);
-}
-
-export async function getFinanceSummary(month?: string): Promise<FinanceSummary> {
-  const query = month ? `?month=${encodeURIComponent(month)}` : '';
-  return request<FinanceSummary>(`/admin/finance/summary${query}`);
-}
-
-// Server-authoritative `FINANCIAL_MODULE_MODE` (`GET /config/booking-policy`).
-// The Admin Web client must never decide this independently — see
-// `services/backend/src/api/v1/config_handlers.rs`.
-export interface BookingPolicy { payment_required: boolean }
-export async function getBookingPolicy(): Promise<BookingPolicy> {
-  return request<BookingPolicy>('/config/booking-policy');
-}
-
-export async function getPayoutRouting(month?: string): Promise<any[]> {
-  const query = month ? `?month=${encodeURIComponent(month)}` : '';
-  return request<any[]>(`/admin/finance/payout-routing${query}`);
-}
-
-export async function finalizeFinancialPeriod(month: string): Promise<any> {
-  const [year, monthNumber] = month.split('-').map(Number);
-  return request<any>('/admin/finance/periods/finalize', {
-    method: 'POST', body: JSON.stringify({ year, month: monthNumber }),
-  });
-}
-
-// Finance refund-request resolution — the post-approval lifecycle a
-// grievance refund enters once a board adjudication records it (see
-// adjudicateGrievanceRefund below). Distinct from grievance adjudication
-// itself: this is Finance actually moving the refund through
-// APPROVED -> PROCESSING -> REFUNDED (or FAILED / RECONCILIATION_REQUIRED).
-export interface FinancialRefundRequest {
-  id: string;
-  grievance_id: string;
-  transaction_id: string;
-  approved_by: string;
-  approved_at: string;
-  currency: string;
-  amount: string;
-  previous_payment_status: string;
-  status: "APPROVED" | "PROCESSING" | "REFUNDED" | "FAILED" | "RECONCILIATION_REQUIRED";
-  provider_reference: string | null;
-  refunded_at: string | null;
-}
-
-export async function getRefundRequests(): Promise<FinancialRefundRequest[]> {
-  return request<FinancialRefundRequest[]>("/admin/finance/refund-requests");
-}
-
-export async function transitionRefundRequest(
-  id: string,
-  status: "PROCESSING" | "REFUNDED" | "FAILED" | "RECONCILIATION_REQUIRED",
-  provider_reference?: string
-): Promise<FinancialRefundRequest> {
-  return request<FinancialRefundRequest>(`/admin/finance/refund-requests/${encodeURIComponent(id)}/transition`, {
-    method: "POST",
-    body: JSON.stringify({ status, provider_reference: provider_reference || null }),
-  });
-}
-
 export async function getCommandTelemetry(): Promise<CommandTelemetry> {
   return request<CommandTelemetry>("/admin/command/telemetry");
 }
 
 export async function resolveConsultationRecovery(
   sessionId: string,
-  outcome: "RESOLVED_NO_SETTLEMENT" | "PENDING_FINANCE_ACTION",
+  outcome: "RESOLVED_NO_SETTLEMENT",
   reason: string
 ): Promise<{ resolution_id: string; result: string }> {
   return request<{ resolution_id: string; result: string }>(`/admin/consultations/${encodeURIComponent(sessionId)}/recovery-resolution`, {
@@ -690,16 +583,6 @@ export async function getAdminGrievances(): Promise<AdminGrievance[]> {
   return request<AdminGrievance[]>("/admin/grievances");
 }
 
-export async function adjudicateGrievanceRefund(
-  id: string,
-  audit_notes: string
-): Promise<any> {
-  return request<any>(`/admin/grievances/${id}/refund`, {
-    method: "POST",
-    body: JSON.stringify({ audit_notes }),
-  });
-}
-
 export async function adjudicateGrievanceWarn(
   id: string,
   audit_notes: string
@@ -743,33 +626,6 @@ export function rescheduleAppointment(id:string,slot_id:string,reason:string,gri
 
 export interface BookableDoctorSlot {id:string;start_time:string;end_time:string;status:string}
 export function getBookableDoctorSlots(doctor:string){return request<BookableDoctorSlot[]>(`/doctors/${encodeURIComponent(doctor)}/slots`);}
-
-// Platform merchant/payment-method configuration — "the body waiting for
-// the heart" (the real payment-gateway API key/driver). Never returns raw
-// or encrypted credentials; the backend strips both from every response.
-export interface PlatformPaymentMethod {
-  id: string; provider_code: string; label: string; currency: string;
-  masked_display: string; is_primary: boolean; is_active: boolean;
-  created_by: string; created_at: string; updated_at: string;
-}
-export function getPlatformPaymentMethods() {
-  return request<PlatformPaymentMethod[]>("/admin/platform-payment-methods");
-}
-export function savePlatformPaymentMethod(payload: {
-  provider_code: string; label: string; masked_display: string;
-  credentials: Record<string, string>; make_primary?: boolean;
-}) {
-  return request<PlatformPaymentMethod>("/admin/platform-payment-methods", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-export function setPrimaryPlatformPaymentMethod(id: string) {
-  return request<{ id: string; is_primary: boolean }>(`/admin/platform-payment-methods/${encodeURIComponent(id)}/set-primary`, { method: "POST" });
-}
-export function deactivatePlatformPaymentMethod(id: string) {
-  return request<{ id: string; is_active: boolean }>(`/admin/platform-payment-methods/${encodeURIComponent(id)}`, { method: "DELETE" });
-}
 
 // Admin Campaigns (Milestones 6B + 6C) — draft/review/approval lifecycle,
 // scheduling/pause/resume/cancel, dispatch monitoring. Dispatch itself is a

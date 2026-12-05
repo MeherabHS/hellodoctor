@@ -381,6 +381,12 @@ class PeerStatusPill extends StatelessWidget {
           PeerTokens.blue,
           PeerTokens.blueText
         ),
+      'MISSED' => (
+          'Missed',
+          Icons.event_busy_rounded,
+          PeerTokens.redSoft,
+          PeerTokens.red
+        ),
       'DECLINED' => (
           'Declined',
           Icons.close_rounded,
@@ -554,7 +560,10 @@ class PeerPrimaryButton extends StatelessWidget {
               disabledBackgroundColor: PeerTokens.green.withValues(alpha: 0.4),
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16)),
+              // The app font: a bare TextStyle here would replace the
+              // theme's and fall back to the system font.
               textStyle: TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
                   fontSize: height <= 46 ? 14 : 16,
                   fontWeight: FontWeight.w800)),
           onPressed: busy ? null : onPressed,

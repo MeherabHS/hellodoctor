@@ -42,7 +42,11 @@ ApiClient _api() {
 final _soon = DateTime.now().add(const Duration(hours: 2));
 
 PeerInboxItem _item(String id, String status,
-        {String name = 'Amina M.', String? chat, String type = 'CHAT'}) =>
+        {String name = 'Amina M.',
+        String? chat,
+        String type = 'CHAT',
+        DateTime? missedAt,
+        DateTime? referredAt}) =>
     PeerInboxItem(
         id: id,
         patientName: name,
@@ -52,7 +56,9 @@ PeerInboxItem _item(String id, String status,
         supportType: type,
         topic: 'Staying on track',
         status: status,
-        conversationId: chat);
+        conversationId: chat,
+        missedAt: missedAt,
+        referredAt: referredAt);
 
 class _FakeRepo extends PeerRepository {
   _FakeRepo(
@@ -67,6 +73,37 @@ class _FakeRepo extends PeerRepository {
   final List<PeerInboxItem> items;
   final List<PeerChatSummary>? chatList;
   final decisions = <String>[];
+  final referrals = <String>[];
+  @override
+  Future<List<ReferralDoctor>> referralDoctors(
+          {String? search, String? specialty}) async =>
+      [
+        ReferralDoctor(
+            id: 'd1',
+            name: 'Dr. Amina Hassan',
+            specialty: 'General Practice',
+            nextAvailable: DateTime.now().add(const Duration(hours: 2))),
+        const ReferralDoctor(
+            id: 'd2', name: 'Dr. Kevin Otieno', specialty: 'HIV Care'),
+      ];
+  @override
+  Future<PeerChatMessage> refer(
+      String chatId, String doctorId, String reason) async {
+    referrals.add('$chatId:$doctorId:$reason');
+    return PeerChatMessage(
+        id: 'm-ref',
+        senderId: 'me',
+        content: 'Doctor referral: Dr. Amina Hassan',
+        sentAt: DateTime.now(),
+        hasImage: false,
+        referral: PeerReferral(
+            id: 'f1',
+            doctorId: doctorId,
+            doctorName: 'Dr. Amina Hassan',
+            specialty: 'General Practice',
+            reason: reason));
+  }
+
   final created = <DateTime>[];
   final sent = <String>[];
   final images = <String>[];
@@ -120,6 +157,9 @@ class _FakeRepo extends PeerRepository {
   @override
   Future<PeerInboxItem> decide(String id, String action, {String? note}) async {
     decisions.add('$action:$id');
+    if (action == 'refer') {
+      return _item(id, 'ACCEPTED', chat: 'c1', referredAt: DateTime.now());
+    }
     return _item(id, action == 'accept' ? 'ACCEPTED' : 'COMPLETED', chat: 'c1');
   }
 
@@ -369,6 +409,72 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('mark-complete')));
     await tester.pumpAndSettle();
     expect(repo.decisions, ['accept:r1', 'complete:r1']);
+  });
+
+  testWidgets(
+      'a missed session reads Missed; the peer refers through select, reason, confirm',
+      (tester) async {
+    _phone(tester, height: 3400);
+    final repo = _FakeRepo();
+    await tester.pumpWidget(_host(PeerRequestDetailPage(
+        repo: repo,
+        request:
+            _item('r3', 'ACCEPTED', chat: 'c3', missedAt: DateTime.now()))));
+    await tester.pumpAndSettle();
+    expect(find.text('Missed'), findsOneWidget);
+    expect(find.textContaining('This session was missed'), findsOneWidget);
+    expect(find.byKey(const ValueKey('peer-referred')), findsNothing);
+    await tester.ensureVisible(find.byKey(const ValueKey('peer-detail-refer')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('peer-detail-refer')));
+    await tester.pumpAndSettle();
+
+    // 1. Select a doctor: Continue stays off until one is chosen.
+    expect(find.text('Refer to a Doctor'), findsOneWidget);
+    expect(find.text('HIV Care'), findsWidgets);
+    expect(find.textContaining('Next available: Today'), findsOneWidget);
+    final continueButton = find.descendant(
+        of: find.byKey(const ValueKey('referral-continue')),
+        matching: find.byType(FilledButton));
+    expect(tester.widget<FilledButton>(continueButton).onPressed, isNull);
+    await tester.tap(find.byKey(const ValueKey('referral-doctor-d1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('referral-continue')));
+    await tester.pumpAndSettle();
+
+    // 2. The reason is required (at least 10 characters).
+    expect(find.text('Referral Details'), findsOneWidget);
+    final review = find.descendant(
+        of: find.byKey(const ValueKey('referral-review')),
+        matching: find.byType(FilledButton));
+    await tester.enterText(
+        find.byKey(const ValueKey('referral-reason')), 'too short');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(review).onPressed, isNull);
+    const reason = 'Persistent symptoms, needs medical assessment.';
+    await tester.enterText(
+        find.byKey(const ValueKey('referral-reason')), reason);
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('referral-review')));
+    await tester.pumpAndSettle();
+
+    // 3. Confirm shows the doctor and the reason; nothing sent yet.
+    expect(find.text('Confirm Referral'), findsOneWidget);
+    expect(find.text(reason), findsOneWidget);
+    expect(repo.referrals, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('referral-send')));
+    await tester.pumpAndSettle();
+    expect(repo.referrals, ['c3:d1:$reason']);
+    expect(find.byKey(const ValueKey('peer-referred')), findsOneWidget);
+    expect(find.text('Refer to Another Doctor'), findsOneWidget);
+  });
+
+  testWidgets('a pending request cannot be referred', (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(_host(PeerRequestDetailPage(
+        repo: _FakeRepo(), request: _item('r1', 'PENDING'))));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('peer-detail-refer')), findsNothing);
   });
 
   testWidgets('schedule: presets set the range and create 10-minute slots',

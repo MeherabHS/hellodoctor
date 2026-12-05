@@ -63,7 +63,6 @@ pub fn android_channel_id(notification_type: &str, recipient_role: &str) -> &'st
             "REGISTRATION_VERIFIED" | "REGISTRATION_REJECTED" | "ARTICLE_STATUS_CHANGED" => {
                 "ACCOUNT_V3"
             }
-            "EARNING_CREDITED" | "PAYOUT_PAID" => "FINANCIAL_V3",
             _ => "GENERAL_V3",
         },
         // Patient and any other/unrecognized role share the Patient app's
@@ -72,9 +71,6 @@ pub fn android_channel_id(notification_type: &str, recipient_role: &str) -> &'st
         _ => match notification_type {
             "CONSULTATION_REMINDER_15M" => "CONSULTATION_REMINDERS_V2",
             "NEW_CHAT_MESSAGE" => "MESSAGES_V2",
-            "BOOKING_HOLD_CREATED" | "BOOKING_HOLD_ONE_MINUTE" | "BOOKING_HOLD_EXPIRED" => {
-                "APPOINTMENTS_V2"
-            }
             _ => "GENERAL_V2",
         },
     }
@@ -437,8 +433,6 @@ mod m8_g13_channel_routing_tests {
             ("REGISTRATION_VERIFIED", "ACCOUNT_V3"),
             ("REGISTRATION_REJECTED", "ACCOUNT_V3"),
             ("ARTICLE_STATUS_CHANGED", "ACCOUNT_V3"),
-            ("EARNING_CREDITED", "FINANCIAL_V3"),
-            ("PAYOUT_PAID", "FINANCIAL_V3"),
             ("SOME_UNMAPPED_FUTURE_TYPE", "GENERAL_V3"),
         ];
         // Doctors and Peer Navigators both use the Care app's channels.
@@ -457,22 +451,18 @@ mod m8_g13_channel_routing_tests {
     /// `apps/mobile_patient/lib/core/notifications/local_notification_service.dart`'s
     /// `NotificationChannels.forType` (Patient app) — a deliberately
     /// *different* channel set from the Doctor app (no DAILY_SCHEDULE/
-    /// ACCOUNT/FINANCIAL channels exist there).
+    /// ACCOUNT channels exist there).
     #[test]
     fn patient_channel_mapping_matches_dart_source() {
         let cases = [
             ("CONSULTATION_REMINDER_15M", "CONSULTATION_REMINDERS_V2"),
             ("NEW_CHAT_MESSAGE", "MESSAGES_V2"),
-            ("BOOKING_HOLD_CREATED", "APPOINTMENTS_V2"),
-            ("BOOKING_HOLD_ONE_MINUTE", "APPOINTMENTS_V2"),
-            ("BOOKING_HOLD_EXPIRED", "APPOINTMENTS_V2"),
             // Doctor-only types must never resolve to a Doctor-only channel
             // ID when the recipient is a patient — a Doctor-targeted type
             // should never actually be sent to a patient, but if it somehow
             // were, it must still land on a channel the Patient app actually
             // created, not silently reference a non-existent one.
             ("DAILY_CONSULTATION_SUMMARY", "GENERAL_V2"),
-            ("EARNING_CREDITED", "GENERAL_V2"),
             ("SOME_UNMAPPED_FUTURE_TYPE", "GENERAL_V2"),
         ];
         for (notification_type, expected_channel) in cases {
@@ -652,14 +642,10 @@ mod m8_g13_channel_routing_tests {
             "ACCOUNT_SUSPENDED",
             "ACCOUNT_REACTIVATED",
             "ACCOUNT_UPDATED",
-            "BOOKING_HOLD_CREATED",
-            "BOOKING_HOLD_ONE_MINUTE",
-            "BOOKING_HOLD_EXPIRED",
             "BOOKING_CONFIRMED",
             "BOOKING_POSTPONED",
             "BOOKING_RESCHEDULED",
             "BOOKING_CANCELLED",
-            "PAYMENT_HOLD_UPDATED",
             "CONSULTATION_REMINDER_15M",
             "CONSULTATION_READY",
             "CONSULTATION_REJOIN",
@@ -670,8 +656,6 @@ mod m8_g13_channel_routing_tests {
             "DOCTOR_REPLY",
             "PRESCRIPTION_AVAILABLE",
             "MEDICAL_RECORD_UPDATED",
-            "EARNING_CREDITED",
-            "PAYOUT_PAID",
             "DAILY_CONSULTATION_SUMMARY",
             "PATIENT_GREETING",
             "HOLIDAY_GREETING",
@@ -682,9 +666,6 @@ mod m8_g13_channel_routing_tests {
             "MAINTENANCE",
             "ADMIN_CAMPAIGN",
             "ARTICLE_STATUS_CHANGED",
-            "REFUND_APPROVED",
-            "REFUND_PROCESSING",
-            "REFUND_COMPLETED",
             "CONSULTATION_COMPLETED",
             "CONSULTATION_RECOVERY_RESOLVED",
             "DOCTOR_GREETING",

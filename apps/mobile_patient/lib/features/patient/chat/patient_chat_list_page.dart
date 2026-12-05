@@ -82,7 +82,6 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
       const [
         'COMPLETED',
         'CANCELLED',
-        'REFUNDED',
         'EXPIRED',
         'PREMATURE_TERMINATION',
         'DISPUTED',
@@ -191,6 +190,7 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
         MaterialPageRoute(
             builder: (_) => PatientPeerChatPage(
                 repo: widget.peerRepo!,
+                familyProfilesCubit: context.read<FamilyProfilesCubit>(),
                 bookingRepo: BookingRepository(widget.repo.api,
                     connectivity: widget.repo.connectivity),
                 chatId: c.id,
@@ -275,14 +275,12 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
           {bool lapsed = false}) =>
       switch (status) {
         _ when lapsed => l.apptStatusLapsed,
-        'PENDING_PAYMENT' => l.appointmentStatusPendingPayment,
         'CONFIRMED' => l.appointmentStatusConfirmed,
         'WAITING' => l.appointmentStatusWaiting,
         'IN_CONSULTATION' => l.appointmentStatusInConsultation,
         'COMPLETED' => l.appointmentStatusCompleted,
         'CANCELLED' => l.appointmentStatusCancelled,
         'EXPIRED' => l.appointmentStatusExpired,
-        'REFUNDED' => l.appointmentStatusRefunded,
         'DISPUTED' => l.appointmentStatusDisputed,
         'PREMATURE_TERMINATION' => l.appointmentStatusPrematureTermination,
         _ => status.replaceAll('_', ' ').toLowerCase(),

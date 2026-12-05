@@ -28,13 +28,12 @@
 //!
 //! NO REAL EXTERNAL TRAFFIC: every endpoint this harness calls is a
 //! read-only GET (dashboard pages, `/admin/overview`, `/admin/doctors`,
-//! `/admin/finance/summary`, `/admin/command/telemetry`, `/admin/logs`,
+//! `/admin/command/telemetry`, `/admin/logs`,
 //! `/admin/grievances`, `/admin/patients` for Admin; `doctor/profile`,
 //! `doctor/duty`, `doctor/slots`, `doctor/appointments`, `doctor/chats`,
-//! `doctor/wallet/summary`, `notifications` for Doctor — the exact
+//! `notifications` for Doctor — the exact
 //! read-only subset `apps/doctor-web/src/lib/contracts.ts::safeBackendPath`
-//! already allowlists). None of these routes mutate state, send payment
-//! instructions, send email, or call FCM/Agora — confirmed by reading each
+//! already allowlists). None of these routes mutate state, send email, or call FCM/Agora — confirmed by reading each
 //! handler's own route table in `services/backend/src/api/router.rs` before
 //! selecting this list. This harness deliberately never calls a POST/PATCH
 //! mutating endpoint for that reason.
@@ -487,10 +486,6 @@ async fn admin_worker(
         ("GET admin/doctors", "/api/proxy/admin/doctors"),
         ("GET admin/patients", "/api/proxy/admin/patients"),
         (
-            "GET admin/finance/summary",
-            "/api/proxy/admin/finance/summary",
-        ),
-        (
             "GET admin/command/telemetry",
             "/api/proxy/admin/command/telemetry",
         ),
@@ -559,10 +554,6 @@ async fn doctor_worker(
         ("GET doctor/slots", "/api/proxy/doctor/slots"),
         ("GET doctor/appointments", "/api/proxy/doctor/appointments"),
         ("GET doctor/chats(api)", "/api/proxy/doctor/chats"),
-        (
-            "GET doctor/wallet/summary",
-            "/api/proxy/doctor/wallet/summary",
-        ),
         ("GET notifications", "/api/proxy/notifications"),
     ];
     let mut consecutive_failures: u32 = 0;

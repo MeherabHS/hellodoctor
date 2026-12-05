@@ -16,8 +16,6 @@ pub struct PublicDoctorProfile {
     pub experience_years: i16,
     pub current_hospital: String,
     pub qualifications: Vec<String>,
-    pub consultation_fee_video: bigdecimal::BigDecimal,
-    pub consultation_fee_chat: bigdecimal::BigDecimal,
     pub is_on_duty: bool,
     pub is_verified: bool,
     pub professional_verification_status: ProfessionalVerificationStatus,
@@ -117,7 +115,7 @@ pub async fn list_public<'e, E: PgExecutor<'e>>(
 
 pub async fn list<'e, E: PgExecutor<'e>>(executor: E) -> Result<Vec<DoctorProfile>, sqlx::Error> {
     sqlx::query_as::<_, DoctorProfile>(
-        "SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, consultation_fee_video, consultation_fee_chat, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
+        "SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
          FROM doctor_profiles WHERE deleted_at IS NULL ORDER BY full_name",
     )
     .fetch_all(executor)
@@ -137,7 +135,7 @@ pub async fn find_by_ids<'e, E: PgExecutor<'e>>(
         return Ok(Vec::new());
     }
     sqlx::query_as::<_, DoctorProfile>(
-        "SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, consultation_fee_video, consultation_fee_chat, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
+        "SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
          FROM doctor_profiles WHERE id = ANY($1) AND deleted_at IS NULL",
     )
     .bind(ids)
@@ -179,7 +177,7 @@ pub async fn find_by_id<'e, E: PgExecutor<'e>>(
     id: DoctorProfileId,
 ) -> Result<Option<DoctorProfile>, sqlx::Error> {
     sqlx::query_as::<_, DoctorProfile>(
-        "SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, consultation_fee_video, consultation_fee_chat, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
+        "SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
          FROM doctor_profiles WHERE id = $1 AND deleted_at IS NULL",
     )
     .bind(id)
@@ -192,7 +190,7 @@ pub async fn find_by_user_id<'e, E: PgExecutor<'e>>(
     user_id: UserId,
 ) -> Result<Option<DoctorProfile>, sqlx::Error> {
     sqlx::query_as::<_, DoctorProfile>(
-        "SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, consultation_fee_video, consultation_fee_chat, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
+        "SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
          FROM doctor_profiles WHERE user_id = $1 AND deleted_at IS NULL",
     )
     .bind(user_id)
@@ -205,7 +203,7 @@ pub async fn find_by_license<'e, E: PgExecutor<'e>>(
     license_number: &str,
 ) -> Result<Option<DoctorProfile>, sqlx::Error> {
     sqlx::query_as::<_, DoctorProfile>(
-        "SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, consultation_fee_video, consultation_fee_chat, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
+        "SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
          FROM doctor_profiles WHERE license_number = $1 AND deleted_at IS NULL",
     )
     .bind(license_number)
@@ -218,8 +216,8 @@ pub async fn insert<'e, E: PgExecutor<'e>>(
     doc: &DoctorProfile,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO doctor_profiles (id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, consultation_fee_video, consultation_fee_chat, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)",
+        "INSERT INTO doctor_profiles (id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)",
     )
     .bind(doc.id)
     .bind(doc.user_id)
@@ -231,8 +229,6 @@ pub async fn insert<'e, E: PgExecutor<'e>>(
     .bind(doc.experience_years)
     .bind(&doc.current_hospital)
     .bind(&doc.qualifications)
-    .bind(&doc.consultation_fee_video)
-    .bind(&doc.consultation_fee_chat)
     .bind(&doc.residential_address)
     .bind(&doc.verified_phone)
     .bind(doc.is_on_duty)
@@ -327,8 +323,9 @@ pub async fn find_slot<'e, E: PgExecutor<'e>>(
     .await
 }
 
-/// Locks the row (`FOR UPDATE`) and atomically transitions AVAILABLE -> LOCKED_IN_PAYMENT.
-/// Must be called within a transaction. Returns the slot's doctor_id if the lock succeeded.
+/// Locks the row (`FOR UPDATE`) and atomically books it (AVAILABLE -> BOOKED)
+/// if it still starts in the future. Must be called within a transaction.
+/// Returns whether this caller got the slot.
 pub async fn try_lock_slot(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     slot_id: Uuid,
@@ -348,7 +345,7 @@ pub async fn try_lock_slot(
 
     // Check the wall clock after acquiring the row lock: a transaction may have
     // waited across the start time, so its transaction-start NOW() is stale.
-    let result = sqlx::query("UPDATE doctor_schedule_slots SET status = 'LOCKED_IN_PAYMENT' WHERE id = $1 AND start_time > clock_timestamp()")
+    let result = sqlx::query("UPDATE doctor_schedule_slots SET status = 'BOOKED' WHERE id = $1 AND start_time > clock_timestamp()")
         .bind(slot_id)
         .execute(&mut **tx)
         .await?;
@@ -437,9 +434,8 @@ pub async fn list_appointments_as_of<'e, E: PgExecutor<'e>>(
     sqlx::query(&format!(r#"
       WITH encounters AS (
         SELECT a.id,a.appointment_number,a.patient_id,a.doctor_id,a.slot_id,
-          a.modality::text AS modality,a.status::text AS status,a.consultation_fee,
-          a.payment_policy::text AS payment_policy,
-          a.clinical_outcome,a.completed_at,a.created_at,a.updated_at,
+          a.modality::text AS modality,a.status::text AS status,
+          a.clinical_outcome,a.completed_at,a.created_at,a.updated_at,a.missed_at,
           s.start_time,s.end_time,c.id AS conversation_id,c.is_locked AS chat_locked,c.expires_at AS chat_expires_at,
           cs.status::text AS consultation_session_status,cs.recovery_state AS consultation_recovery_state,
           cs.empty_room_deadline,cs.patient_present,cs.doctor_present,cs.ended_at AS session_ended_at,
@@ -462,7 +458,7 @@ pub async fn list_appointments_as_of<'e, E: PgExecutor<'e>>(
           ($6::text<>'upcoming' OR queue_actionable)
           AND ($6::text<>'schedule' OR (status IN ('CONFIRMED','WAITING') AND
             (start_time AT TIME ZONE 'Africa/Nairobi')::date>($7::timestamptz AT TIME ZONE 'Africa/Nairobi')::date))
-          AND ($6::text<>'history' OR status IN ('COMPLETED','CANCELLED','REFUNDED','EXPIRED','PREMATURE_TERMINATION','DISPUTED') OR
+          AND ($6::text<>'history' OR status IN ('COMPLETED','CANCELLED','EXPIRED','PREMATURE_TERMINATION','DISPUTED') OR
             (NOT queue_actionable AND (end_time<=$7::timestamptz OR (modality='CHAT' AND (chat_locked OR chat_expires_at<=$7::timestamptz)))))
         ORDER BY CASE WHEN status='IN_CONSULTATION' THEN 0 WHEN queue_actionable THEN 1
             WHEN status IN ('CONFIRMED','WAITING') AND start_time>$7::timestamptz THEN 2 ELSE 3 END,

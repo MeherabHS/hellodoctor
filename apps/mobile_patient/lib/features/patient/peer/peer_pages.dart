@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
@@ -16,7 +17,10 @@ import '../../../core/widgets/afya_widgets.dart';
 import '../../../core/widgets/patient_widgets.dart';
 import '../../../core/widgets/person_photo.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../../core/network/connectivity_service.dart';
 import '../booking/booking_repository.dart';
+import '../directory/doctor_profile_page.dart';
+import '../profile/family_profiles_cubit.dart';
 import '../booking/pre_consult_intake_modal.dart' show deletePickedSourceFile;
 import '../chat/clinical_image_viewer.dart';
 import '../modules/afya_module_widgets.dart';
@@ -41,6 +45,7 @@ String peerStatusLabel(AppLocalizations l, String status) => switch (status) {
       'DECLINED' => l.peerStatusDeclined,
       'CANCELLED' => l.peerStatusCancelled,
       'COMPLETED' => l.peerStatusCompleted,
+      'MISSED' => l.peerStatusMissed,
       _ => status.toLowerCase(),
     };
 
@@ -769,6 +774,7 @@ class _PatientPeerRequestsSectionState
           builder: (_) => PatientPeerChatPage(
               repo: widget.repo,
               bookingRepo: widget.bookingRepo,
+              familyProfilesCubit: maybeFamilyProfiles(context),
               chatId: r.conversationId!,
               requestId: r.id,
               peerName: r.peerName,
@@ -814,7 +820,7 @@ class _PatientPeerRequestsSectionState
                                 fontSize: 12, color: PatientTokens.ink)),
                       ]),
                 ),
-                StatusChip(peerStatusLabel(l, r.status)),
+                StatusChip(peerStatusLabel(l, r.displayStatus)),
               ]),
               if (r.status == 'DECLINED' &&
                   (r.declineNote ?? '').trim().isNotEmpty)
@@ -948,10 +954,15 @@ class PatientPeerChatPage extends StatefulWidget {
       required this.requestStatus,
       this.callClosed = false,
       this.myUserId,
+      this.familyProfilesCubit,
       this.pickImage});
   final PatientPeerRepository repo;
   final BookingRepository bookingRepo;
   final String chatId, requestId, peerName, requestStatus;
+
+  /// Needed to book from a referral card (the doctor's profile and booking
+  /// page); without it the card shows no Book button.
+  final FamilyProfilesCubit? familyProfilesCubit;
 
   /// The session's call can no longer be started: no call button.
   final bool callClosed;
@@ -964,6 +975,21 @@ class PatientPeerChatPage extends StatefulWidget {
 }
 
 class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
+  /// Book Consultation on a referral card: the referred doctor's profile,
+  /// where the patient picks a time and books.
+  void _bookReferral(PeerReferralDto referral) {
+    final family = widget.familyProfilesCubit;
+    if (family == null) return;
+    Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => DoctorProfilePage(
+            doctorId: referral.doctorId,
+            api: widget.repo.api,
+            cache: null,
+            connectivity:
+                widget.bookingRepo.connectivity ?? ConnectivityService(),
+            familyProfilesCubit: family)));
+  }
+
   final _text = TextEditingController();
   final _scroll = ScrollController();
   List<PeerChatMessageDto>? _messages;
@@ -1208,7 +1234,7 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
                                   _supportLabel(l, r.supportType)),
                               row(l.peerTopicLabel, r.topic),
                               const SizedBox(height: 14),
-                              _StatusPill(peerStatusLabel(l, r.status)),
+                              _StatusPill(peerStatusLabel(l, r.displayStatus)),
                             ],
                           ]);
                     }))));
@@ -1284,16 +1310,27 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
                                       day;
                               return Column(children: [
                                 if (newDay) _DateChip(day),
-                                _PeerBubble(
-                                    message: m,
-                                    mine: m.senderId == widget.myUserId,
-                                    peerName: widget.peerName,
-                                    api: widget.repo.api,
-                                    photoPath: peerRequestCounterpartPhotoPath(
-                                        widget.requestId),
-                                    onView: m.hasImage
-                                        ? () => _viewPhoto(m)
-                                        : null),
+                                if (m.referral != null)
+                                  PatientReferralCard(
+                                      referral: m.referral!,
+                                      peerName: widget.peerName,
+                                      sentAt: m.sentAt,
+                                      api: widget.repo.api,
+                                      onBook: widget.familyProfilesCubit == null
+                                          ? null
+                                          : () => _bookReferral(m.referral!))
+                                else
+                                  _PeerBubble(
+                                      message: m,
+                                      mine: m.senderId == widget.myUserId,
+                                      peerName: widget.peerName,
+                                      api: widget.repo.api,
+                                      photoPath:
+                                          peerRequestCounterpartPhotoPath(
+                                              widget.requestId),
+                                      onView: m.hasImage
+                                          ? () => _viewPhoto(m)
+                                          : null),
                               ]);
                             }),
           ),
@@ -1493,6 +1530,160 @@ class _DateChip extends StatelessWidget {
               style: const TextStyle(fontSize: 13, color: PatientTokens.ink)),
         ),
       );
+}
+
+/// The signed-in session's family profiles, when this context is inside it.
+FamilyProfilesCubit? maybeFamilyProfiles(BuildContext context) {
+  try {
+    return context.read<FamilyProfilesCubit>();
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The referral as the patient sees it (product owner board "Dual-Sided
+/// Doctor Referral Chat"): from the peer navigator, the doctor, the
+/// recommendation and Book Consultation.
+class PatientReferralCard extends StatelessWidget {
+  const PatientReferralCard(
+      {super.key,
+      required this.referral,
+      required this.peerName,
+      required this.sentAt,
+      required this.api,
+      this.onBook});
+  final PeerReferralDto referral;
+  final String peerName;
+  final DateTime sentAt;
+  final ApiClient api;
+  final VoidCallback? onBook;
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    Widget line(IconData icon, String text) => Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Row(children: [
+          Icon(icon, size: 20, color: PatientTokens.navy),
+          const SizedBox(width: 12),
+          Expanded(
+              child: Text(text,
+                  style: const TextStyle(
+                      fontSize: 14, color: PatientTokens.text))),
+        ]));
+    return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
+                key: ValueKey('patient-referral-${referral.id}'),
+                constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width * .86),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                    color: _bubbleMine,
+                    borderRadius: BorderRadius.circular(18)),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [
+                        Container(
+                            width: 42,
+                            height: 42,
+                            decoration: const BoxDecoration(
+                                color: Colors.white, shape: BoxShape.circle),
+                            child: const Icon(Icons.medical_services_outlined,
+                                color: PatientTokens.primaryDark)),
+                        const SizedBox(width: 12),
+                        Expanded(
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                              Text(l.peerReferralTitle,
+                                  style: const TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w800,
+                                      color: PatientTokens.navy)),
+                              Text(
+                                  l.peerReferralFrom(
+                                      referral.peerName ?? peerName),
+                                  style: const TextStyle(
+                                      fontSize: 13.5,
+                                      color: PatientTokens.textSub)),
+                            ])),
+                      ]),
+                      const SizedBox(height: 10),
+                      Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(14)),
+                          child: Column(children: [
+                            InkWell(
+                                key: ValueKey(
+                                    'patient-referral-doctor-${referral.id}'),
+                                onTap: onBook,
+                                child: Row(children: [
+                                  _PeerLetterAvatar(
+                                      name: referral.doctorName,
+                                      size: 46,
+                                      api: api,
+                                      photoPath: referral.doctorHasPhoto
+                                          ? '/doctors/${referral.doctorId}/photo'
+                                          : null),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                      child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                        Text(referral.doctorName,
+                                            style: const TextStyle(
+                                                fontSize: 15.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: PatientTokens.navy)),
+                                        Text(referral.specialty,
+                                            style: const TextStyle(
+                                                fontSize: 13,
+                                                color: PatientTokens.textSub)),
+                                      ])),
+                                  if (onBook != null)
+                                    const Icon(Icons.chevron_right_rounded,
+                                        color: PatientTokens.navy),
+                                ])),
+                            const Divider(height: 22),
+                            line(
+                                Icons.calendar_month_outlined,
+                                l.peerReferralRecommended(
+                                    '${referral.recommendedWithinDays}')),
+                            line(Icons.videocam_outlined,
+                                l.peerReferralConsultation),
+                          ])),
+                      if (onBook != null) ...[
+                        const SizedBox(height: 12),
+                        SizedBox(
+                            width: double.infinity,
+                            height: 50,
+                            child: FilledButton(
+                                key: ValueKey(
+                                    'patient-referral-book-${referral.id}'),
+                                style: FilledButton.styleFrom(
+                                    backgroundColor: PatientTokens.primary,
+                                    shape: const StadiumBorder(),
+                                    textStyle: const TextStyle(
+                                        fontFamily: 'Plus Jakarta Sans',
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w800)),
+                                onPressed: onBook,
+                                child: Text(l.peerReferralBook))),
+                      ],
+                      const SizedBox(height: 6),
+                      Align(
+                          alignment: Alignment.centerRight,
+                          child: Text(formatTime12h(kenyaTime(sentAt)),
+                              style: const TextStyle(
+                                  fontSize: 12, color: PatientTokens.textSub))),
+                    ]))));
+  }
 }
 
 class _PeerBubble extends StatelessWidget {

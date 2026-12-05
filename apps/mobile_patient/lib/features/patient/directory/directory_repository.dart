@@ -35,8 +35,7 @@ class DirectoryRepository {
     throw const FormatException('Unexpected response shape.');
   }
 
-  /// [modality]: `'VIDEO'` or `'CHAT'` — only doctors who charge a nonzero
-  /// fee for that modality are returned (the backend's own filter).
+  /// [modality]: `'VIDEO'` or `'CHAT'` (every verified doctor offers both).
   /// [specialty]: matched case-insensitively against the full specialty
   /// string. [search]: matched against name or hospital. All three
   /// deliberately map 1:1 onto `DoctorQuery` — no client-side filtering

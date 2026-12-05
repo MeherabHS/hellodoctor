@@ -31,7 +31,7 @@ pub struct ActivityQuery {
     pub limit: Option<i64>,
     /// Cursor: only events strictly older than this instant.
     pub before: Option<DateTime<Utc>>,
-    /// content, people, operations, campaigns, finance, security, team; absent = all.
+    /// content, people, operations, campaigns, security, team; absent = all.
     pub area: Option<String>,
     /// Case-insensitive match on the action name, e.g. "publish".
     pub search: Option<String>,
@@ -73,23 +73,11 @@ fn area_resources(area: &str) -> Result<&'static [&'static str], AppError> {
             "PRESCRIPTION",
         ],
         "campaigns" => &["CAMPAIGN", "NOTIFICATION_CAMPAIGN"],
-        "finance" => &[
-            "TRANSACTION",
-            "DISBURSEMENT",
-            "DISBURSEMENT_ITEM",
-            "DISBURSEMENT_BATCH",
-            "FINANCIAL_PERIOD",
-            "FINANCIAL_REFUND_REQUEST",
-            "REFUND_REQUEST",
-            "PLATFORM_PAYMENT_METHOD",
-            "MONTHLY_STATEMENT",
-        ],
         "security" => &["AUTH_SESSION", "ADMIN_SIGN_IN"],
         "team" => &["ADMIN_INVITATION"],
         _ => {
             return Err(AppError::Validation(
-                "area must be content, people, operations, campaigns, finance, security or team."
-                    .into(),
+                "area must be content, people, operations, campaigns, security or team.".into(),
             ))
         }
     })
@@ -223,7 +211,6 @@ const ATTENTION_ACTIONS: &[&str] = &[
     "DATA_RIGHTS_ERASURE_REQUESTED",
     "AUTH_ROLE_MISMATCH",
     "CONCURRENT_LIVE_PARTICIPATION_DETECTED",
-    "LATE_PAYMENT_RECONCILIATION_REQUIRED",
 ];
 
 type NoticeRow = (

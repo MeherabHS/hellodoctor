@@ -24,7 +24,7 @@ export function dataRightsNotice(result: ErasureResult, subject: 'Patient' | 'Do
       break;
     case 'ANONYMIZED':
       title = tr(patient ? 'lib.patientDataAnonymized' : 'lib.doctorDataAnonymized');
-      message = tr(patient ? 'lib.retainedClinicalHistory' : 'lib.retainedPayoutHistory');
+      message = tr(patient ? 'lib.retainedClinicalHistory' : 'lib.retainedConsultationHistory');
       break;
     default:
       throw new Error(tr('lib.unrecognizedErasureOutcome'));

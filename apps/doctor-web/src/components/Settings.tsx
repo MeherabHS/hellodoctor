@@ -5,9 +5,8 @@ import { api, ApiError, errorText, post } from '../lib/client';
 import { Profile } from '../lib/contracts';
 import { Avatar, Badge, PageHeader, State } from './Common';
 import { Icon, type IconName } from './Icons';
-import { DeferredFinancialNotice, PayoutSettings } from './Wallet';
 
-export type SettingsSection = 'profile' | 'professional' | 'availability' | 'payout' | 'security';
+export type SettingsSection = 'profile' | 'professional' | 'availability' | 'security';
 type ProfileExtra = Profile & { verified_phone?: string; experience_years?: number };
 
 /** Resize to at most 512 px and re-encode as JPEG in the browser (canvas only, no storage). */
@@ -22,9 +21,9 @@ async function preparePhoto(file: File): Promise<{ mime_type: string; base64_con
   return { mime_type: 'image/jpeg', base64_content: data.split(',')[1] };
 }
 
-export function Settings({ profile, photo, onPhotoChanged, section, onSection, onUpdated, duty, onDuty, onWallet, onLogout, paymentRequired = true }: { profile: Profile; photo?: string; onPhotoChanged: () => void; section: SettingsSection; onSection: (section: SettingsSection) => void; onUpdated: (profile: Profile) => void; duty: { value?: boolean; busy: boolean; error: string }; onDuty: () => void; onWallet: () => void; onLogout: () => void; paymentRequired?: boolean }) {
+export function Settings({ profile, photo, onPhotoChanged, section, onSection, onUpdated, duty, onDuty, onLogout }: { profile: Profile; photo?: string; onPhotoChanged: () => void; section: SettingsSection; onSection: (section: SettingsSection) => void; onUpdated: (profile: Profile) => void; duty: { value?: boolean; busy: boolean; error: string }; onDuty: () => void; onLogout: () => void }) {
   const p = profile as ProfileExtra;
-  const sections: [SettingsSection, string, IconName][] = [['profile', 'Profile', 'user'], ['professional', 'Professional details', 'shield'], ['availability', 'Availability', 'clock'], ['payout', 'Payout', 'wallet'], ['security', 'Security', 'lock']];
+  const sections: [SettingsSection, string, IconName][] = [['profile', 'Profile', 'user'], ['professional', 'Professional details', 'shield'], ['availability', 'Availability', 'clock'], ['security', 'Security', 'lock']];
   return <section id="webSettingsWorkspace" className="am-stack" style={{ gap: 22 }}>
     <PageHeader title="Settings" subtitle="Your profile, professional details and account preferences."/>
     <div className="am-grid settings" style={{ alignItems: 'start' }}>
@@ -59,10 +58,6 @@ export function Settings({ profile, photo, onPhotoChanged, section, onSection, o
             <p className="am-faint">Bookable times are managed in Schedule &amp; Slots.</p>
             <State error={duty.error}/>
           </div>
-        </section>}
-        {section === 'payout' && <section id="settings-payout" className="am-card" aria-label="Payout settings">
-          <div className="am-card-head"><div><h2>Payout</h2><p>Where Finance sends your earnings.</p></div>{paymentRequired && <button className="am-btn ghost sm" onClick={onWallet}><Icon name="wallet" size={15}/>View earnings</button>}</div>
-          <div className="am-card-body">{paymentRequired ? <PayoutSettings/> : <DeferredFinancialNotice/>}</div>
         </section>}
         {section === 'security' && <SecuritySection onLogout={onLogout}/>}
       </div>

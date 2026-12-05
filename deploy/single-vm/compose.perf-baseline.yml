@@ -73,11 +73,6 @@ services:
       EXTERNAL_ERASURE_JOURNAL_PATH: ""
       GLOBAL_IP_RATE_LIMIT_PER_MIN: "100000"
       DB_POOL_MAX_CONNECTIONS_PER_ROLE: "10"
-      # Production setting while no payment gateway is integrated: bookings
-      # are confirmed at once with no checkout or webhook. The backend's own
-      # default is "enabled", so this must be explicit. Set
-      # PERF_FINANCIAL_MODULE_MODE=enabled only for the payment-path appendix.
-      FINANCIAL_MODULE_MODE: "${PERF_FINANCIAL_MODULE_MODE:-deferred}"
     healthcheck:
       test: [CMD-SHELL, "bash -lc 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf \"GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && timeout 5 grep -q \"200 OK\" <&3'"]
       interval: 10s

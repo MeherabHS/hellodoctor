@@ -58,6 +58,12 @@ const _open = ['CONFIRMED', 'WAITING'];
 /// Wording of the status pill (panel 3). Anything the board does not name
 /// is shown as the server's own status, never as "Upcoming".
 (String, Color, Color) appointmentPill(AppointmentDto a) => switch (a.status) {
+      // Recorded as missed by the server: never shown as "Upcoming".
+      _ when a.isMissed => (
+          'Missed',
+          DoctorTokens.roseLight,
+          DoctorTokens.danger
+        ),
       'CONFIRMED' || 'WAITING' => (
           'Upcoming',
           _pillBg,
@@ -746,11 +752,6 @@ class MorePage extends StatelessWidget {
                         title: 'Prescriptions',
                         subtitle: 'Capture and send a prescription',
                         onTap: () => _push(c, const ScannerPage())),
-                    BoardActionRow(
-                        icon: Icons.account_balance_wallet_outlined,
-                        title: 'Earnings & Wallet',
-                        subtitle: 'Earnings and payout destination',
-                        onTap: () => _push(c, const WalletPage())),
                     BoardActionRow(
                         icon: Icons.help_outline,
                         title:

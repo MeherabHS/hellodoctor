@@ -209,7 +209,6 @@ struct Fixtures {
     rr_fresh: AtomicUsize,
     rr_doctor: AtomicUsize,
     rr_admin: AtomicUsize,
-    webhook_secret: String,
     /// Base64 JPEGs (each just under the 40 KB prescription limit) used by the
     /// upload stream; empty unless CAPACITY_UPLOAD_STEPS is set.
     upload_images: Vec<String>,
@@ -412,7 +411,6 @@ async fn main() {
     });
     let jwt_private_key =
         env::var("JWT_ED25519_PRIVATE_KEY_B64").expect("JWT_ED25519_PRIVATE_KEY_B64 must be set");
-    let webhook_secret = env::var("WEBHOOK_HMAC_SECRET").unwrap_or_default();
 
     println!("=== HelloDoctor Constrained-VPS Capacity Test (open-loop) ===");
     println!("target={base_url} target_rps={target_rps} duration={duration_secs}s");
@@ -679,7 +677,6 @@ async fn main() {
         rr_fresh: AtomicUsize::new(0),
         rr_doctor: AtomicUsize::new(0),
         rr_admin: AtomicUsize::new(0),
-        webhook_secret,
         upload_images,
         upload_files_per_request,
         rr_upload: AtomicUsize::new(0),
@@ -1047,7 +1044,7 @@ async fn dispatch_one_for_session(
     // SIMULTANEOUS_BURST runs and their recorded baselines are unaffected.
     if let Ok(isolated) = env::var("CAPACITY_ISOLATED_ACTION") {
         match isolated.as_str() {
-            "booking_payment" => {
+            "booking" => {
                 booking_action(f, tx, patient_idx).await;
                 return;
             }
@@ -1076,7 +1073,7 @@ async fn dispatch_one_for_session(
                 return;
             }
             other => panic!(
-                "Unknown CAPACITY_ISOLATED_ACTION={other}; expected \"booking_payment\" or \"chat\""
+                "Unknown CAPACITY_ISOLATED_ACTION={other}; expected \"booking\" or \"chat\""
             ),
         }
     }
@@ -1132,10 +1129,10 @@ async fn dispatch_one_for_session(
         send_sample(
             f,
             tx,
-            "GET wallet summary",
+            "GET doctor duty",
             timed_get(
                 f,
-                "/api/v1/doctor/wallet/summary",
+                "/api/v1/doctor/duty",
                 &doctor_token(f, idx).await,
             )
             .await,
@@ -1314,10 +1311,10 @@ async fn dispatch_one(f: &Fixtures, tx: mpsc::UnboundedSender<Sample>) {
         send_sample(
             f,
             &tx,
-            "GET wallet summary",
+            "GET doctor duty",
             timed_get(
                 f,
-                "/api/v1/doctor/wallet/summary",
+                "/api/v1/doctor/duty",
                 &doctor_token(f, idx).await,
             )
             .await,
@@ -1384,8 +1381,8 @@ async fn next_slot(f: &Fixtures) -> Option<(Uuid, Uuid)> {
     slots.get(idx).copied()
 }
 
-/// Full booking → webhook-confirm chain (mirrors the proven pattern in
-/// load_test.rs/booking_concurrency_test.rs), and — unlike those — also
+/// Full booking (CONFIRMED at once; consultations are free), and — unlike
+/// load_test.rs/booking_concurrency_test.rs — also
 /// stores the resulting (appointment_id, conversation_id) into this virtual
 /// patient's own runtime state, so the chat/rtc-token/telemetry mix buckets
 /// have something real to act on instead of silently falling back to filler
@@ -1423,20 +1420,10 @@ async fn booking_action(f: &Fixtures, tx: &mpsc::UnboundedSender<Sample>, patien
         .post(format!("{}/api/v1/appointments/book", f.base_url))
         .bearer_auth(&token)
         .header("Idempotency-Key", Uuid::new_v4().to_string())
-        .json(&{
-            // Same body as the Patient app (booking_repository.dart): no
-            // gateway, so with payments deferred the booking is confirmed
-            // directly. CAPACITY_BOOKING_GATEWAY (e.g. BKASH) adds one, which
-            // drives the payment path with its signed webhook instead.
-            let mut body = json!({
-                "doctor_id": doctor_id, "slot_id": slot_id, "modality": "VIDEO",
-                "chief_complaint": "Capacity-test booking"
-            });
-            if let Ok(gateway) = env::var("CAPACITY_BOOKING_GATEWAY") {
-                body["gateway"] = json!(gateway);
-            }
-            body
-        })
+        .json(&json!({
+            "doctor_id": doctor_id, "slot_id": slot_id, "modality": "VIDEO",
+            "chief_complaint": "Capacity-test booking"
+        }))
         .send()
         .await
     else {
@@ -1471,60 +1458,8 @@ async fn booking_action(f: &Fixtures, tx: &mpsc::UnboundedSender<Sample>, patien
     else {
         return;
     };
-    // FINANCIAL_MODULE_MODE=deferred (the production setting while payments
-    // are not integrated): the booking is CONFIRMED at once with no checkout
-    // session and no webhook, and its chat is activated right after commit.
-    let Some(payment_session_id) = body["data"]["payment_session_id"].as_str() else {
-        let conv_id: Option<Uuid> =
-            sqlx::query_scalar("SELECT id FROM chat_conversations WHERE appointment_id = $1")
-                .bind(appointment_id)
-                .fetch_optional(&f.pg)
-                .await
-                .ok()
-                .flatten();
-        f.patient_state[patient_idx].lock().await.booked_appointment =
-            Some((appointment_id, conv_id.unwrap_or(Uuid::nil())));
-        return;
-    };
-
-    // Reserve this patient's single booking slot before the webhook call. If
-    // the provider confirmation is shed or fails, the run records that honest
-    // payment outcome instead of issuing a second booking for the same user.
-    {
-        let mut state = f.patient_state[patient_idx].lock().await;
-        state.booked_appointment = Some((appointment_id, Uuid::nil()));
-    }
-
-    let webhook_body = json!({
-        "payment_session_id": payment_session_id,
-        "transaction_reference": format!("CAP-{}", Uuid::new_v4()),
-        "status": "SUCCESS",
-        "event_timestamp": Utc::now().to_rfc3339(),
-        "provider_event_id": Uuid::new_v4().to_string(),
-    });
-    let body_str = serde_json::to_string(&webhook_body).unwrap();
-    let sig = hmac_sign(&body_str, &f.webhook_secret);
-    let wh_start = Instant::now();
-    let res = f
-        .client
-        .post(format!("{}/api/v1/webhooks/payment/bkash", f.base_url))
-        .header("Content-Type", "application/json")
-        .header("X-Signature", sig)
-        .body(body_str)
-        .send()
-        .await;
-    let (wh_status, wh_retry_after) = read_status(res).await;
-    let _ = tx.send(Sample {
-        label: "POST webhook confirm",
-        elapsed: wh_start.elapsed(),
-        status: wh_status,
-        sent_at: wh_start,
-        retry_after: wh_retry_after,
-    });
-    if wh_status != 200 {
-        return;
-    }
-
+    // The booking is CONFIRMED at once and its chat is activated right
+    // after commit.
     let conv_id: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM chat_conversations WHERE appointment_id = $1")
             .bind(appointment_id)
@@ -1532,18 +1467,10 @@ async fn booking_action(f: &Fixtures, tx: &mpsc::UnboundedSender<Sample>, patien
             .await
             .ok()
             .flatten();
-
-    let mut state = f.patient_state[patient_idx].lock().await;
-    state.booked_appointment = Some((appointment_id, conv_id.unwrap_or(Uuid::nil())));
+    f.patient_state[patient_idx].lock().await.booked_appointment =
+        Some((appointment_id, conv_id.unwrap_or(Uuid::nil())));
 }
 
-fn hmac_sign(body: &str, secret: &str) -> String {
-    use hmac::{Hmac, Mac};
-    use sha2::Sha256;
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(secret.as_bytes()).unwrap();
-    mac.update(body.as_bytes());
-    hex::encode(mac.finalize().into_bytes())
-}
 
 async fn chat_action(f: &Fixtures, tx: &mpsc::UnboundedSender<Sample>, patient_idx: usize) {
     let conv = { f.patient_state[patient_idx].lock().await.booked_appointment };
@@ -2121,11 +2048,7 @@ fn report(
         v["endpoint"] = json!(label);
         endpoints.push(v);
     }
-    // `booking_action` only sends a "POST webhook confirm" sample for an
-    // attempt whose booking already succeeded, so that success count IS the
-    // number of fully completed book+pay flows.
-    // With payments deferred there is no webhook step: a successful booking
-    // is already CONFIRMED, so it is the completed flow.
+    // A successful booking is already CONFIRMED, so it is the completed flow.
     let mut booking = serde_json::Value::Null;
     if let Some(b) = by_label.get("POST /appointments/book") {
         let ok = |v: &Vec<&Sample>| {
@@ -2133,10 +2056,7 @@ fn report(
                 .filter(|s| Outcome::classify(s.status) == Outcome::Success)
                 .count()
         };
-        let (completed, flow) = match by_label.get("POST webhook confirm") {
-            Some(w) => (ok(w), "booked AND payment confirmed"),
-            None => (ok(b), "booked and confirmed; payments deferred"),
-        };
+        let (completed, flow) = (ok(b), "booked and confirmed");
         println!(
             "\nEND_TO_END_BOOKING_SUCCESS: {completed} of {} booking attempts fully completed \
              ({flow}) -- {:.1}%",

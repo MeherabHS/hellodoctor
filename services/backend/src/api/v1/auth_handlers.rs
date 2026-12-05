@@ -8,7 +8,7 @@ use crate::domain::models::{
 use crate::error::AppError;
 use crate::ip_jail;
 use crate::rate_limit;
-use crate::repository::{doctor_repo, legal_repo, wallet_repo, AppState, DbRole};
+use crate::repository::{doctor_repo, legal_repo, AppState, DbRole};
 use crate::services::AuthService;
 use axum::{
     extract::{ConnectInfo, OriginalUri, State},
@@ -534,8 +534,6 @@ pub async fn doctor_register(
         experience_years: payload.experience_years,
         current_hospital: payload.current_hospital.trim().to_string(),
         qualifications: payload.qualifications,
-        consultation_fee_video: bigdecimal::BigDecimal::from(0),
-        consultation_fee_chat: bigdecimal::BigDecimal::from(0),
         residential_address: payload.residential_address.trim().to_string(),
         verified_phone: phone,
         is_on_duty: false,
@@ -549,7 +547,6 @@ pub async fn doctor_register(
         deleted_at: None,
     };
     doctor_repo::insert(&mut *auth_tx, &doctor).await?;
-    wallet_repo::insert_default(&mut *auth_tx, doctor_id).await?;
     // One immutable row per document the Doctor actually submitted (every
     // required one, plus MARKETING_COMMUNICATIONS only if included) — in the
     // same transaction as the account itself, so the acknowledgements and

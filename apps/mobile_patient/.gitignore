@@ -64,5 +64,7 @@ lib/firebase_options.dart
 # through the deployment secret process, never committed. See
 # android/app/build.gradle.kts's internalTestKeystoreProperties block.
 android/app/internal-test-keystore.properties
+# Google Play upload key properties (written by .github/workflows/play-release-aab.yml).
+android/app/upload-keystore.properties
 android/app/*.jks
 android/app/*.keystore

@@ -22,7 +22,6 @@ pub mod peer_handlers;
 pub mod prescription_handlers;
 pub mod profile_picture_handlers;
 pub mod qna_audit_handlers;
-pub mod wallet_handlers;
 pub mod webhook_handlers;
 
 pub mod data_rights_handlers;

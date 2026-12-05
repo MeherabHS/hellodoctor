@@ -562,6 +562,63 @@ pub async fn admin_list(
     Ok(ok(peers))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReferralDoctorQuery {
+    pub search: Option<String>,
+    pub specialty: Option<String>,
+}
+
+#[derive(serde::Serialize, sqlx::FromRow)]
+struct ReferralDoctor {
+    id: Uuid,
+    full_name: String,
+    primary_specialty: String,
+    current_hospital: String,
+    profile_picture_updated_at: Option<DateTime<Utc>>,
+    /// Earliest open slot from now, if any.
+    next_available: Option<DateTime<Utc>>,
+}
+
+/// `GET /peer/referral-doctors` — the doctors a Peer Navigator can refer a
+/// patient to (product owner board "Select a doctor"): verified, active, with
+/// their earliest open slot. Public directory details only.
+pub async fn referral_doctors(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Query(query): Query<ReferralDoctorQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::PeerSelf)?;
+    let profile = own_profile(&state, &ctx).await?;
+    if profile.approval_status != "APPROVED" {
+        return Err(AppError::Forbidden(
+            "Your Peer Navigator account is not active.".into(),
+        ));
+    }
+    let search = optional_text(query.search.as_deref(), 80, "Search")?;
+    let specialty = optional_text(query.specialty.as_deref(), 80, "Specialty")?;
+    let mut tx = state.begin_authed(&ctx).await?;
+    let doctors: Vec<ReferralDoctor> = sqlx::query_as(
+        "SELECT d.id, d.full_name, d.primary_specialty, d.current_hospital, \
+                d.profile_picture_updated_at, \
+                (SELECT min(s.start_time) FROM doctor_schedule_slots s \
+                  WHERE s.doctor_id = d.id AND s.status = 'AVAILABLE' \
+                    AND s.start_time > clock_timestamp()) AS next_available \
+         FROM doctor_public_directory d \
+         WHERE d.professional_verification_status = 'VERIFIED' AND d.account_active \
+           AND ($1::text IS NULL OR d.full_name ILIKE '%' || $1 || '%' \
+                OR d.primary_specialty ILIKE '%' || $1 || '%') \
+           AND ($2::text IS NULL OR lower(d.primary_specialty) = lower($2)) \
+         ORDER BY next_available NULLS LAST, d.full_name LIMIT 100",
+    )
+    .bind(search)
+    .bind(specialty)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(ok(doctors))
+}
+
 #[derive(serde::Serialize, sqlx::FromRow)]
 struct PeerDirectoryStats {
     peer_id: Uuid,

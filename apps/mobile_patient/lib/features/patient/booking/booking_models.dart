@@ -31,53 +31,24 @@ class DoctorSlotDto {
 }
 
 /// Result of `POST /appointments/book`
-/// (`appointment_handlers.rs::book_appointment`'s JSON body). `status` is
-/// `PENDING_PAYMENT` on a fresh booking when payment is required — the
-/// backend only ever confirms payment via a provider webhook
-/// (`services/backend/src/api/v1/webhook_handlers.rs`), which this phase
-/// does not implement a real M-Pesa integration for (plan §8, out of scope).
-/// When the backend's `FINANCIAL_MODULE_MODE=deferred` policy applies
-/// (`paymentPolicy == 'NOT_REQUIRED'`), `status` is `CONFIRMED` immediately
-/// instead, and `holdExpiresAt`/the payment fields are absent — there is no
-/// payment to await. The UI must show whichever real state this is, never
-/// fake a "Confirmed" result for a policy-REQUIRED booking that hasn't
-/// actually been paid.
+/// (`appointment_handlers.rs::book_appointment`'s JSON body). Bookings are
+/// free and `CONFIRMED` at once.
 class BookingResultDto {
   const BookingResultDto({
     required this.appointmentId,
     required this.appointmentNumber,
     required this.status,
-    required this.paymentPolicy,
-    required this.amount,
-    this.holdExpiresAt,
     this.serverTime,
   });
-  final String appointmentId, appointmentNumber, status, paymentPolicy, amount;
-  final DateTime? holdExpiresAt, serverTime;
-
-  bool get paymentRequired => paymentPolicy != 'NOT_REQUIRED';
+  final String appointmentId, appointmentNumber, status;
+  final DateTime? serverTime;
 
   factory BookingResultDto.fromJson(Json j) => BookingResultDto(
         appointmentId: _textOf(j['appointment_id']),
         appointmentNumber: _textOf(j['appointment_number']),
         status: _textOf(j['status']),
-        paymentPolicy: _textOf(j['payment_policy'], 'REQUIRED'),
-        amount: _textOf(j['amount'], '0'),
-        holdExpiresAt:
-            DateTime.tryParse(_textOf(j['hold_expires_at']))?.toUtc(),
         serverTime: DateTime.tryParse(_textOf(j['server_time']))?.toUtc(),
       );
-}
-
-/// Mirrors `GET /config/booking-policy` (`config_handlers::booking_policy`)
-/// — the single server-controlled source of truth for whether booking
-/// requires payment right now. Never decided client-side.
-class BookingPolicyDto {
-  const BookingPolicyDto({required this.paymentRequired});
-  final bool paymentRequired;
-
-  factory BookingPolicyDto.fromJson(Json j) =>
-      BookingPolicyDto(paymentRequired: j['payment_required'] != false);
 }
 
 /// Mirrors `GET /appointments/:id` (`appointment_repo::find_by_id`'s minimal
@@ -91,64 +62,30 @@ class AppointmentDetailDto {
   const AppointmentDetailDto({
     required this.id,
     required this.status,
-    required this.paymentPolicy,
     this.clinicalOutcome,
     this.completedAt,
-    this.paymentStatus,
-    this.holdExpiresAt,
     this.serverTime,
     this.lapsed = false,
   });
-  final String? paymentStatus;
-
   /// See `AppointmentSummaryDto.lapsed`.
   final bool lapsed;
-  final DateTime? holdExpiresAt, serverTime;
+  final DateTime? serverTime;
   bool get isReady => const [
         'CONFIRMED',
         'WAITING',
         'IN_CONSULTATION',
         'COMPLETED'
       ].contains(status);
-  bool get paymentRequired => paymentPolicy != 'NOT_REQUIRED';
-  final String id, status, paymentPolicy;
+  final String id, status;
   final String? clinicalOutcome, completedAt;
 
   factory AppointmentDetailDto.fromJson(Json j) => AppointmentDetailDto(
         id: _textOf(j['id']),
         status: _textOf(j['status']),
-        paymentPolicy: _textOf(j['payment_policy'], 'REQUIRED'),
-        paymentStatus: j['payment_status']?.toString(),
-        holdExpiresAt:
-            DateTime.tryParse(_textOf(j['hold_expires_at']))?.toUtc(),
         serverTime: DateTime.tryParse(_textOf(j['server_time']))?.toUtc(),
         clinicalOutcome: j['clinical_outcome']?.toString(),
         completedAt: j['completed_at']?.toString(),
         lapsed: j['lapsed'] == true,
-      );
-}
-
-/// Mirrors one row of `GET /patients/me/payment-methods`
-/// (`patient_handlers::payment_method_json`) — a previously-saved payment
-/// instrument the patient can pick at checkout instead of entering details
-/// fresh every time (`services/backend/src/services/payment_provider_verification.rs`
-/// requires the platform to have a real provider configured before any such
-/// method can be saved at all, so every row here is already provider-checked).
-class PatientPaymentMethodDto {
-  const PatientPaymentMethodDto({
-    required this.id,
-    required this.gateway,
-    required this.maskedDestination,
-    required this.isPrimary,
-  });
-  final String id, gateway, maskedDestination;
-  final bool isPrimary;
-
-  factory PatientPaymentMethodDto.fromJson(Json j) => PatientPaymentMethodDto(
-        id: _textOf(j['id']),
-        gateway: _textOf(j['gateway']),
-        maskedDestination: _textOf(j['masked_destination']),
-        isPrimary: j['is_primary'] == true,
       );
 }
 

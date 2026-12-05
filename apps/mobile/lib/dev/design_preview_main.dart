@@ -287,6 +287,13 @@ Map<String, dynamic> _appointment(String id, String name, String modality,
     };
 
 List<Map<String, dynamic>> _queue() => [
+      // Earlier today, never joined: the server recorded it as missed.
+      {
+        ..._appointment('a0', 'Sample Patient Zero', 'VIDEO', 'CONFIRMED',
+            const Duration(hours: -2), 'Sample reason for visit (fixture)'),
+        'queue_actionable': false,
+        'missed_at': _at(const Duration(minutes: -50)),
+      },
       _appointment('a1', 'Sample Patient One', 'VIDEO', 'CONFIRMED',
           const Duration(minutes: 5), 'Sample reason for visit (fixture)',
           conversation: 'c1'),
@@ -633,19 +640,6 @@ class _FixtureAdapter implements HttpClientAdapter {
     }
     if (path == '/doctor/chats') return _chats();
     if (path == '/doctor/qna/questions') return _questions();
-    if (path == '/config/booking-policy') return {'payment_required': false};
-    // Zeroed: the launch runs with the financial module deferred, so the
-    // Wallet tab shows its "not yet active" notice rather than amounts.
-    if (path == '/doctor/wallet/summary') {
-      return {
-        'doctor_name': 'Dr. Preview Fixture',
-        'currency': 'KES',
-        'total_gross': '0.00',
-        'withheld_fee': '0.00',
-        'final_net': '0.00',
-        'platform_charge_percent': '20',
-      };
-    }
     if (path == '/notifications') {
       return query.containsKey('before_id') || query.containsKey('after_id')
           ? <Object>[]
@@ -744,6 +738,20 @@ final _peerRequests = [
     'topic': 'Tips for daily routine and wellbeing (sample)',
     'status': 'ACCEPTED',
     'conversation_id': 'pc-1',
+    'referred_at': _iso(const Duration(minutes: -2)),
+  },
+  // Accepted yesterday, never held: the server recorded it as missed.
+  {
+    'id': 'pr-4',
+    'patient_display_name': 'Daniel O.',
+    'patient_age_range': '25-29',
+    'start_time': _iso(const Duration(days: -1)),
+    'end_time': _iso(const Duration(days: -1, minutes: -50)),
+    'support_type': 'CALL',
+    'topic': 'Check-in after clinic visit (sample)',
+    'status': 'ACCEPTED',
+    'conversation_id': 'pc-2',
+    'missed_at': _iso(const Duration(hours: -20)),
   },
 ];
 
@@ -830,6 +838,25 @@ Object? _peerRead(String path, Map<String, String> query) {
         ? _peerRequests
         : _peerRequests.where((r) => r['status'] == status).toList();
   }
+  // Doctor referral (product owner boards, 2026-12-04): the doctors a peer
+  // can refer to. Sample content only.
+  if (path == '/peer/referral-doctors') {
+    return [
+      for (final (id, name, specialty, hours) in [
+        ('pd-1', 'Dr. Amina Hassan (sample)', 'General Practice', 14),
+        ('pd-2', 'Dr. Kevin Otieno (sample)', 'HIV Care', 18),
+        ('pd-3', 'Dr. Sarah Mwangi (sample)', 'STI Care', 72),
+      ])
+        {
+          'id': id,
+          'full_name': name,
+          'primary_specialty': specialty,
+          'current_hospital': 'Sample Clinic',
+          'profile_picture_updated_at': null,
+          'next_available': _iso(Duration(hours: hours)),
+        }
+    ];
+  }
   if (path == '/peer/slots') {
     final from = DateTime.parse(query['from'] ?? _iso(Duration.zero)).toLocal();
     DateTime at(int h, int m) =>
@@ -894,6 +921,19 @@ Object? _peerRead(String path, Map<String, String> query) {
           'patient',
           'That would be great. I sometimes find it hard to stay consistent. (sample)',
           3),
+      {
+        ...m('m4', 'me', 'Doctor referral: Dr. Amina Hassan (sample)', 2),
+        'referral': {
+          'id': 'pf-1',
+          'doctor_id': 'pd-1',
+          'doctor_name': 'Dr. Amina Hassan (sample)',
+          'doctor_specialty': 'General Practice',
+          'doctor_has_photo': false,
+          'reason': 'Persistent symptoms, needs medical assessment. (sample)',
+          'peer_name': 'Grace Wanjiku (sample)',
+          'recommended_within_days': 7,
+        },
+      },
     ];
   }
   if (RegExp(r'^/peer-requests/[^/]+/call$').hasMatch(path)) {

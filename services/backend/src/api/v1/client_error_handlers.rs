@@ -70,7 +70,6 @@ const SCREENS: &[&str] = &[
     "Chat",
     "SmartRx",
     "Schedule",
-    "Wallet",
     "Qna",
     "Telehealth",
     "Settings",

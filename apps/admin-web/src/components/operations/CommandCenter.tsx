@@ -4,6 +4,7 @@ import {useEffect,useState} from 'react';
 import {Activity,HeartHandshake,MessageSquare,Users,Video} from 'lucide-react';
 import {ConsultationTimeline} from './ConsultationTimeline';
 import {PeerSessionTimeline} from './PeerSessionTimeline';
+import {ProgrammeDashboard} from './ProgrammeDashboard';
 import type {AdminOverview,CommandTelemetry,PeerTrackingRow,RxFollowUpRow} from '../../lib/api';
 import {Card,Chip,EmptyState,Notice,PageHead,StatTile,Tabs} from '../ui/afya';
 
@@ -64,6 +65,8 @@ export function CommandCenter({telemetry,overview,needsReviewOnly,setNeedsReview
   const anyClosed=streams.some(s=>s.room_closed);
 
   return <div className="afya-stack">
+    {/* First thing an Admin sees after signing in (product owner, 2026-12-04). */}
+    <ProgrammeDashboard/>
     <PageHead title={tr('ui.realTimeOperationsOverview')} subtitle={<span style={{display:'inline-flex',alignItems:'center',gap:8}}><span className="afya-live-dot" aria-hidden/>{tr('ui.liveRefreshesAutomatically')}</span>}/>
     <div className="afya-stat-grid">
       <StatTile icon={Video} tone="green" value={telemetry?.completed_today??'—'} label={tr('ui.consultationsCompletedToday')}/>
@@ -92,8 +95,7 @@ export function CommandCenter({telemetry,overview,needsReviewOnly,setNeedsReview
           <td><div style={{fontWeight:700}}>{s.doctor_name}</div><div className="afya-stat-note">{tr('mix.patientPrefix')}{s.patient_name}</div></td>
           <td><div className="afya-stat-note" style={{marginTop:0}}>{tr(s.provider_presence_summary?.patient_present?'mix.patientPresent':'mix.patientAbsent')}<br/>{tr(s.provider_presence_summary?.doctor_present?'mix.doctorPresent':'mix.doctorAbsent')}</div></td>
           <td>{s.rtt_ms==null?<Chip tone="neutral">{tr('ui.notMeasured')}</Chip>:<Chip tone={s.rtt_ms<150?'success':'warn'}>{s.rtt_ms} ms</Chip>}<div className="afya-stat-note">{s.connection_state}</div></td>
-          <td>{s.room_closed?<><Chip tone="neutral">{tr('ops.roomClosed')}</Chip>{s.join_window_closes_at&&<div className="afya-stat-note">{tr('ops.roomClosedNote',{date:nairobiDate(s.join_window_closes_at)})}</div>}</>:s.needs_review?<Chip tone="warn">{tr('ui.needsReview')}</Chip>:s.ongoing?<Chip tone="success">{tr('ops.statusOngoing')}</Chip>:<Chip tone="neutral">{s.session_status?s.session_status.charAt(0)+s.session_status.slice(1).toLowerCase().replaceAll('_',' '):tr('ui2.active')}</Chip>}
-            {s.needs_review&&<div className="afya-stat-note">{tr('mix.paymentStatus', { status: s.payment_status??tr('mix.unknown') })}</div>}</td>
+          <td>{s.room_closed?<><Chip tone="neutral">{tr('ops.roomClosed')}</Chip>{s.join_window_closes_at&&<div className="afya-stat-note">{tr('ops.roomClosedNote',{date:nairobiDate(s.join_window_closes_at)})}</div>}</>:s.needs_review?<Chip tone="warn">{tr('ui.needsReview')}</Chip>:s.ongoing?<Chip tone="success">{tr('ops.statusOngoing')}</Chip>:<Chip tone="neutral">{s.session_status?s.session_status.charAt(0)+s.session_status.slice(1).toLowerCase().replaceAll('_',' '):tr('ui2.active')}</Chip>}</td>
           <td><TraceTimer stream={s} now={now}/></td>
           <td style={{textAlign:'right',whiteSpace:'nowrap'}}>
             {s.timeline_url&&<button type="button" className="afya-btn-secondary" onClick={()=>setTimeline(s.timeline_url!)}>{tr('ui.timeline')}</button>}

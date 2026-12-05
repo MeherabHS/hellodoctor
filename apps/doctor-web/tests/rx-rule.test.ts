@@ -31,7 +31,7 @@ test('completed: 24 hours, no decision, never again once decided', () => {
   assert.equal(rxDispatchAllowed(apt('b', 'COMPLETED', { completed_at: iso(-25) }), now), false);
   assert.match(rxBlockedReason(apt('b', 'COMPLETED', { completed_at: iso(-25) }), now), /window .* has closed/);
   assert.equal(rxDispatchAllowed(apt('c', 'COMPLETED', { clinical_outcome: 'COMPLETED_WITH_RX', completed_at: iso(-1) }), now), false);
-  for (const status of ['PENDING_PAYMENT', 'CANCELLED', 'EXPIRED']) assert.equal(rxDispatchAllowed(apt('d', status), now), false);
+  for (const status of ['CANCELLED', 'EXPIRED']) assert.equal(rxDispatchAllowed(apt('d', status), now), false);
 });
 
 test('the Rx list holds completed consultations awaiting a prescription', () => {

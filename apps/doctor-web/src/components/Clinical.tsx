@@ -1,10 +1,10 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, authorizedDocument, errorText, post, runtimeGeneration, useResource } from '../lib/client';
-import { Appointment, RecordDto, consultationAction, consultationActionLabel, money, rxCorrectable, rxDispatchAllowed } from '../lib/contracts';
+import { Appointment, RecordDto, consultationAction, consultationActionLabel, rxCorrectable, rxDispatchAllowed } from '../lib/contracts';
 import { Avatar, Badge, Modal, State, appointmentStatus, demographics, outcomeLabel } from './Common';
 import { Icon } from './Icons';
-import { ModalityBadge, PLATFORM_NOTE } from './Dashboard';
+import { ModalityBadge } from './Dashboard';
 import { ClinicalAction, date, time } from './Queue';
 
 type OnDocument = (appointmentId: string, document: RecordDto, current?: string) => void;
@@ -191,14 +191,3 @@ export function DocumentViewer({ current, appointmentId, document, onClose }: { 
   </div></Modal>;
 }
 
-export function Receipt({ row }: { row: RecordDto }) {
-  return <div className="am-stack">
-    <div className="am-person"><Avatar name={String(row.patient_display_name ?? 'Patient')}/><div><strong>{String(row.patient_display_name ?? 'Patient')}</strong><span>Ref {String(row.transaction_number)} · {date(String(row.created_at))}</span></div></div>
-    <dl className="am-kv">
-      <dt>1. Gross consultation fee</dt><dd>{money(row.gross_amount)}</dd>
-      <dt>2. Platform charge (20%)</dt><dd style={{ color: 'var(--am-red-fg)' }}>− {money(row.platform_fee_amount)}</dd>
-      <dt>3. Your net earning</dt><dd style={{ color: 'var(--am-green-deep)' }}>{money(row.net_amount)}</dd>
-    </dl>
-    <p className="am-faint">{PLATFORM_NOTE}. Financial state: {String(row.payment_status).replaceAll('_', ' ').toLowerCase()}. An eligible earning does not confirm a payout.</p>
-  </div>;
-}

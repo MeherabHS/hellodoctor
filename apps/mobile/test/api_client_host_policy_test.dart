@@ -30,19 +30,17 @@ void main() {
       'release deployment rejects missing environment and all development flags in production',
       () {
     void validate(String environment,
-            {bool http = false, bool otp = false, bool payout = false}) =>
+            {bool http = false, bool otp = false}) =>
         validateMobileDeployment(
             environment: environment,
             release: true,
             baseUri: Uri.parse('https://api.example.test/api/v1'),
             allowHttp: http,
-            devOtp: otp,
-            devPayoutBinding: payout);
+            devOtp: otp);
     expect(() => validate(''), throwsStateError);
     expect(() => validate('unknown'), throwsStateError);
     expect(() => validate('production', http: true), throwsStateError);
     expect(() => validate('production', otp: true), throwsStateError);
-    expect(() => validate('production', payout: true), throwsStateError);
     expect(() => validate('production'), returnsNormally);
   });
   test('development OTP requires both explicit development and its own flag',

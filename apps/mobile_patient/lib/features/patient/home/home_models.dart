@@ -24,8 +24,6 @@ class AppointmentSummaryDto {
     this.photoUpdatedAt,
     this.clinicalOutcome,
     this.completedAt,
-    this.fee,
-    this.paymentPolicy = 'REQUIRED',
     this.chatExpiresAt,
     this.chatLocked,
     this.consultationSessionStatus,
@@ -35,6 +33,7 @@ class AppointmentSummaryDto {
     this.doctorPresent,
     this.join,
     this.lapsed = false,
+    this.missedAt,
   });
 
   final String id,
@@ -59,6 +58,12 @@ class AppointmentSummaryDto {
   /// still says CONFIRMED, but it is over: never upcoming, never a waiting
   /// room.
   final bool lapsed;
+
+  /// Recorded by the server once the joining window closed and the
+  /// consultation never took place; the status stays CONFIRMED.
+  final DateTime? missedAt;
+  bool get missed =>
+      missedAt != null && const ['CONFIRMED', 'WAITING'].contains(status);
   final bool hasPhoto;
   final DateTime? photoUpdatedAt;
 
@@ -85,9 +90,7 @@ class AppointmentSummaryDto {
       const ['INITIALIZED', 'ACTIVE'].contains(consultationSessionStatus);
   bool get isWaitingForReconnect =>
       hasActiveConsultation && consultationRecoveryState == 'GRACE_PERIOD';
-  final String? clinicalOutcome, completedAt, fee;
-  final String paymentPolicy;
-  bool get paymentRequired => paymentPolicy != 'NOT_REQUIRED';
+  final String? clinicalOutcome, completedAt;
 
   factory AppointmentSummaryDto.fromJson(Json j) => AppointmentSummaryDto(
         id: _textOf(j['id']),
@@ -100,8 +103,6 @@ class AppointmentSummaryDto {
             DateTime.tryParse(_textOf(j['profile_picture_updated_at'], '')),
         modality: _textOf(j['modality']),
         status: _textOf(j['status']),
-        fee: _optionalText(j['consultation_fee']),
-        paymentPolicy: _textOf(j['payment_policy'], 'REQUIRED'),
         chatExpiresAt: DateTime.tryParse(_textOf(j['chat_expires_at'])),
         chatLocked: j['chat_locked'] as bool?,
         consultationSessionStatus:
@@ -114,6 +115,7 @@ class AppointmentSummaryDto {
         doctorPresent: j['doctor_present'] as bool?,
         join: JoinEligibility.tryParse(j['join']),
         lapsed: j['lapsed'] == true,
+        missedAt: DateTime.tryParse(_textOf(j['missed_at'])),
         startTime: DateTime.tryParse(_textOf(j['start_time']))?.toLocal() ??
             DateTime.fromMillisecondsSinceEpoch(0),
         endTime: DateTime.tryParse(_textOf(j['end_time']))?.toLocal() ??

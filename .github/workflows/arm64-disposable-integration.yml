@@ -138,7 +138,6 @@ jobs:
           RECOVERY_MODE=false
           GLOBAL_IP_RATE_LIMIT_PER_MIN=100000
           DB_POOL_MAX_CONNECTIONS_PER_ROLE=10
-          FINANCIAL_MODULE_MODE=deferred
           EOF
           # Secrets the backend refuses to start without (config.rs require()),
           # generated fresh for this run and discarded with the runner.
@@ -150,7 +149,6 @@ jobs:
             echo "TOTP_ENCRYPTION_KEY_B64=$(openssl rand -base64 32)"
             echo "AGORA_APP_ID=$(openssl rand -hex 16)"
             echo "AGORA_APP_CERTIFICATE=$(openssl rand -hex 16)"
-            echo "WEBHOOK_HMAC_SECRET=$(openssl rand -hex 32)"
             for role in API_ROLE AUTH_WORKER PAYMENT_WORKER SYSTEM_WORKER FINANCE_WORKER; do
               echo "DB_${role}_PASSWORD=$(openssl rand -hex 16)"
             done
@@ -178,9 +176,6 @@ jobs:
               'DEV_SIMULATION_ENABLED': 'true',
               'SEED_DEV_DATA': 'true',
               'STORAGE_PROVIDER': 'disabled',
-              # Matches production (no gateway yet). The backend defaults to
-              # `enabled`, which rejects the gateway-less synthetic bookings.
-              'FINANCIAL_MODULE_MODE': 'deferred',
           }
           bad = {k: (be.get(k), v) for k, v in expected.items() if str(be.get(k)) != v}
           if bad:
@@ -298,7 +293,7 @@ jobs:
             -f scripts/seed_capacity_dataset.sql
           sleep 1
           echo "BOOKING_WINDOW_STARTED=$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
-          CAPACITY_ISOLATED_ACTION=booking_payment cargo run --release --example capacity_test
+          CAPACITY_ISOLATED_ACTION=booking cargo run --release --example capacity_test
           # Fresh patients for chat: the booking run's patients already hold
           # the earliest slot time, so the chat run's own booking would be
           # (correctly) rejected by appt_patient_no_overlap.

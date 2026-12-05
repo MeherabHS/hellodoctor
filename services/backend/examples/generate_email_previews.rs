@@ -18,13 +18,12 @@ use hellodoctor_backend::services::email_templates::{
     render_consultation_rescheduled, render_doctor_application_received, render_doctor_approved,
     render_doctor_consultation_booked, render_doctor_login_otp, render_doctor_rejected,
     render_password_changed, render_password_reset_otp, render_patient_login_otp,
-    render_patient_welcome, render_payment_confirmed, render_peer_application_received,
-    render_peer_approved, render_peer_login_otp, render_peer_reinstated, render_peer_rejected,
+    render_patient_welcome, render_peer_application_received, render_peer_approved,
+    render_peer_login_otp, render_peer_reinstated, render_peer_rejected,
     render_peer_session_booked, render_peer_session_cancelled, render_peer_session_confirmed,
     render_peer_session_declined, render_peer_session_requested, render_peer_suspended,
-    render_refund_processed, ConsultationCancelledParams, ConsultationConfirmedParams,
-    ConsultationRescheduledParams, EmailAssets, EmailLinks, PaymentConfirmedParams,
-    RefundProcessedParams, RenderedEmail, SessionDetails,
+    ConsultationCancelledParams, ConsultationConfirmedParams, ConsultationRescheduledParams,
+    EmailAssets, EmailLinks, RenderedEmail, SessionDetails,
 };
 use std::fs;
 use std::path::Path;
@@ -70,23 +69,6 @@ fn main() {
         appointment_date: "Friday, 12 December 2026",
         appointment_time: "2:30 PM",
         timezone: "EAT (UTC+3)",
-    };
-    let payment_confirmed_params = PaymentConfirmedParams {
-        first_name: "Amani",
-        transaction_id: "TXN-FICT-55821",
-        consultation_id: "CONS-FICT-10293",
-        currency: "KES",
-        amount_paid: "1,500.00",
-        payment_date: "10 December 2026",
-    };
-    let refund_processed_params = RefundProcessedParams {
-        first_name: "Amani",
-        refund_reference: "RFND-FICT-00117",
-        transaction_id: "TXN-FICT-55821",
-        consultation_id: "CONS-FICT-10293",
-        currency: "KES",
-        refund_amount: "1,500.00",
-        refund_date: "11 December 2026",
     };
     let consult = SessionDetails {
         reference: "APT-20261115-7F3A2C1D",
@@ -146,18 +128,6 @@ fn main() {
             category: "Consultations",
             description: "Sent when a scheduled appointment is cancelled.",
             rendered: render_consultation_cancelled(&consultation_cancelled_params, &assets, &links),
-        },
-        PreviewEntry {
-            file_name: "payment_confirmed.html",
-            category: "Payments",
-            description: "Sent when a consultation payment succeeds.",
-            rendered: render_payment_confirmed(&payment_confirmed_params, &assets, &links),
-        },
-        PreviewEntry {
-            file_name: "refund_processed.html",
-            category: "Payments",
-            description: "Sent when a refund has been processed.",
-            rendered: render_refund_processed(&refund_processed_params, &assets, &links),
         },
         PreviewEntry {
             file_name: "password_changed.html",

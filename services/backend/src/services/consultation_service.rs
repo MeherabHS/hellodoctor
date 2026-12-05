@@ -4,7 +4,7 @@ use crate::domain::models::*;
 use crate::error::AppError;
 use crate::repository::{
     appointment_repo, consultation_repo, doctor_repo, grievance_repo, patient_repo,
-    system_error_repo, transaction_repo, AppState,
+    system_error_repo, AppState,
 };
 use crate::services::agora_token_service::{
     AgoraTokenResponse, AgoraTokenService, DEFAULT_TOKEN_EXPIRE_SECS,
@@ -611,14 +611,6 @@ impl ConsultationService {
         appointment_id: Uuid,
         outcome: ClinicalOutcome,
     ) -> Result<(), AppError> {
-        // This snapshot supplies notification amounts only. The SQL function's
-        // locked ALREADY_COMPLETED decision below is the concurrency gate;
-        // an unlocked pre-call status cannot decide who earned the effect.
-        let pre_call_payment_held =
-            transaction_repo::find_by_appointment(&mut **tx, appointment_id)
-                .await?
-                .filter(|t| t.payment_status == PaymentStatus::PaymentHeld);
-
         let result: String = sqlx::query_scalar("SELECT doctor_complete_consultation($1,$2)")
             .bind(appointment_id)
             .bind(outcome.as_db_str())
@@ -652,11 +644,6 @@ impl ConsultationService {
                     "An active, verified assigned Doctor is required.".into(),
                 ))
             }
-            "PAYMENT_NOT_CONFIRMED" => {
-                return Err(AppError::Conflict(
-                    "Payment has not been confirmed; completion was not recorded.".into(),
-                ))
-            }
             "INVALID_SESSION_STATE" => {
                 return Err(AppError::Conflict(
                     "This consultation was interrupted and requires review before completion."
@@ -666,11 +653,6 @@ impl ConsultationService {
             "SESSION_NOT_FOUND" => {
                 return Err(AppError::Conflict(
                     "The consultation session is not available for completion.".into(),
-                ))
-            }
-            "PERIOD_CLOSED" => {
-                return Err(AppError::Conflict(
-                    "The accounting period is closed; Finance review is required.".into(),
                 ))
             }
             _ => {
@@ -690,27 +672,6 @@ impl ConsultationService {
             ),
         )
         .await?;
-        // Only the authoritative first completion reaches this point. Its
-        // notification commits/rolls back with the wallet credit and audit.
-        if let Some(txn) = pre_call_payment_held {
-            if let Some(appointment) =
-                appointment_repo::find_by_id(&mut **tx, appointment_id).await?
-            {
-                if let Some(doctor) =
-                    doctor_repo::find_by_id(&mut **tx, appointment.doctor_id).await?
-                {
-                    crate::services::NotificationService::notify_earning_credited(
-                        tx,
-                        doctor.user_id,
-                        appointment_id,
-                        &txn.net_amount,
-                        &txn.currency,
-                    )
-                    .await?;
-                }
-            }
-        }
-
         crate::services::audit_service::AuditService::log_in_tx(
             &mut **tx,
             crate::services::audit_service::AuditLogEntry::new(

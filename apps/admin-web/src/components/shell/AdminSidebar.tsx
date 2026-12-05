@@ -1,13 +1,12 @@
 'use client';
 import {useState} from 'react';
 import type {LucideIcon} from 'lucide-react';
-import {ChevronDown, Banknote, FileText, LayoutDashboard, Megaphone, ShieldCheck, UserCog, Users} from 'lucide-react';
+import {ChevronDown, FileText, LayoutDashboard, Megaphone, ShieldCheck, UserCog, Users} from 'lucide-react';
 import {tr, useT, type MessageKey} from '@/lib/i18n';
 
 /** Every page the Admin shell can show. Ids are unchanged from the old shell. */
 export type AdminPageId =
   | 'doctors'
-  | 'finance'
   | 'command'
   | 'slots'
   | 'patients'
@@ -25,7 +24,6 @@ export type AdminPageId =
   | 'topics'
   | 'team'
   | 'activity'
-  | 'settings'
   /** The signed-in Admin's own profile; opened from the top-bar account pill, not the sidebar. */
   | 'profile';
 
@@ -47,6 +45,7 @@ export const ADMIN_NAV: NavGroup[] = [
     icon: Users,
     pages: [
       {id: 'patients', label: 'nav.patients'},
+      {id: 'doctors', label: 'nav.doctors'},
       {id: 'verification', label: 'nav.verification'},
       {id: 'peers', label: 'nav.peers'},
       {id: 'peerDirectory', label: 'nav.peerDirectory'},
@@ -76,16 +75,6 @@ export const ADMIN_NAV: NavGroup[] = [
     ],
   },
   {key: 'campaigns', label: 'nav.campaigns', icon: Megaphone, pages: [{id: 'campaigns', label: 'nav.campaigns'}]},
-  {
-    key: 'finance',
-    label: 'nav.finance',
-    icon: Banknote,
-    pages: [
-      {id: 'finance', label: 'nav.payments'},
-      {id: 'doctors', label: 'nav.settlements'},
-      {id: 'settings', label: 'nav.paymentSettings'},
-    ],
-  },
   {key: 'team', label: 'nav.team', icon: UserCog, pages: [{id: 'team', label: 'nav.admins'}, {id: 'activity', label: 'nav.activity'}]},
 ];
 

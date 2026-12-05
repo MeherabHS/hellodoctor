@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef } from 'react';
 import { Icon, type IconName } from './Icons';
-import type { Appointment } from '../lib/contracts';
+import { isMissed, type Appointment } from '../lib/contracts';
 
 export function State({ loading, error, empty, retry, compact, icon='calendar', hint }: { loading?: boolean; error?: string; empty?: string; retry?: () => void; compact?: boolean; icon?: IconName; hint?: string }) {
   if (!loading && !error && !empty) return null;
@@ -84,18 +84,18 @@ export function Badge({ tone = 'slate', dot, children }: { tone?: Tone; dot?: bo
 }
 
 /** Shared appointment status presentation. Labels are display only; logic stays on server fields. */
-export function appointmentStatus(a: Pick<Appointment, 'status' | 'doctor_lifecycle'>): { label: string; tone: Tone } {
+export function appointmentStatus(a: Pick<Appointment, 'status' | 'doctor_lifecycle'> & { missed_at?: string | null }): { label: string; tone: Tone } {
+  // Recorded as missed by the server: never shown as "Scheduled".
+  if (isMissed(a)) return { label: 'Missed', tone: 'red' };
   switch (a.status) {
     case 'IN_CONSULTATION': return { label: 'In progress', tone: 'green' };
     case 'WAITING': return { label: 'Patient waiting', tone: 'teal' };
     case 'CONFIRMED': return { label: 'Scheduled', tone: 'blue' };
     case 'COMPLETED': return { label: 'Completed', tone: 'green' };
     case 'CANCELLED': return { label: 'Cancelled', tone: 'amber' };
-    case 'REFUNDED': return { label: 'Refunded', tone: 'amber' };
     case 'EXPIRED': return { label: 'Expired', tone: 'red' };
     case 'PREMATURE_TERMINATION': return { label: 'Ended early', tone: 'red' };
     case 'DISPUTED': return { label: 'Disputed', tone: 'violet' };
-    case 'PENDING_PAYMENT': return { label: 'Awaiting payment', tone: 'slate' };
     default: return { label: a.status.replaceAll('_', ' ').toLowerCase(), tone: 'slate' };
   }
 }

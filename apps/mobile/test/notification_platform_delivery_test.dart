@@ -29,7 +29,8 @@ void main() {
         .where((c) => c.method == 'createNotificationChannel')
         .map((c) => c.arguments as Map)
         .toList();
-    expect(channels, hasLength(7));
+    expect(channels, hasLength(6));
+    expect(channels.map((c) => c['id']), isNot(contains('FINANCIAL_V3')));
     expect(
         NotificationChannels.forType('ADMIN_CAMPAIGN').id, 'ANNOUNCEMENTS_V3');
     final reminders =

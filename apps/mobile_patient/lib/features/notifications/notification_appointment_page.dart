@@ -3,7 +3,7 @@ import '../../core/network/api_client.dart';
 import '../../l10n/app_localizations.dart';
 
 /// A focused, authenticated appointment destination. Reads current server state
-/// on opening/retry; never auto-enters a clinical room or initiates a payment.
+/// on opening/retry; never auto-enters a clinical room.
 class NotificationAppointmentPage extends StatefulWidget {
   const NotificationAppointmentPage(
       {super.key, required this.api, required this.id});
@@ -35,14 +35,12 @@ class _AppointmentState extends State<NotificationAppointmentPage> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final statuses = {
-      'PENDING_PAYMENT': l10n.appointmentStatusPendingPayment,
       'CONFIRMED': l10n.appointmentStatusConfirmed,
       'WAITING': l10n.appointmentStatusWaiting,
       'IN_CONSULTATION': l10n.appointmentStatusInConsultation,
       'COMPLETED': l10n.appointmentStatusCompleted,
       'CANCELLED': l10n.appointmentStatusCancelled,
       'EXPIRED': l10n.appointmentStatusExpired,
-      'REFUNDED': l10n.appointmentStatusRefunded,
       'DISPUTED': l10n.appointmentStatusDisputed,
       'PREMATURE_TERMINATION': l10n.appointmentStatusPrematureTermination,
     };
