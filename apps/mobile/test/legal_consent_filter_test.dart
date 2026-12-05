@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hellodoctor_mobile/features/auth/legal_consent_page.dart';
+import 'package:hellodoctor_mobile/features/auth/doctor_registration_page.dart';
 
 // GET /legal/documents is a single shared, role-agnostic registry (no
 // audience filter server-side); this is the real 9-record production

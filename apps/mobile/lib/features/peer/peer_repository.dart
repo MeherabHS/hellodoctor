@@ -214,6 +214,10 @@ class ReferralDoctor {
 }
 
 /// The Care app's Peer Navigator API (backend Phase 1-3).
+/// Counties Peer Navigators serve (product-owner decision, 2026-12-05);
+/// the server accepts only these (`peer_handlers::PEER_COUNTIES`).
+const peerCounties = ['Kisumu', 'Siaya'];
+
 class PeerRepository {
   PeerRepository(this.api);
   final ApiClient api;

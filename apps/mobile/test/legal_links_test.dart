@@ -17,7 +17,7 @@ void main() {
     expect(
         legalWebPagesFor('DOCTOR_TERMS').map((p) => p.path), ['/doctor-terms']);
     expect(legalWebPagesFor('PRIVACY_NOTICE').map((p) => p.path),
-        ['/privacy', '/data-retention']);
+        ['/doctor-privacy', '/data-retention']);
     expect(
         legalWebPagesFor('PROFESSIONAL_VERIFICATION_DECLARATION')
             .map((p) => p.path),

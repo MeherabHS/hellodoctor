@@ -60,7 +60,6 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
   bool _favorited = false;
   late final AvailabilityRefresh _availabilityRefresh;
 
-
   @override
   void dispose() {
     _availabilityRefresh.dispose();

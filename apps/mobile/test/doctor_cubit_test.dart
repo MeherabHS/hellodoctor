@@ -182,5 +182,4 @@ void main() {
     expect(cubit.state.error, contains('Internet connection'));
     await cubit.close();
   });
-
 }

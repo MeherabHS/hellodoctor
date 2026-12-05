@@ -63,7 +63,6 @@ List<Widget> _notificationBellActions(BuildContext context) => [
                   builder: (_) => const NotificationCenterPage())))
     ];
 
-
 void showError(BuildContext c, Object e, {String? conflict}) {
   final text = e is ApiException && e.status == 409 && conflict != null
       ? conflict
@@ -927,8 +926,7 @@ class _ScheduleState extends State<SchedulePage> {
             x.start != null && _sameDate(kenyaTime(x.start!), selectedDate))
         .where((x) =>
             filter == 'all' ||
-            (filter == 'booked' &&
-                x.status == 'BOOKED') ||
+            (filter == 'booked' && x.status == 'BOOKED') ||
             (filter == 'blocked' && x.status == 'BLOCKED') ||
             (filter == 'available' && x.status == 'AVAILABLE' && x.bookable))
         .toList();
@@ -952,9 +950,7 @@ class _ScheduleState extends State<SchedulePage> {
             _sameDate(kenyaTime(x.start!), selectedDate) &&
             x.status != 'CANCELLED')
         .length;
-    final bookedToday = todaySlots
-        .where((x) => x.status == 'BOOKED')
-        .length;
+    final bookedToday = todaySlots.where((x) => x.status == 'BOOKED').length;
     void setFilter(String v) => setState(() => filter = v);
 
     // No AppBar here, so without this the header below renders straight
@@ -1529,8 +1525,7 @@ class _ScheduleSlotCard extends StatelessWidget {
   Widget build(BuildContext c) {
     final now = kenyaTime(DateTime.now());
     final blocked = slot.status == 'BLOCKED';
-    final booked =
-        slot.status == 'BOOKED';
+    final booked = slot.status == 'BOOKED';
     final live = booked &&
         slot.start != null &&
         slot.end != null &&

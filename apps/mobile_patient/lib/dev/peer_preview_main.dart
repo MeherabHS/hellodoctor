@@ -49,10 +49,11 @@ ApiClient _api() => ApiClient(
 class _ReferredDoctorAdapter implements HttpClientAdapter {
   final _photos = PreviewPhotoAdapter();
 
-  ResponseBody _json(Object data) => ResponseBody.fromString(
-      jsonEncode({'success': true, 'data': data}), 200, headers: {
-        Headers.contentTypeHeader: ['application/json']
-      });
+  ResponseBody _json(Object data) =>
+      ResponseBody.fromString(jsonEncode({'success': true, 'data': data}), 200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          });
 
   @override
   Future<ResponseBody> fetch(RequestOptions options,
@@ -80,8 +81,7 @@ class _ReferredDoctorAdapter implements HttpClientAdapter {
           {
             'id': 'slot-$i',
             'doctor_id': 'd1',
-            'start_time':
-                base.add(Duration(minutes: 30 * i)).toIso8601String(),
+            'start_time': base.add(Duration(minutes: 30 * i)).toIso8601String(),
             'end_time':
                 base.add(Duration(minutes: 30 * i + 15)).toIso8601String(),
           }

@@ -378,8 +378,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets(
-      'slot tap offers both modalities and opens booking',
+  testWidgets('slot tap offers both modalities and opens booking',
       (tester) async {
     await pumpProfile(tester);
     expect(find.text("This doctor hasn't set up consultation booking yet."),
@@ -392,8 +391,7 @@ void main() {
     expect(find.text('Book Video Consultation'), findsOneWidget);
     expect(find.textContaining('KES'), findsNothing);
   });
-  testWidgets(
-      'doctor profile shows both consultation types and no price',
+  testWidgets('doctor profile shows both consultation types and no price',
       (tester) async {
     await pumpProfile(tester);
     await tester.tapAt(const Offset(5, 5));

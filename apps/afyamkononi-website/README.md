@@ -13,6 +13,7 @@ AfyaMkononi is a focused, public-facing digital healthcare product website desig
 | **Terms of Service** | `/terms` | `terms.html` | Full 29-section Terms of Service, medical device disclaimer, emergency limitations, consultation booking, payments, cancellations, and Kenyan governing law. |
 | **Patient Consent** | `/patient-consent` | `patient-consent.html` | Patient Telemedicine and Health Data Consent under the Kenya Health Act 2017 & Digital Health Act 2023. The old `/consent` address (a duplicate copy) 301-redirects here. |
 | **Peer Navigator Privacy Notice** | `/peer-navigator-privacy` | `peer-navigator-privacy.html` | Version 1.0 of the notice Peer Navigators accept at sign-up in the Care app (same text as the backend's `PEER_PRIVACY_NOTICE`): data held, purposes and lawful bases, who sees it, patient information peers see, retention, rights, contacts. |
+| **Doctor Privacy Notice** | `/doctor-privacy` | `doctor-privacy.html` | The full public version of the doctor `PRIVACY_NOTICE` accepted at doctor sign-up (Care app "Privacy Notice" link), in the same layout as the Peer Navigator notice: data held, purposes and lawful bases, who sees it (patients, peers, Admins), patient information doctors see, retention, rights, contacts. |
 
 *Note: Homepage navigation links directly to `/#patients` and `/#doctors`. No separate `/patients` or `/doctors` pages exist.*
 

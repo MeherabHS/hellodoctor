@@ -156,7 +156,8 @@ class DoctorCacheStore {
 
   static bool _allowedKey(String key) => keys.contains(key);
 
-  static final _legacyStatementKey = RegExp(r'^statement_20\d{2}-(0[1-9]|1[0-2])$');
+  static final _legacyStatementKey =
+      RegExp(r'^statement_20\d{2}-(0[1-9]|1[0-2])$');
 
   Future<List<String>> _legacyStatementKeys() async {
     try {

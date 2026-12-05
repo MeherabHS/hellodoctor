@@ -67,6 +67,7 @@ class AppointmentDetailDto {
     this.serverTime,
     this.lapsed = false,
   });
+
   /// See `AppointmentSummaryDto.lapsed`.
   final bool lapsed;
   final DateTime? serverTime;

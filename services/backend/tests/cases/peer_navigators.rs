@@ -23,7 +23,7 @@ async fn register_peer(
             "email": email,
             "phone_number": phone,
             "password": PEER_PASSWORD,
-            "county": "Nairobi",
+            "county": "Kisumu",
             "organization": "Kenyatta Youth Centre",
             "accepted_documents": docs
         }),
@@ -89,6 +89,23 @@ async fn peer_signs_up_waits_for_approval_then_opens_slots_patients_can_see(pool
             .status(),
         StatusCode::UNPROCESSABLE_ENTITY
     );
+    // Peers serve Kisumu or Siaya only.
+    let elsewhere = post(
+        &app,
+        "/api/v1/auth/peer/register",
+        None,
+        &serde_json::json!({
+            "full_name": "Neema Kamau",
+            "email": PEER_EMAIL,
+            "phone_number": "+254711220001",
+            "password": PEER_PASSWORD,
+            "county": "Nairobi",
+            "organization": "Kenyatta Youth Centre",
+            "accepted_documents": peer_docs(&pool).await
+        }),
+    )
+    .await;
+    assert_eq!(elsewhere.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let created = register_peer(&app, &peer_docs(&pool).await, PEER_EMAIL, "+254711220001").await;
     assert_eq!(created.status(), StatusCode::CREATED);
     let created = json_body(created).await;
@@ -114,6 +131,40 @@ async fn peer_signs_up_waits_for_approval_then_opens_slots_patients_can_see(pool
     let profile = json_body(get(&app, "/api/v1/peer/profile", Some(&peer)).await).await;
     assert_eq!(profile["data"]["approval_status"], "PENDING");
     assert_eq!(profile["data"]["full_name"], "Neema Kamau");
+    assert_eq!(profile["data"]["county"], "Kisumu");
+    // A profile edit cannot move the peer outside Kisumu or Siaya, and the
+    // county is stored in its canonical spelling.
+    let moved = send(
+        &app,
+        "PATCH",
+        "/api/v1/peer/profile",
+        Some(&peer),
+        Some(&serde_json::json!({"county": "Nairobi"})),
+        None,
+    )
+    .await;
+    assert_eq!(moved.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let moved = send(
+        &app,
+        "PATCH",
+        "/api/v1/peer/profile",
+        Some(&peer),
+        Some(&serde_json::json!({"county": " siaya "})),
+        None,
+    )
+    .await;
+    assert_eq!(moved.status(), StatusCode::OK);
+    assert_eq!(json_body(moved).await["data"]["county"], "Siaya");
+    let cleared = send(
+        &app,
+        "PATCH",
+        "/api/v1/peer/profile",
+        Some(&peer),
+        Some(&serde_json::json!({"organization": ""})),
+        None,
+    )
+    .await;
+    assert_eq!(cleared.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
     // Pending: no slots, and patients do not see the peer.
     let slot = serde_json::json!({"start_time": in_minutes(120)});
@@ -355,7 +406,8 @@ async fn approved_peer_with_slots(
             "email": email,
             "phone_number": phone,
             "password": PEER_PASSWORD,
-            "county": "Nairobi",
+            "county": "Kisumu",
+            "organization": "Kisumu Youth Centre",
             "accepted_documents": peer_docs(pool).await
         }),
     )
@@ -1468,12 +1520,30 @@ async fn peer_inputs_reject_spoofing_files_and_treat_sql_as_text(pool: PgPool) {
             "email": "spoof.peer@example.test",
             "phone_number": "+254711220081",
             "password": PEER_PASSWORD,
-            "county": "Nairobi",
+            "county": "Kisumu",
+            "organization": "Kisumu Youth Centre",
             "accepted_documents": peer_docs(&pool).await
         }),
     )
     .await;
     assert_eq!(spoofed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    // The facility is required at sign-up.
+    let no_facility = post(
+        &app,
+        "/api/v1/auth/peer/register",
+        None,
+        &serde_json::json!({
+            "full_name": "Neema Kamau",
+            "email": "nofacility.peer@example.test",
+            "phone_number": "+254711220083",
+            "password": PEER_PASSWORD,
+            "county": "Siaya",
+            "organization": "  ",
+            "accepted_documents": peer_docs(&pool).await
+        }),
+    )
+    .await;
+    assert_eq!(no_facility.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
     let (peer, _peer_id, slots) =
         approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220082", 1).await;

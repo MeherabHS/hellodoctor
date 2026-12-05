@@ -557,5 +557,4 @@ void main() {
     expect(find.text('Unblock Slot'), findsOneWidget);
     expect(find.text('Block'), findsNothing);
   });
-
 }

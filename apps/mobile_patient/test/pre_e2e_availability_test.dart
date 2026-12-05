@@ -20,7 +20,6 @@ class ControlledAvailability extends BookingRepository {
       (request = Completer<List<DoctorSlotDto>>()).future;
 }
 
-
 void main() {
   test(
       'availability refresh clears obsolete selection and disables stale booking during fetch',

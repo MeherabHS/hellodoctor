@@ -29,8 +29,7 @@ void main() {
   test(
       'release deployment rejects missing environment and all development flags in production',
       () {
-    void validate(String environment,
-            {bool http = false, bool otp = false}) =>
+    void validate(String environment, {bool http = false, bool otp = false}) =>
         validateMobileDeployment(
             environment: environment,
             release: true,

@@ -71,9 +71,7 @@ class FakeBookingRepository extends BookingRepository {
     if (uploadError != null) throw uploadError!;
     return uploadResult ?? files.length;
   }
-
 }
-
 
 class _NoopStore implements TokenStore {
   @override
@@ -148,7 +146,6 @@ void main() {
       expect(cubit.state.selectedSlotId, isNull);
       expect(cubit.state.canProceed, isFalse);
     });
-
   });
 
   group('submit', () {
@@ -158,9 +155,7 @@ void main() {
       expect(repo.lastBookArgs, isNull);
     });
 
-    test(
-        'books with the selected slot, modality and profile id',
-        () async {
+    test('books with the selected slot, modality and profile id', () async {
       repo.slotsResult = [DoctorSlotDto.fromJson(_slotJsonDay1Morning)];
       await cubit.loadSlots();
       cubit.selectSlot('slot-1');

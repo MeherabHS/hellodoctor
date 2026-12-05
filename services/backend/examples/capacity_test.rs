@@ -1072,9 +1072,9 @@ async fn dispatch_one_for_session(
                 }
                 return;
             }
-            other => panic!(
-                "Unknown CAPACITY_ISOLATED_ACTION={other}; expected \"booking\" or \"chat\""
-            ),
+            other => {
+                panic!("Unknown CAPACITY_ISOLATED_ACTION={other}; expected \"booking\" or \"chat\"")
+            }
         }
     }
 
@@ -1130,12 +1130,7 @@ async fn dispatch_one_for_session(
             f,
             tx,
             "GET doctor duty",
-            timed_get(
-                f,
-                "/api/v1/doctor/duty",
-                &doctor_token(f, idx).await,
-            )
-            .await,
+            timed_get(f, "/api/v1/doctor/duty", &doctor_token(f, idx).await).await,
         );
     } else if roll < 0.91 {
         telemetry_action(f, tx, patient_idx).await;
@@ -1312,12 +1307,7 @@ async fn dispatch_one(f: &Fixtures, tx: mpsc::UnboundedSender<Sample>) {
             f,
             &tx,
             "GET doctor duty",
-            timed_get(
-                f,
-                "/api/v1/doctor/duty",
-                &doctor_token(f, idx).await,
-            )
-            .await,
+            timed_get(f, "/api/v1/doctor/duty", &doctor_token(f, idx).await).await,
         );
     } else if roll < 0.91 {
         let idx = active_patient(f);
@@ -1470,7 +1460,6 @@ async fn booking_action(f: &Fixtures, tx: &mpsc::UnboundedSender<Sample>, patien
     f.patient_state[patient_idx].lock().await.booked_appointment =
         Some((appointment_id, conv_id.unwrap_or(Uuid::nil())));
 }
-
 
 async fn chat_action(f: &Fixtures, tx: &mpsc::UnboundedSender<Sample>, patient_idx: usize) {
     let conv = { f.patient_state[patient_idx].lock().await.booked_appointment };

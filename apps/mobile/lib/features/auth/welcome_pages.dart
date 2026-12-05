@@ -273,7 +273,10 @@ const kenyaCounties = [
 /// asks for no KMPDC number, licence, specialty or any other clinical
 /// credential, by design.
 class PeerRegistrationPage extends StatefulWidget {
-  const PeerRegistrationPage({super.key, required this.repo});
+  const PeerRegistrationPage({super.key, required this.repo, this.onOpenPage});
+
+  /// Replaces the browser launch for a legal page (tests).
+  final void Function(LegalWebPage page)? onOpenPage;
 
   /// Peer sign-up and the three Peer documents (Terms, Privacy Notice,
   /// Confidentiality, Conduct & Safeguarding Agreement).
@@ -304,12 +307,25 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
     });
   }
 
+  /// The server's versioned text, with its full public version on
+  /// afyamkononi.app linked right under it (same as the Doctor form).
   void _readDocument(Map<String, dynamic> doc) => showDialog<void>(
       context: context,
       builder: (c) => AlertDialog(
               title: Text(doc['title']?.toString() ?? 'Document'),
               content: SingleChildScrollView(
-                  child: Text(doc['body']?.toString() ?? '')),
+                  child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Text(doc['body']?.toString() ?? ''),
+                    const SizedBox(height: 14),
+                    LegalWebLinks(
+                        pages: legalWebPagesFor(
+                            doc['document_type']?.toString() ?? ''),
+                        color: DoctorTokens.primary,
+                        onOpen: widget.onOpenPage),
+                  ])),
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(c),
@@ -343,6 +359,9 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
     }
     if (p != confirm.text) return 'Passwords do not match.';
     if (location == null) return 'Select your location.';
+    if (facility.text.trim().length < 2) {
+      return 'Enter your facility or organization.';
+    }
     if (!agreed) {
       return 'Read and accept the Peer Navigator documents to continue.';
     }
@@ -540,15 +559,14 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
                                                     const BoxConstraints(minWidth: 0),
                                                 enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: DoctorTokens.fieldBorder))),
                                             items: [
-                                              for (final county
-                                                  in kenyaCounties)
+                                              for (final county in peerCounties)
                                                 DropdownMenuItem(
                                                     value: county,
                                                     child: Text(county))
                                             ],
                                             onChanged: (v) => setState(() => location = v)),
                                         _label('Facility / Organization',
-                                            suffix: '(Optional)'),
+                                            required: true),
                                         AfyaAuthField(
                                             controller: facility,
                                             hint:
@@ -595,28 +613,11 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
                                                       color: DoctorTokens
                                                           .fieldText)))
                                         ]),
-                                        // Full public versions on
-                                        // afyamkononi.app.
-                                        Padding(
-                                            padding:
-                                                const EdgeInsets.only(left: 48),
-                                            child: LegalWebLinks(pages: [
-                                              ...legalWebPagesFor('PEER_TERMS'),
-                                              ...legalWebPagesFor(
-                                                  'PEER_PRIVACY_NOTICE'),
-                                            ], color: DoctorTokens.primary)),
                                         const SizedBox(height: 8),
                                         AfyaPrimaryButton(
                                             label: 'Register as Peer Navigator',
                                             busy: busy,
                                             onPressed: busy ? null : _submit),
-                                        const SizedBox(height: 10),
-                                        const RegistrationLegalNotice(
-                                            text:
-                                                'By registering you agree to the AfyaMkononi Peer Navigator Terms, Peer Navigator Privacy Notice and Privacy Policy.',
-                                            pages: peerRegistrationPages,
-                                            textColor: DoctorTokens.slate,
-                                            linkColor: DoctorTokens.primary),
                                         if (error != null)
                                           AfyaFormError(error!),
                                       ])),

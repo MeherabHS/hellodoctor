@@ -529,7 +529,6 @@ async fn book_and_pay(
     booked.push((apt_id, conv_id));
 }
 
-
 async fn timed_get(
     client: &reqwest::Client,
     label: &'static str,

@@ -40,15 +40,12 @@ void main() {
     final repo = ControlledBooking();
     final cubit = BookingCubit(repo, doctorId: 'doctor', modality: 'CHAT');
     cubit.emit(BookingState(
-        selectedDate: DateTime(2026, 11, 1),
-        selectedSlotId: 'slot'));
+        selectedDate: DateTime(2026, 11, 1), selectedSlotId: 'slot'));
     final first = cubit.submit();
     expect(await cubit.submit(), isFalse);
     expect(repo.calls, 1);
     repo.pending.complete(const BookingResultDto(
-        appointmentId: 'a',
-        appointmentNumber: 'HD1',
-        status: 'CONFIRMED'));
+        appointmentId: 'a', appointmentNumber: 'HD1', status: 'CONFIRMED'));
     expect(await first, isTrue);
     expect(cubit.state.canProceed, isFalse);
     expect(await cubit.submit(), isFalse);
@@ -63,9 +60,7 @@ void main() {
       'DISPUTED',
     ]) {
       expect(
-          AppointmentDetailDto.fromJson(
-                  {'id': 'a', 'status': status})
-              .isReady,
+          AppointmentDetailDto.fromJson({'id': 'a', 'status': status}).isReady,
           isFalse);
     }
     final ready =

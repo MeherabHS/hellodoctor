@@ -204,8 +204,7 @@ void validateMobileDeployment({
   if (!['development', 'test', 'staging', 'production'].contains(environment)) {
     throw StateError('An explicit valid ENVIRONMENT is required.');
   }
-  if (environment != 'development' &&
-      (allowHttp || devOtp)) {
+  if (environment != 'development' && (allowHttp || devOtp)) {
     throw StateError('Development flags are forbidden outside development.');
   }
   if (!allowsInsecureHttp(

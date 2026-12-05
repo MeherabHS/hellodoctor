@@ -194,8 +194,7 @@ class PatientDoctorCard extends StatelessWidget {
                   onPressed: () {
                     if (video && doctor.supportsChat) {
                       showConsultationChoices(context,
-                          doctor: doctor,
-                          onBook: onBook);
+                          doctor: doctor, onBook: onBook);
                     } else {
                       onBook(video ? 'VIDEO' : 'CHAT');
                     }

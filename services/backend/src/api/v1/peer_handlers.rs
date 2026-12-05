@@ -46,6 +46,18 @@ fn text_field(value: &str, min: usize, max: usize, label: &str) -> Result<String
     Ok(clean.to_owned())
 }
 
+/// Counties Peer Navigators serve (product-owner decision, 2026-12-05).
+pub const PEER_COUNTIES: [&str; 2] = ["Kisumu", "Siaya"];
+
+/// A Peer Navigator's county: one of [`PEER_COUNTIES`], matched without
+/// regard to case or surrounding spaces and stored in its canonical form.
+pub fn peer_county(raw: &str) -> Result<String, AppError> {
+    crate::domain::facilities::canonical_county(raw)
+        .filter(|c| PEER_COUNTIES.contains(c))
+        .map(str::to_owned)
+        .ok_or_else(|| AppError::Validation("Choose Kisumu or Siaya County.".into()))
+}
+
 fn optional_text(value: Option<&str>, max: usize, label: &str) -> Result<Option<String>, AppError> {
     match value.map(str::trim).filter(|v| !v.is_empty()) {
         None => Ok(None),
@@ -103,8 +115,14 @@ pub async fn register(
     )
     .await?;
     let full_name = text_field(&payload.full_name, 2, 120, "Full name")?;
-    let county = text_field(&payload.county, 2, 60, "County")?;
-    let organization = optional_text(payload.organization.as_deref(), 150, "Organization")?;
+    let county = peer_county(&payload.county)?;
+    // Required at sign-up (product-owner decision, 2026-12-05).
+    let organization = text_field(
+        payload.organization.as_deref().unwrap_or(""),
+        2,
+        150,
+        "Facility / Organization",
+    )?;
     let phone = validation::normalize_kenya_phone_number(&payload.phone_number)?;
     validation::validate_email(&payload.email)?;
     validation::validate_password_strength(&payload.password)?;
@@ -186,7 +204,7 @@ pub async fn register(
         user_id,
         &full_name,
         &county,
-        organization.as_deref(),
+        Some(organization.as_str()),
         now,
     )
     .await?;
@@ -378,17 +396,14 @@ pub async fn update_profile(
         .as_deref()
         .map(|v| text_field(v, 2, 120, "Full name"))
         .transpose()?;
-    let county = body
-        .county
+    let county = body.county.as_deref().map(peer_county).transpose()?;
+    // The facility is required, so it can be changed but not cleared.
+    let organization = body
+        .organization
         .as_deref()
-        .map(|v| text_field(v, 2, 60, "County"))
+        .map(|v| text_field(v, 2, 150, "Facility / Organization"))
         .transpose()?;
-    // An empty string clears the optional fields.
-    let organization = match body.organization.as_deref() {
-        None => None,
-        Some(v) if v.trim().is_empty() => Some(String::new()),
-        Some(v) => Some(text_field(v, 1, 150, "Organization")?),
-    };
+    // An empty string clears the optional bio.
     let bio = match body.bio.as_deref() {
         None => None,
         Some(v) if v.trim().is_empty() => Some(String::new()),
@@ -1552,4 +1567,19 @@ pub async fn admin_peer_session_timeline(
             .map(|(at, event, actor)| json!({"at": at, "event": event, "actor": actor}))
             .collect::<Vec<_>>(),
     })))
+}
+
+#[cfg(test)]
+mod peer_county_tests {
+    use super::peer_county;
+
+    #[test]
+    fn only_kisumu_and_siaya_are_accepted_in_canonical_form() {
+        assert_eq!(peer_county("Kisumu").unwrap(), "Kisumu");
+        assert_eq!(peer_county("  siaya ").unwrap(), "Siaya");
+        assert_eq!(peer_county("KISUMU").unwrap(), "Kisumu");
+        for refused in ["Nairobi", "Mombasa", "", "  ", "Kisumu City", "Atlantis"] {
+            assert!(peer_county(refused).is_err(), "{refused:?} must be refused");
+        }
+    }
 }

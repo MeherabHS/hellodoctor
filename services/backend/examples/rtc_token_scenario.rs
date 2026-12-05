@@ -49,7 +49,6 @@ use std::env;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
