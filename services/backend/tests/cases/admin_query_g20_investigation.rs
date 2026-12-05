@@ -1,5 +1,5 @@
-//! M8-G-20 narrow investigation: `list_admin_doctors`, `list_admin_transactions`,
-//! `list_admin_grievances` — the three handlers `CHECKPOINT.md:1724` flagged
+//! M8-G-20 narrow investigation: `list_admin_doctors` and
+//! `list_admin_grievances` — handlers `CHECKPOINT.md:1724` flagged
 //! as suspected of sharing the whole-table-fetch pattern already fixed
 //! elsewhere (`get_command_telemetry`). Deliberately NOT part of the regular
 //! suite (`#[ignore]`d) — this seeds >=10,000 rows and prints EXPLAIN
@@ -12,14 +12,14 @@
 use super::*;
 use std::time::Instant;
 
-/// Seeds exactly 10,000 non-overlapping appointments (and their slots,
-/// transactions, and consultation sessions) for the shared seeded
+/// Seeds exactly 10,000 non-overlapping appointments (and their slots and
+/// consultation sessions) for the shared seeded
 /// DOCTOR1/PATIENT pair. Sequential 15-minute slots starting from a fixed
 /// synthetic epoch are used specifically so `no_overlapping_slots`/
 /// `appt_patient_no_overlap`/`appt_doctor_no_overlap` are never at risk of
 /// firing — every interval is disjoint from every other by construction, so
 /// a single doctor/patient pair can legitimately hold all 10,000 rows.
-async fn seed_10k_appointments_and_transactions(pool: &PgPool) {
+async fn seed_10k_appointments(pool: &PgPool) {
     let doctor = uid(DOCTOR1_PROFILE_ID);
     let patient = uid(PATIENT_PROFILE_ID);
 
@@ -38,10 +38,10 @@ async fn seed_10k_appointments_and_transactions(pool: &PgPool) {
     .unwrap();
 
     let appointment_ids: Vec<Uuid> = sqlx::query_scalar(
-        "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, consultation_fee, created_at, updated_at) \
+        "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, created_at, updated_at) \
          SELECT gen_random_uuid(), 'G20-'||row_number() OVER (), $2, $3, s, \
                 (CASE WHEN (row_number() OVER ()) % 2 = 0 THEN 'VIDEO' ELSE 'CHAT' END)::modality_enum, \
-                'COMPLETED'::appointment_status_enum, 100.00, clock_timestamp(), clock_timestamp() \
+                'COMPLETED'::appointment_status_enum, clock_timestamp(), clock_timestamp() \
          FROM UNNEST($1::uuid[]) AS s \
          RETURNING id",
     )
@@ -49,18 +49,6 @@ async fn seed_10k_appointments_and_transactions(pool: &PgPool) {
     .bind(patient)
     .bind(doctor)
     .fetch_all(pool)
-    .await
-    .unwrap();
-
-    sqlx::query(
-        "INSERT INTO transactions (id, transaction_number, appointment_id, payment_session_id, gateway, gross_amount, platform_fee_amount, net_amount, payment_status, created_at, settled_at) \
-         SELECT gen_random_uuid(), 'G20TX-'||row_number() OVER (), a, gen_random_uuid(), 'MPESA'::gateway_enum, \
-                100.00, 20.00, 80.00, 'SETTLED_TO_DOCTOR'::payment_status_enum, \
-                clock_timestamp() - (row_number() OVER () % 400) * interval '1 day', clock_timestamp() \
-         FROM UNNEST($1::uuid[]) AS a",
-    )
-    .bind(&appointment_ids)
-    .execute(pool)
     .await
     .unwrap();
 
@@ -112,19 +100,15 @@ async fn explain_analyze(pool: &PgPool, label: &str, sql: &str) {
 
 #[sqlx::test(migrations = "./migrations")]
 #[ignore]
-async fn investigate_admin_doctor_transaction_grievance_queries(pool: PgPool) {
+async fn investigate_admin_doctor_grievance_queries(pool: PgPool) {
     seed::seed_dev_data(&pool).await.expect("seed dev data");
     let seed_start = Instant::now();
-    seed_10k_appointments_and_transactions(&pool).await;
+    seed_10k_appointments(&pool).await;
     seed_2k_grievances(&pool).await;
     eprintln!("\n=== Fixture seeded in {:?} ===", seed_start.elapsed());
 
-    let (appt_count, tx_count, grievance_count): (i64, i64, i64) = (
+    let (appt_count, grievance_count): (i64, i64) = (
         sqlx::query_scalar("SELECT COUNT(*) FROM appointments")
-            .fetch_one(&pool)
-            .await
-            .unwrap(),
-        sqlx::query_scalar("SELECT COUNT(*) FROM transactions")
             .fetch_one(&pool)
             .await
             .unwrap(),
@@ -133,27 +117,13 @@ async fn investigate_admin_doctor_transaction_grievance_queries(pool: PgPool) {
             .await
             .unwrap(),
     );
-    eprintln!(
-        "Fixture sizes: appointments={appt_count} transactions={tx_count} grievances={grievance_count}"
-    );
+    eprintln!("Fixture sizes: appointments={appt_count} grievances={grievance_count}");
 
     // --- 1. EXPLAIN ANALYZE on the actual whole-table SELECT statements ----
     explain_analyze(
         &pool,
         "appointment_repo::list_all underlying SELECT",
-        "SELECT id, appointment_number, patient_id, doctor_id, slot_id, modality, status, consultation_fee, clinical_outcome, completed_at, created_at, updated_at, hold_expires_at FROM appointments",
-    )
-    .await;
-    explain_analyze(
-        &pool,
-        "transaction_repo::list_all underlying SELECT",
-        "SELECT id, transaction_number, appointment_id, payment_session_id, gateway, gateway_reference, gross_amount, platform_fee_amount, net_amount, payment_status, reconciliation_required, created_at, settled_at, currency, disbursement_item_id, payment_method_id FROM transactions ORDER BY created_at DESC",
-    )
-    .await;
-    explain_analyze(
-        &pool,
-        "list_admin_transactions' in-memory month filter, pushed into SQL instead (proposed correction, evaluated here before deciding to apply it)",
-        "SELECT id, transaction_number, appointment_id, payment_session_id, gateway, gateway_reference, gross_amount, platform_fee_amount, net_amount, payment_status, reconciliation_required, created_at, settled_at, currency, disbursement_item_id, payment_method_id FROM transactions WHERE created_at >= '2026-06-01' AND created_at < '2026-07-01' ORDER BY created_at DESC",
+        "SELECT id, appointment_number, patient_id, doctor_id, slot_id, modality, status, clinical_outcome, completed_at, created_at, updated_at FROM appointments",
     )
     .await;
     explain_analyze(
@@ -171,16 +141,6 @@ async fn investigate_admin_doctor_transaction_grievance_queries(pool: PgPool) {
     eprintln!(
         "appointment_repo::list_all -> {} rows in {:?}",
         appts.len(),
-        t.elapsed()
-    );
-
-    let t = Instant::now();
-    let txs = hellodoctor_backend::repository::transaction_repo::list_all(&pool)
-        .await
-        .unwrap();
-    eprintln!(
-        "transaction_repo::list_all -> {} rows in {:?}",
-        txs.len(),
         t.elapsed()
     );
 
@@ -216,33 +176,14 @@ async fn investigate_admin_doctor_transaction_grievance_queries(pool: PgPool) {
     eprintln!("GET /admin/doctors end-to-end: {doctors_elapsed:?}");
 
     let t = Instant::now();
-    let res = get(&app, "/api/v1/admin/finance/transactions", Some(&admin)).await;
-    let tx_unfiltered_elapsed = t.elapsed();
-    assert_eq!(res.status(), StatusCode::OK);
-    eprintln!(
-        "GET /admin/finance/transactions (no month filter) end-to-end: {tx_unfiltered_elapsed:?}"
-    );
-
-    let t = Instant::now();
-    let res = get(
-        &app,
-        "/api/v1/admin/finance/transactions?month=2026-06",
-        Some(&admin),
-    )
-    .await;
-    let tx_filtered_elapsed = t.elapsed();
-    assert_eq!(res.status(), StatusCode::OK);
-    eprintln!("GET /admin/finance/transactions?month=2026-06 end-to-end: {tx_filtered_elapsed:?}");
-
-    let t = Instant::now();
     let res = get(&app, "/api/v1/admin/grievances", Some(&admin)).await;
     let grievances_elapsed = t.elapsed();
     assert_eq!(res.status(), StatusCode::OK);
     eprintln!("GET /admin/grievances end-to-end: {grievances_elapsed:?}");
 
-    eprintln!("\n=== SUMMARY (fixture: {appt_count} appointments, {tx_count} transactions, {grievance_count} grievances) ===");
+    eprintln!(
+        "\n=== SUMMARY (fixture: {appt_count} appointments, {grievance_count} grievances) ==="
+    );
     eprintln!("GET /admin/doctors:                              {doctors_elapsed:?}");
-    eprintln!("GET /admin/finance/transactions (unfiltered):     {tx_unfiltered_elapsed:?}");
-    eprintln!("GET /admin/finance/transactions?month=2026-06:    {tx_filtered_elapsed:?}");
     eprintln!("GET /admin/grievances:                            {grievances_elapsed:?}");
 }

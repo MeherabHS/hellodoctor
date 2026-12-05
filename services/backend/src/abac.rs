@@ -2,7 +2,7 @@
 //!
 //! Role-level gating uses the canonical human ADMIN product role. Historical
 //! legacy role values remain parseable but do not grant active capabilities.
-//! Resource-level ownership (a doctor reading only their own wallet, a patient reading
+//! Resource-level ownership (a doctor reading only their own schedule, a patient reading
 //! only their own appointment) is NOT expressed here — it is checked in the handler
 //! after the resource is loaded, since it depends on data this function doesn't have.
 //! Call `authorize()` as the first line of every protected handler.
@@ -24,11 +24,9 @@ pub enum Action {
     SubmitHealthQuestion,
     PatientRead,
     PatientManageProfile,
-    ManagePatientPaymentMethod,
 
     CompleteConsultation,
     UploadDoctorPrescription,
-    ViewOwnWallet,
     DoctorRead,
     DoctorManageOwnSchedule,
     DoctorManageProfile,
@@ -41,9 +39,6 @@ pub enum Action {
     ViewAdminOverview,
     ManageDoctorCredentialing,
     ViewDoctorDossier,
-    InitiateDisbursement,
-    ViewFinanceSummary,
-    ViewTransactions,
     ViewCommandTelemetry,
     ManageSlots,
     ViewPatientDirectory,
@@ -52,8 +47,7 @@ pub enum Action {
     /// Compliance evidence: who accepted which Doctor Terms/Privacy/
     /// Professional Verification/Telemedicine document version, and when.
     /// A Doctor reading their own acceptance history is not this action —
-    /// that's gated by `ctx.role == Doctor` plus ownership in the handler,
-    /// the same shape as `ViewOwnWallet`.
+    /// that's gated by `ctx.role == Doctor` plus ownership in the handler.
     ViewLegalAcceptances,
     ViewComplianceAlerts,
     InvestigateIdentity,
@@ -74,11 +68,6 @@ pub enum Action {
     /// docs/CHECKPOINT.md §8.2.
     ViewConsultationTimeline,
 
-    /// The platform's own merchant/collection configuration — distinct from
-    /// `ManagePatientPaymentMethod` (how a patient pays) and `ViewOwnWallet`
-    /// (where a doctor is paid): this is the platform's own identity with
-    /// its payment provider(s). Admin-only, same shape as `SimulateLog`.
-    ManagePlatformPaymentMethod,
     ExecuteDataRightsAction,
 
     /// Admin notification campaign authoring and lifecycle (create/edit/list/
@@ -109,17 +98,12 @@ pub fn authorize(ctx: &AuthContext, action: Action) -> Result<(), AppError> {
     let allowed = match action {
         AnyAuthenticated => true,
 
-        BookAppointment
-        | UploadPatientIntake
-        | SubmitGrievance
-        | SubmitHealthQuestion
-        | PatientRead
-        | PatientManageProfile
-        | ManagePatientPaymentMethod => {
+        BookAppointment | UploadPatientIntake | SubmitGrievance | SubmitHealthQuestion
+        | PatientRead | PatientManageProfile => {
             matches!(ctx.role, Patient)
         }
 
-        CompleteConsultation | UploadDoctorPrescription | ViewOwnWallet => {
+        CompleteConsultation | UploadDoctorPrescription => {
             matches!(ctx.role, Doctor)
         }
 
@@ -134,9 +118,6 @@ pub fn authorize(ctx: &AuthContext, action: Action) -> Result<(), AppError> {
         | ManageProfessionalVerification
         | ViewDoctorDossier
         | ViewLegalAcceptances
-        | InitiateDisbursement
-        | ViewFinanceSummary
-        | ViewTransactions
         | ViewCommandTelemetry
         | ManageSlots
         | ViewPatientDirectory
@@ -149,7 +130,6 @@ pub fn authorize(ctx: &AuthContext, action: Action) -> Result<(), AppError> {
         | AcknowledgeSystemError
         | ResolveSystemError
         | ViewConsultationTimeline
-        | ManagePlatformPaymentMethod
         | ExecuteDataRightsAction
         | ManageCampaigns
         | ManageArticles

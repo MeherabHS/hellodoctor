@@ -92,7 +92,6 @@ Map<String, Object?> _appointment(
     'primary_specialty': specialty,
     'modality': modality,
     'status': status,
-    'payment_policy': 'NOT_REQUIRED',
     'start_time': _at(startsIn),
     'end_time': _at(end),
     if (modality == 'CHAT') 'chat_expires_at': _at(end),
@@ -119,6 +118,13 @@ List<Map<String, Object?>> _appointments(String? status) {
         length: const Duration(minutes: 40)),
   ];
   final past = [
+    // Booked yesterday, never joined: the server recorded it as missed.
+    {
+      ..._appointment('a7', 'Samuel Mutua', 'General Practice (sample)',
+          'VIDEO', 'CONFIRMED', const Duration(days: -1)),
+      'lapsed': true,
+      'missed_at': _at(const Duration(hours: -22)),
+    },
     _appointment('a4', 'Peter Kamau', 'General Practice (sample)', 'CHAT',
         'COMPLETED', const Duration(days: -2),
         outcome: 'COMPLETED_NO_RX'),

@@ -44,7 +44,7 @@ queue, consultations, prescriptions and earnings from a mobile app or a web work
 administrators verify clinicians, publish health content and handle grievances.
 
 > AfyaMkononi is the Kenyan patient and doctor mobile application operated by Global Health
-> Initiatives (GHI) under the AfyaMkononi.app platform name. Research and Management Consultants
+> Innovations (GHI) under the AfyaMkononi.app platform name. Research and Management Consultants
 > Ltd. (RMCL) provides agreed technology and operational services under its partnership with GHI.
 
 Highlights:
@@ -60,7 +60,7 @@ Highlights:
 | Role | |
 |---|---|
 | **Design and engineering** | **Meherab Hossain** ([@MeherabHS](https://github.com/MeherabHS)): product engineering, architecture, backend, mobile and web applications, infrastructure and assurance |
-| **Operator** | [Global Health Initiatives (GHI)](https://www.globalhealthinnovations.org): Kenyan operator of AfyaMkononi and of the clinical telehealth service |
+| **Operator** | [Global Health Innovations (GHI)](https://www.globalhealthinnovations.org): Kenyan operator of AfyaMkononi and of the clinical telehealth service |
 | **Technology partner** | [Research and Management Consultants Ltd. (RMCL)](https://rm-consultants.asia): agreed technology and operational services under its partnership with GHI |
 
 ## Product surfaces
@@ -104,7 +104,7 @@ flowchart LR
 | Layer | Choice | Notes |
 |---|---|---|
 | API | Rust 2021, Axum 0.7, Tokio, Tower | Admission control per traffic class, structured errors, Prometheus metrics |
-| Data | PostgreSQL 16 via SQLx | 130+ reversible migrations; RLS enabled **and forced**; separate API, auth, payment, system and finance roles |
+| Data | PostgreSQL 16 via SQLx | 130+ reversible migrations; RLS enabled **and forced**; separate API, auth, booking (`payment_worker`), system and finance roles |
 | Cache and limits | Redis 7 | Rate limits, abuse jails, OTP and session state; fails closed |
 | Real-time | Agora RTC (video/audio), HTTP polling (chat) | No custom WebRTC signalling; Agora App Certificate stays on the server |
 | Mobile | Flutter 3.47, flutter_bloc | Feature-first modules; secure storage per purpose; offline-aware screens |
@@ -296,9 +296,10 @@ Admin and Doctor Web boards: [`docs/design/admin`](docs/design/admin), [`docs/de
 - Passwords hashed with Argon2id; no secrets in source or client apps; the Agora App Certificate exists only on the server.
 - No protected health information in logs or push payloads; medical images and prescriptions are never written to generic caches.
 - Every schema change ships with a down-migration.
-- No star ratings or reviews; doctor earnings always shown as gross, 20 % platform charge and net.
+- No star ratings or reviews.
 - Consultations can complete without a prescription (with Rx, no Rx, referred, escalated).
-- Payments are currently deferred; bookings confirm without a payment gateway.
+- Consultations are free: there is no payment integration, and every booking is confirmed at once
+  (removed 2026-12-04, see [`docs/PAYMENTS_REMOVED.md`](docs/PAYMENTS_REMOVED.md)).
 
 The full rules are in [`docs/SYSTEM_POLICY.md`](docs/SYSTEM_POLICY.md); the current security posture is in
 [`docs/assurance/SECURITY_STATUS.md`](docs/assurance/SECURITY_STATUS.md). Report suspected
@@ -326,6 +327,6 @@ p95 23 ms**, a 65-minute soak with zero server errors, and controlled load shedd
 ## Ownership
 
 Repository owner and sole maintainer: **Meherab Hossain** ([@MeherabHS](https://github.com/MeherabHS)).
-AfyaMkononi is operated in Kenya by Global Health Initiatives (GHI), with Research and Management
+AfyaMkononi is operated in Kenya by Global Health Innovations (GHI), with Research and Management
 Consultants Ltd. (RMCL) as technology partner. No open-source licence is granted; all rights are
 reserved.

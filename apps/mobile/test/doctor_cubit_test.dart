@@ -17,8 +17,6 @@ class StubDoctorRepository extends DoctorRepository {
   bool offlineFlag = false;
   CachedDoctorSnapshot? cachedSnapshotValue;
   Completer<List<AppointmentDto>>? queueResponse;
-  bool bookingPolicyPaymentRequired = true;
-  bool failBookingPolicy = false;
   @override
   bool get isOffline => offlineFlag;
   @override
@@ -49,9 +47,6 @@ class StubDoctorRepository extends DoctorRepository {
   Future<List<QnaDto>> questions({int limit = 25, int offset = 0}) async =>
       [const QnaDto(id: 'q1', question: 'Question', status: 'OPEN')];
   @override
-  Future<WalletDto> wallet() async =>
-      const WalletDto(gross: '100', net: '80', pending: '80');
-  @override
   Future<ProfileDto> profile() async => ProfileDto(
       name: 'Dr. Test Doctor',
       license: '12345',
@@ -60,13 +55,6 @@ class StubDoctorRepository extends DoctorRepository {
       verificationStatus: verificationStatus,
       qualifications: [],
       userId: 'u1');
-  @override
-  Future<BookingPolicyDto> bookingPolicy() async {
-    if (failBookingPolicy) {
-      throw const ApiException(null, 'Unable to load booking policy.');
-    }
-    return BookingPolicyDto(paymentRequired: bookingPolicyPaymentRequired);
-  }
 
   @override
   Future<Json> duty() async => {'is_on_duty': dutyValue};
@@ -109,7 +97,6 @@ void main() {
     expect(cubit.state.queue, isEmpty);
     final newAccount = DoctorCubit(StubDoctorRepository());
     expect(newAccount.state.queue, isEmpty);
-    expect(newAccount.state.wallet, isNull);
     await newAccount.close();
   });
   test(
@@ -148,7 +135,6 @@ void main() {
     expect(cubit.state.slots.single.id, 's1');
     expect(cubit.state.chats.single.id, 'c1');
     expect(cubit.state.questions.single.id, 'q1');
-    expect((cubit.state.wallet as WalletDto).net, '80');
     expect(cubit.state.profile?.name, 'Dr. Test Doctor');
     await cubit.close();
   });
@@ -195,40 +181,5 @@ void main() {
     expect(cubit.state.offline, isTrue);
     expect(cubit.state.error, contains('Internet connection'));
     await cubit.close();
-  });
-
-  group('loadBookingPolicy (FINANCIAL_MODULE_MODE)', () {
-    test('defaults to paymentRequired before any load', () async {
-      final cubit = DoctorCubit(StubDoctorRepository());
-      expect(cubit.state.paymentRequired, isTrue);
-      await cubit.close();
-    });
-
-    test('a deferred server response hides financial actions', () async {
-      final repo = StubDoctorRepository()..bookingPolicyPaymentRequired = false;
-      final cubit = DoctorCubit(repo);
-      await cubit.loadBookingPolicy();
-      expect(cubit.state.paymentRequired, isFalse);
-      await cubit.close();
-    });
-
-    test('an enabled server response keeps financial actions visible',
-        () async {
-      final repo = StubDoctorRepository()..bookingPolicyPaymentRequired = true;
-      final cubit = DoctorCubit(repo);
-      await cubit.loadBookingPolicy();
-      expect(cubit.state.paymentRequired, isTrue);
-      await cubit.close();
-    });
-
-    test('a failed fetch never surfaces an error and keeps the safe default',
-        () async {
-      final repo = StubDoctorRepository()..failBookingPolicy = true;
-      final cubit = DoctorCubit(repo);
-      await cubit.loadBookingPolicy();
-      expect(cubit.state.paymentRequired, isTrue);
-      expect(cubit.state.error, isNull);
-      await cubit.close();
-    });
   });
 }

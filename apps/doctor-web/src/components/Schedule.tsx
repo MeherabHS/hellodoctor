@@ -52,7 +52,7 @@ export function Schedule({ appointments, action, addSlot, gap, initialDate }: { 
   const ofDay=slots.data.filter(s=>dayKey(s.start_time)===selectedDay);
   const count=(status:string)=>ofDay.filter(s=>s.status===status).length;
   const active=ofDay.filter(s=>s.status!=='CANCELLED');
-  const booked=count('BOOKED')+count('LOCKED_IN_PAYMENT');
+  const booked=count('BOOKED');
   const utilization=active.length?Math.round(booked/active.length*100):0;
   const filtered=ofDay.filter(s=>filter==='all'||s.status.toLowerCase()===filter);
   const availableSelected=count('AVAILABLE');
@@ -101,10 +101,10 @@ export function Schedule({ appointments, action, addSlot, gap, initialDate }: { 
     </section>
   </>;
 }
-const slotTone:Record<string,[string,Tone]>={AVAILABLE:['Available','green'],BOOKED:['Booked','blue'],BLOCKED:['Blocked','amber'],LOCKED_IN_PAYMENT:['Payment pending','violet'],CANCELLED:['Cancelled','slate']};
+const slotTone:Record<string,[string,Tone]>={AVAILABLE:['Available','green'],BOOKED:['Booked','blue'],BLOCKED:['Blocked','amber'],CANCELLED:['Cancelled','slate']};
 function SlotRow({s,a,pending,confirm,action,gap}:{s:Slot;a?:Appointment;pending:boolean;confirm:(intent:Intent)=>void;action:ClinicalAction;gap:(message:string)=>void}) {
   const [label,tone]=slotTone[s.status]??[s.status.replaceAll('_',' '),'slate'];
-  const detail=s.status==='AVAILABLE'?(s.bookable?'Open for booking':'Start time has passed'):s.status==='BLOCKED'?'Not bookable until you reopen it':s.status==='LOCKED_IN_PAYMENT'?'Reserved while a booking completes':s.status==='CANCELLED'?'Removed from your schedule':null;
+  const detail=s.status==='AVAILABLE'?(s.bookable?'Open for booking':'Start time has passed'):s.status==='BLOCKED'?'Not bookable until you reopen it':s.status==='CANCELLED'?'Removed from your schedule':null;
   return <tr data-slot-id={s.id} data-slot-status={s.status} style={s.status==='CANCELLED'?{opacity:.65}:undefined}>
     <td className="nowrap"><strong className="am-strong">{time(s.start_time)} – {time(s.end_time)}</strong></td>
     <td><Badge tone={tone} dot>{label}</Badge></td>

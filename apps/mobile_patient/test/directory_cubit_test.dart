@@ -15,8 +15,6 @@ const _sabrinaJson = {
   'experience_years': 8,
   'current_hospital': 'Square Hospital',
   'qualifications': ['MBBS', 'FCPS'],
-  'consultation_fee_video': '630.00',
-  'consultation_fee_chat': '300.00',
   'is_on_duty': true,
 };
 
@@ -30,8 +28,6 @@ const _karimJson = {
   'experience_years': 12,
   'current_hospital': 'Heart Foundation',
   'qualifications': ['MD'],
-  'consultation_fee_video': '800.00',
-  'consultation_fee_chat': '300.00',
   'is_on_duty': false,
 };
 

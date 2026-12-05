@@ -30,7 +30,6 @@ class DoctorCacheStore {
   static const schemaVersion = 1;
   static const _scopeKey = 'doctor_cache_scope_v1';
   static const _prefix = 'doctor_cache_v1_';
-  static const _statementIndex = 'doctor_statement_cache_keys_v1';
   static const keys = <String>[
     'queue',
     'duty',
@@ -38,12 +37,15 @@ class DoctorCacheStore {
     'chats',
     'chat_messages',
     'questions',
-    'wallet',
-    'ledger',
     'profile',
     'summaries',
-    'payout_method',
   ];
+
+  /// Earnings data cached by builds before the payment integration was
+  /// removed (2026-12-04). Never written any more; still deleted on sign-out
+  /// and scope change so no financial record outlives the session.
+  static const _legacyStatementIndex = 'doctor_statement_cache_keys_v1';
+  static const _legacyKeys = <String>['wallet', 'ledger', 'payout_method'];
   String? _scope;
   int _generation = 0;
   Future<void> _operations = Future<void>.value();
@@ -130,16 +132,6 @@ class DoctorCacheStore {
 
   Future<void> _write(String key, dynamic data, {Duration? ttl}) async {
     if (!_allowedKey(key) || _scope == null) return;
-    if (key.startsWith('statement_')) {
-      final statementKeys = await _statementKeys();
-      statementKeys.remove(key);
-      statementKeys.add(key);
-      // Bound protected statement storage to the latest 24 loaded months.
-      while (statementKeys.length > 24) {
-        await store.delete('$_prefix${statementKeys.removeAt(0)}');
-      }
-      await store.write(_statementIndex, jsonEncode(statementKeys));
-    }
     final now = DateTime.now().toUtc();
     await store.write(
       '$_prefix$key',
@@ -162,29 +154,33 @@ class DoctorCacheStore {
     });
   }
 
-  static bool _allowedKey(String key) =>
-      keys.contains(key) ||
-      RegExp(r'^statement_20\d{2}-(0[1-9]|1[0-2])$').hasMatch(key);
+  static bool _allowedKey(String key) => keys.contains(key);
 
-  Future<List<String>> _statementKeys() async {
+  static final _legacyStatementKey =
+      RegExp(r'^statement_20\d{2}-(0[1-9]|1[0-2])$');
+
+  Future<List<String>> _legacyStatementKeys() async {
     try {
-      final decoded = jsonDecode(await store.read(_statementIndex) ?? '[]');
+      final decoded =
+          jsonDecode(await store.read(_legacyStatementIndex) ?? '[]');
       if (decoded is List) {
-        return decoded.whereType<String>().where(_allowedKey).toList();
+        return decoded
+            .whereType<String>()
+            .where(_legacyStatementKey.hasMatch)
+            .toList();
       }
     } catch (_) {/* An invalid cache index is discarded below. */}
     return [];
   }
 
   Future<void> _clearResources() async {
-    final statementKeys = await _statementKeys();
-    for (final key in statementKeys) {
+    for (final key in await _legacyStatementKeys()) {
       await store.delete('$_prefix$key');
     }
-    for (final key in keys) {
+    for (final key in [...keys, ..._legacyKeys]) {
       await store.delete('$_prefix$key');
     }
-    await store.delete(_statementIndex);
+    await store.delete(_legacyStatementIndex);
   }
 
   static String _fingerprint(String value) =>

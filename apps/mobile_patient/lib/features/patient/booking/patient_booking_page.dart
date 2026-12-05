@@ -19,9 +19,7 @@ import '../home/home_models.dart';
 /// selection replaces the prototype's six hardcoded placeholder days and
 /// pre-selected slot (plan §4's view-4 row: "add real date/slot-required
 /// validation the prototype lacks") — [BookingState.canProceed] only turns
-/// true once the patient has actually picked both, and the payment amount
-/// shown is always the real `consultation_fee_video`/`consultation_fee_chat`
-/// already confirmed on [doctor], never invented.
+/// true once the patient has actually picked both. Consultations are free.
 ///
 /// Carries the M3.5 "Booking for: [Self ▾]" profile selector from the start
 /// (plan §5b) via [familyProfilesCubit], passed in directly rather than
@@ -55,8 +53,7 @@ class _PatientBookingPageState extends State<PatientBookingPage> {
     super.initState();
     _cubit = BookingCubit(widget.repo,
         doctorId: widget.doctor.id, modality: widget.modality)
-      ..loadSlots()
-      ..loadBookingPolicy();
+      ..loadSlots();
     _availabilityRefresh = AvailabilityRefresh(() {
       if (mounted && !_cubit.state.submitting && _cubit.state.result == null) {
         _cubit.loadSlots();
@@ -94,9 +91,7 @@ class _PatientBookingPageState extends State<PatientBookingPage> {
                   modality: widget.modality,
                   status: result.status,
                   startTime: slot.startTime,
-                  endTime: slot.endTime,
-                  fee: result.amount,
-                  paymentPolicy: result.paymentPolicy),
+                  endTime: slot.endTime),
               repo: widget.repo,
               myUserId: myUserId,
               familyProfilesCubit: widget.familyProfilesCubit,
@@ -201,16 +196,6 @@ class _PatientBookingPageState extends State<PatientBookingPage> {
                           const SizedBox(height: 10),
                           const _ChatIncludedCallout(),
                         ],
-                        // Payment-free app: a server that requires payment is a
-                        // configuration problem, never a checkout.
-                        if (state.policyLoadFailed) ...[
-                          const SizedBox(height: 10),
-                          InlineError(l10n.bookingPolicyUnavailable,
-                              onRetry: _cubit.loadBookingPolicy),
-                        ] else if (state.paymentBlocked) ...[
-                          const SizedBox(height: 10),
-                          InlineError(l10n.bookingUnavailableConfiguration),
-                        ],
                         if (state.submitError != null) ...[
                           const SizedBox(height: 6),
                           InlineError(state.submitError!),
@@ -239,7 +224,7 @@ class _PatientBookingPageState extends State<PatientBookingPage> {
                             height: 18,
                             child: CircularProgressIndicator(
                                 strokeWidth: 2, color: Colors.white))
-                        : Text(l10n.bookingConfirmNoPayment,
+                        : Text(l10n.bookingConfirm,
                             textAlign: TextAlign.center,
                             style:
                                 const TextStyle(fontWeight: FontWeight.w800)),

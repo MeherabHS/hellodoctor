@@ -1,5 +1,5 @@
 """Repeatable local E2E: Patient booking -> Doctor visibility -> Agora token authorization -> completion
-in FINANCIAL_MODULE_MODE=deferred, against the REAL backend binary and a DISPOSABLE PostgreSQL.
+(bookings are free), against the REAL backend binary and a DISPOSABLE PostgreSQL.
 
 Run via ./run_local_e2e.sh (it provisions the disposable DB/Redis, generates throwaway secrets, boots the
 backend and tears everything down). Synthetic fixtures only; no real patient data; no credentials are stored
@@ -93,24 +93,18 @@ _, pl = call('POST', 'auth/verify-otp-and-login', {'phone_number': PH, 'otp_code
     {'type': t, 'version': legal[t]} for t in ('PATIENT_DATA_SHARING_CONSENT','PATIENT_TERMS','PATIENT_PRIVACY_NOTICE','PATIENT_DATA_RIGHTS')]}, ok=(200, 201, 400, 422))
 patient_tok = pl['data']['access_token']
 
-# ---- Gate 3: the policy as the Flutter client consumes it
-st, pol = call('GET', 'config/booking-policy', token=patient_tok)
-check('authenticated patient gets payment_required=false (deferred)', pol['data'] == {'payment_required': False}, pol['data'])
-
-# ---- Patient sees the doctor (VIDEO directory) and the slot, though fees are 0
+# ---- Patient sees the doctor (VIDEO directory) and the slot
 _, dl = call('GET', 'doctors?modality=VIDEO', token=patient_tok)
-check('unpriced verified doctor listed in VIDEO directory (deferred)', any(x['id'] == doctor_id for x in dl['data']))
+check('verified doctor listed in VIDEO directory', any(x['id'] == doctor_id for x in dl['data']))
 _, ds = call('GET', f'doctors/{doctor_id}/slots', token=patient_tok)
 check('patient sees the future slot', any(x['id'] == slot_id for x in ds['data']))
 
-# ---- Book (no payment method, no gateway)
-before_tx = sql('select count(*) from transactions')
-before_wallet = sql('select coalesce(sum(lifetime_gross),0)||\'/\'||count(*) from doctor_wallets')
+# ---- Book
 st, bk = call('POST', 'appointments/book', {'doctor_id': doctor_id, 'slot_id': slot_id, 'modality': 'VIDEO', 'chief_complaint': 'Synthetic E2E'}, patient_tok, key=str(uuid.uuid4()))
 b = bk['data']; apt = b['appointment_id']
-check('booking returns CONFIRMED / NOT_REQUIRED with no payment session', b['status'] == 'CONFIRMED' and b['payment_policy'] == 'NOT_REQUIRED' and b['payment_session_id'] is None, b['status'])
-check('DB: appointment CONFIRMED + NOT_REQUIRED', sql(f"select status||'/'||payment_policy from appointments where id='{apt}'") == 'CONFIRMED/NOT_REQUIRED')
-check('DB: no transaction row for the appointment', sql(f"select count(*) from transactions where appointment_id='{apt}'") == '0' and sql('select count(*) from transactions') == before_tx)
+check('booking returns CONFIRMED with no payment fields', b['status'] == 'CONFIRMED' and 'payment_policy' not in b and 'payment_session_id' not in b, b['status'])
+check('DB: appointment CONFIRMED', sql(f"select status from appointments where id='{apt}'") == 'CONFIRMED')
+check('DB: payment tables are gone', sql("select count(*) from pg_tables where schemaname='public' and tablename in ('transactions','doctor_wallets')") == '0')
 check('DB: slot is BOOKED', sql(f"select status from doctor_schedule_slots where id='{slot_id}'") == 'BOOKED')
 st, _ = call('POST', 'appointments/book', {'doctor_id': doctor_id, 'slot_id': slot_id, 'modality': 'VIDEO'}, patient_tok, ok=None)
 check('second booking of the same slot rejected (409)', st == 409, st)
@@ -119,7 +113,7 @@ check('second booking of the same slot rejected (409)', st == 409, st)
 _, la = call('GET', 'doctor/appointments?limit=50', token=doctor_tok)
 row = next((x for x in la['data'] if x.get('id') == apt or x.get('appointment_id') == apt), None)
 check('confirmed appointment visible in Doctor Web list', row is not None)
-print('doctor row status/payment:', row.get('status'), row.get('payment_policy'))
+print('doctor row status:', row.get('status'))
 
 # ---- Agora: role-validated tokens (credentials are throwaway; media itself is NOT exercised here)
 _, pt = call('POST', f'consultations/{apt}/rtc-token', {}, patient_tok)
@@ -141,6 +135,4 @@ check('patient cannot complete a consultation', st in (401, 403), st)
 st, cp = call('POST', f'consultations/{apt}/complete', {'outcome': 'COMPLETED_NO_RX'}, doctor_tok, ok=None)
 check('doctor completes without prescription', st == 200, st)
 check('DB: appointment COMPLETED', sql(f"select status from appointments where id='{apt}'") == 'COMPLETED')
-check('DB: still no transaction row', sql(f"select count(*) from transactions where appointment_id='{apt}'") == '0')
-check('DB: wallet totals unchanged', sql('select coalesce(sum(lifetime_gross),0)||\'/\'||count(*) from doctor_wallets') == before_wallet)
 print('\nALL', len(results), 'CHECKS PASSED')

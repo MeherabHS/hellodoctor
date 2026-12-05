@@ -1,4 +1,3 @@
-import {backendTransactionToStoreItem} from './financeProjection';
 ﻿// useBackendSync.ts — Fetches live data from the Axum backend and converts
 // it into the exact same shapes that page.tsx already consumes, so we can
 // merge backend records into the stores WITHOUT touching any UI markup.
@@ -10,7 +9,6 @@ import type {
   PatientRecordItem,
   AppErrorLogItem,
   GrievanceItem,
-  TransactionItem,
 } from '@/data/adminStore';
 import {
   getAdminDoctors,
@@ -19,27 +17,18 @@ import {
   getPatientDossier,
   getSystemErrors,
   getAdminGrievances,
-  getAdminTransactions,
   getAdminOverview,
-  getFinanceSummary,
-  getPayoutRouting,
   getCommandTelemetry,
   getPendingDoctorVerifications,
   getComplianceAlerts,
-  getRefundRequests,
-  getBookingPolicy,
   AdminOverview,
-  FinanceSummary,
   CommandTelemetry,
   PendingDoctorVerification,
   ComplianceAlert,
   SystemErrorLog,
-  FinancialRefundRequest,
-  BookingPolicy,
 } from '@/lib/api';
 import { backendDocToStoreItem, backendPatientToStoreItem, backendGrievanceToStoreItem } from './adminProjection';
 
-export {backendTransactionToStoreItem} from './financeProjection';
 export { backendDocToStoreItem, backendPatientToStoreItem, backendGrievanceToStoreItem } from './adminProjection';
 
 // Maps the backend's dedicated `system_error_logs` row (genuine crashes and
@@ -96,8 +85,6 @@ export function backendSystemErrorToStoreItem(log: SystemErrorLog): AppErrorLogI
 }
 
 export interface ModalitySplit {
-  videoRevenue: number;
-  chatRevenue: number;
   videoCount: number;
   chatCount: number;
 }
@@ -109,18 +96,14 @@ interface BackendSyncCallbacks {
   onPatientsUpdate: (merge: Record<string, PatientRecordItem>) => void;
   onLogsUpdate: (logs: AppErrorLogItem[]) => void;
   onGrievancesUpdate: (grvs: GrievanceItem[]) => void;
-  onTransactionsUpdate: (txs: TransactionItem[]) => void;
   onOverviewUpdate: (overview: AdminOverview) => void;
-  onFinanceSummaryUpdate: (summary: FinanceSummary) => void;
   onCommandTelemetryUpdate: (telemetry: CommandTelemetry) => void;
   onVerificationQueueUpdate: (doctors: PendingDoctorVerification[]) => void;
   onModalitySplitUpdate: (split: ModalitySplit) => void;
   onComplianceAlertsUpdate: (alerts: ComplianceAlert[]) => void;
-  onRefundRequestsUpdate: (requests: FinancialRefundRequest[]) => void;
-  onBookingPolicyUpdate: (policy: BookingPolicy) => void;
 }
 
-export function useBackendSync(callbacks:BackendSyncCallbacks,statementMonth:string,activePage='doctors',selectedDoctor:string|null=null,selectedPatient:string|null=null) {
+export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctors',selectedDoctor:string|null=null,selectedPatient:string|null=null) {
  const cbRef=useRef(callbacks);
  useEffect(()=>{cbRef.current=callbacks;},[callbacks]);
  const epoch=useRef(0),pending=useRef<Promise<void>|null>(null),roundFailed=useRef(false);
@@ -134,15 +117,14 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,statementMonth:str
   const apply=(job:()=>Promise<void>)=>job().catch(()=>{ roundFailed.current=true; /* Keep the last successful snapshot; protected actions still reauthorize. */ });
   const current=()=>version===epoch.current;
   const jobs:Array<()=>Promise<void>>=[];
-  if(['doctors','finance','command'].includes(activePage))jobs.push(async()=>{
+  if(['doctors','command'].includes(activePage))jobs.push(async()=>{
    const overview=await getAdminOverview();if(!current())return;
    cbRef.current.onOverviewUpdate(overview);
-   if(overview.modality_split)cbRef.current.onModalitySplitUpdate({videoCount:overview.modality_split.videoCount,chatCount:overview.modality_split.chatCount,videoRevenue:Number(overview.modality_split.videoRevenue),chatRevenue:Number(overview.modality_split.chatRevenue)});
+   if(overview.modality_split)cbRef.current.onModalitySplitUpdate({videoCount:overview.modality_split.videoCount,chatCount:overview.modality_split.chatCount});
   });
   if(activePage==='doctors')jobs.push(async()=>{
-   const [rows,routing]=await Promise.all([getAdminDoctors(),getPayoutRouting(statementMonth)]);if(!current())return;
-   const routingByDoctor=new Map(routing.map(r=>[r.doctor_id,r]));
-   rawDoctors.current=Object.fromEntries(rows.map(row=>[row.id,{...row,payout_routing:routingByDoctor.get(row.id)}]));
+   const rows=await getAdminDoctors();if(!current())return;
+   rawDoctors.current=Object.fromEntries(rows.map(row=>[row.id,row]));
    doctors.current=Object.fromEntries(rows.map((row,index)=>{const mapped=backendDocToStoreItem(rawDoctors.current[row.id],index);return [row.id,{...mapped,encounters:doctors.current[row.id]?.encounters??mapped.encounters}];}));
    cbRef.current.onDoctorsUpdate(doctors.current);
   });
@@ -162,23 +144,16 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,statementMonth:str
   // admin last happened to visit.
   jobs.push(async()=>{const feed=await getSystemErrors();if(current())cbRef.current.onLogsUpdate(feed.items.map(backendSystemErrorToStoreItem));});
   if(activePage==='grievances')jobs.push(async()=>{const rows=await getAdminGrievances();if(current())cbRef.current.onGrievancesUpdate(rows.map(backendGrievanceToStoreItem));});
-  if(activePage==='finance')jobs.push(async()=>{const rows=await getAdminTransactions(statementMonth);if(current())cbRef.current.onTransactionsUpdate(rows.map(backendTransactionToStoreItem));});
-  if(['finance','doctors'].includes(activePage))jobs.push(async()=>{const result=await getFinanceSummary(statementMonth);if(current())cbRef.current.onFinanceSummaryUpdate(result);});
   if(activePage==='command')jobs.push(async()=>{const result=await getCommandTelemetry();if(current())cbRef.current.onCommandTelemetryUpdate(result);});
   // Unconditional, same reasoning as the system-errors job above: the
   // sidebar nav badge and the header notification bell both need the real
   // pending-verification count on every page, not only while the admin has
   // the Verification tab itself open.
   jobs.push(async()=>{const result=await getPendingDoctorVerifications();if(current())cbRef.current.onVerificationQueueUpdate(result);});
-  // Unconditional, same reasoning: the financial-module mode gates nav items
-  // and page content on both the 'doctors' and 'finance' pages, and must
-  // never be decided client-side — always read from the server.
-  jobs.push(async()=>{const result=await getBookingPolicy();if(current())cbRef.current.onBookingPolicyUpdate(result);});
   if(activePage==='compliance')jobs.push(async()=>{const result=await getComplianceAlerts();if(current())cbRef.current.onComplianceAlertsUpdate(result);});
-  if(activePage==='finance')jobs.push(async()=>{const result=await getRefundRequests();if(current())cbRef.current.onRefundRequestsUpdate(result);});
   const work=Promise.all(jobs.map(apply)).then(()=>{}).finally(()=>{if(pending.current===work)pending.current=null;});
   pending.current=work;return work;
- },[activePage,statementMonth]);
+ },[activePage]);
  useEffect(()=>{
   const activeEpoch=epoch;
   epoch.current++;pending.current=null;

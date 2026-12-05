@@ -290,12 +290,6 @@ abstract class AppLocalizations {
   /// **'Could not save notification settings.'**
   String get notificationSettingsError;
 
-  /// No description provided for @appointmentStatusPendingPayment.
-  ///
-  /// In en, this message translates to:
-  /// **'Payment pending'**
-  String get appointmentStatusPendingPayment;
-
   /// No description provided for @appointmentStatusConfirmed.
   ///
   /// In en, this message translates to:
@@ -337,12 +331,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Expired'**
   String get appointmentStatusExpired;
-
-  /// No description provided for @appointmentStatusRefunded.
-  ///
-  /// In en, this message translates to:
-  /// **'Refunded'**
-  String get appointmentStatusRefunded;
 
   /// No description provided for @appointmentStatusDisputed.
   ///

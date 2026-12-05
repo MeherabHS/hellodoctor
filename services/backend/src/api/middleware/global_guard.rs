@@ -23,7 +23,7 @@ pub async fn global_guard_middleware(
     // A restored environment starts read-mostly. Authentication and health
     // endpoints remain available for the recovery operator, while every other
     // mutating API is rejected until the process is restarted with
-    // RECOVERY_MODE=false. This prevents payments, registration, consultation
+    // RECOVERY_MODE=false. This prevents registration, consultation
     // mutations and arbitrary recovered outbox replay during reconciliation.
     let operator_authenticated = recovery_operator_authenticated(&state, request.headers());
     if state.config.recovery_mode
@@ -39,15 +39,8 @@ pub async fn global_guard_middleware(
             "recovery_mode",
         );
     }
-    // Local admission already bounded these independent recovery/callback lanes.
     // IP jail or Redis failures for public-user traffic must not block health.
-    // Authenticated provider callbacks have their own signature and shared budget.
-    if request.uri().path() == "/healthz"
-        || request
-            .uri()
-            .path()
-            .starts_with("/api/v1/webhooks/payment/")
-    {
+    if request.uri().path() == "/healthz" {
         return next.run(request).await;
     }
     let ip = addr.ip().to_string();

@@ -157,8 +157,6 @@ pub struct DoctorProfile {
     pub experience_years: i16,
     pub current_hospital: String,
     pub qualifications: Vec<String>,
-    pub consultation_fee_video: BigDecimal,
-    pub consultation_fee_chat: BigDecimal,
     pub residential_address: String,
     pub verified_phone: String,
     pub is_on_duty: bool,
@@ -267,7 +265,6 @@ pub struct LegalAcceptance {
 pub enum SlotStatus {
     Available,
     Blocked,
-    LockedInPayment,
     Booked,
     Cancelled,
 }
@@ -285,42 +282,10 @@ pub struct ScheduleSlot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[sqlx(
-    type_name = "payout_method_type_enum",
-    rename_all = "SCREAMING_SNAKE_CASE"
-)]
-pub enum PayoutMethodType {
-    Mpesa,
-    Bkash,
-    BankCard,
-    BankTransfer,
-}
-
-/// Where Finance should send a doctor's scheduled disbursement. Setting or
-/// updating this never moves money or calls an external payment provider —
-/// see the migration comment (DEFERRED_EXTERNAL_PAYMENT_INTEGRATION is
-/// unaffected). `account_identifier_encrypted` is only ever decrypted by
-/// Finance tooling that actually processes a payout, never by the doctor-facing
-/// read path, which uses `account_identifier_last4` instead.
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct DoctorPayoutMethod {
-    pub doctor_id: DoctorProfileId,
-    pub method_type: PayoutMethodType,
-    pub display_label: String,
-    #[serde(skip_serializing)]
-    pub account_identifier_encrypted: Vec<u8>,
-    pub account_identifier_last4: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-#[sqlx(
     type_name = "appointment_status_enum",
     rename_all = "SCREAMING_SNAKE_CASE"
 )]
 pub enum AppointmentStatus {
-    PendingPayment,
     Confirmed,
     Waiting,
     InConsultation,
@@ -329,7 +294,6 @@ pub enum AppointmentStatus {
     Expired,
     PrematureTermination,
     Disputed,
-    Refunded,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -338,20 +302,6 @@ pub enum AppointmentStatus {
 pub enum Modality {
     Video,
     Chat,
-}
-
-/// Recorded once, at booking time, from the `FinancialModuleMode` in effect
-/// *then* — never re-derived later, so flipping the server-wide mode can
-/// never retroactively change what an existing appointment owes or doesn't.
-/// `Required` is the default for every historically-existing row (see
-/// migration 20261204000002). `NotRequired` is set only when
-/// `AppointmentService::book_appointment` runs in `FinancialModuleMode::Deferred`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-#[sqlx(type_name = "payment_policy_enum", rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum PaymentPolicy {
-    Required,
-    NotRequired,
 }
 
 /// Stored as plain TEXT + CHECK constraint in Postgres (not a native enum type),
@@ -395,8 +345,6 @@ pub struct Appointment {
     pub slot_id: Uuid,
     pub modality: Modality,
     pub status: AppointmentStatus,
-    pub consultation_fee: BigDecimal,
-    pub payment_policy: PaymentPolicy,
     pub clinical_outcome: Option<String>,
     pub completed_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -549,8 +497,6 @@ pub enum GrievanceTarget {
 pub enum GrievanceStatus {
     PendingReview,
     UnderInvestigation,
-    RefundApproved,
-    Refunded,
     Warned,
     Dismissed,
 }
@@ -577,202 +523,6 @@ pub struct GrievanceAdjudication {
     pub action_type: String,
     pub audit_notes: String,
     pub adjudicated_at: DateTime<Utc>,
-}
-
-/// A refund approved by `GrievanceService::adjudicate_refund` but not yet
-/// (necessarily) resolved — `status` tracks the actual provider-side outcome
-/// so Finance has a visible, transitionable lifecycle instead of the request
-/// going silently unresolved forever once approved (GAP-C03).
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct FinancialRefundRequest {
-    pub id: Uuid,
-    pub grievance_id: Uuid,
-    pub transaction_id: Uuid,
-    pub approved_by: Uuid,
-    pub approved_at: DateTime<Utc>,
-    pub currency: String,
-    pub amount: BigDecimal,
-    pub previous_payment_status: String,
-    pub status: String,
-    pub provider_reference: Option<String>,
-    pub refunded_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-#[sqlx(type_name = "gateway_enum", rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum Gateway {
-    Bkash,
-    Nagad,
-    Card,
-    Mpesa,
-    BankTransfer,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-#[sqlx(type_name = "payment_status_enum", rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum PaymentStatus {
-    Initiated,
-    PaymentHeld,
-    SettledToDoctor,
-    Disbursed,
-    RefundedToPatient,
-    RefundPending,
-    Failed,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct Transaction {
-    pub id: Uuid,
-    pub transaction_number: String,
-    pub appointment_id: Uuid,
-    pub payment_session_id: Uuid,
-    pub gateway: Gateway,
-    pub gateway_reference: Option<String>,
-    pub gross_amount: BigDecimal,
-    pub platform_fee_amount: BigDecimal, // Strictly 20%
-    pub net_amount: BigDecimal,          // Strictly 80%
-    pub payment_status: PaymentStatus,
-    /// Captured funds without a valid booking require reviewed reconciliation.
-    #[serde(default)]
-    pub reconciliation_required: bool,
-    pub created_at: DateTime<Utc>,
-    pub settled_at: Option<DateTime<Utc>>,
-    pub currency: String,
-    pub disbursement_item_id: Option<Uuid>,
-    /// Which of the patient's saved `patient_payment_methods` rows (if any)
-    /// this transaction was paid with — nullable, since a patient may still
-    /// pay ad hoc with no saved method at all, exactly as before this
-    /// feature existed.
-    pub payment_method_id: Option<Uuid>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct DoctorWallet {
-    pub doctor_id: DoctorProfileId,
-    pub lifetime_gross: BigDecimal,
-    pub lifetime_fee_withheld: BigDecimal,
-    pub lifetime_net: BigDecimal,
-    pub pending_disbursement: BigDecimal,
-    pub last_disbursement_at: Option<DateTime<Utc>>,
-    pub last_disbursement_amount: BigDecimal,
-    pub updated_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct DisbursementBatch {
-    pub id: Uuid,
-    pub batch_number: String,
-    pub initiated_by: Uuid,
-    pub period_start: NaiveDate,
-    pub period_end: NaiveDate,
-    pub total_doctors: i32,
-    pub total_gross: BigDecimal,
-    pub total_platform_fee: BigDecimal,
-    pub total_net_disbursed: BigDecimal,
-    pub status: String,
-    pub created_at: DateTime<Utc>,
-    pub completed_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct DisbursementItem {
-    pub id: Uuid,
-    pub batch_id: Uuid,
-    pub doctor_id: DoctorProfileId,
-    pub gross_amount: BigDecimal,
-    pub platform_fee: BigDecimal,
-    pub net_amount: BigDecimal,
-    pub gateway: Gateway,
-    pub gateway_reference: Option<String>,
-    pub status: String,
-    pub created_at: DateTime<Utc>,
-    pub confirmed_at: Option<DateTime<Utc>>,
-    pub payout_destination_id: Option<Uuid>,
-    pub currency: String,
-    pub provider_reference_snapshot: Option<String>,
-    pub masked_destination_snapshot: Option<String>,
-    pub approved_by: Option<Uuid>,
-    pub approved_at: Option<DateTime<Utc>>,
-    pub paid_at: Option<DateTime<Utc>>,
-    pub reconciliation_state: String,
-    pub statement_id: Option<Uuid>,
-    pub adjustments: BigDecimal,
-    pub provider_code: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct DoctorPayoutDestination {
-    pub id: Uuid,
-    pub doctor_id: DoctorProfileId,
-    pub provider_code: String,
-    pub method_type: String,
-    pub currency: String,
-    pub provider_reference: String,
-    pub masked_destination: String,
-    pub binding_status: String,
-    pub verification_status: String,
-    pub payout_capable: bool,
-    /// Which `platform_payment_methods` row this was (simulated-)verified
-    /// against — `None` for rows created before this column existed or by
-    /// `create_dev_payout_destination`'s dev-only fixture.
-    pub platform_payment_method_id: Option<Uuid>,
-    pub is_primary: bool,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
-/// A patient-saved payment method — the same multi-method/one-default shape
-/// `DoctorPayoutDestination` already proves out, applied to the paying side
-/// instead of the payout side. `provider_reference` is encrypted at rest by
-/// the service layer before insert (same as a doctor's own reference); this
-/// struct only ever holds whatever the column currently contains, exactly
-/// like `DoctorPayoutDestination` does.
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct PatientPaymentMethod {
-    pub id: Uuid,
-    pub patient_id: PatientProfileId,
-    pub gateway: Gateway,
-    pub provider_code: String,
-    pub provider_reference: String,
-    pub masked_destination: String,
-    pub binding_status: String,
-    /// Result of `services::payment_provider_verification` at save time —
-    /// never `VERIFIED` until a real provider driver exists.
-    pub verification_status: String,
-    /// Which `platform_payment_methods` row this was (simulated-)verified
-    /// against — nullable only for rows saved before this column existed.
-    pub platform_payment_method_id: Option<Uuid>,
-    pub is_primary: bool,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
-/// The platform's own merchant/collection configuration — distinct from
-/// both of the above: not how a patient pays, nor where a doctor is paid,
-/// but the platform's own identity with its payment provider(s). More than
-/// one may be active at once (e.g. M-Pesa and a card aggregator together),
-/// so "primary" is scoped per `provider_code`, not a single platform-wide
-/// choice. `credentials_encrypted` holds a JSON blob of whatever fields that
-/// provider's real driver will eventually need (paybill number, consumer
-/// key/secret, etc.) — encrypted at rest the same way every other
-/// credential in this codebase is, never returned to any client in
-/// decrypted form.
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
-pub struct PlatformPaymentMethod {
-    pub id: Uuid,
-    pub provider_code: String,
-    pub label: String,
-    pub currency: String,
-    pub masked_display: String,
-    #[serde(skip_serializing)]
-    pub credentials_encrypted: String,
-    pub is_primary: bool,
-    pub is_active: bool,
-    pub created_by: UserId,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

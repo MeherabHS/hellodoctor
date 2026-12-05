@@ -14,7 +14,6 @@ class CachedDoctorSnapshot {
     this.slots,
     this.chats,
     this.questions,
-    this.wallet,
     this.duty,
     this.profile,
     this.lastUpdatedAt,
@@ -23,7 +22,6 @@ class CachedDoctorSnapshot {
   final List<SlotDto>? slots;
   final List<ChatDto>? chats;
   final List<QnaDto>? questions;
-  final WalletDto? wallet;
   final bool? duty;
   final ProfileDto? profile;
   final DateTime? lastUpdatedAt;
@@ -32,7 +30,6 @@ class CachedDoctorSnapshot {
       slots != null ||
       chats != null ||
       questions != null ||
-      wallet != null ||
       duty != null ||
       profile != null;
 }
@@ -80,7 +77,6 @@ class DoctorRepository {
       'slots',
       'chats',
       'questions',
-      'wallet',
       'duty',
       'profile'
     ]) {
@@ -109,7 +105,6 @@ class DoctorRepository {
     final slots = parse('slots', SlotDto.fromJson);
     final chats = parse('chats', ChatDto.fromJson);
     final questions = parse('questions', QnaDto.fromJson);
-    final walletData = resources['wallet']?.data;
     final dutyData = resources['duty']?.data;
     final profileData = resources['profile']?.data;
     final dates = resources.values
@@ -117,14 +112,6 @@ class DoctorRepository {
         .map((r) => r.cachedAt)
         .toList();
     dates.sort();
-    WalletDto? wallet;
-    if (walletData is Map) {
-      try {
-        wallet = WalletDto.fromJson(Map<String, dynamic>.from(walletData));
-      } catch (_) {
-        wallet = null;
-      }
-    }
     ProfileDto? profile;
     if (profileData is Map) {
       try {
@@ -138,7 +125,6 @@ class DoctorRepository {
       slots: slots,
       chats: chats,
       questions: questions,
-      wallet: wallet,
       duty: dutyData is Map ? (dutyData['is_on_duty'] == true) : null,
       profile: profile,
       lastUpdatedAt: dates.isEmpty ? null : dates.last,
@@ -570,22 +556,6 @@ class DoctorRepository {
     }
   }
 
-  /// `GET /config/booking-policy` — the server-authoritative financial-
-  /// module mode. Fails safe to `paymentRequired: true` (the full-earnings
-  /// UI) on any error, since hiding real financial actions in enabled mode
-  /// is worse than briefly showing them during a transient failure.
-  Future<BookingPolicyDto> bookingPolicy() async {
-    try {
-      requireOnline();
-      final raw = mapData(data(await api.get('/config/booking-policy')));
-      return BookingPolicyDto.fromJson(raw);
-    } catch (error, stack) {
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Wallet', operation: 'load_booking_policy');
-      rethrow;
-    }
-  }
-
   Future<Json> updateProfile(String name) async {
     try {
       requireOnline();
@@ -644,195 +614,6 @@ class DoctorRepository {
           screen: 'Settings', operation: 'fetch_photo');
       rethrow;
     }
-  }
-
-  Future<WalletDto?> cachedWallet() async {
-    final saved = await cached('wallet');
-    if (saved?.data is Map) {
-      try {
-        return WalletDto.fromJson(
-            Map<String, dynamic>.from(saved!.data as Map));
-      } catch (_) {}
-    }
-    return null;
-  }
-
-  Future<WalletDto> wallet() async {
-    try {
-      requireOnline();
-      final raw = mapData(data(await api.get('/doctor/wallet/summary')));
-      await cacheWrite('wallet', raw, ttl: const Duration(minutes: 15));
-      return WalletDto.fromJson(raw);
-    } catch (error, stack) {
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Wallet', operation: 'load');
-      rethrow;
-    }
-  }
-
-  Future<Json> payoutMethod() async {
-    try {
-      requireOnline();
-      final methods =
-          listData(data(await api.get('/doctor/wallet/payout-methods')))
-              .map(mapData)
-              .toList();
-      final primary = methods
-          .where(
-              (m) => m['is_primary'] == true && m['binding_status'] == 'ACTIVE')
-          .firstOrNull;
-      final raw = <String, dynamic>{
-        'configured': primary != null,
-        if (primary != null) ...primary,
-        if (primary != null)
-          'display_label':
-              '${primary['method_type']} ${primary['masked_destination']}',
-        'methods': methods,
-      };
-      await cacheWrite('payout_method', raw, ttl: const Duration(hours: 12));
-      return raw;
-    } catch (error, stack) {
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Wallet', operation: 'load');
-      rethrow;
-    }
-  }
-
-  Future<Json> devBindPayoutMethod() async {
-    requireOnline();
-    final raw = mapData(data(await api.post(
-        '/doctor/wallet/payout-methods/dev-bind',
-        data: {'method_type': 'MPESA'})));
-    await cacheWrite('payout_method', raw, ttl: const Duration(hours: 12));
-    return raw;
-  }
-
-  Future<Json?> cachedPayoutMethod() async {
-    final saved = await cached('payout_method');
-    if (saved?.data is Map) {
-      try {
-        return Map<String, dynamic>.from(saved!.data as Map);
-      } catch (_) {}
-    }
-    return null;
-  }
-
-  Future<Json> setPayoutMethod(
-      String methodType, String accountIdentifier) async {
-    try {
-      requireOnline();
-      final raw = mapData(data(await api.put('/doctor/wallet/payout-method',
-          data: {
-            'method_type': methodType,
-            'account_identifier': accountIdentifier
-          })));
-      await cacheWrite('payout_method', raw, ttl: const Duration(hours: 12));
-      return raw;
-    } catch (error, stack) {
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Wallet', operation: 'update');
-      rethrow;
-    }
-  }
-
-  /// `POST /doctor/wallet/payout-methods/bind` — the real, reachable-in-
-  /// every-environment provider binding flow (`wallet_handlers::bind_payout_destination`),
-  /// writing to `doctor_payout_destinations` (the table Admin's payout
-  /// routing and the disbursement pipeline actually read from), unlike
-  /// [setPayoutMethod]'s legacy `doctor_payout_method` pair above. The
-  /// backend hard-stops (409) if the platform has no active M-Pesa provider
-  /// configured yet — surfaced honestly here, not silently retried or
-  /// swallowed.
-  Future<Json> bindPayoutDestination(String accountIdentifier,
-      {bool? makePrimary}) async {
-    try {
-      requireOnline();
-      final raw = mapData(data(await api
-          .post('/doctor/wallet/payout-methods/bind', idempotent: true, data: {
-        'method_type': 'MPESA',
-        'account_identifier': accountIdentifier,
-        if (makePrimary != null) 'make_primary': makePrimary,
-      })));
-      await cacheWrite('payout_method', raw, ttl: const Duration(hours: 12));
-      return raw;
-    } catch (error, stack) {
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Wallet', operation: 'bind_payout_destination');
-      rethrow;
-    }
-  }
-
-  /// `POST /doctor/wallet/payout-methods/set-primary`.
-  Future<void> setPrimaryPayoutDestination(String destinationId) async {
-    try {
-      requireOnline();
-      await api.post('/doctor/wallet/payout-methods/set-primary',
-          idempotent: true, data: {'destination_id': destinationId});
-    } catch (error, stack) {
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Wallet', operation: 'set_primary_payout_destination');
-      rethrow;
-    }
-  }
-
-  Future<List<Json>> ledger({int limit = 25, int offset = 0}) async {
-    try {
-      if (isOffline) {
-        final saved = await cached('ledger');
-        if (saved?.data is List) {
-          return (saved!.data as List)
-              .map((e) => Map<String, dynamic>.from(e as Map))
-              .toList();
-        }
-      }
-      requireOnline();
-      final raw = listData(data(await api.get('/doctor/wallet/ledger',
-          query: {'limit': limit, 'offset': offset})));
-      await cacheWrite('ledger', raw.take(100).toList(),
-          ttl: const Duration(minutes: 30));
-      return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-    } catch (error, stack) {
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Wallet', operation: 'load');
-      rethrow;
-    }
-  }
-
-  Future<Json> monthlyStatement(String month) async {
-    try {
-      requireOnline();
-      final raw = mapData(data(
-          await api.get('/doctor/wallet/statements', query: {'month': month})));
-      await cacheWrite('statement_$month', raw,
-          ttl: const Duration(minutes: 20));
-      return raw;
-    } catch (error, stack) {
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Wallet', operation: 'load');
-      rethrow;
-    }
-  }
-
-  Future<Json?> cachedMonthlyStatement(String month) async {
-    final saved = await cached('statement_$month');
-    if (saved?.data is Map) {
-      return Map<String, dynamic>.from(saved!.data as Map);
-    }
-    return null;
-  }
-
-  Future<List<Json>?> cachedLedger() async {
-    final saved = await cached('ledger');
-    if (saved?.data is List) {
-      try {
-        return (saved!.data as List)
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList();
-      } catch (_) {
-        // Invalid cached ledger data is discarded by the caller's refresh.
-      }
-    }
-    return null;
   }
 
   Future<Json?> cachedSummary(String id) async {

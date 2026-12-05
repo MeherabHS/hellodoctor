@@ -65,7 +65,6 @@ pub fn resource_type_for(route: &str) -> &'static str {
         "campaigns" => "CAMPAIGN",
         "grievances" | "grievance-appeals" => "GRIEVANCE",
         "team" => "ADMIN_TEAM",
-        "finance" | "disbursements" | "platform-payment-methods" => "FINANCE",
         "consultations" | "appointments" | "slots" => "APPOINTMENT",
         "system-errors" | "logs" => "SYSTEM_ERROR",
         "quizzes" => "QUIZ",

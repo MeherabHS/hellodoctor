@@ -400,8 +400,8 @@ async fn consultation_email_details_resolves_real_names_and_slot_time(pool: PgPo
 
     let appointment_id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO appointments(id,appointment_number,patient_id,doctor_id,slot_id,modality,status,consultation_fee) \
-         SELECT $1,$1::text,$2,$3,id,'CHAT','CONFIRMED',100 FROM doctor_schedule_slots WHERE doctor_id=$3 ORDER BY start_time LIMIT 1",
+        "INSERT INTO appointments(id,appointment_number,patient_id,doctor_id,slot_id,modality,status) \
+         SELECT $1,$1::text,$2,$3,id,'CHAT','CONFIRMED' FROM doctor_schedule_slots WHERE doctor_id=$3 ORDER BY start_time LIMIT 1",
     )
     .bind(appointment_id)
     .bind(uid(PATIENT_PROFILE_ID))
@@ -432,8 +432,8 @@ async fn consultation_email_details_returns_empty_recipient_when_patient_has_no_
 
     let appointment_id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO appointments(id,appointment_number,patient_id,doctor_id,slot_id,modality,status,consultation_fee) \
-         SELECT $1,$1::text,$2,$3,id,'CHAT','CONFIRMED',100 FROM doctor_schedule_slots WHERE doctor_id=$3 ORDER BY start_time LIMIT 1",
+        "INSERT INTO appointments(id,appointment_number,patient_id,doctor_id,slot_id,modality,status) \
+         SELECT $1,$1::text,$2,$3,id,'CHAT','CONFIRMED' FROM doctor_schedule_slots WHERE doctor_id=$3 ORDER BY start_time LIMIT 1",
     )
     .bind(appointment_id)
     .bind(uid(PATIENT_PROFILE_ID))

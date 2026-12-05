@@ -229,9 +229,9 @@ async def main():
             async def sidebar():
                 access,refresh=STATE.seed();context=await browser.new_context();await context.add_cookies([dict(name=n,value=v,url=ORIGIN,httpOnly=True) for n,v in [('hd_admin_session','1'),('hd_admin_access',access),('hd_admin_refresh',refresh)]])
                 try:
-                    page=await context.new_page();await page.goto(ORIGIN);await page.locator('#adminNav-blogs').click();await page.get_by_role('button',name='Open / preview').click();await page.get_by_label('English title',exact=True).fill('Unsaved local title');await page.locator('#adminNav-finance').click()
+                    page=await context.new_page();await page.goto(ORIGIN);await page.locator('#adminNav-blogs').click();await page.get_by_role('button',name='Open / preview').click();await page.get_by_label('English title',exact=True).fill('Unsaved local title');await page.locator('#adminNav-doctors').click()
                     await page.get_by_role('button',name='Stay',exact=True).wait_for(timeout=1800);await page.get_by_role('button',name='Stay',exact=True).click();assert await page.get_by_label('English title',exact=True).input_value()=='Unsaved local title'
-                    await page.locator('#adminNav-finance').click();await page.get_by_role('button',name='Discard and Leave',exact=True).click();assert await page.locator('#adminPage_finance').count()==1
+                    await page.locator('#adminNav-doctors').click();await page.get_by_role('button',name='Discard and Leave',exact=True).click();assert await page.locator('#adminPage_finance').count()==1
                 finally:await context.close()
             await check('actual sidebar protects unsaved article and allows explicit discard',sidebar)
             async def editor_page():
@@ -257,7 +257,7 @@ async def main():
                 context,page=await editor_page()
                 try:
                     await page.get_by_role('button',name='Open MCQ Builder',exact=True).click();toggle=page.get_by_label('Include MCQs in this article',exact=True);await toggle.check()
-                    await page.locator('#adminNav-finance').click();await page.get_by_role('button',name='Stay',exact=True).click();assert await toggle.is_checked()
+                    await page.locator('#adminNav-doctors').click();await page.get_by_role('button',name='Stay',exact=True).click();assert await toggle.is_checked()
                     await toggle.uncheck();await page.get_by_role('button',name='Add question',exact=True).click();await page.get_by_role('button',name='Back to articles',exact=True).click();await page.get_by_role('button',name='Stay',exact=True).click();assert await page.locator('.cms-question').count()==2
                     await page.get_by_role('button',name='Back to articles',exact=True).click();await page.get_by_role('button',name='Discard and Leave',exact=True).click();await page.get_by_role('button',name='Create article',exact=True).wait_for()
                 finally:await context.close()
@@ -266,8 +266,8 @@ async def main():
                 context,page=await editor_page()
                 try:
                     await page.get_by_label('Cover image (JPEG/PNG, up to 5 MB)',exact=True).set_input_files(dict(name='cover.png',mimeType='image/png',buffer=b'synthetic-preview-image'))
-                    await page.locator('#adminNav-finance').click();await page.get_by_role('button',name='Stay',exact=True).click();await page.get_by_role('button',name='Remove selected cover',exact=True).click()
-                    await page.locator('#adminNav-finance').click();assert await page.get_by_role('alertdialog').count()==0
+                    await page.locator('#adminNav-doctors').click();await page.get_by_role('button',name='Stay',exact=True).click();await page.get_by_role('button',name='Remove selected cover',exact=True).click()
+                    await page.locator('#adminNav-doctors').click();assert await page.get_by_role('alertdialog').count()==0
                 finally:await context.close()
             await check('selected cover remains guarded and clearing it restores clean navigation',cover_dirty)
             async def pending_import():
@@ -280,10 +280,10 @@ async def main():
                         if STATE.import_started.is_set():break
                         await asyncio.sleep(.02)
                     assert STATE.import_started.is_set();assert await page.locator('.cms-question textarea').first.is_disabled()
-                    await page.locator('#adminNav-finance').click();assert await page.get_by_role('button',name='Discard and Leave',exact=True).is_disabled()
+                    await page.locator('#adminNav-doctors').click();assert await page.get_by_role('button',name='Discard and Leave',exact=True).is_disabled()
                     STATE.import_gate.set();await page.get_by_text('Questions imported to draft.',exact=False).wait_for();await page.get_by_role('button',name='Stay',exact=True).click()
                     assert await page.locator('.cms-question').count()==2
-                    await page.locator('#adminNav-finance').click();assert await page.get_by_role('alertdialog').count()==0
+                    await page.locator('#adminNav-doctors').click();assert await page.get_by_role('alertdialog').count()==0
                 except Exception:
                     (OUT/f'pending-import-{phase}.html').write_text(await page.content(),encoding='utf-8');raise
                 finally:STATE.import_gate.set();STATE.import_gate=None;await context.close()

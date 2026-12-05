@@ -4,7 +4,7 @@ import { restoresSilently, type RestoreTrigger } from '../lib/sessionRestore';
 import { isProfessionallyVerified } from '../lib/professionalVerification';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, clearRuntime, diagnostic, errorText, request, runtimeGeneration, useResource, setIncidentScreen } from '../lib/client';
-import { Appointment, DoctorNotification, paymentRequiredFromPolicy, Profile, Question, RecordDto, RxPage, consultationAction, rxCandidates } from '../lib/contracts';
+import { Appointment, DoctorNotification, Profile, Question, RecordDto, RxPage, consultationAction, rxCandidates } from '../lib/contracts';
 import { Modal, State, Drawer } from './Common';
 import { Icon } from './Icons';
 import { Auth } from './Auth';
@@ -21,14 +21,12 @@ import { Rx } from './Rx';
 import { Qna } from './Qna';
 import { Articles } from './Articles';
 import { Settings, SettingsSection } from './Settings';
-import { DeferredFinancialNotice, PayoutSettings, Wallet } from './Wallet';
-import { Statement } from './Statement';
 import { Notifications } from './Notifications';
 import { Verification } from './Verification';
-import { Completion, DocumentViewer, Documents, History, Receipt, SlotForm, Summary } from './Clinical';
+import { Completion, DocumentViewer, Documents, History, SlotForm, Summary } from './Clinical';
 import { ReadyToast } from './ReadyToast';
 
-type Dialog = 'summary' | 'history' | 'documents' | 'completion' | 'slot' | 'statement' | 'payout' | 'receipt' | 'notifications' | 'gap' | null;
+type Dialog = 'summary' | 'history' | 'documents' | 'completion' | 'slot' | 'notifications' | 'gap' | null;
 class Boundary extends React.Component<{ children: React.ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
@@ -39,17 +37,17 @@ function CenteredCard({ children }: { children: React.ReactNode }) {
   return <main style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', padding: 24 }}><div className="am-card pad" style={{ width: '100%', maxWidth: 440 }}>{children}</div></main>;
 }
 export function DoctorApplication({ initialPage = 'dashboard' }: { initialPage?: 'dashboard' | 'chat' }) { return <Boundary><Application initialPage={initialPage}/></Boundary>; }
-const pages: Page[] = ['chat', 'rx', 'schedule', 'wallet', 'qna', 'dashboard', 'appointments', 'patients', 'telehealth', 'settings', 'articles', 'consultation-history'];
+const pages: Page[] = ['chat', 'rx', 'schedule', 'qna', 'dashboard', 'appointments', 'patients', 'telehealth', 'settings', 'articles', 'consultation-history'];
 function locationPage(): Page { const stored = window.history.state?.doctorWebPage; return pages.includes(stored) ? stored : window.location.pathname === '/doctor/chats' ? 'chat' : 'dashboard'; }
-const screens: Record<Page, string> = { chat: 'Chat', rx: 'SmartRx', schedule: 'Schedule', wallet: 'Wallet', qna: 'Qna', telehealth: 'Telehealth', settings: 'Settings', articles: 'Articles', patients: 'Patients', appointments: 'Queue', 'consultation-history': 'History', dashboard: 'Application' };
-const titles: Record<string, string> = { summary: 'Consultation details', history: 'Patient case history', documents: 'Consultation documents', completion: 'Complete consultation', slot: 'Add availability', statement: 'Monthly earnings statement', payout: 'Payout settings', receipt: 'Consultation fee breakdown', notifications: 'Notifications', gap: 'Not available yet' };
+const screens: Record<Page, string> = { chat: 'Chat', rx: 'SmartRx', schedule: 'Schedule', qna: 'Qna', telehealth: 'Telehealth', settings: 'Settings', articles: 'Articles', patients: 'Patients', appointments: 'Queue', 'consultation-history': 'History', dashboard: 'Application' };
+const titles: Record<string, string> = { summary: 'Consultation details', history: 'Patient case history', documents: 'Consultation documents', completion: 'Complete consultation', slot: 'Add availability', notifications: 'Notifications', gap: 'Not available yet' };
 
 function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
   const [profile, setProfile] = useState<Profile | null>(null); const [restoring, setRestoring] = useState(true); const [authError, setAuthError] = useState('');
   const [page, setPage] = useState<Page>(initialPage); const [search, setSearch] = useState(''); const [active, setActive] = useState<Appointment | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null); const [gapMessage, setGap] = useState(''); const [navOpen, setNavOpen] = useState(false);
   const [duty, setDuty] = useState<{ value?: boolean; busy: boolean; error: string }>({ busy: false, error: '' });
-  const [rxByAppointment, setRx] = useState<Record<string, RxPage[]>>({}); const [receipt, setReceipt] = useState<RecordDto | null>(null);
+  const [rxByAppointment, setRx] = useState<Record<string, RxPage[]>>({});
   const [document, setDocument] = useState<{ appointmentId: string; document: RecordDto; current?: string } | null>(null);
   const [offline, setOffline] = useState(false); const [suspended, setSuspended] = useState(false); const [revision, setRevision] = useState(0);
   const [photo, setPhoto] = useState<string | undefined>(); const [photoVersion, setPhotoVersion] = useState(0);
@@ -61,10 +59,6 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
   const queue = useAppointments(enabled && appointmentPage, page === 'schedule' || page === 'patients' || page === 'rx' ? 'all' : 'upcoming', ['dashboard', 'appointments', 'telehealth', 'rx'].includes(page) && dialog === null && document === null);
   const unread = useResource<{ unread_count: number }>(enabled ? 'notifications/unread-count' : null);
   const openQuestions = useResource<Question[]>(enabled ? 'doctor/qna/questions?status=OPEN&limit=100&offset=0' : null);
-  // Server-authoritative financial mode (`GET /config/booking-policy`); defaults to true
-  // until the server confirms the module is deferred.
-  const bookingPolicy = useResource<{ payment_required: boolean }>(enabled ? 'config/booking-policy' : null);
-  const paymentRequired = paymentRequiredFromPolicy(bookingPolicy.data);
   useEffect(() => { if (!enabled) return; return startScheduleSync(unread.refresh, { window, document: window.document, online: () => navigator.onLine, every: (cb, ms) => window.setInterval(cb, ms), cancel: id => window.clearInterval(id as number) }, 60000); }, [enabled, unread.refresh]);
   // Own photo through the binary BFF route; the object URL is revoked on change and sign-out.
   useEffect(() => {
@@ -92,7 +86,6 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
   function openNotice(notice: DoctorNotification) {
     setDialog(null);
     if (notice.notification_type.startsWith('REGISTRATION_')) { setSettingsSection('professional'); go('settings'); }
-    else if (['EARNING_CREDITED', 'PAYOUT_PAID'].includes(notice.notification_type)) go('wallet');
     else if (notice.notification_type === 'CONSULTATION_REMINDER_15M') { const appointment = queue.data.find(a => a.id === notice.related_entity_id); if (appointment) action(appointment.modality === 'CHAT' ? 'chat' : 'call', appointment); else go('appointments'); }
     else if (notice.related_entity_type === 'CHAT') { const appointment = queue.data.find(a => a.id === notice.metadata?.appointment_id || a.conversation_id === notice.related_entity_id); if (appointment) action('chat', appointment); else go('chat'); }
     else if (notice.notification_type === 'RX_WINDOW_CLOSING') { const appointment = queue.data.find(a => a.id === notice.related_entity_id); if (appointment) action('rx', appointment); else go('rx'); }
@@ -118,13 +111,12 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
   else if (page === 'chat') view = <Chat profile={profile} appointments={queue.data} selectedAppointment={active?.id} focusAppointment={active ?? undefined} visible={dialog === null && document === null && !navOpen} action={action} gap={gap}/>;
   else if (page === 'rx') view = <Rx profile={profile} appointments={rxCandidates(queue.data, active)} appointment={active} pages={active ? rxByAppointment[active.id] ?? [] : []} setPages={next => { if (active && renderGeneration === runtimeGeneration()) setRx(previous => ({ ...previous, [active.id]: next })); }} select={setActive} action={action} complete={() => setDialog('completion')} back={() => go('telehealth')} history={() => go('consultation-history')}/>;
   else if (page === 'schedule') view = <Schedule key={revision} appointments={queue.data} action={action} addSlot={() => setDialog('slot')} gap={gap} initialDate={scheduleDate}/>;
-  else if (page === 'wallet') view = paymentRequired ? <Wallet statement={() => setDialog('statement')} payout={() => setDialog('payout')} receipt={row => { setReceipt(row); setDialog('receipt'); }}/> : <DeferredFinancialNotice/>;
   else if (page === 'qna') view = <Qna profile={profile} onChanged={() => void openQuestions.refresh()}/>;
   else if (page === 'appointments') view = <Appointments queue={queue} action={action} search={search} setSearch={setSearch} addSlot={() => setDialog('slot')} schedule={() => go('schedule')}/>;
-  else if (page === 'dashboard') view = <Dashboard profile={profile} queue={queue} duty={duty} go={go} action={action} paymentRequired={paymentRequired} openQuestions={openQuestions} search={() => { go('appointments'); window.setTimeout(() => window.document.querySelector<HTMLInputElement>('.am-search input')?.focus(), 50); }}/>;
+  else if (page === 'dashboard') view = <Dashboard profile={profile} queue={queue} duty={duty} go={go} action={action} openQuestions={openQuestions} search={() => { go('appointments'); window.setTimeout(() => window.document.querySelector<HTMLInputElement>('.am-search input')?.focus(), 50); }}/>;
   else if (page === 'consultation-history') view = <ConsultationHistory search={search} onDocument={showDocument} action={action}/>;
   else if (page === 'articles') view = <Articles specialty={profile.primary_specialty}/>;
-  else if (page === 'settings') view = <Settings profile={profile} photo={photo} onPhotoChanged={() => setPhotoVersion(v => v + 1)} section={settingsSection} onSection={setSettingsSection} onUpdated={setProfile} duty={duty} onDuty={() => void toggleDuty()} onWallet={() => go('wallet')} onLogout={() => void logout()} paymentRequired={paymentRequired}/>;
+  else if (page === 'settings') view = <Settings profile={profile} photo={photo} onPhotoChanged={() => setPhotoVersion(v => v + 1)} section={settingsSection} onSection={setSettingsSection} onUpdated={setProfile} duty={duty} onDuty={() => void toggleDuty()} onLogout={() => void logout()}/>;
   else if (page === 'patients') view = <Patients queue={queue} action={action} search={search}/>;
   else view = <Telehealth appointment={chosen} appointments={liveQueue} select={setActive} profile={profile} photo={photo} action={action} onDocument={showDocument} complete={() => chosen ? setDialog('completion') : gap('Select a consultation before completing it.')} gap={gap}/>;
   const pagedList = appointmentPage && page !== 'chat' && page !== 'telehealth' && queue.hasMore;
@@ -133,7 +125,7 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
   return <>
     <Shell profile={profile} photo={photo} page={page} go={go} navOpen={navOpen} setNavOpen={setNavOpen} search={search} onSearch={value => { setSearch(value); if (!['appointments', 'patients', 'consultation-history'].includes(page)) go('appointments'); }}
       duty={duty} onDuty={() => void toggleDuty()} unread={unread.data?.unread_count} onNotifications={() => setDialog('notifications')} onProfile={openProfile} onSettings={openSettings} onLogout={() => void logout()}
-      paymentRequired={paymentRequired} liveCount={liveQueue.length} openQuestions={openQuestions.data?.length} offline={offline}>
+      liveCount={liveQueue.length} openQuestions={openQuestions.data?.length} offline={offline}>
       <div key={`${page}-${revision}`} className="am-stack" style={{ gap: 22 }}>{view}</div>
       {pagedList && <div className="am-row" style={{ justifyContent: 'center' }}><button className="am-btn ghost" disabled={queue.moreBusy} onClick={() => void queue.loadMore()}>{queue.moreBusy ? 'Loading consultations…' : 'Load more consultations'}</button></div>}
     </Shell>
@@ -142,12 +134,9 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
     {dialog === 'summary' && chosen && <Drawer title={titles.summary} subtitle={chosen.appointment_number} onClose={close}><Summary appointment={chosen} history={() => setDialog('history')} documents={() => setDialog('documents')} complete={() => setDialog('completion')} action={action} onDocument={showDocument}/></Drawer>}
     {dialog === 'history' && chosen && <Drawer title={titles.history} subtitle={`${chosen.patient_display_name} · access tied to ${chosen.appointment_number}`} onClose={close}><History appointment={chosen} onDocument={showDocument}/></Drawer>}
     {dialog === 'documents' && chosen && <Drawer title={titles.documents} subtitle={`${chosen.patient_display_name} · ${chosen.appointment_number}`} onClose={close}><Documents appointment={chosen} onDocument={showDocument}/></Drawer>}
-    {dialog && !['notifications', 'summary', 'history', 'documents'].includes(dialog) && <Modal title={titles[dialog]} onClose={close} wide={['statement'].includes(dialog)} bare={dialog === 'completion'}>
+    {dialog && !['notifications', 'summary', 'history', 'documents'].includes(dialog) && <Modal title={titles[dialog]} onClose={close} bare={dialog === 'completion'}>
       {dialog === 'completion' && chosen && <Completion appointment={chosen} onCompleted={() => void queue.refresh()} onClose={close} onView={() => setDialog('summary')}/>}
       {dialog === 'slot' && <SlotForm onClose={close} onCreated={date => { setScheduleDate(date); setPage('schedule'); setRevision(r => r + 1); void queue.refresh(); }}/>}
-      {dialog === 'statement' && (paymentRequired ? <Statement profile={profile}/> : <DeferredFinancialNotice/>)}
-      {dialog === 'payout' && (paymentRequired ? <PayoutSettings/> : <DeferredFinancialNotice/>)}
-      {dialog === 'receipt' && receipt && <Receipt row={receipt}/>}
       {dialog === 'gap' && <div className="am-callout blue"><Icon name="info"/><p>{gapMessage}</p></div>}
     </Modal>}
     {document?.current && <DocumentViewer current={document.current} appointmentId={document.appointmentId} document={document.document} onClose={() => setDocument(null)}/>}

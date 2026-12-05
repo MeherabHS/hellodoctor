@@ -13,7 +13,7 @@ import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,type 
  */
 const PAGE=20;
 export const SUBSYSTEMS:[string,string][]=[
-  ['PAYMENT_GATEWAY','Payment gateway'],['AGORA_RTC','Agora video'],['DATABASE','Database'],['PATIENT_FLUTTER','Patient app'],['DOCTOR_FLUTTER','Doctor app'],['DOCTOR_WEB','Doctor Web'],['ADMIN_WEB','Admin Web'],
+  ['AGORA_RTC','Agora video'],['DATABASE','Database'],['PATIENT_FLUTTER','Patient app'],['DOCTOR_FLUTTER','Doctor app'],['DOCTOR_WEB','Doctor Web'],['ADMIN_WEB','Admin Web'],
   ['INTERNAL','Internal'],['DEPENDENCY','Dependency'],['CLINICAL_RX_ENGINE','Prescriptions'],['SYNC_OFFLINE_CACHE','Sync & offline'],['PROFESSIONAL_KYC_HUB','Professional registration'],['AUTH_OTP_GATEWAY','Auth / OTP'],
 ];
 const SEVERITY:Record<AppErrorLogItem['severity'],ChipTone>={CRITICAL:'danger',ERROR:'warn',WARNING:'info',INFO:'neutral'};

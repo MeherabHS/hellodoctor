@@ -319,8 +319,6 @@ pub enum TransactionalEmailKind {
     DoctorRejected,
     ConsultationConfirmed,
     ConsultationRescheduled,
-    PaymentConfirmed,
-    RefundProcessed,
     PasswordChanged,
     /// Invitation to become an Admin (migrations/20261216000001).
     AdminInvitation,
@@ -335,8 +333,6 @@ impl TransactionalEmailKind {
             Self::DoctorRejected => "DOCTOR_REJECTED",
             Self::ConsultationConfirmed => "CONSULTATION_CONFIRMED",
             Self::ConsultationRescheduled => "CONSULTATION_RESCHEDULED",
-            Self::PaymentConfirmed => "PAYMENT_CONFIRMED",
-            Self::RefundProcessed => "REFUND_PROCESSED",
             Self::PasswordChanged => "PASSWORD_CHANGED",
             Self::AdminInvitation => "ADMIN_INVITATION",
         }

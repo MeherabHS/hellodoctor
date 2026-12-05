@@ -87,7 +87,7 @@ class NotificationRepository {
 
   /// POST /notifications/:id/read — a naturally idempotent "set to read"
   /// mutation (same reasoning `ApiClient.post`'s own doc comment gives for
-  /// duty/profile/payout-method calls), so no `Idempotency-Key` is attached.
+  /// duty/profile calls), so no `Idempotency-Key` is attached.
   Future<void> markRead(String id) async {
     try {
       await api.post('/notifications/$id/read');

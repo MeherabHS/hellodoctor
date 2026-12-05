@@ -119,8 +119,8 @@ if ($SecretsEnvFile -and (Test-Path $SecretsEnvFile)) {
         if ($_ -match '^([A-Z0-9_]+)=(.*)$') { [System.Environment]::SetEnvironmentVariable($Matches[1], $Matches[2]) }
     }
 }
-if (-not $env:JWT_ED25519_PRIVATE_KEY_B64 -or -not $env:WEBHOOK_HMAC_SECRET) {
-    throw "JWT_ED25519_PRIVATE_KEY_B64 / WEBHOOK_HMAC_SECRET must be set (pass -SecretsEnvFile or export them) -- never printed by this script."
+if (-not $env:JWT_ED25519_PRIVATE_KEY_B64) {
+    throw "JWT_ED25519_PRIVATE_KEY_B64 must be set (pass -SecretsEnvFile or export them) -- never printed by this script."
 }
 if ($Scenario -ne 'idle' -and (-not $env:WEB_ADMIN_EMAIL -or -not $env:WEB_ADMIN_PASSWORD -or -not $env:WEB_DOCTOR_EMAIL -or -not $env:WEB_DOCTOR_PASSWORD)) {
     throw "WEB_ADMIN_EMAIL, WEB_ADMIN_PASSWORD, WEB_DOCTOR_EMAIL, and WEB_DOCTOR_PASSWORD must be set for the real Admin/Doctor login preflight."

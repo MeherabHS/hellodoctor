@@ -40,7 +40,8 @@ async fn peer_payload(pool: &PgPool, email: &str, phone: &str) -> Value {
         "email": email,
         "phone_number": phone,
         "password": "Peer-Navigator-2026!",
-        "county": "Nairobi",
+        "county": "Kisumu",
+        "organization": "Kisumu Youth Centre",
         "accepted_documents": rows.into_iter()
             .map(|(t, v)| serde_json::json!({"type": t, "version": v}))
             .collect::<Vec<_>>()

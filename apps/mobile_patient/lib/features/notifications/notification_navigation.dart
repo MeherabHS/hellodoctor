@@ -89,6 +89,7 @@ Future<void> openNotificationDestination(BuildContext context,
             final chat = PeerChatSummaryDto.fromJson(destination.data);
             page = PatientPeerChatPage(
                 repo: PatientPeerRepository(cubit.repo.api),
+                familyProfilesCubit: deps?.familyProfilesCubit,
                 bookingRepo: BookingRepository(cubit.repo.api),
                 chatId: chat.id,
                 requestId: chat.requestId,

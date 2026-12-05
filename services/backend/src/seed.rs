@@ -1,8 +1,7 @@
 use crate::crypto;
 use crate::domain::ids::{DoctorProfileId, PatientProfileId, UserId};
 use crate::domain::models::*;
-use crate::repository::{doctor_repo, patient_repo, user_repo, wallet_repo};
-use bigdecimal::BigDecimal;
+use crate::repository::{doctor_repo, patient_repo, user_repo};
 use chrono::{Duration, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -135,8 +134,6 @@ pub async fn seed_dev_data(pool: &PgPool) -> Result<(), sqlx::Error> {
                 experience_years: 12,
                 current_hospital: "Synthetic Nairobi Clinic One".into(),
                 qualifications: vec!["MBBS".into(), "FCPS".into(), "MD".into()],
-                consultation_fee_video: BigDecimal::from(800),
-                consultation_fee_chat: BigDecimal::from(500),
                 residential_address: "Nairobi, Kenya".into(),
                 verified_phone: "+254700000101".into(),
                 is_on_duty: true,
@@ -151,18 +148,6 @@ pub async fn seed_dev_data(pool: &PgPool) -> Result<(), sqlx::Error> {
             },
         )
         .await?;
-        wallet_repo::insert_default(pool, DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID))).await?;
-        // Development fixture only: provider connection is simulated and uses
-        // a server-generated reference with Kenya currency for routing tests.
-        let mut payout_tx = pool.begin().await?;
-        wallet_repo::create_dev_payout_destination(
-            &mut payout_tx,
-            DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)),
-            "MPESA",
-            "•••• 8214",
-        )
-        .await?;
-        payout_tx.commit().await?;
 
         for i in 1..=5 {
             let start = now + Duration::hours(i);
@@ -215,8 +200,6 @@ pub async fn seed_dev_data(pool: &PgPool) -> Result<(), sqlx::Error> {
                 experience_years: 9,
                 current_hospital: "Synthetic Nairobi Clinic Two".into(),
                 qualifications: vec!["MBBS".into(), "MD (Cardiology)".into()],
-                consultation_fee_video: BigDecimal::from(1000),
-                consultation_fee_chat: BigDecimal::from(600),
                 residential_address: "Nairobi, Kenya".into(),
                 verified_phone: "+254700000102".into(),
                 is_on_duty: true,
@@ -231,27 +214,6 @@ pub async fn seed_dev_data(pool: &PgPool) -> Result<(), sqlx::Error> {
             },
         )
         .await?;
-        wallet_repo::insert_default(pool, DoctorProfileId::from(uid(DOCTOR2_PROFILE_ID))).await?;
-    }
-
-    // Keep the deterministic Doctor 1 fixture routable across repeated seed
-    // runs, without accepting any client-supplied financial identifier.
-    if wallet_repo::get_primary_payout_destination(
-        pool,
-        DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)),
-    )
-    .await?
-    .is_none()
-    {
-        let mut payout_tx = pool.begin().await?;
-        wallet_repo::create_dev_payout_destination(
-            &mut payout_tx,
-            DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)),
-            "MPESA",
-            "•••• 8214",
-        )
-        .await?;
-        payout_tx.commit().await?;
     }
 
     Ok(())

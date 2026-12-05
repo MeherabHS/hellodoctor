@@ -22,7 +22,6 @@ class DoctorState {
     this.hasMoreChats = false,
     this.loadingMoreChats = false,
     this.questions = const [],
-    this.wallet,
     this.duty = false,
     this.dutyUpdating = false,
     this.profile,
@@ -30,19 +29,12 @@ class DoctorState {
     this.photoSaving = false,
     this.photoBytes,
     this.photoError,
-    this.paymentRequired = true,
   });
   final bool loading, refreshing, offline, duty, dutyUpdating;
-
-  /// Server-authoritative `FINANCIAL_MODULE_MODE`. Defaults to `true` (the
-  /// safe default — never hide real financial actions before the server
-  /// has confirmed the module is deferred). See [DoctorCubit.loadBookingPolicy].
-  final bool paymentRequired;
   final bool hasMoreChats, loadingMoreChats;
   final String? error;
   final DateTime? lastUpdatedAt;
   final List<dynamic> queue, slots, chats, questions;
-  final dynamic wallet;
   final ProfileDto? profile;
 
   /// Photo state is deliberately independent of [error] (the rest of the
@@ -64,7 +56,6 @@ class DoctorState {
     bool? hasMoreChats,
     bool? loadingMoreChats,
     List<dynamic>? questions,
-    Object? wallet = _unset,
     bool? duty,
     bool? dutyUpdating,
     Object? profile = _unset,
@@ -72,7 +63,6 @@ class DoctorState {
     bool? photoSaving,
     Object? photoBytes = _unset,
     Object? photoError = _unset,
-    bool? paymentRequired,
   }) {
     return DoctorState(
       loading: loading ?? this.loading,
@@ -86,7 +76,6 @@ class DoctorState {
       hasMoreChats: hasMoreChats ?? this.hasMoreChats,
       loadingMoreChats: loadingMoreChats ?? this.loadingMoreChats,
       questions: questions ?? this.questions,
-      wallet: identical(wallet, _unset) ? this.wallet : wallet,
       duty: duty ?? this.duty,
       dutyUpdating: dutyUpdating ?? this.dutyUpdating,
       profile:
@@ -99,7 +88,6 @@ class DoctorState {
       photoError: identical(photoError, _unset)
           ? this.photoError
           : photoError as String?,
-      paymentRequired: paymentRequired ?? this.paymentRequired,
     );
   }
 }
@@ -132,7 +120,6 @@ class DoctorCubit extends Cubit<DoctorState> {
       slots: cached.slots,
       chats: cached.chats,
       questions: cached.questions,
-      wallet: cached.wallet,
       duty: cached.duty,
       profile: cached.profile,
     ));
@@ -207,7 +194,6 @@ class DoctorCubit extends Cubit<DoctorState> {
         repo.allSlots(day: kenyaTime(DateTime.now())),
         repo.chats(limit: 100),
         repo.questions(),
-        repo.wallet(),
         repo.duty(),
       ]);
       if (isClosed) return;
@@ -222,8 +208,7 @@ class DoctorCubit extends Cubit<DoctorState> {
         chats: List<dynamic>.from(r[2] as List<ChatDto>),
         hasMoreChats: (r[2] as List<ChatDto>).length == 100,
         questions: List<dynamic>.from(r[3] as List<QnaDto>),
-        wallet: r[4],
-        duty: (r[5] as Json)['is_on_duty'] == true,
+        duty: (r[4] as Json)['is_on_duty'] == true,
         profile: profile,
       ));
     } catch (e) {
@@ -245,7 +230,7 @@ class DoctorCubit extends Cubit<DoctorState> {
   int _chatPageDepth = 1;
   bool _questionsInFlight = false;
 
-  /// Q&A refresh must not depend on unrelated wallet/queue requests. In
+  /// Q&A refresh must not depend on unrelated queue requests. In
   /// particular, a concurrent-answer conflict needs authoritative Q&A data.
   Future<void> refreshQuestions() async {
     if (isClosed || _questionsInFlight) return;
@@ -429,21 +414,6 @@ class DoctorCubit extends Cubit<DoctorState> {
           photoSaving: false,
           photoError: _message(e, 'Unable to remove your photo.')));
       return false;
-    }
-  }
-
-  /// Fetches the server-authoritative `FINANCIAL_MODULE_MODE` so the Wallet
-  /// tab can hide inactive financial actions during a deferred launch. Never
-  /// surfaces an error — a transient failure here must not block or disrupt
-  /// the rest of the Doctor shell, and the safe default (`paymentRequired:
-  /// true`, set in [DoctorState]'s constructor) is left untouched on failure.
-  Future<void> loadBookingPolicy() async {
-    try {
-      final policy = await repo.bookingPolicy();
-      if (isClosed) return;
-      emit(state.copyWith(paymentRequired: policy.paymentRequired));
-    } catch (_) {
-      // Keep the current/default value — never block or error the shell.
     }
   }
 

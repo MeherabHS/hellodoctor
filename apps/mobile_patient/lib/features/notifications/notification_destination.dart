@@ -81,7 +81,8 @@ class NotificationDestination {
     // patient's request, opens that chat. Both are resolved through the
     // patient's own owner-scoped lists, never from the notification alone.
     if (!doctor &&
-        ((notice.type == 'NEW_CHAT_MESSAGE' &&
+        (((notice.type == 'NEW_CHAT_MESSAGE' ||
+                    notice.type == 'PEER_REFERRAL') &&
                 notice.relatedEntityType == 'PEER_CHAT') ||
             (notice.type == 'PEER_REQUEST_ACCEPTED' &&
                 notice.relatedEntityType == 'PEER_REQUEST'))) {

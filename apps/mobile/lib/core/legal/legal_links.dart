@@ -23,6 +23,7 @@ const _retention = LegalWebPage('Data Retention Policy', '/data-retention');
 const _consent = LegalWebPage('Patient Consent', '/patient-consent');
 const _deletion = LegalWebPage('Account Deletion', '/account-deletion');
 const _doctorTerms = LegalWebPage('Doctor Terms', '/doctor-terms');
+const _doctorPrivacy = LegalWebPage('Doctor Privacy Notice', '/doctor-privacy');
 const _doctorDeclaration =
     LegalWebPage('Doctor Terms', '/doctor-terms#professional-declaration');
 const _doctorConfidentiality =
@@ -32,13 +33,6 @@ const _peerPrivacy =
 const _peerTerms = LegalWebPage('Peer Navigator Terms', '/peer-terms');
 const _peerConduct =
     LegalWebPage('Peer Navigator Terms', '/peer-terms#conduct-safeguarding');
-
-/// Linked under the Doctor registration form: /doctor-terms and /privacy.
-const doctorRegistrationPages = [_doctorTerms, _privacy];
-
-/// Linked under the Peer Navigator registration form: /peer-terms,
-/// /peer-navigator-privacy and /privacy.
-const peerRegistrationPages = [_peerTerms, _peerPrivacy, _privacy];
 
 /// The website pages matching a legal document from `GET /legal/documents`.
 /// The ticked document is still the versioned text the server records; these
@@ -51,7 +45,8 @@ List<LegalWebPage> legalWebPagesFor(String documentType) =>
       'PATIENT_DATA_SHARING_CONSENT' => const [_consent],
       'PATIENT_DATA_RIGHTS' => const [_deletion, _retention],
       'DOCTOR_TERMS' => const [_doctorTerms],
-      'PRIVACY_NOTICE' => const [_privacy, _retention],
+      // The Doctor privacy notice (PRIVACY_NOTICE is accepted only by doctors).
+      'PRIVACY_NOTICE' => const [_doctorPrivacy, _retention],
       'PROFESSIONAL_VERIFICATION_DECLARATION' => const [_doctorDeclaration],
       'TELEMEDICINE_PRACTITIONER_POLICY' => const [_doctorConfidentiality],
       'PEER_TERMS' => const [_peerTerms],
@@ -111,33 +106,4 @@ class LegalWebLinks extends StatelessWidget {
         ),
     ]);
   }
-}
-
-/// "By registering you agree to ..." with the matching afyamkononi.app pages,
-/// shown under a registration form's submit button. The versioned documents
-/// are still accepted (ticked) later in sign-up; this makes the public
-/// versions visible before any details are entered.
-class RegistrationLegalNotice extends StatelessWidget {
-  const RegistrationLegalNotice(
-      {super.key,
-      required this.text,
-      required this.pages,
-      required this.textColor,
-      required this.linkColor,
-      this.onOpen});
-  final String text;
-  final List<LegalWebPage> pages;
-  final Color textColor;
-  final Color linkColor;
-  final void Function(LegalWebPage page)? onOpen;
-
-  @override
-  Widget build(BuildContext context) =>
-      Column(crossAxisAlignment: CrossAxisAlignment.center, children: [
-        Text(text,
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12, height: 1.35, color: textColor)),
-        const SizedBox(height: 2),
-        LegalWebLinks(pages: pages, color: linkColor, onOpen: onOpen),
-      ]);
 }

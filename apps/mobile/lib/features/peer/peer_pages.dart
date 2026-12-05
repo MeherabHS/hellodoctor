@@ -624,6 +624,7 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
       required String initial,
       required int maxLength,
       int lines = 1,
+      String? requiredMessage,
       required Future<PeerProfile> Function(String value) save}) async {
     final value = await peerPromptText(context,
         title: title,
@@ -632,8 +633,39 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
         lines: lines,
         fieldKey: const ValueKey('peer-profile-edit-field'));
     if (value == null) return;
+    if (requiredMessage != null && value.trim().length < 2) {
+      if (mounted) peerToast(context, requiredMessage);
+      return;
+    }
     try {
       final updated = await save(value.trim());
+      if (mounted) setState(() => p = updated);
+    } catch (e) {
+      if (mounted) peerToast(context, peerErrorText(e));
+    }
+  }
+
+  /// Peers serve Kisumu or Siaya only, so the county is picked, not typed.
+  Future<void> _editCounty() async {
+    final value = await showDialog<String>(
+        context: context,
+        builder: (c) =>
+            SimpleDialog(title: const Text('Location (county)'), children: [
+              RadioGroup<String>(
+                  groupValue: p.county,
+                  onChanged: (v) => Navigator.pop(c, v),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    for (final county in peerCounties)
+                      RadioListTile<String>(
+                          key: ValueKey('peer-county-$county'),
+                          value: county,
+                          activeColor: PeerTokens.green,
+                          title: Text(county)),
+                  ])),
+            ]));
+    if (value == null || value == p.county) return;
+    try {
+      final updated = await widget.repo.updateProfile(county: value);
       if (mounted) setState(() => p = updated);
     } catch (e) {
       if (mounted) peerToast(context, peerErrorText(e));
@@ -754,11 +786,7 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
             value: p.county,
             trailing:
                 const Icon(Icons.chevron_right_rounded, color: PeerTokens.navy),
-            onTap: () => _edit(
-                title: 'Location (county)',
-                initial: p.county,
-                maxLength: 80,
-                save: (v) => widget.repo.updateProfile(county: v))),
+            onTap: _editCounty),
         _row(
             key: const ValueKey('peer-profile-organization'),
             icon: Icons.apartment_rounded,
@@ -770,6 +798,8 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
                 title: 'Facility / Organization',
                 initial: p.organization ?? '',
                 maxLength: 150,
+                // Required since 2026-12-05: it can be changed, not cleared.
+                requiredMessage: 'Enter your facility or organization.',
                 save: (v) => widget.repo.updateProfile(organization: v))),
         _row(
             key: const ValueKey('peer-profile-about'),

@@ -15,39 +15,13 @@ export interface DoctorHistoryItem {
   meta: string;
   kpiVisits: string;
   kpiChats: string;
-  kpiGross: string;
-  kpiPlatformCut?: string;
-  kpiDisbursed: string;
-  pendingDisbursement?: number;
-  payoutRouting?: {
-    statementPeriod: string;
-    currency: string;
-    finalPayable: string;
-    gross?: string;
-    platformCharge?: string;
-    provider: string | null;
-    maskedDestination: string | null;
-    readiness: string;
-    statementStatus: string;
-    disbursementStatus: string;
-    disbursementItemId?: string | null;
-  };
   encounters: {
     time: string;
     ptName: string;
     mode: string;
     badgeCls: string;
-    fee: string;
     diagnosis: string;
     rx: string;
-  }[];
-  disbursements: {
-    date: string;
-    amount: string;
-    method: string;
-    txId: string;
-    commission: string;
-    status: string;
   }[];
 }
 
@@ -64,7 +38,6 @@ export interface PatientRecordItem {
   category: string;
   videoVisits?: number;
   chatSessions?: number;
-  totalSpend?: number;
   /** Raw fields for the redesigned People & Care pages (no clinical conditions). */
   backendId?: string;
   dateOfBirth?: string | null;
@@ -154,7 +127,6 @@ export interface GrievanceItem {
     registrationNumber: string;
     specialty: string;
     hospital: string;
-    fee: string;
   };
   consultationId: string;
   consultationType: string;
@@ -168,7 +140,6 @@ export interface GrievanceItem {
     callDuration: string;
     connectionStatus: string;
     rxIssued: string;
-    paymentStatus: string;
     webrtcDiagnostics?: {
       iceConnectionState: string;
       audioQuality: string;
@@ -179,10 +150,9 @@ export interface GrievanceItem {
       reconnectCount: number | null;
     };
     deviceInfo?: string;
-    escrowStatus?: string;
     auditTimeline?: { time: string; event: string }[];
   };
-  status: 'PENDING_REVIEW' | 'UNDER_INVESTIGATION' | 'REFUND_APPROVED' | 'REFUNDED' | 'WARNED' | 'DISMISSED';
+  status: 'PENDING_REVIEW' | 'UNDER_INVESTIGATION' | 'WARNED' | 'DISMISSED';
   adjudication: {
     action: string;
     date: string;
@@ -191,26 +161,3 @@ export interface GrievanceItem {
   } | null;
 }
 
-export interface TransactionItem {
-  txId: string;
-  gatewayRef: string;
-  timestamp: string;
-  consultationId: string;
-  sessionType: string;
-  type: 'INFLOW' | 'ESCROW' | 'PAYOUT' | 'REFUND';
-  typeLabel: string;
-  gateway: 'bKash' | 'Nagad' | 'Card' | 'MFS Bulk API';
-  gatewayLabel: string;
-  patient: { name: string; phone: string; id: string; avatar: string; avatarBg: string };
-  doctor: { name: string; registrationNumber: string; specialty: string; avatar: string; avatarBg: string };
-  grossAmount: number;
-  platformFeePercent: number;
-  platformFeeAmount: number;
-  netAmount: number;
-  direction: 'INFLOW' | 'PAYOUT' | 'REFUND' | 'NONE';
-  escrowStatus: 'ESCROW_LOCKED' | 'SETTLED' | 'REFUNDED' | 'UNFUNDED';
-  escrowStatusLabel: string;
-  statusBadgeCls: string;
-  gatewayPayload: Record<string, any>;
-  auditTrail: { time: string; event: string }[];
-}

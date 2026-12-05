@@ -14,7 +14,7 @@
 //! interpolated *variables* are escaped (`html_escape`). The content
 //! document's footer wording is inconsistent between templates (some omit
 //! the "AfyaMkononi" brand line; contact-line labels vary: "Need help?",
-//! "Questions?", "Professional support:", "Payment support:", "Security
+//! "Questions?", "Professional support:", "Security
 //! assistance:", "Need assistance?"). The design brief's master structure
 //! (section 5) mandates the full branded footer on every email, so this
 //! module applies that structure uniformly to all eleven templates while
@@ -262,8 +262,8 @@ fn cta_text(cta: Option<Cta<'_>>) -> String {
     }
 }
 
-/// A two-column detail card used by every transactional (appointment /
-/// payment / refund) template — the design brief's "date/time card"
+/// A two-column detail card used by every transactional (appointment)
+/// template — the design brief's "date/time card"
 /// treatment generalized to any label/value list. Every value is escaped.
 fn detail_card_html(rows: &[(&str, &str)]) -> String {
     let mut out = String::from(
@@ -309,7 +309,7 @@ fn footer_html(footer: &Footer<'_>) -> String {
         "<tr><td style=\"background-color:{lavender};padding:24px 32px;text-align:center;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:{teal};\">\
 <div style=\"font-weight:bold;font-size:14px;\">AfyaMkononi</div>\
 <div style=\"margin:4px 0 10px;\">Your Health. Your Space. Your Way.</div>\
-<div style=\"line-height:1.6;\">Operated by Global Health Initiatives (GHI)<br />Technology Partner: Research and Management Consultants Ltd. (RMCL)</div>\
+<div style=\"line-height:1.6;\">Operated by Global Health Innovations (GHI)<br />Technology Partner: Research and Management Consultants Ltd. (RMCL)</div>\
 <div style=\"margin-top:10px;\">{label} <a href=\"mailto:support@afyamkononi.app\" style=\"color:{vibrant};text-decoration:underline;\">support@afyamkononi.app</a></div>\
 {disclaimer}\
 </td></tr>",
@@ -322,7 +322,7 @@ fn footer_html(footer: &Footer<'_>) -> String {
 
 fn footer_text(footer: &Footer<'_>) -> String {
     let mut out = format!(
-        "--\nAfyaMkononi\nYour Health. Your Space. Your Way.\n\nOperated by Global Health Initiatives (GHI)\nTechnology Partner: Research and Management Consultants Ltd. (RMCL)\n\n{} support@afyamkononi.app",
+        "--\nAfyaMkononi\nYour Health. Your Space. Your Way.\n\nOperated by Global Health Innovations (GHI)\nTechnology Partner: Research and Management Consultants Ltd. (RMCL)\n\n{} support@afyamkononi.app",
         footer.contact_label
     );
     if footer.transactional_disclaimer {
@@ -670,7 +670,7 @@ If you have questions about the decision or would like information about possibl
 Please contact support@afyamkononi.app for further guidance.\n\n\
 Thank you again for your interest in AfyaMkononi and our commitment to respectful, stigma-free healthcare.\n\n\
 Sincerely,\nAfyaMkononi Clinical Coordination Team\n\n\
---\nAfyaMkononi\nYour Health. Your Space. Your Way.\n\nOperated by Global Health Initiatives (GHI)\nTechnology Partner: Research and Management Consultants Ltd. (RMCL)",
+--\nAfyaMkononi\nYour Health. Your Space. Your Way.\n\nOperated by Global Health Innovations (GHI)\nTechnology Partner: Research and Management Consultants Ltd. (RMCL)",
     );
     RenderedEmail {
         subject: subject.to_string(),
@@ -916,7 +916,6 @@ pub fn render_consultation_cancelled(
 <p style=\"margin:0 0 16px;\">We understand that plans can change. Whenever you're ready, we're here to help you connect with care again.</p>\
 <p style=\"margin:0 0 4px;font-weight:bold;\">Cancelled consultation details</p>\
 {card}\
-<p style=\"margin:0 0 16px;\">If a payment was made, any applicable refund will be handled according to the platform's cancellation and refund policy. You'll receive a separate confirmation if a refund is successfully processed.</p>\
 <p style=\"margin:0 0 16px;\">You can explore available consultation options in the AfyaMkononi app.</p>\
 {cta}\
 <p style=\"margin:24px 0 16px;\">Your health journey doesn't stop here.</p>\
@@ -932,7 +931,6 @@ Hello {name},\n\n\
 Your scheduled consultation on AfyaMkononi has been cancelled.\n\n\
 We understand that plans can change. Whenever you're ready, we're here to help you connect with care again.\n\n\
 Cancelled consultation details:\n{card}\n\n\
-If a payment was made, any applicable refund will be handled according to the platform's cancellation and refund policy. You'll receive a separate confirmation if a refund is successfully processed.\n\n\
 You can explore available consultation options in the AfyaMkononi app.\n\
 {cta}\n\
 Your health journey doesn't stop here.\n\n\
@@ -956,184 +954,6 @@ With care,\nThe AfyaMkononi Team\n\n{footer}",
             &body_html,
             &Footer {
                 contact_label: "Need assistance?",
-                transactional_disclaimer: false,
-            },
-        ),
-        text_body,
-    }
-}
-
-// =====================================================================
-// 8. Payment confirmed
-// =====================================================================
-
-pub struct PaymentConfirmedParams<'a> {
-    pub first_name: &'a str,
-    pub transaction_id: &'a str,
-    pub consultation_id: &'a str,
-    pub currency: &'a str,
-    pub amount_paid: &'a str,
-    pub payment_date: &'a str,
-}
-
-/// Content: `AFYAMKONONI_EMAIL_CONTENT_V1.md` §"Payment confirmation". CTA
-/// leads back to the patient app.
-pub fn render_payment_confirmed(
-    params: &PaymentConfirmedParams<'_>,
-    assets: &EmailAssets,
-    links: &EmailLinks,
-) -> RenderedEmail {
-    let name = fallback_name(params.first_name);
-    let name_html = html_escape(name);
-    let subject = "Payment received. You're all set!";
-    let cta = links.patient().map(|href| Cta {
-        label: "View Payment Details",
-        href,
-    });
-    let amount = format!("{} {}", params.currency, params.amount_paid);
-    let rows = [
-        ("Transaction ID", params.transaction_id),
-        ("Consultation ID", params.consultation_id),
-        ("Amount paid", amount.as_str()),
-        ("Payment date", params.payment_date),
-        ("Payment status", "Successful"),
-    ];
-    let body_html = format!(
-        "<h1 style=\"margin:0 0 16px;font-size:20px;color:{teal};\">Payment received. You're all set!</h1>\
-<p style=\"margin:0 0 16px;\">Hello {name_html},</p>\
-<p style=\"margin:0 0 16px;\">Your payment through AfyaMkononi has been successfully received.</p>\
-<p style=\"margin:0 0 16px;\">Thank you for choosing a simpler way to access healthcare.</p>\
-<p style=\"margin:0 0 4px;font-weight:bold;\">Your payment details</p>\
-{card}\
-<p style=\"margin:0 0 16px;\">You can review your payment and consultation details within the AfyaMkononi app.</p>\
-{cta}\
-<p style=\"margin:24px 0 16px;\">Thanks for trusting AfyaMkononi to be part of your healthcare journey.</p>\
-<p style=\"margin:0;font-weight:bold;\">Your Health. Your Space. Your Way.</p>\
-<p style=\"margin:16px 0 0;\">With care,<br /><strong>The AfyaMkononi Team</strong></p>",
-        teal = palette::DEEP_TEAL,
-        card = detail_card_html(&rows),
-        cta = cta_button_html(cta),
-    );
-    let text_body = format!(
-        "Payment received. You're all set!\n\n\
-Hello {name},\n\n\
-Your payment through AfyaMkononi has been successfully received.\n\n\
-Thank you for choosing a simpler way to access healthcare.\n\n\
-Your payment details:\n{card}\n\n\
-You can review your payment and consultation details within the AfyaMkononi app.\n\
-{cta}\n\
-Thanks for trusting AfyaMkononi to be part of your healthcare journey.\n\n\
-Your Health. Your Space. Your Way.\n\n\
-With care,\nThe AfyaMkononi Team\n\n{footer}",
-        card = detail_card_text(&rows),
-        cta = cta_text(cta),
-        footer = footer_text(&Footer {
-            contact_label: "Payment support:",
-            transactional_disclaimer: false,
-        }),
-    );
-    RenderedEmail {
-        subject: subject.to_string(),
-        html_body: layout(
-            subject,
-            "Your AfyaMkononi payment was successful.",
-            Some("hero-payment.svg"),
-            "Simple checkmark illustration representing a successful payment",
-            assets,
-            &body_html,
-            &Footer {
-                contact_label: "Payment support:",
-                transactional_disclaimer: false,
-            },
-        ),
-        text_body,
-    }
-}
-
-// =====================================================================
-// 9. Refund processed
-// =====================================================================
-
-pub struct RefundProcessedParams<'a> {
-    pub first_name: &'a str,
-    pub refund_reference: &'a str,
-    pub transaction_id: &'a str,
-    pub consultation_id: &'a str,
-    pub currency: &'a str,
-    pub refund_amount: &'a str,
-    pub refund_date: &'a str,
-}
-
-/// Content: `AFYAMKONONI_EMAIL_CONTENT_V1.md` §"Refund confirmation". CTA
-/// leads back to the patient app.
-pub fn render_refund_processed(
-    params: &RefundProcessedParams<'_>,
-    assets: &EmailAssets,
-    links: &EmailLinks,
-) -> RenderedEmail {
-    let name = fallback_name(params.first_name);
-    let name_html = html_escape(name);
-    let subject = "Your refund update";
-    let cta = links.patient().map(|href| Cta {
-        label: "View Transaction Details",
-        href,
-    });
-    let amount = format!("{} {}", params.currency, params.refund_amount);
-    let rows = [
-        ("Refund Reference", params.refund_reference),
-        ("Original Transaction ID", params.transaction_id),
-        ("Consultation ID", params.consultation_id),
-        ("Refund amount", amount.as_str()),
-        ("Refund processed on", params.refund_date),
-        ("Status", "Processed"),
-    ];
-    let body_html = format!(
-        "<h1 style=\"margin:0 0 16px;font-size:20px;color:{teal};\">Your refund update</h1>\
-<p style=\"margin:0 0 16px;\">Hello {name_html},</p>\
-<p style=\"margin:0 0 16px;\">Your refund has been successfully processed.</p>\
-<p style=\"margin:0 0 16px;\">We know that clarity matters, especially when it comes to payments. Here's a summary for your records.</p>\
-<p style=\"margin:0 0 4px;font-weight:bold;\">Refund details</p>\
-{card}\
-<p style=\"margin:0 0 16px;\">Depending on your payment provider, it may take additional time for the refunded amount to appear in your account.</p>\
-<p style=\"margin:0 0 16px;\">If you have any questions, our support team is available to help.</p>\
-{cta}\
-<p style=\"margin:24px 0 16px;\">Thank you for being part of AfyaMkononi.</p>\
-<p style=\"margin:0;font-weight:bold;\">Your Health. Your Space. Your Way.</p>\
-<p style=\"margin:16px 0 0;\">Warm regards,<br /><strong>The AfyaMkononi Team</strong></p>",
-        teal = palette::DEEP_TEAL,
-        card = detail_card_html(&rows),
-        cta = cta_button_html(cta),
-    );
-    let text_body = format!(
-        "Your refund update\n\n\
-Hello {name},\n\n\
-Your refund has been successfully processed.\n\n\
-We know that clarity matters, especially when it comes to payments. Here's a summary for your records.\n\n\
-Refund details:\n{card}\n\n\
-Depending on your payment provider, it may take additional time for the refunded amount to appear in your account.\n\n\
-If you have any questions, our support team is available to help.\n\
-{cta}\n\
-Thank you for being part of AfyaMkononi.\n\n\
-Your Health. Your Space. Your Way.\n\n\
-Warm regards,\nThe AfyaMkononi Team\n\n{footer}",
-        card = detail_card_text(&rows),
-        cta = cta_text(cta),
-        footer = footer_text(&Footer {
-            contact_label: "Payment support:",
-            transactional_disclaimer: false,
-        }),
-    );
-    RenderedEmail {
-        subject: subject.to_string(),
-        html_body: layout(
-            subject,
-            "Your AfyaMkononi refund has been processed.",
-            Some("hero-payment.svg"),
-            "Simple checkmark illustration representing a processed refund",
-            assets,
-            &body_html,
-            &Footer {
-                contact_label: "Payment support:",
                 transactional_disclaimer: false,
             },
         ),
@@ -2410,35 +2230,6 @@ mod tests {
     }
 
     #[test]
-    fn payment_confirmed_escapes_injection_in_every_field() {
-        let params = PaymentConfirmedParams {
-            first_name: SCRIPT_PAYLOAD,
-            transaction_id: SCRIPT_PAYLOAD,
-            consultation_id: SCRIPT_PAYLOAD,
-            currency: SCRIPT_PAYLOAD,
-            amount_paid: SCRIPT_PAYLOAD,
-            payment_date: SCRIPT_PAYLOAD,
-        };
-        let r = render_payment_confirmed(&params, &ASSETS_LOCAL(), &links());
-        assert!(!r.html_body.contains("<script>"));
-    }
-
-    #[test]
-    fn refund_processed_escapes_injection_in_every_field() {
-        let params = RefundProcessedParams {
-            first_name: SCRIPT_PAYLOAD,
-            refund_reference: SCRIPT_PAYLOAD,
-            transaction_id: SCRIPT_PAYLOAD,
-            consultation_id: SCRIPT_PAYLOAD,
-            currency: SCRIPT_PAYLOAD,
-            refund_amount: SCRIPT_PAYLOAD,
-            refund_date: SCRIPT_PAYLOAD,
-        };
-        let r = render_refund_processed(&params, &ASSETS_LOCAL(), &links());
-        assert!(!r.html_body.contains("<script>"));
-    }
-
-    #[test]
     fn password_changed_escapes_injection_in_first_name() {
         let r = render_password_changed(SCRIPT_PAYLOAD, &ASSETS_LOCAL());
         assert!(!r.html_body.contains("<script>"));
@@ -2666,7 +2457,7 @@ mod tests {
         for (rendered, label) in cases {
             assert!(rendered
                 .html_body
-                .contains("Global Health Initiatives (GHI)"));
+                .contains("Global Health Innovations (GHI)"));
             assert!(rendered
                 .html_body
                 .contains("Research and Management Consultants Ltd. (RMCL)"));
@@ -2741,23 +2532,6 @@ mod tests {
             appointment_time: "14:00",
             timezone: "EAT",
         };
-        let payment = PaymentConfirmedParams {
-            first_name: "Amani",
-            transaction_id: "T-1",
-            consultation_id: "C-1001",
-            currency: "KES",
-            amount_paid: "1500",
-            payment_date: "12 Nov 2026",
-        };
-        let refund = RefundProcessedParams {
-            first_name: "Amani",
-            refund_reference: "R-1",
-            transaction_id: "T-1",
-            consultation_id: "C-1001",
-            currency: "KES",
-            refund_amount: "1500",
-            refund_date: "12 Nov 2026",
-        };
         let rendered = [
             render_patient_welcome("Amani", &ASSETS_LOCAL(), &links),
             render_doctor_application_received("Njoroge", &ASSETS_LOCAL()),
@@ -2766,8 +2540,6 @@ mod tests {
             render_consultation_confirmed(&consultation, &ASSETS_LOCAL(), &links),
             render_consultation_rescheduled(&rescheduled, &ASSETS_LOCAL(), &links),
             render_consultation_cancelled(&cancelled, &ASSETS_LOCAL(), &links),
-            render_payment_confirmed(&payment, &ASSETS_LOCAL(), &links),
-            render_refund_processed(&refund, &ASSETS_LOCAL(), &links),
             render_password_changed("Amani", &ASSETS_LOCAL()),
             render_password_reset_otp("Amani", "482913", 5, &ASSETS_LOCAL()),
             render_patient_login_otp("Amani", "482913", 5, &ASSETS_LOCAL()),
@@ -2852,7 +2624,7 @@ mod tests {
     #[test]
     fn password_reset_otp_footer_names_ghi_and_rmcl_and_never_circle_technology() {
         let r = render_password_reset_otp("Amani", "482913", 5, &ASSETS_LOCAL());
-        assert!(r.html_body.contains("Global Health Initiatives (GHI)"));
+        assert!(r.html_body.contains("Global Health Innovations (GHI)"));
         assert!(r
             .html_body
             .contains("Research and Management Consultants Ltd. (RMCL)"));

@@ -1,7 +1,7 @@
 // Privacy boundary shared by browser diagnostics and its authenticated BFF.
 // Never serialize an Error object, exception prose, request data or full URLs.
 export type IncidentContext = { screen?: string; operation?: string; backendReference?: string; route?: string };
-const screens = ['Application','Auth','Queue','Chat','SmartRx','Schedule','Wallet','Qna','Telehealth','Settings','Notifications','Patients'];
+const screens = ['Application','Auth','Queue','Chat','SmartRx','Schedule','Qna','Telehealth','Settings','Notifications','Patients'];
 const operations = ['render','unhandled_async','browser_error','load','send_message','create_slot','block_slot','cancel_slot','book_appointment','login','verify_login','load_consultation','upload_prescription','complete_consultation','call_telemetry','mint_rtc_token','load_document','update','response_parse'];
 const transportTypes = ['GATEWAY_502','GATEWAY_503','GATEWAY_504','CLIENT_TIMEOUT'];
 const types = ['Exception','Error','TypeError','SyntaxError','RangeError','ReferenceError','API_FAILURE','RESPONSE_INVALID',...transportTypes];
@@ -43,7 +43,6 @@ export function operationContext(path: string, method = 'GET'): IncidentContext 
   if (path.includes('prescription')) return {screen:'SmartRx',operation:'upload_prescription'};
   if (path.includes('/complete')) return {screen:'SmartRx',operation:'complete_consultation'};
   if (path.includes('document')) return {screen:'SmartRx',operation:'load_document'};
-  if (path.includes('wallet')) return {screen:'Wallet',operation:'load'};
   if (path.includes('qna')) return {screen:'Qna',operation:method==='POST'?'update':'load'};
   if (path.includes('notification')) return {screen:'Notifications',operation:'load'};
   return {screen:'Application',operation:method==='GET'?'load':'update'};

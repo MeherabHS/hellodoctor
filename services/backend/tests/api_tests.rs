@@ -12,15 +12,14 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use chrono::{DateTime, Datelike, Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use hellodoctor_backend::api::create_router;
 use hellodoctor_backend::config::{AppConfig, StorageProvider};
 use hellodoctor_backend::crypto::Claims;
 use hellodoctor_backend::domain::ids::{DoctorProfileId, PatientProfileId, UserId};
 use hellodoctor_backend::domain::models::*;
 use hellodoctor_backend::repository::{
-    appointment_repo, chat_repo, consultation_repo, doctor_repo, legal_repo, wallet_repo, AppState,
-    DbRole,
+    appointment_repo, chat_repo, consultation_repo, doctor_repo, legal_repo, AppState, DbRole,
 };
 use hellodoctor_backend::seed::{
     self, ADMIN_USER_ID, DOCTOR1_PROFILE_ID, DOCTOR1_USER_ID, DOCTOR2_PROFILE_ID, DOCTOR2_USER_ID,
@@ -81,8 +80,8 @@ mod email_outbox_delivery;
 mod engagement_and_holiday_notifications;
 #[path = "cases/facilities.rs"]
 mod facilities;
-#[path = "cases/financial_module_deferment.rs"]
-mod financial_module_deferment;
+#[path = "cases/free_booking.rs"]
+mod free_booking;
 #[path = "cases/grievance_appeals.rs"]
 mod grievance_appeals;
 #[path = "cases/intake_removal_and_doctor_window.rs"]
@@ -251,7 +250,6 @@ fn test_config() -> AppConfig {
         db_finance_worker_password: TEST_ROLE_PASSWORD.into(),
         db_pool_max_connections_per_role: 2,
         db_pool_max_connections_api_role_override: None,
-        payment_reservation_window_secs: 600,
         max_active_users: 1200,
         consultation_trace_retention_days: 5,
         global_ip_rate_limit_per_min: 120,
@@ -274,7 +272,6 @@ fn test_config() -> AppConfig {
         doctor_app_min_build: 0,
         agora_token_window_after_mins: 1440,
         consultation_live_reservation_max_secs: 21_600,
-        webhook_hmac_secret: TEST_WEBHOOK_SECRET.into(),
         agora_webhook_hmac_secret: TEST_WEBHOOK_SECRET.into(),
         storage_bucket: "helodoc-medical-records".into(),
         storage_endpoint: String::new(),
@@ -293,7 +290,6 @@ fn test_config() -> AppConfig {
         storage_local_root: None,
         azure_storage_account_key_risk_acknowledged: false,
         public_api_base_url: "http://127.0.0.1:8080".into(),
-        financial_module_mode: hellodoctor_backend::config::FinancialModuleMode::Enabled,
         environment: "development".into(),
         seed_dev_data: false,
         dev_auth_otp_enabled: true,
@@ -962,7 +958,7 @@ async fn schedule_slot_status(pool: &PgPool, id: Uuid) -> String {
 }
 
 fn schedule_booking(id: Uuid) -> Value {
-    serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":id,"modality":"VIDEO","gateway":"MPESA"})
+    serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":id,"modality":"VIDEO"})
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -1063,10 +1059,7 @@ async fn test_admin_slot_block_protects_reserved_cancelled_and_stale_requests(po
     let (app, pool) = test_app(pool).await;
     let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
     let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    for (index, status) in ["BOOKED", "LOCKED_IN_PAYMENT", "CANCELLED", "BLOCKED"]
-        .iter()
-        .enumerate()
-    {
+    for (index, status) in ["BOOKED", "CANCELLED", "BLOCKED"].iter().enumerate() {
         let id = schedule_slot_fixture(&app, &pool, status, index as i64 * 15).await;
         assert_eq!(
             post(
@@ -1292,11 +1285,6 @@ async fn test_slot_block_booked_protection(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_slot_block_payment_lock_protection(pool: PgPool) {
-    protected_schedule_state(pool, "LOCKED_IN_PAYMENT").await;
-}
-
-#[sqlx::test(migrations = "./migrations")]
 async fn test_slot_block_cancelled_protection(pool: PgPool) {
     protected_schedule_state(pool, "CANCELLED").await;
 }
@@ -1365,7 +1353,7 @@ async fn test_slot_block_patient_booking_race_one_winner(pool: PgPool) {
         } else {
             assert_eq!(block.status(), StatusCode::CONFLICT);
             assert_eq!(book.status(), StatusCode::CREATED);
-            assert_eq!(status, "LOCKED_IN_PAYMENT");
+            assert_eq!(status, "BOOKED");
             assert_eq!(count, 1);
         }
     }
@@ -1463,8 +1451,8 @@ async fn test_fifty_concurrent_booking_attempts_against_one_slot_single_winner(p
 
     let status = schedule_slot_status(&pool, id).await;
     assert_eq!(
-        status, "LOCKED_IN_PAYMENT",
-        "the slot must land in exactly the locked-for-payment state, not AVAILABLE (orphaned back open) or any other status"
+        status, "BOOKED",
+        "the slot must land BOOKED, not AVAILABLE (orphaned back open) or any other status"
     );
     let appointment_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM appointments WHERE slot_id=$1")
@@ -1475,17 +1463,6 @@ async fn test_fifty_concurrent_booking_attempts_against_one_slot_single_winner(p
     assert_eq!(
         appointment_count, 1,
         "exactly one appointment row for the slot, no duplicates"
-    );
-    let transaction_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM transactions t JOIN appointments a ON a.id = t.appointment_id WHERE a.slot_id = $1",
-    )
-    .bind(id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        transaction_count, 1,
-        "exactly one transaction row for the slot, no duplicate payment/wallet event"
     );
 }
 
@@ -1606,37 +1583,6 @@ async fn get(app: &axum::Router, uri: &str, token: Option<&str>) -> axum::http::
     send(app, "GET", uri, token, None, None).await
 }
 
-/// Retries a GET exactly like a well-behaved client honoring this backend's
-/// own documented `Retry-After: 1` contract (`admission::reject` in
-/// `admission.rs`) — never weakens, bypasses, or waits out the admission
-/// layer's fail-fast dependency-pressure check itself, and never retries any
-/// status other than the one it exists to signal. A burst of genuinely
-/// concurrent requests against the test fixture's deliberately tiny
-/// `db_pool_max_connections_per_role: 2` pool can transiently leave it fully
-/// checked out with zero idle connections for a few milliseconds right after
-/// the burst completes; `admission::middleware`'s pre-check sees that and
-/// fails fast with `503 SERVICE_OVERLOADED` (confirmed by direct
-/// reproduction: 0ms latency, i.e. rejected before any handler/DB work even
-/// starts) — an honest, by-design backpressure signal a real client is
-/// expected to retry, not a bug in booking/payment logic. Bounded to a
-/// handful of short retries so a genuine, non-transient failure still fails
-/// the test rather than being masked.
-async fn get_retrying_dependency_pressure(
-    app: &axum::Router,
-    uri: &str,
-    token: &str,
-) -> axum::http::Response<Body> {
-    const MAX_ATTEMPTS: u32 = 5;
-    let mut attempt = 0;
-    loop {
-        let response = get(app, uri, Some(token)).await;
-        attempt += 1;
-        if response.status() != StatusCode::SERVICE_UNAVAILABLE || attempt >= MAX_ATTEMPTS {
-            return response;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-}
 async fn post(
     app: &axum::Router,
     uri: &str,
@@ -1669,15 +1615,6 @@ async fn post_idem(
 async fn json_body(res: axum::http::Response<Body>) -> Value {
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     serde_json::from_slice(&bytes).unwrap()
-}
-
-/// Compares monetary API fields by numeric value, not exact decimal-scale formatting
-/// (JSON-serialized `BigDecimal`'s trailing-zero display is a presentation detail,
-/// not something business logic should assert on).
-fn assert_money_eq(actual: &Value, expected: &str) {
-    let actual_bd: bigdecimal::BigDecimal = actual.as_str().unwrap().parse().unwrap();
-    let expected_bd: bigdecimal::BigDecimal = expected.parse().unwrap();
-    assert_eq!(actual_bd, expected_bd, "expected {expected} got {actual}");
 }
 
 /// Encodes a genuine, fully-decodable minimal JPEG so the real upload-security
@@ -1886,34 +1823,9 @@ fn sign_webhook_body(body: &str, secret: &str) -> String {
     hex::encode(mac.finalize().into_bytes())
 }
 
-async fn send_webhook(
-    app: &axum::Router,
-    body_str: &str,
-    signature: &str,
-) -> axum::http::Response<Body> {
-    send_webhook_provider(app, "bkash", body_str, signature).await
-}
-
-async fn send_webhook_provider(
-    app: &axum::Router,
-    provider: &str,
-    body_str: &str,
-    signature: &str,
-) -> axum::http::Response<Body> {
-    let mut req = Request::builder()
-        .method("POST")
-        .uri(format!("/api/v1/webhooks/payment/{provider}"))
-        .header("Content-Type", "application/json")
-        .header("X-Signature", signature)
-        .body(Body::from(body_str.to_string()))
-        .unwrap();
-    req.extensions_mut().insert(random_peer());
-    app.clone().oneshot(req).await.unwrap()
-}
-
-/// Books an appointment with seeded doctor 1 as the given (already-tokened)
-/// patient and confirms payment via a properly HMAC-signed webhook, returning
-/// (appointment_id, payment_session_id).
+/// Books the first open slot of seeded doctor 1 as the given (already-tokened)
+/// patient. Bookings are free and CONFIRMED at once; returns
+/// (appointment_id, slot_id).
 async fn book_and_confirm(app: &axum::Router, patient_token: &str) -> (Uuid, Uuid) {
     let res_slots = get(
         app,
@@ -1929,7 +1841,6 @@ async fn book_and_confirm(app: &axum::Router, patient_token: &str) -> (Uuid, Uui
         "doctor_id": DOCTOR1_PROFILE_ID,
         "slot_id": slot_id,
         "modality": "VIDEO",
-        "gateway": "BKASH",
         "chief_complaint": "Persistent fever and joint pain"
     });
     let res_book = post_idem(
@@ -1942,29 +1853,15 @@ async fn book_and_confirm(app: &axum::Router, patient_token: &str) -> (Uuid, Uui
     .await;
     assert_eq!(res_book.status(), StatusCode::CREATED);
     let book_json = json_body(res_book).await;
+    assert_eq!(book_json["data"]["status"], "CONFIRMED");
     let apt_id = Uuid::parse_str(book_json["data"]["appointment_id"].as_str().unwrap()).unwrap();
-    let payment_sess_id =
-        Uuid::parse_str(book_json["data"]["payment_session_id"].as_str().unwrap()).unwrap();
-
-    let webhook_payload = serde_json::json!({
-        "payment_session_id": payment_sess_id,
-        "transaction_reference": format!("BK-TEST-{}", Uuid::new_v4()),
-        "status": "SUCCESS",
-        "event_timestamp": chrono::Utc::now().to_rfc3339(),
-        "provider_event_id": Uuid::new_v4().to_string(),
-    });
-    let body_str = serde_json::to_string(&webhook_payload).unwrap();
-    let sig = sign_webhook_body(&body_str, TEST_WEBHOOK_SECRET);
-    let res_webhook = send_webhook(app, &body_str, &sig).await;
-    assert_eq!(res_webhook.status(), StatusCode::OK);
-
-    (apt_id, payment_sess_id)
+    (apt_id, slot_id)
 }
 
 /// Same as `book_and_confirm`, but books as `profile_id` (a dependent the
 /// caller guardians, or an arbitrary other profile for negative testing) —
 /// for the multi-profile/family support booking path
-/// (`AuthContext::acting_patient_profile_id`).
+/// (`AuthContext::acting_patient_profile_id`). Returns the booking response.
 async fn book_and_confirm_for_profile(
     app: &axum::Router,
     patient_token: &str,
@@ -1984,57 +1881,17 @@ async fn book_and_confirm_for_profile(
         "doctor_id": DOCTOR1_PROFILE_ID,
         "slot_id": slot_id,
         "modality": "VIDEO",
-        // Kenya-only deployment: MPESA, not the legacy BKASH gateway several
-        // older test fixtures in this file still use.
-        "gateway": "MPESA",
         "chief_complaint": "Dependent profile booking test",
         "profile_id": profile_id
     });
-    let res_book = post_idem(
+    post_idem(
         app,
         "/api/v1/appointments/book",
         Some(patient_token),
         &book_payload,
         &Uuid::new_v4().to_string(),
     )
-    .await;
-    if res_book.status() != StatusCode::CREATED {
-        // Let the caller assert/inspect the failure shape directly (e.g. the
-        // "booking for a profile I don't own" negative test) rather than
-        // panicking here on its behalf.
-        return res_book;
-    }
-    let book_json = json_body(res_book).await;
-    let payment_sess_id =
-        Uuid::parse_str(book_json["data"]["payment_session_id"].as_str().unwrap()).unwrap();
-    let webhook_payload = serde_json::json!({
-        "payment_session_id": payment_sess_id,
-        "transaction_reference": format!("MPESA-TEST-{}", Uuid::new_v4()),
-        "status": "SUCCESS",
-        "event_timestamp": chrono::Utc::now().to_rfc3339(),
-        "provider_event_id": Uuid::new_v4().to_string(),
-    });
-    let body_str = serde_json::to_string(&webhook_payload).unwrap();
-    let sig = sign_webhook_body(&body_str, TEST_WEBHOOK_SECRET);
-    // Must match the booking's own "MPESA" gateway — the webhook handler
-    // rejects a signed callback whose provider doesn't match the
-    // transaction's originally selected gateway.
-    let res_webhook = send_webhook_provider(app, "mpesa", &body_str, &sig).await;
-    assert_eq!(res_webhook.status(), StatusCode::OK);
-
-    // Re-serialize book_json back into a Response so every caller (both the
-    // success and not-found paths) sees the same shape: the booking
-    // response's own JSON body, already consumed above to get the session id.
-    axum::http::Response::builder()
-        .status(StatusCode::CREATED)
-        .header("Content-Type", "application/json")
-        .body(Body::from(
-            serde_json::to_string(
-                &serde_json::json!({ "success": true, "data": book_json["data"] }),
-            )
-            .unwrap(),
-        ))
-        .unwrap()
+    .await
 }
 
 // Canonical ownership fixture: four distinct security identities, two treatment
@@ -2339,13 +2196,7 @@ async fn test_identity_doctor_private_financial_and_treatment_context_rls(pool: 
             .unwrap()
             .is_none()
     );
-    for table in [
-        "doctor_wallets",
-        "doctor_payout_methods",
-        "appointments",
-        "prescriptions",
-        "chat_conversations",
-    ] {
+    for table in ["appointments", "prescriptions", "chat_conversations"] {
         let count: i64 =
             sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE doctor_id=$1"))
                 .bind(uid(DOCTOR2_PROFILE_ID))
@@ -2739,7 +2590,6 @@ async fn test_identity_compliance_trace_scoped_authorized_and_audited(pool: PgPo
         "PRESCRIPTION",
         "DOCUMENT",
         "CHAT",
-        "TRANSACTION",
     ] {
         assert!(
             resources.iter().any(|r| r["kind"] == kind),
@@ -2840,10 +2690,6 @@ async fn test_identity_rls_capabilities_append_only_audit_and_public_privacy(poo
         "consultation_sessions",
         "chat_conversations",
         "chat_messages",
-        "doctor_wallets",
-        "doctor_payout_methods",
-        "transactions",
-        "disbursement_items",
         "grievance_reports",
         "notifications",
         "notification_device_tokens",
@@ -3093,7 +2939,7 @@ async fn test_identity_patient_booking_cannot_substitute_another_patient(pool: P
         .bind(uid(DOCTOR1_PROFILE_ID)).fetch_one(&f.pool).await.unwrap();
     // Legacy clients may send an ignored target attribute; authorization and
     // persisted ownership must always come from the authenticated account.
-    let response=post(&f.app,"/api/v1/appointments/book",Some(&patient),&serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slot,"modality":"VIDEO","gateway":"BKASH","patient_id":f.patient_b.id})).await;
+    let response=post(&f.app,"/api/v1/appointments/book",Some(&patient),&serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slot,"modality":"VIDEO","patient_id":f.patient_b.id})).await;
     match response.status() {
         StatusCode::CREATED => {
             let data = json_body(response).await;
@@ -3111,7 +2957,7 @@ async fn test_identity_patient_booking_cannot_substitute_another_patient(pool: P
     }
     let ctx = isolation_ctx(UserId::from(uid(PATIENT_USER_ID)), UserRole::Patient);
     let mut tx = f.state.begin_authed(&ctx).await.unwrap();
-    let error=sqlx::query("INSERT INTO appointments(appointment_number,patient_id,doctor_id,slot_id,modality,consultation_fee) VALUES('WRONG-PATIENT',$1,$2,$3,'VIDEO',100)")
+    let error=sqlx::query("INSERT INTO appointments(appointment_number,patient_id,doctor_id,slot_id,modality) VALUES('WRONG-PATIENT',$1,$2,$3,'VIDEO')")
         .bind(f.patient_b.id).bind(uid(DOCTOR1_PROFILE_ID)).bind(slot).execute(&mut *tx).await.unwrap_err();
     assert_eq!(
         error.as_database_error().unwrap().code().as_deref(),
@@ -3424,51 +3270,20 @@ async fn test_production_without_providers_fails_closed_without_false_success(po
         .status(),
         StatusCode::SERVICE_UNAVAILABLE
     );
-    assert_eq!(
-        through_tls_proxy(
-            &app,
-            "POST",
-            "/api/v1/doctor/wallet/payout-methods/dev-bind",
-            Some(&doctor),
-            Some(&serde_json::json!({"method_type":"MPESA"}))
-        )
-        .await
-        .status(),
-        StatusCode::FORBIDDEN
-    );
     let slot: Uuid = sqlx::query_scalar("SELECT id FROM doctor_schedule_slots WHERE doctor_id=$1 AND status='AVAILABLE' ORDER BY start_time LIMIT 1")
         .bind(uid(DOCTOR1_PROFILE_ID)).fetch_one(&pool).await.unwrap();
     assert_eq!(
         through_tls_proxy(&app, "POST", "/api/v1/appointments/book", Some(&patient),
-            Some(&serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slot,"modality":"VIDEO","gateway":"MPESA"})))
+            Some(&serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slot,"modality":"VIDEO"})))
             .await.status(),
-        StatusCode::CONFLICT
+        StatusCode::CREATED,
+        "bookings are free and depend on no payment provider"
     );
     let bookings: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM appointments")
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(bookings, 0);
-    let payload=serde_json::json!({"payment_session_id":Uuid::new_v4(),"transaction_reference":"client-not-proof","status":"SUCCESS","event_timestamp":Utc::now(),"provider_event_id":Uuid::new_v4()}).to_string();
-    let mut request = Request::builder()
-        .method("POST")
-        .uri("/api/v1/webhooks/payment/mpesa")
-        .header("content-type", "application/json")
-        .header(
-            "x-signature",
-            sign_webhook_body(&payload, TEST_WEBHOOK_SECRET),
-        )
-        .header("x-forwarded-proto", "https")
-        .header("x-forwarded-for", "198.51.100.73")
-        .body(Body::from(payload))
-        .unwrap();
-    request.extensions_mut().insert(ConnectInfo(
-        "127.0.0.1:40000".parse::<SocketAddr>().unwrap(),
-    ));
-    assert_eq!(
-        app.oneshot(request).await.unwrap().status(),
-        StatusCode::CONFLICT
-    );
+    assert_eq!(bookings, 1);
 }
 
 /// Regression test for B-01 (docs/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md §3):
@@ -3769,7 +3584,6 @@ async fn test_doctor_discovery_and_slot_booking_lifecycle(pool: PgPool) {
         "doctor_id": DOCTOR1_PROFILE_ID,
         "slot_id": apt.slot_id,
         "modality": "VIDEO",
-        "gateway": "BKASH",
         "chief_complaint": "Follow-up"
     });
     let res_collision = post(
@@ -3780,15 +3594,6 @@ async fn test_doctor_discovery_and_slot_booking_lifecycle(pool: PgPool) {
     )
     .await;
     assert_eq!(res_collision.status(), StatusCode::CONFLICT);
-
-    let txn = hellodoctor_backend::repository::transaction_repo::find_by_appointment(&pool, apt_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(txn.payment_status, PaymentStatus::PaymentHeld);
-    assert_eq!(txn.gross_amount, bigdecimal::BigDecimal::from(800));
-    assert_eq!(txn.platform_fee_amount, bigdecimal::BigDecimal::from(160));
-    assert_eq!(txn.net_amount, bigdecimal::BigDecimal::from(640));
 
     let res_rtc = post(
         &app,
@@ -3844,13 +3649,13 @@ async fn test_doctor_discovery_and_slot_booking_lifecycle(pool: PgPool) {
     )
     .await;
     assert_eq!(res_comp.status(), StatusCode::OK);
-
-    let res_wallet = get(&app, "/api/v1/doctor/wallet/summary", Some(&doctor1_token)).await;
-    assert_eq!(res_wallet.status(), StatusCode::OK);
-    let wallet_json = json_body(res_wallet).await;
-    assert_money_eq(&wallet_json["data"]["total_gross"], "800");
-    assert_money_eq(&wallet_json["data"]["withheld_fee"], "160.00");
-    assert_money_eq(&wallet_json["data"]["final_net"], "640.00");
+    // The doctor earnings endpoint no longer exists.
+    assert_eq!(
+        get(&app, "/api/v1/doctor/wallet/summary", Some(&doctor1_token))
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -3936,7 +3741,7 @@ async fn test_patient_intake_rejects_terminal_appointment_states(pool: PgPool) {
         }]
     });
 
-    for status in ["COMPLETED", "EXPIRED", "REFUNDED", "PREMATURE_TERMINATION"] {
+    for status in ["COMPLETED", "EXPIRED", "PREMATURE_TERMINATION"] {
         sqlx::query("UPDATE appointments SET status=$1::appointment_status_enum WHERE id=$2")
             .bind(status)
             .bind(appointment)
@@ -4739,71 +4544,6 @@ async fn test_upload_concurrency_guard_bounds_in_flight_requests_per_account(poo
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_clinical_grievance_and_board_refund_adjudication(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let admin_token = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
-
-    let session = consultation_repo::find_by_appointment(&pool, apt_id)
-        .await
-        .unwrap()
-        .unwrap();
-
-    let grv_payload = serde_json::json!({
-        "consultation_id": session.id,
-        "target": "DOCTOR",
-        "category": "Rushed Consultation / Ended Abruptly",
-        "claim_summary": "Doctor disconnected after 45 seconds"
-    });
-    let res_grv = post(
-        &app,
-        "/api/v1/grievances",
-        Some(&patient_token),
-        &grv_payload,
-    )
-    .await;
-    assert_eq!(res_grv.status(), StatusCode::CREATED);
-    let json = json_body(res_grv).await;
-    let grv_id = Uuid::parse_str(json["data"]["grievance_id"].as_str().unwrap()).unwrap();
-
-    // A non-admin patient cannot adjudicate their own grievance.
-    let res_denied = post(
-        &app,
-        &format!("/api/v1/admin/grievances/{}/refund", grv_id),
-        Some(&patient_token),
-        &serde_json::json!({ "audit_notes": "self-adjudication attempt" }),
-    )
-    .await;
-    assert_eq!(res_denied.status(), StatusCode::FORBIDDEN);
-
-    let adj_payload = serde_json::json!({ "audit_notes": "Call telemetry confirmed 45s duration; claim substantiated." });
-    let res_adj = post(
-        &app,
-        &format!("/api/v1/admin/grievances/{}/refund", grv_id),
-        Some(&admin_token),
-        &adj_payload,
-    )
-    .await;
-    assert_eq!(res_adj.status(), StatusCode::OK);
-    let adj_json = json_body(res_adj).await;
-    assert_eq!(
-        adj_json["data"]["status"].as_str().unwrap(),
-        "REFUND_APPROVED"
-    );
-
-    let txn = hellodoctor_backend::repository::transaction_repo::find_by_appointment(&pool, apt_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(txn.payment_status, PaymentStatus::RefundPending);
-    let request: (String,Option<String>,Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as("SELECT status,provider_reference,refunded_at FROM financial_refund_requests WHERE transaction_id=$1")
-        .bind(txn.id).fetch_one(&pool).await.unwrap();
-    assert_eq!(request.0, "APPROVED");
-    assert!(request.1.is_none() && request.2.is_none());
-}
-
-#[sqlx::test(migrations = "./migrations")]
 async fn test_grievance_number_unique_under_concurrent_submission(pool: PgPool) {
     // Regression test: grievance_number used to be derived from the first 4
     // hex characters of a fresh UUID (16 bits of entropy) per calendar day,
@@ -4841,8 +4581,8 @@ async fn test_grievance_number_unique_under_concurrent_submission(pool: PgPool) 
              FROM generate_series(1,40) AS gs \
              RETURNING id \
          ), new_appointments AS ( \
-             INSERT INTO appointments(id,appointment_number,patient_id,doctor_id,slot_id,modality,status,consultation_fee) \
-             SELECT gen_random_uuid(), 'GRV-BENCH-40-'||substr(id::text,1,8), $2, $1, id, 'VIDEO', 'CONFIRMED', 100 \
+             INSERT INTO appointments(id,appointment_number,patient_id,doctor_id,slot_id,modality,status) \
+             SELECT gen_random_uuid(), 'GRV-BENCH-40-'||substr(id::text,1,8), $2, $1, id, 'VIDEO', 'CONFIRMED' \
              FROM new_slots \
              RETURNING id \
          ) \
@@ -4939,8 +4679,8 @@ async fn test_grievance_number_unique_under_concurrent_submission_at_500_scale(p
              FROM generate_series(1,500) AS gs \
              RETURNING id \
          ), new_appointments AS ( \
-             INSERT INTO appointments(id,appointment_number,patient_id,doctor_id,slot_id,modality,status,consultation_fee) \
-             SELECT gen_random_uuid(), 'GRV-BENCH-500-'||substr(id::text,1,8), $2, $1, id, 'VIDEO', 'CONFIRMED', 100 \
+             INSERT INTO appointments(id,appointment_number,patient_id,doctor_id,slot_id,modality,status) \
+             SELECT gen_random_uuid(), 'GRV-BENCH-500-'||substr(id::text,1,8), $2, $1, id, 'VIDEO', 'CONFIRMED' \
              FROM new_slots \
              RETURNING id \
          ) \
@@ -4994,228 +4734,6 @@ async fn test_grievance_number_unique_under_concurrent_submission_at_500_scale(p
     );
 }
 
-/// Regression test for GAP-C01/B-04 (docs/audit/DOCTOR_BUSINESS_LOGIC_GAP_AUDIT.md,
-/// docs/audit/DOCTOR_SECURITY_BUG_AUDIT.md): a refund approved against a
-/// transaction that had *already* been settled into the doctor's wallet must
-/// (a) never claim in its HTTP response that money was disbursed/refunded,
-/// and (b) actually reverse the wallet credit the earlier settlement made,
-/// instead of leaving the doctor's lifetime earnings permanently overstated.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_refund_approval_reverses_wallet_credit_and_response_is_honest(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let doctor_token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let admin_token = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
-
-    assert_eq!(
-        post(
-            &app,
-            &format!("/api/v1/consultations/{apt_id}/complete"),
-            Some(&doctor_token),
-            &serde_json::json!({"outcome":"COMPLETED_NO_RX"}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-
-    let txn = hellodoctor_backend::repository::transaction_repo::find_by_appointment(&pool, apt_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(txn.payment_status, PaymentStatus::SettledToDoctor);
-
-    let wallet_before =
-        json_body(get(&app, "/api/v1/doctor/wallet/summary", Some(&doctor_token)).await).await;
-    let net_before: f64 = wallet_before["data"]["final_net"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-
-    let session = consultation_repo::find_by_appointment(&pool, apt_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let grv_payload = serde_json::json!({
-        "consultation_id": session.id,
-        "target": "DOCTOR",
-        "category": "Rushed Consultation / Ended Abruptly",
-        "claim_summary": "Doctor disconnected after 45 seconds"
-    });
-    let res_grv = post(
-        &app,
-        "/api/v1/grievances",
-        Some(&patient_token),
-        &grv_payload,
-    )
-    .await;
-    assert_eq!(res_grv.status(), StatusCode::CREATED);
-    let json = json_body(res_grv).await;
-    let grv_id = Uuid::parse_str(json["data"]["grievance_id"].as_str().unwrap()).unwrap();
-
-    let res_adj = post(
-        &app,
-        &format!("/api/v1/admin/grievances/{}/refund", grv_id),
-        Some(&admin_token),
-        &serde_json::json!({ "audit_notes": "Call telemetry confirmed 45s duration; claim substantiated." }),
-    )
-    .await;
-    assert_eq!(res_adj.status(), StatusCode::OK);
-    let adj_json = json_body(res_adj).await;
-    assert_eq!(
-        adj_json["data"]["status"].as_str().unwrap(),
-        "REFUND_APPROVED"
-    );
-    let remedy = adj_json["data"]["board_remedy"]
-        .as_str()
-        .unwrap()
-        .to_lowercase();
-    assert!(
-        !remedy.contains("disbursed") && !remedy.contains("refunded"),
-        "approval response must never claim money moved: {remedy}"
-    );
-
-    let wallet_after =
-        json_body(get(&app, "/api/v1/doctor/wallet/summary", Some(&doctor_token)).await).await;
-    let net_after: f64 = wallet_after["data"]["final_net"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    let txn_net: f64 = txn.net_amount.to_string().parse().unwrap();
-    assert!(
-        (net_before - net_after - txn_net).abs() < 0.01,
-        "refund approval on an already-settled transaction must reverse the wallet credit: before={net_before} after={net_after} txn_net={txn_net}"
-    );
-}
-
-/// Regression test for GAP-C03 (docs/audit/DOCTOR_BUSINESS_LOGIC_GAP_AUDIT.md):
-/// an approved refund must have a visible, transitionable lifecycle for
-/// Finance — not sit at APPROVED forever with no operator action possible.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_refund_request_has_a_finance_resolution_lifecycle(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let doctor_token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let admin_token = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
-
-    let session = consultation_repo::find_by_appointment(&pool, apt_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let grv_payload = serde_json::json!({
-        "consultation_id": session.id,
-        "target": "DOCTOR",
-        "category": "Rushed Consultation / Ended Abruptly",
-        "claim_summary": "Doctor disconnected after 45 seconds"
-    });
-    let res_grv = post(
-        &app,
-        "/api/v1/grievances",
-        Some(&patient_token),
-        &grv_payload,
-    )
-    .await;
-    let json = json_body(res_grv).await;
-    let grv_id = Uuid::parse_str(json["data"]["grievance_id"].as_str().unwrap()).unwrap();
-    post(
-        &app,
-        &format!("/api/v1/admin/grievances/{}/refund", grv_id),
-        Some(&admin_token),
-        &serde_json::json!({ "audit_notes": "Substantiated." }),
-    )
-    .await;
-
-    // A doctor is not Finance and cannot see or act on refund requests.
-    assert_eq!(
-        get(
-            &app,
-            "/api/v1/admin/finance/refund-requests",
-            Some(&doctor_token)
-        )
-        .await
-        .status(),
-        StatusCode::FORBIDDEN
-    );
-
-    let list = json_body(
-        get(
-            &app,
-            "/api/v1/admin/finance/refund-requests",
-            Some(&admin_token),
-        )
-        .await,
-    )
-    .await;
-    let requests = list["data"].as_array().unwrap();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0]["status"], "APPROVED");
-    let refund_id = Uuid::parse_str(requests[0]["id"].as_str().unwrap()).unwrap();
-
-    // APPROVED -> REFUNDED directly, with no provider_reference, is rejected:
-    // the table's own CHECK (and this validation) requires evidence.
-    let res_bad = post(
-        &app,
-        &format!(
-            "/api/v1/admin/finance/refund-requests/{}/transition",
-            refund_id
-        ),
-        Some(&admin_token),
-        &serde_json::json!({ "status": "REFUNDED" }),
-    )
-    .await;
-    assert_eq!(res_bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
-
-    let res_processing = post(
-        &app,
-        &format!(
-            "/api/v1/admin/finance/refund-requests/{}/transition",
-            refund_id
-        ),
-        Some(&admin_token),
-        &serde_json::json!({ "status": "PROCESSING" }),
-    )
-    .await;
-    assert_eq!(res_processing.status(), StatusCode::OK);
-    let processing_json = json_body(res_processing).await;
-    assert_eq!(processing_json["data"]["status"], "PROCESSING");
-
-    let res_refunded = post(
-        &app,
-        &format!(
-            "/api/v1/admin/finance/refund-requests/{}/transition",
-            refund_id
-        ),
-        Some(&admin_token),
-        &serde_json::json!({ "status": "REFUNDED", "provider_reference": "MPESA-CONF-998877" }),
-    )
-    .await;
-    assert_eq!(res_refunded.status(), StatusCode::OK);
-    let refunded_json = json_body(res_refunded).await;
-    assert_eq!(refunded_json["data"]["status"], "REFUNDED");
-    assert_eq!(
-        refunded_json["data"]["provider_reference"],
-        "MPESA-CONF-998877"
-    );
-    assert!(refunded_json["data"]["refunded_at"].is_string());
-
-    // A REFUNDED request is terminal — no further transition is possible.
-    let res_again = post(
-        &app,
-        &format!(
-            "/api/v1/admin/finance/refund-requests/{}/transition",
-            refund_id
-        ),
-        Some(&admin_token),
-        &serde_json::json!({ "status": "PROCESSING" }),
-    )
-    .await;
-    assert_eq!(res_again.status(), StatusCode::CONFLICT);
-}
-
 #[sqlx::test(migrations = "./migrations")]
 async fn test_grievance_dismiss(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
@@ -5256,389 +4774,6 @@ async fn test_grievance_dismiss(pool: PgPool) {
         dismiss_json["data"]["status"].as_str().unwrap(),
         "DISMISSED"
     );
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn test_unclosed_historical_statement_remains_estimated(pool: PgPool) {
-    let (app, _) = test_app(pool).await;
-    let token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let response = get(
-        &app,
-        "/api/v1/doctor/wallet/statements?month=2026-08",
-        Some(&token),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let data = json_body(response).await;
-    assert_eq!(data["data"]["status"], "IN_PROGRESS");
-    assert_eq!(data["data"]["amount_label"], "ESTIMATED_PAYOUT");
-    // CLAUDE.md Core Business Rule #2: every earnings view must render this
-    // exact disclosure. The Wallet summary endpoint already did; this
-    // statement endpoint silently omitted it until this field was added.
-    assert_eq!(
-        data["data"]["basis_note"],
-        "Total calculation is based including the platform charge 20%."
-    );
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn test_financial_close_snapshot_adjustment_routing_and_approval(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let foreign = make_token(uid(DOCTOR2_USER_ID), "DOCTOR");
-    let finance = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let (appointment, _) = book_and_confirm(&app, &patient).await;
-    assert_eq!(
-        post(
-            &app,
-            &format!("/api/v1/consultations/{appointment}/complete"),
-            Some(&doctor),
-            &serde_json::json!({"outcome":"COMPLETED_NO_RX"})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    sqlx::query(
-        "UPDATE transactions SET created_at='2026-09-12T10:00:00Z' WHERE appointment_id=$1",
-    )
-    .bind(appointment)
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query("INSERT INTO financial_adjustments (doctor_id,currency,period_year,period_month,amount,category,reason,created_by) VALUES ($1,'KES',2026,9,-40,'CORRECTION','Approved correction test',$2)")
-        .bind(uid(DOCTOR1_PROFILE_ID)).bind(uid(ADMIN_USER_ID)).execute(&pool).await.unwrap();
-    let bind = post(
-        &app,
-        "/api/v1/doctor/wallet/payout-methods/dev-bind",
-        Some(&doctor),
-        &serde_json::json!({"method_type":"MPESA"}),
-    )
-    .await;
-    assert_eq!(bind.status(), StatusCode::OK);
-    let destination = json_body(bind).await["data"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/doctor/wallet/payout-methods/dev-bind",
-            Some(&foreign),
-            &serde_json::json!({"method_type":"BANK_TRANSFER"})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let prepare = serde_json::json!({"period_start":"2026-09-01","period_end":"2026-09-30"});
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/admin/disbursements/initiate",
-            Some(&finance),
-            &prepare
-        )
-        .await
-        .status(),
-        StatusCode::CONFLICT
-    );
-    let before = get(
-        &app,
-        "/api/v1/doctor/wallet/statements?month=2026-09",
-        Some(&doctor),
-    )
-    .await;
-    assert_eq!(before.status(), StatusCode::OK);
-    let before = json_body(before).await;
-    assert_money_eq(&before["data"]["payable"], "600");
-    assert_eq!(before["data"]["amount_label"], "ESTIMATED_PAYOUT");
-    let close = serde_json::json!({"year":2026,"month":9});
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/admin/finance/periods/finalize",
-            Some(&doctor),
-            &close
-        )
-        .await
-        .status(),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/admin/finance/periods/finalize",
-            Some(&finance),
-            &close
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/admin/finance/periods/finalize",
-            Some(&finance),
-            &close
-        )
-        .await
-        .status(),
-        StatusCode::CONFLICT
-    );
-    let prepared = post(
-        &app,
-        "/api/v1/admin/disbursements/initiate",
-        Some(&finance),
-        &prepare,
-    )
-    .await;
-    assert_eq!(prepared.status(), StatusCode::CREATED);
-    let prepared = json_body(prepared).await;
-    assert_eq!(prepared["data"]["status"], "PENDING_APPROVAL");
-    assert_money_eq(&prepared["data"]["total_net_disbursed"], "600");
-    let items =
-        wallet_repo::list_items_for_doctor(&pool, DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)))
-            .await
-            .unwrap();
-    assert_eq!(items.len(), 1);
-    let item = &items[0];
-    assert_eq!(item.payout_destination_id.unwrap().to_string(), destination);
-    assert!(
-        item.gateway_reference.is_none(),
-        "a recipient reference is not provider payment proof"
-    );
-    assert!(item.paid_at.is_none());
-    assert_money_eq(&serde_json::json!(item.adjustments), "-40");
-    // Later primary changes must not change the already assigned destination or statement figures.
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/doctor/wallet/payout-methods/dev-bind",
-            Some(&doctor),
-            &serde_json::json!({"method_type":"BANK_TRANSFER"})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let routing = get(
-        &app,
-        "/api/v1/admin/finance/payout-routing?month=2026-09",
-        Some(&finance),
-    )
-    .await;
-    assert_eq!(routing.status(), StatusCode::OK);
-    let routing = json_body(routing).await;
-    let own = routing["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["doctor_id"] == DOCTOR1_PROFILE_ID)
-        .unwrap();
-    assert_eq!(own["payout_method_id"], destination);
-    assert_eq!(own["payout_method"], "MPESA");
-    assert_eq!(own["payout_readiness"], "DEV_SIMULATED");
-    assert_eq!(own["statement_status"], "FINALIZED");
-    assert_money_eq(&own["final_payable"], "600");
-    for month in ["2026-08", "2026-10"] {
-        let routing = json_body(
-            get(
-                &app,
-                &format!("/api/v1/admin/finance/payout-routing?month={month}"),
-                Some(&finance),
-            )
-            .await,
-        )
-        .await;
-        let own = routing["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["doctor_id"] == DOCTOR1_PROFILE_ID)
-            .unwrap();
-        assert_money_eq(&own["final_payable"], "0");
-        assert_eq!(own["statement_status"], "OPEN");
-    }
-    assert_eq!(
-        post(
-            &app,
-            &format!("/api/v1/admin/disbursements/{}/approve", item.id),
-            Some(&doctor),
-            &serde_json::json!({})
-        )
-        .await
-        .status(),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        post(
-            &app,
-            &format!("/api/v1/admin/disbursements/{}/approve", item.id),
-            Some(&finance),
-            &serde_json::json!({})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        post(
-            &app,
-            &format!("/api/v1/admin/disbursements/{}/approve", item.id),
-            Some(&finance),
-            &serde_json::json!({})
-        )
-        .await
-        .status(),
-        StatusCode::CONFLICT
-    );
-    // Regression test for GAP-C01 (docs/audit/DOCTOR_BUSINESS_LOGIC_GAP_AUDIT.md):
-    // Admin's "unpaid" figures must reflect this still-APPROVED-not-PAID item's
-    // real net_amount, not `doctor_wallets.pending_disbursement` (which nothing
-    // in the codebase ever decrements and would otherwise just show the
-    // doctor's lifetime gross credited, unrelated to what's actually unpaid).
-    let overview = json_body(get(&app, "/api/v1/admin/overview", Some(&finance)).await).await;
-    assert_money_eq(&overview["data"]["pending_disbursement"], "600");
-    let admin_doctors = json_body(get(&app, "/api/v1/admin/doctors", Some(&finance)).await).await;
-    let own_doctor = admin_doctors["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|d| d["id"] == DOCTOR1_PROFILE_ID)
-        .unwrap();
-    assert_money_eq(&own_doctor["pending_disbursement"], "600");
-    let statement = json_body(
-        get(
-            &app,
-            "/api/v1/doctor/wallet/statements?month=2026-09",
-            Some(&doctor),
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(statement["data"]["status"], "FINALIZED");
-    assert_eq!(statement["data"]["payout_status"], "APPROVED");
-    assert_money_eq(&statement["data"]["payable"], "600");
-    assert_eq!(
-        statement["data"]["basis_note"],
-        "Total calculation is based including the platform charge 20%."
-    );
-    let foreign_statement = json_body(
-        get(
-            &app,
-            "/api/v1/doctor/wallet/statements?month=2026-09",
-            Some(&foreign),
-        )
-        .await,
-    )
-    .await;
-    assert_money_eq(&foreign_statement["data"]["payable"], "0");
-    let state: String =
-        sqlx::query_scalar("SELECT payment_status::text FROM transactions WHERE appointment_id=$1")
-            .bind(appointment)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(state, "SETTLED_TO_DOCTOR");
-    let batch_state: String =
-        sqlx::query_scalar("SELECT status FROM disbursement_batches WHERE id=$1")
-            .bind(item.batch_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(batch_state, "APPROVED");
-    let wallet = wallet_repo::get_or_default(&pool, DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)))
-        .await
-        .unwrap();
-    assert_money_eq(&serde_json::json!(wallet.pending_disbursement), "640");
-    assert!(
-        sqlx::query("UPDATE monthly_payout_statements SET final_payable=999 WHERE id=$1")
-            .bind(item.statement_id)
-            .execute(&pool)
-            .await
-            .is_err()
-    );
-    assert!(
-        sqlx::query("UPDATE disbursement_items SET payout_destination_id=NULL WHERE id=$1")
-            .bind(item.id)
-            .execute(&pool)
-            .await
-            .is_err()
-    );
-    assert!(sqlx::query("UPDATE disbursement_items SET status='PAID',gateway_reference='fake',paid_at=NOW() WHERE id=$1").bind(item.id).execute(&pool).await.is_err());
-    assert!(sqlx::query("INSERT INTO financial_adjustments (doctor_id,currency,period_year,period_month,amount,category,reason,created_by) VALUES ($1,'KES',2026,9,1,'CORRECTION','Too late',$2)").bind(uid(DOCTOR1_PROFILE_ID)).bind(uid(ADMIN_USER_ID)).execute(&pool).await.is_err());
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn test_monthly_finance_disbursement_batch(pool: PgPool) {
-    let (app, _pool) = test_app(pool).await;
-    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let doctor1_token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let admin_token = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
-
-    let comp_payload = serde_json::json!({ "outcome": "COMPLETED_NO_RX" });
-    let res_comp2 = post(
-        &app,
-        &format!("/api/v1/consultations/{}/complete", apt_id),
-        Some(&doctor1_token),
-        &comp_payload,
-    )
-    .await;
-    assert_eq!(res_comp2.status(), StatusCode::OK);
-
-    // A non-finance admin may not initiate disbursement.
-    let doctor2_token = make_token(uid(DOCTOR2_USER_ID), "DOCTOR");
-    let res_denied = post(
-        &app,
-        "/api/v1/admin/disbursements/initiate",
-        Some(&doctor2_token),
-        &serde_json::json!({ "period_start": "2026-09-01", "period_end": "2026-09-30" }),
-    )
-    .await;
-    assert_eq!(res_denied.status(), StatusCode::FORBIDDEN);
-
-    let month_start = Utc::now().date_naive().with_day(1).unwrap();
-    let month_end = (month_start + Duration::days(32)).with_day(1).unwrap() - Duration::days(1);
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/doctor/wallet/payout-methods/dev-bind",
-            Some(&doctor1_token),
-            &serde_json::json!({"method_type":"MPESA"})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/admin/finance/periods/finalize",
-            Some(&admin_token),
-            &serde_json::json!({"year":month_start.year(),"month":month_start.month()})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let disb_payload = serde_json::json!({ "period_start": month_start, "period_end": month_end });
-    let res = post(
-        &app,
-        "/api/v1/admin/disbursements/initiate",
-        Some(&admin_token),
-        &disb_payload,
-    )
-    .await;
-    assert_eq!(res.status(), StatusCode::CREATED);
-
-    let json = json_body(res).await;
-    assert_eq!(json["data"]["total_doctors"].as_i64().unwrap(), 1);
-    assert_money_eq(&json["data"]["total_net_disbursed"], "640.00");
-    assert_money_eq(&json["data"]["total_platform_fee"], "160.00");
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -5852,9 +4987,7 @@ async fn test_admin_create_doctor_issues_temporary_password(pool: PgPool) {
         "primary_specialty": "Dermatology",
         "experience_years": 6,
         "current_hospital": "Nairobi Hospital",
-        "verified_phone": "0711223344",
-        "consultation_fee_video": 700,
-        "consultation_fee_chat": 450
+        "verified_phone": "0711223344"
     });
 
     // A patient may not create a doctor account.
@@ -5940,7 +5073,6 @@ async fn test_complete_consultation_without_prescription(pool: PgPool) {
 
     let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
-    let doctor_id = uid(DOCTOR1_PROFILE_ID);
 
     let no_rx_payload = serde_json::json!({ "reason": "Follow-up consultation — patient recovering well, lifestyle advice provided" });
     // The shared booking fixture starts outside T-15. RLS must remain intact
@@ -5995,14 +5127,6 @@ async fn test_complete_consultation_without_prescription(pool: PgPool) {
         .unwrap();
     assert_eq!(session.status, SessionStatus::Completed);
     assert!(session.ended_at.is_some());
-    let before: (bigdecimal::BigDecimal, bigdecimal::BigDecimal) = sqlx::query_as(
-        "SELECT lifetime_net,pending_disbursement FROM doctor_wallets WHERE doctor_id=$1",
-    )
-    .bind(doctor_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(before.0, bigdecimal::BigDecimal::from(640));
     let retry = post(
         &app,
         &format!("/api/v1/consultations/{}/complete-no-rx", apt_id),
@@ -6011,17 +5135,6 @@ async fn test_complete_consultation_without_prescription(pool: PgPool) {
     )
     .await;
     assert_eq!(retry.status(), StatusCode::OK);
-    let after: (bigdecimal::BigDecimal, bigdecimal::BigDecimal) = sqlx::query_as(
-        "SELECT lifetime_net,pending_disbursement FROM doctor_wallets WHERE doctor_id=$1",
-    )
-    .bind(doctor_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        before, after,
-        "no-Rx retry must never credit earnings twice"
-    );
     let count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM prescriptions WHERE appointment_id=$1")
             .bind(apt_id)
@@ -6213,11 +5326,11 @@ async fn test_abac_denies_cross_role_access(pool: PgPool) {
         "doctor must not reach admin overview"
     );
 
-    let res3 = get(&app, "/api/v1/doctor/wallet/summary", Some(&patient_token)).await;
+    let res3 = get(&app, "/api/v1/doctor/profile", Some(&patient_token)).await;
     assert_eq!(
         res3.status(),
         StatusCode::FORBIDDEN,
-        "patient must not reach a doctor-only wallet view"
+        "patient must not reach a doctor-only view"
     );
 }
 
@@ -6392,7 +5505,7 @@ async fn test_db_role_write_isolation(pool: PgPool) {
         "hellodoctor_api must have zero access to phone_otps: {err2}"
     );
 
-    let err3 = sqlx::query("UPDATE doctor_wallets SET pending_disbursement = 0 WHERE false")
+    let err3 = sqlx::query("UPDATE doctor_profiles SET full_name = full_name WHERE false")
         .execute(&roles.payment)
         .await
         .unwrap_err();
@@ -6400,7 +5513,7 @@ async fn test_db_role_write_isolation(pool: PgPool) {
         err3.to_string()
             .to_lowercase()
             .contains("permission denied"),
-        "hellodoctor_payment_worker must not be able to update doctor_wallets: {err3}"
+        "the booking worker must not be able to update doctor_profiles: {err3}"
     );
 
     let err4 = sqlx::query("INSERT INTO grievance_adjudications (id, grievance_id, adjudicated_by_admin_id, board_remedy, action_type, audit_notes) SELECT gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'x', 'x', 'x' WHERE false")
@@ -6438,217 +5551,6 @@ async fn test_db_role_write_isolation(pool: PgPool) {
             .to_lowercase()
             .contains("permission denied"),
         "hellodoctor_api must not be able to DELETE FROM audit_events (append-only): {err6}"
-    );
-}
-
-/// `payment_events` (FORCE RLS since `migrations/20261003000001_rls_hardening`)
-/// had zero direct test coverage anywhere in this suite before this test —
-/// every existing RLS test in this file exercises a different table. Its
-/// policy correlates ownership through `transactions -> appointments ->
-/// patient/doctor profile`, a longer join chain than the simpler
-/// single-table policies already covered elsewhere, so it gets its own
-/// direct proof rather than being assumed correct by analogy.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_rls_payment_events_blocks_cross_patient_and_cross_doctor_access(pool: PgPool) {
-    let f = isolation_fixture(pool).await;
-    let txn_a: Uuid = sqlx::query_scalar("SELECT id FROM transactions WHERE appointment_id=$1")
-        .bind(f.appointments[0])
-        .fetch_one(&f.pool)
-        .await
-        .unwrap();
-    // Appointment B (patient_b/doctor2) was built by `isolation_fixture` via a
-    // direct row clone, not through `book_and_confirm`'s real webhook flow, so
-    // it has no transaction of its own yet — create one directly, exactly as
-    // the real payment webhook would, plus its `payment_events` row.
-    let txn_b: Uuid = sqlx::query_scalar(
-        "INSERT INTO transactions(transaction_number,appointment_id,gateway,gross_amount,platform_fee_amount,net_amount,payment_status) \
-         VALUES('ISO-TXN-B',$1,'BKASH'::gateway_enum,800,160,640,'SETTLED_TO_DOCTOR'::payment_status_enum) RETURNING id",
-    )
-    .bind(f.appointments[1])
-    .fetch_one(&f.pool)
-    .await
-    .unwrap();
-    sqlx::query("INSERT INTO payment_events(transaction_id,gateway,provider_event_id,provider_event_type,event_type) VALUES($1,'BKASH'::gateway_enum,'ISO-EVT-B','SUCCESS','SUCCESS')")
-        .bind(txn_b)
-        .execute(&f.pool)
-        .await
-        .unwrap();
-
-    let patient_a_ctx = isolation_ctx(UserId::from(uid(PATIENT_USER_ID)), UserRole::Patient);
-    let mut tx = f.state.begin_authed(&patient_a_ctx).await.unwrap();
-    let own: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM payment_events WHERE transaction_id=$1")
-            .bind(txn_a)
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap();
-    assert_eq!(own, 1, "patient A must see their own payment event");
-    let other: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM payment_events WHERE transaction_id=$1")
-            .bind(txn_b)
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap();
-    assert_eq!(other, 0, "patient A must not see patient B's payment event");
-    tx.rollback().await.unwrap();
-
-    let doctor2_ctx = isolation_ctx(UserId::from(uid(DOCTOR2_USER_ID)), UserRole::Doctor);
-    let mut tx = f.state.begin_authed(&doctor2_ctx).await.unwrap();
-    let own: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM payment_events WHERE transaction_id=$1")
-            .bind(txn_b)
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap();
-    assert_eq!(
-        own, 1,
-        "doctor2 (assigned to appointment B) must see its own payment event"
-    );
-    let other: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM payment_events WHERE transaction_id=$1")
-            .bind(txn_a)
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap();
-    assert_eq!(
-        other, 0,
-        "doctor2 must not see doctor1's payment event for appointment A"
-    );
-    tx.rollback().await.unwrap();
-}
-
-/// Regression test for a real RLS gap found and fixed during this audit:
-/// `migrations/20261031000001_statement_transactions_doctor_ownership`. The
-/// original `statement_transactions_read` policy (added in
-/// `20261012000001_financial_close_integrity`) only checked that the parent
-/// `monthly_payout_statements` row existed — `EXISTS (SELECT 1 FROM
-/// monthly_payout_statements s WHERE s.id = statement_id)` — never that it
-/// belonged to the calling doctor. Because that policy carried no `TO <role>`
-/// clause, it applied to every role sharing the table's GRANTs, including
-/// plain `hellodoctor_api`, so any authenticated patient or doctor could read
-/// ANY OTHER doctor's settlement line items (`gross_amount`,
-/// `platform_charge`, `doctor_earning`) out of `monthly_statement_transactions`
-/// simply by supplying someone else's `statement_id` — RLS alone did nothing
-/// to stop it. Proven directly here at the database layer, independent of the
-/// one HTTP endpoint (`wallet_handlers::get_monthly_statement`) that happens
-/// to resolve its own `statement_id` from a `WHERE doctor_id = <caller's own
-/// doctor id>` lookup first.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_rls_monthly_statement_transactions_requires_doctor_ownership(pool: PgPool) {
-    let f = isolation_fixture(pool).await;
-    let txn_a: Uuid = sqlx::query_scalar("SELECT id FROM transactions WHERE appointment_id=$1")
-        .bind(f.appointments[0])
-        .fetch_one(&f.pool)
-        .await
-        .unwrap();
-    let txn_b: Uuid = sqlx::query_scalar(
-        "INSERT INTO transactions(transaction_number,appointment_id,gateway,gross_amount,platform_fee_amount,net_amount,payment_status) \
-         VALUES('ISO-STMT-TXN-B',$1,'BKASH'::gateway_enum,800,160,640,'SETTLED_TO_DOCTOR'::payment_status_enum) RETURNING id",
-    )
-    .bind(f.appointments[1])
-    .fetch_one(&f.pool)
-    .await
-    .unwrap();
-
-    let period_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO financial_periods(currency,period_year,period_month) VALUES('KES',2031,1) RETURNING id",
-    )
-    .fetch_one(&f.pool)
-    .await
-    .unwrap();
-
-    let statement_doctor1: Uuid = sqlx::query_scalar(
-        "INSERT INTO monthly_payout_statements(doctor_id,financial_period_id,currency,gross_eligible,platform_charge,final_payable) \
-         VALUES($1,$2,'KES',800,160,640) RETURNING id",
-    )
-    .bind(uid(DOCTOR1_PROFILE_ID))
-    .bind(period_id)
-    .fetch_one(&f.pool)
-    .await
-    .unwrap();
-    let statement_doctor2: Uuid = sqlx::query_scalar(
-        "INSERT INTO monthly_payout_statements(doctor_id,financial_period_id,currency,gross_eligible,platform_charge,final_payable) \
-         VALUES($1,$2,'KES',800,160,640) RETURNING id",
-    )
-    .bind(uid(DOCTOR2_PROFILE_ID))
-    .bind(period_id)
-    .fetch_one(&f.pool)
-    .await
-    .unwrap();
-
-    sqlx::query("INSERT INTO monthly_statement_transactions(statement_id,transaction_id,gross_amount,platform_charge,doctor_earning) VALUES($1,$2,800,160,640)")
-        .bind(statement_doctor1)
-        .bind(txn_a)
-        .execute(&f.pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO monthly_statement_transactions(statement_id,transaction_id,gross_amount,platform_charge,doctor_earning) VALUES($1,$2,800,160,640)")
-        .bind(statement_doctor2)
-        .bind(txn_b)
-        .execute(&f.pool)
-        .await
-        .unwrap();
-
-    let doctor1_ctx = isolation_ctx(UserId::from(uid(DOCTOR1_USER_ID)), UserRole::Doctor);
-    let mut tx = f.state.begin_authed(&doctor1_ctx).await.unwrap();
-    let own: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM monthly_statement_transactions WHERE statement_id=$1",
-    )
-    .bind(statement_doctor1)
-    .fetch_one(&mut *tx)
-    .await
-    .unwrap();
-    assert_eq!(own, 1, "doctor1 must see their own statement line item");
-    let other: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM monthly_statement_transactions WHERE statement_id=$1",
-    )
-    .bind(statement_doctor2)
-    .fetch_one(&mut *tx)
-    .await
-    .unwrap();
-    assert_eq!(
-        other, 0,
-        "CRITICAL: doctor1 must not be able to read doctor2's settlement line items by \
-         supplying doctor2's statement_id directly — this is exactly the gap fixed in \
-         migrations/20261031000001_statement_transactions_doctor_ownership"
-    );
-    tx.rollback().await.unwrap();
-
-    let doctor2_ctx = isolation_ctx(UserId::from(uid(DOCTOR2_USER_ID)), UserRole::Doctor);
-    let mut tx = f.state.begin_authed(&doctor2_ctx).await.unwrap();
-    let own: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM monthly_statement_transactions WHERE statement_id=$1",
-    )
-    .bind(statement_doctor2)
-    .fetch_one(&mut *tx)
-    .await
-    .unwrap();
-    assert_eq!(own, 1, "doctor2 must see their own statement line item");
-    let other: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM monthly_statement_transactions WHERE statement_id=$1",
-    )
-    .bind(statement_doctor1)
-    .fetch_one(&mut *tx)
-    .await
-    .unwrap();
-    assert_eq!(
-        other, 0,
-        "doctor2 must not be able to read doctor1's settlement line items"
-    );
-    tx.rollback().await.unwrap();
-
-    // Finance worker retains unconditional read access for its own settlement
-    // pipeline (disbursement_service.rs), unaffected by the ownership fix —
-    // this is a GRANT-level least-privilege boundary, not an RLS ownership
-    // check, by the same house convention as every sibling finance table.
-    let finance_rows: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM monthly_statement_transactions")
-            .fetch_one(&f.state.finance_db)
-            .await
-            .unwrap();
-    assert_eq!(
-        finance_rows, 2,
-        "finance worker must retain full read access to settlement line items"
     );
 }
 
@@ -6784,234 +5686,6 @@ async fn test_identity_concurrent_http_requests_no_cross_user_pool_bleed(pool: P
         "every one of the 128 concurrent requests must see exactly its own single fixture \
          notification — never zero (wrong identity bound) and never more than one (bled-in rows)"
     );
-}
-
-/// Payment webhook: a bad signature must be rejected, and replaying the exact
-/// same (validly signed) callback must have zero additional financial/state
-/// effect — exactly the property the user's step-3 priority asks for, already
-/// provided by `process_payment_webhook`'s find-or-create idempotency.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_webhook_rejects_bad_signature_and_replay_has_no_double_effect(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-
-    let res_slots = get(
-        &app,
-        &format!("/api/v1/doctors/{}/slots", DOCTOR1_PROFILE_ID),
-        Some(&patient_token),
-    )
-    .await;
-    let json_slots = json_body(res_slots).await;
-    let slot_id = Uuid::parse_str(json_slots["data"][0]["id"].as_str().unwrap()).unwrap();
-    let book_payload = serde_json::json!({
-        "doctor_id": DOCTOR1_PROFILE_ID, "slot_id": slot_id, "modality": "VIDEO", "gateway": "BKASH", "chief_complaint": "test"
-    });
-    let res_book = post_idem(
-        &app,
-        "/api/v1/appointments/book",
-        Some(&patient_token),
-        &book_payload,
-        &Uuid::new_v4().to_string(),
-    )
-    .await;
-    let book_json = json_body(res_book).await;
-    let apt_id = Uuid::parse_str(book_json["data"]["appointment_id"].as_str().unwrap()).unwrap();
-    let payment_sess_id =
-        Uuid::parse_str(book_json["data"]["payment_session_id"].as_str().unwrap()).unwrap();
-
-    let webhook_payload = serde_json::json!({
-        "payment_session_id": payment_sess_id,
-        "transaction_reference": format!("BK-TEST-{}", Uuid::new_v4()),
-        "status": "SUCCESS",
-        "event_timestamp": chrono::Utc::now().to_rfc3339(),
-        "provider_event_id": Uuid::new_v4().to_string(),
-    });
-    let body_str = serde_json::to_string(&webhook_payload).unwrap();
-    let good_sig = sign_webhook_body(&body_str, TEST_WEBHOOK_SECRET);
-
-    let wrong_provider = send_webhook_provider(&app, "nagad", &body_str, &good_sig).await;
-    assert_eq!(
-        wrong_provider.status(),
-        StatusCode::CONFLICT,
-        "a valid signature from the wrong provider must not confirm the transaction"
-    );
-
-    let res_bad = send_webhook(
-        &app,
-        &body_str,
-        "0000000000000000000000000000000000000000000000000000000000000000",
-    )
-    .await;
-    assert_eq!(
-        res_bad.status(),
-        StatusCode::UNAUTHORIZED,
-        "an invalid HMAC signature must be rejected"
-    );
-
-    let res_ok = send_webhook(&app, &body_str, &good_sig).await;
-    assert_eq!(res_ok.status(), StatusCode::OK);
-
-    let sessions_before: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM consultation_sessions WHERE appointment_id = $1")
-            .bind(apt_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    let conversations_before: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM chat_conversations WHERE appointment_id = $1")
-            .bind(apt_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(sessions_before, 1);
-    assert_eq!(conversations_before, 1);
-
-    // Replay the exact same, still-validly-signed callback.
-    let res_replay = send_webhook(&app, &body_str, &good_sig).await;
-    assert_eq!(
-        res_replay.status(),
-        StatusCode::OK,
-        "a replayed valid callback must still succeed (idempotently), not error"
-    );
-
-    let sessions_after: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM consultation_sessions WHERE appointment_id = $1")
-            .bind(apt_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    let conversations_after: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM chat_conversations WHERE appointment_id = $1")
-            .bind(apt_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        sessions_after, 1,
-        "replaying the webhook must not create a second consultation session"
-    );
-    assert_eq!(
-        conversations_after, 1,
-        "replaying the webhook must not create a second chat conversation"
-    );
-
-    // A *different* provider_event_id for the same underlying transaction
-    // attempt (a provider resending under a new callback id rather than a
-    // byte-identical replay) must also have zero additional effect — caught
-    // here by the transaction's already-PAYMENT_HELD status rather than the
-    // provider_event_id uniqueness constraint, since the id itself is new.
-    let different_event_payload = serde_json::json!({
-        "payment_session_id": payment_sess_id,
-        "transaction_reference": webhook_payload["transaction_reference"],
-        "status": "SUCCESS",
-        "event_timestamp": chrono::Utc::now().to_rfc3339(),
-        "provider_event_id": Uuid::new_v4().to_string(),
-    });
-    let different_event_body = serde_json::to_string(&different_event_payload).unwrap();
-    let different_event_sig = sign_webhook_body(&different_event_body, TEST_WEBHOOK_SECRET);
-    let res_different_event = send_webhook(&app, &different_event_body, &different_event_sig).await;
-    assert_eq!(res_different_event.status(), StatusCode::OK);
-
-    // Changing a provider event ID is a valid replay variant; changing the
-    // immutable reference is a different, invalid payment claim.
-    let mut wrong_reference_payload = different_event_payload.clone();
-    wrong_reference_payload["transaction_reference"] =
-        serde_json::json!(format!("WRONG-REFERENCE-{}", Uuid::new_v4()));
-    wrong_reference_payload["provider_event_id"] = serde_json::json!(Uuid::new_v4().to_string());
-    let wrong_reference_body = serde_json::to_string(&wrong_reference_payload).unwrap();
-    let wrong_reference_sig = sign_webhook_body(&wrong_reference_body, TEST_WEBHOOK_SECRET);
-    let wrong_reference = send_webhook(&app, &wrong_reference_body, &wrong_reference_sig).await;
-    assert_eq!(wrong_reference.status(), StatusCode::CONFLICT);
-    let event_count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM payment_events WHERE transaction_id IN (SELECT id FROM transactions WHERE appointment_id=$1)",
-    )
-    .bind(apt_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        event_count, 2,
-        "a wrong reference must not add event evidence"
-    );
-    let confirmation_count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM financial_economic_effects WHERE business_id=$1 AND effect_type='PAYMENT_CONFIRMED'",
-    )
-    .bind(apt_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(confirmation_count, 1);
-
-    let sessions_final: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM consultation_sessions WHERE appointment_id = $1")
-            .bind(apt_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        sessions_final, 1,
-        "a new provider_event_id for an already-settled transaction must not create a second consultation session"
-    );
-
-    let apt = appointment_repo::find_by_id(&pool, apt_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(apt.status, AppointmentStatus::Confirmed);
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn test_late_webhook_preserves_expired_booking_and_reports_authoritative_state(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let (appointment, slot) = book_pending_payment(&app, &patient, None).await;
-    let payment_session: Uuid = sqlx::query_scalar(
-        "SELECT payment_session_id FROM transactions WHERE appointment_id=$1 AND payment_status='INITIATED'",
-    )
-    .bind(appointment)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    // Model the fixture-owned hold expiring and its slot being reclaimed before
-    // the authenticated development callback. No external provider is contacted.
-    sqlx::query("UPDATE appointments SET status='EXPIRED' WHERE id=$1")
-        .bind(appointment)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE doctor_schedule_slots SET status='AVAILABLE' WHERE id=$1")
-        .bind(slot)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let payload = serde_json::json!({
-        "payment_session_id": payment_session,
-        "transaction_reference": format!("SYNTHETIC-LATE-{}", Uuid::new_v4()),
-        "status": "SUCCESS",
-        "event_timestamp": Utc::now().to_rfc3339(),
-        "provider_event_id": Uuid::new_v4().to_string(),
-    });
-    let body = serde_json::to_string(&payload).unwrap();
-    let signature = sign_webhook_body(&body, TEST_WEBHOOK_SECRET);
-    for _ in 0..2 {
-        let response = send_webhook_provider(&app, "mpesa", &body, &signature).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let response = json_body(response).await;
-        assert_eq!(response["data"]["status"], "EXPIRED");
-        assert_eq!(
-            response["data"]["message"],
-            "Payment event processed. Refer to the authoritative appointment status."
-        );
-    }
-    let observed: (String, i64, i64, i64, i64) = sqlx::query_as(
-        "SELECT status::text,(SELECT count(*) FROM consultation_sessions WHERE appointment_id=$1),(SELECT count(*) FROM chat_conversations WHERE appointment_id=$1),(SELECT count(*) FROM financial_economic_effects WHERE business_id=$1 AND effect_type='PAYMENT_CONFIRMED'),(SELECT count(*) FROM payment_events WHERE transaction_id IN (SELECT id FROM transactions WHERE appointment_id=$1)) FROM appointments WHERE id=$1",
-    )
-    .bind(appointment)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(observed, ("EXPIRED".into(), 0, 0, 1, 1));
-    assert_eq!(schedule_slot_status(&pool, slot).await, "AVAILABLE");
 }
 
 /// Direct test of the multi-dimensional abuse tracking in `ip_jail.rs`: an
@@ -7155,30 +5829,8 @@ async fn test_admin_dashboard_endpoints_resolve_names_correctly(pool: PgPool) {
         .iter()
         .find(|d| d["id"].as_str() == Some(DOCTOR1_PROFILE_ID))
         .expect("doctor 1 must be present in the admin doctor list");
-    assert_money_eq(&doc1_entry["lifetime_gross"], "800");
+    assert!(doc1_entry.get("lifetime_gross").is_none());
     assert_eq!(doc1_entry["consultations_count"].as_i64().unwrap(), 1);
-
-    // list_admin_transactions: patient/doctor names must be the real seeded
-    // names, not the generic "Patient"/"Physician" fallback.
-    let res_txs = get(
-        &app,
-        "/api/v1/admin/finance/transactions",
-        Some(&admin_token),
-    )
-    .await;
-    assert_eq!(res_txs.status(), StatusCode::OK);
-    let txs_json = json_body(res_txs).await;
-    let tx_entry = txs_json["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["appointment_id"].as_str() == Some(apt_id.to_string().as_str()))
-        .expect("the booked appointment's transaction must be present");
-    assert_eq!(tx_entry["patient_name"].as_str().unwrap(), "Patient User");
-    assert_eq!(
-        tx_entry["doctor_name"].as_str().unwrap(),
-        "Dr. Synthetic Doctor One"
-    );
 
     // get_command_telemetry: with no active sessions left (the one session
     // was just completed above), the endpoint must still respond cleanly —
@@ -7328,7 +5980,7 @@ async fn test_normal_rejections_do_not_create_system_error_logs(pool: PgPool) {
     let slot_id = slots_json["data"][0]["id"].as_str().unwrap();
     let book_payload = serde_json::json!({
         "doctor_id": DOCTOR1_PROFILE_ID, "slot_id": slot_id,
-        "modality": "VIDEO", "gateway": "BKASH", "chief_complaint": "x"
+        "modality": "VIDEO", "chief_complaint": "x"
     });
     let res1 = post_idem(
         &app,
@@ -8090,517 +6742,6 @@ async fn test_admin_web_client_incident_accepted_and_role_bound(pool: PgPool) {
     );
 }
 
-/// Saving a patient/doctor payment method requires the platform to have an
-/// active merchant configuration for the matching provider family first
-/// (`services::payment_provider_verification`) — every test below that
-/// saves a real MPESA method must seed one first, exactly like a real
-/// deployment would need an admin to configure M-Pesa before any patient or
-/// doctor could use it.
-async fn seed_active_mpesa_platform_method(app: &axum::Router) {
-    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let res = post(
-        app,
-        "/api/v1/admin/platform-payment-methods",
-        Some(&admin),
-        &serde_json::json!({
-            "provider_code": "MPESA_PAYBILL",
-            "label": "Test Primary Paybill",
-            "masked_display": "Paybill ****1234",
-            "credentials": {"paybill": "400200", "consumer_key": "test-key", "consumer_secret": "test-secret"}
-        }),
-    )
-    .await;
-    assert_eq!(
-        res.status(),
-        StatusCode::CREATED,
-        "test setup: seeding the platform MPESA method must succeed"
-    );
-}
-
-/// Full lifecycle for a patient's saved payment methods: save (first one
-/// becomes primary automatically), save a second (stays non-primary by
-/// default since a primary already exists), explicitly switch primary,
-/// and remove. Mirrors the already-proven doctor_payout_destinations
-/// pattern applied to the paying side instead of the payout side — see
-/// migrations/20261108000001_patient_payment_methods.up.sql.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_patient_payment_methods_save_list_set_primary_remove(pool: PgPool) {
-    let (app, _pool) = test_app(pool).await;
-    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    seed_active_mpesa_platform_method(&app).await;
-
-    let first = post(
-        &app,
-        "/api/v1/patients/me/payment-methods",
-        Some(&patient),
-        &serde_json::json!({"gateway":"MPESA","account_identifier":"+254712345678"}),
-    )
-    .await;
-    assert_eq!(first.status(), StatusCode::CREATED);
-    let first_body = json_body(first).await;
-    assert_eq!(
-        first_body["data"]["is_primary"], true,
-        "a patient's very first saved method must default to primary"
-    );
-    assert_eq!(first_body["data"]["gateway"], "MPESA");
-    let first_id = first_body["data"]["id"].as_str().unwrap().to_string();
-
-    let second = post(
-        &app,
-        "/api/v1/patients/me/payment-methods",
-        Some(&patient),
-        &serde_json::json!({"gateway":"MPESA","account_identifier":"+254798765432"}),
-    )
-    .await;
-    assert_eq!(second.status(), StatusCode::CREATED);
-    let second_body = json_body(second).await;
-    assert_eq!(
-        second_body["data"]["is_primary"], false,
-        "a second method must not silently displace the existing primary"
-    );
-    let second_id = second_body["data"]["id"].as_str().unwrap().to_string();
-
-    let list =
-        json_body(get(&app, "/api/v1/patients/me/payment-methods", Some(&patient)).await).await;
-    assert_eq!(list["data"].as_array().unwrap().len(), 2);
-
-    let switched = post(
-        &app,
-        &format!("/api/v1/patients/me/payment-methods/{second_id}/set-primary"),
-        Some(&patient),
-        &serde_json::json!({}),
-    )
-    .await;
-    assert_eq!(switched.status(), StatusCode::OK);
-    let list_after_switch =
-        json_body(get(&app, "/api/v1/patients/me/payment-methods", Some(&patient)).await).await;
-    let items = list_after_switch["data"].as_array().unwrap();
-    let first_now = items.iter().find(|i| i["id"] == first_id).unwrap();
-    let second_now = items.iter().find(|i| i["id"] == second_id).unwrap();
-    assert_eq!(
-        first_now["is_primary"], false,
-        "exactly one primary at a time — the old one must be demoted"
-    );
-    assert_eq!(second_now["is_primary"], true);
-
-    assert_eq!(
-        delete(
-            &app,
-            &format!("/api/v1/patients/me/payment-methods/{first_id}"),
-            Some(&patient)
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let list_after_remove =
-        json_body(get(&app, "/api/v1/patients/me/payment-methods", Some(&patient)).await).await;
-    assert_eq!(
-        list_after_remove["data"].as_array().unwrap().len(),
-        1,
-        "a removed method must not reappear in the list"
-    );
-}
-
-/// The hard stop `services::payment_provider_verification` exists to
-/// enforce: with no active platform merchant configuration for MPESA at
-/// all, neither a patient saving a payment method nor a doctor binding a
-/// payout destination may succeed — a clear rejection, not a silent
-/// simulated pass. Deliberately does NOT call
-/// `seed_active_mpesa_platform_method`, unlike every other test in this
-/// file touching these endpoints.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_payment_method_save_rejected_without_platform_provider_configured(pool: PgPool) {
-    let (app, _pool) = test_app(pool).await;
-    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-
-    let patient_attempt = post(
-        &app,
-        "/api/v1/patients/me/payment-methods",
-        Some(&patient),
-        &serde_json::json!({"gateway":"MPESA","account_identifier":"+254712345678"}),
-    )
-    .await;
-    assert_eq!(
-        patient_attempt.status(),
-        StatusCode::CONFLICT,
-        "a patient must not be able to save an MPESA method with no platform MPESA provider configured"
-    );
-
-    let doctor_attempt = post(
-        &app,
-        "/api/v1/doctor/wallet/payout-methods/bind",
-        Some(&doctor),
-        &serde_json::json!({"method_type":"MPESA","account_identifier":"+254722333444"}),
-    )
-    .await;
-    assert_eq!(
-        doctor_attempt.status(),
-        StatusCode::CONFLICT,
-        "a doctor must not be able to bind an MPESA payout destination with no platform MPESA provider configured"
-    );
-}
-
-/// A saved payment method must be scoped to the owning patient — another
-/// patient trying to set it primary or remove it, or book a consultation
-/// with it, must be rejected (BOLA guard), not silently succeed.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_patient_cannot_use_another_patients_payment_method(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    seed_active_mpesa_platform_method(&app).await;
-    let owner = make_token(uid(PATIENT_USER_ID), "PATIENT");
-
-    // A genuine second patient, not the fixed seed account — minimal
-    // inline version of the pattern `isolation_fixture` already
-    // establishes (new user, new patient_profiles row, a real
-    // auth_sessions row so the active-session-check middleware accepts
-    // the minted token), without that fixture's unrelated cloned-appointment
-    // setup this test doesn't need.
-    let other_user =
-        hellodoctor_backend::repository::user_repo::create_patient_user(&pool, "+254700009981")
-            .await
-            .unwrap();
-    let mut other_patient = hellodoctor_backend::repository::patient_repo::find_by_user_id(
-        &pool,
-        UserId::from(uid(PATIENT_USER_ID)),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    other_patient.id = PatientProfileId::new();
-    other_patient.user_id = Some(other_user.id);
-    other_patient.full_name = "Synthetic Second Patient".into();
-    hellodoctor_backend::repository::patient_repo::insert(&pool, &other_patient)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO auth_sessions(id,user_id,token_family_id,refresh_token_hash,expires_at) VALUES(gen_random_uuid(),$1,$1,$1::text,now()+interval '1 day')")
-        .bind(other_user.id).execute(&pool).await.unwrap();
-    let other = make_token(other_user.id.into(), "PATIENT");
-
-    let saved = post(
-        &app,
-        "/api/v1/patients/me/payment-methods",
-        Some(&owner),
-        &serde_json::json!({"gateway":"MPESA","account_identifier":"+254711222333"}),
-    )
-    .await;
-    assert_eq!(saved.status(), StatusCode::CREATED);
-    let method_id = json_body(saved).await["data"]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-
-    assert_eq!(
-        post(
-            &app,
-            &format!("/api/v1/patients/me/payment-methods/{method_id}/set-primary"),
-            Some(&other),
-            &serde_json::json!({})
-        )
-        .await
-        .status(),
-        StatusCode::NOT_FOUND,
-        "another patient must not be able to promote someone else's saved method"
-    );
-    assert_eq!(
-        delete(
-            &app,
-            &format!("/api/v1/patients/me/payment-methods/{method_id}"),
-            Some(&other)
-        )
-        .await
-        .status(),
-        StatusCode::NOT_FOUND,
-        "another patient must not be able to remove someone else's saved method"
-    );
-
-    let res_slots = get(
-        &app,
-        &format!("/api/v1/doctors/{}/slots", DOCTOR1_PROFILE_ID),
-        Some(&other),
-    )
-    .await;
-    let slot_id = json_body(res_slots).await["data"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let book = post_idem(
-        &app,
-        "/api/v1/appointments/book",
-        Some(&other),
-        &serde_json::json!({"doctor_id": DOCTOR1_PROFILE_ID, "slot_id": slot_id, "modality": "VIDEO", "payment_method_id": method_id}),
-        &Uuid::new_v4().to_string(),
-    )
-    .await;
-    assert_eq!(book.status(), StatusCode::NOT_FOUND, "booking with someone else's saved payment method must be rejected, not silently charge the wrong method");
-}
-
-/// End-to-end: a patient saves a method, then books and confirms a real
-/// consultation using it by id (no `gateway` sent at all) — the resolved
-/// gateway and the method's own id must both land correctly on the
-/// resulting transaction.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_patient_can_book_using_saved_payment_method(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    seed_active_mpesa_platform_method(&app).await;
-    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
-
-    let saved = post(
-        &app,
-        "/api/v1/patients/me/payment-methods",
-        Some(&patient),
-        &serde_json::json!({"gateway":"MPESA","account_identifier":"+254733444555"}),
-    )
-    .await;
-    assert_eq!(saved.status(), StatusCode::CREATED);
-    let method_id = json_body(saved).await["data"]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-
-    let res_slots = get(
-        &app,
-        &format!("/api/v1/doctors/{}/slots", DOCTOR1_PROFILE_ID),
-        Some(&patient),
-    )
-    .await;
-    let slot_id = json_body(res_slots).await["data"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let book = post_idem(
-        &app,
-        "/api/v1/appointments/book",
-        Some(&patient),
-        &serde_json::json!({"doctor_id": DOCTOR1_PROFILE_ID, "slot_id": slot_id, "modality": "VIDEO", "payment_method_id": method_id, "chief_complaint": "Headache"}),
-        &Uuid::new_v4().to_string(),
-    )
-    .await;
-    assert_eq!(book.status(), StatusCode::CREATED);
-    let apt_id = Uuid::parse_str(
-        json_body(book).await["data"]["appointment_id"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
-
-    let stored: (String, Option<Uuid>) = sqlx::query_as(
-        "SELECT gateway::text, payment_method_id FROM transactions WHERE appointment_id=$1",
-    )
-    .bind(apt_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        stored.0, "MPESA",
-        "the gateway must be resolved from the selected saved method"
-    );
-    assert_eq!(
-        stored.1,
-        Some(Uuid::parse_str(&method_id).unwrap()),
-        "the transaction must record which saved method was actually used"
-    );
-}
-
-/// A neither-gateway-nor-payment_method_id booking request must be rejected
-/// with a clear validation error, not silently default to anything.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_book_appointment_requires_gateway_or_payment_method(pool: PgPool) {
-    let (app, _pool) = test_app(pool).await;
-    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let res_slots = get(
-        &app,
-        &format!("/api/v1/doctors/{}/slots", DOCTOR1_PROFILE_ID),
-        Some(&patient),
-    )
-    .await;
-    let slot_id = json_body(res_slots).await["data"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let book = post_idem(
-        &app,
-        "/api/v1/appointments/book",
-        Some(&patient),
-        &serde_json::json!({"doctor_id": DOCTOR1_PROFILE_ID, "slot_id": slot_id, "modality": "VIDEO"}),
-        &Uuid::new_v4().to_string(),
-    )
-    .await;
-    assert_eq!(book.status(), StatusCode::UNPROCESSABLE_ENTITY);
-}
-
-/// Admin-only CRUD for the platform's own merchant/collection
-/// configuration: save (first for a provider_code becomes primary
-/// automatically), a Doctor/Patient session must be denied outright, and
-/// deactivating removes it from the active list. See
-/// migrations/20261108000002_platform_payment_methods.up.sql.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_platform_payment_methods_admin_only_crud(pool: PgPool) {
-    let (app, _pool) = test_app(pool).await;
-    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
-
-    let denied_doctor = post(
-        &app,
-        "/api/v1/admin/platform-payment-methods",
-        Some(&doctor),
-        &serde_json::json!({"provider_code":"MPESA_PAYBILL","label":"Primary Paybill","masked_display":"Paybill ****1234","credentials":{"paybill":"400200"}}),
-    )
-    .await;
-    assert_eq!(denied_doctor.status(), StatusCode::FORBIDDEN);
-    let denied_patient = post(
-        &app,
-        "/api/v1/admin/platform-payment-methods",
-        Some(&patient),
-        &serde_json::json!({"provider_code":"MPESA_PAYBILL","label":"Primary Paybill","masked_display":"Paybill ****1234","credentials":{"paybill":"400200"}}),
-    )
-    .await;
-    assert_eq!(denied_patient.status(), StatusCode::FORBIDDEN);
-
-    let created = post(
-        &app,
-        "/api/v1/admin/platform-payment-methods",
-        Some(&admin),
-        &serde_json::json!({"provider_code":"MPESA_PAYBILL","label":"Primary Paybill","masked_display":"Paybill ****1234","credentials":{"paybill":"400200","consumer_key":"synthetic-key","consumer_secret":"synthetic-secret"}}),
-    )
-    .await;
-    assert_eq!(created.status(), StatusCode::CREATED);
-    let created_body = json_body(created).await;
-    assert_eq!(
-        created_body["data"]["is_primary"], true,
-        "the first saved method for a provider_code must default to primary"
-    );
-    assert!(
-        created_body["data"].get("credentials_encrypted").is_none(),
-        "encrypted credentials must never reach any client response"
-    );
-    assert!(
-        created_body["data"].get("credentials").is_none(),
-        "raw credentials must never reach any client response"
-    );
-    let id = created_body["data"]["id"].as_str().unwrap().to_string();
-
-    let listed =
-        json_body(get(&app, "/api/v1/admin/platform-payment-methods", Some(&admin)).await).await;
-    assert_eq!(listed["data"].as_array().unwrap().len(), 1);
-
-    assert_eq!(
-        delete(
-            &app,
-            &format!("/api/v1/admin/platform-payment-methods/{id}"),
-            Some(&admin)
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let listed_after =
-        json_body(get(&app, "/api/v1/admin/platform-payment-methods", Some(&admin)).await).await;
-    assert_eq!(
-        listed_after["data"].as_array().unwrap().len(),
-        0,
-        "a deactivated method must not appear in the active list"
-    );
-}
-
-/// The production-grade doctor payout binding flow — "the configured Kenya
-/// provider binding flow" `set_payout_method`'s own error message refers to
-/// but which never existed before this. Reachable in every environment
-/// (unlike `dev_bind_payout_method`), writes to `doctor_payout_destinations`
-/// (the table Admin's payout routing actually reads, unlike the legacy
-/// `set_payout_method`/`doctor_payout_methods` pair), and the readiness this
-/// produces must actually show up in Admin's own routing view.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_doctor_bind_payout_destination_reaches_admin_routing(pool: PgPool) {
-    let (app, _pool) = test_app(pool).await;
-    seed_active_mpesa_platform_method(&app).await;
-    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
-
-    // Seeding already gives every doctor a DEV_SIMULATED destination (see
-    // seed.rs's own `create_dev_payout_destination` calls — confirmed
-    // directly, not assumed), so this is NOT actually this doctor's first
-    // destination and must not implicitly become primary on its own; the
-    // explicit `make_primary: true` below is this doctor deliberately
-    // replacing the dev fixture with a real bound destination.
-    let bound = post(
-        &app,
-        "/api/v1/doctor/wallet/payout-methods/bind",
-        Some(&doctor),
-        &serde_json::json!({"method_type":"MPESA","account_identifier":"+254722333444","make_primary":true}),
-    )
-    .await;
-    assert_eq!(bound.status(), StatusCode::OK);
-    let bound_body = json_body(bound).await;
-    assert_eq!(bound_body["data"]["is_primary"], true);
-    assert_eq!(bound_body["data"]["payout_capable"], true);
-    let destination_id = bound_body["data"]["id"].as_str().unwrap().to_string();
-
-    let routing = json_body(
-        get(
-            &app,
-            &format!(
-                "/api/v1/admin/finance/payout-routing?month={}",
-                Utc::now().format("%Y-%m")
-            ),
-            Some(&admin),
-        )
-        .await,
-    )
-    .await;
-    let row = routing["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["doctor_id"] == DOCTOR1_PROFILE_ID)
-        .expect("the bound doctor must appear in Admin's payout routing view");
-    assert_ne!(
-        row["readiness"], "PAYOUT_SETUP_REQUIRED",
-        "a real, bound payout destination must not show as unset in Admin's routing view"
-    );
-
-    let second = post(
-        &app,
-        "/api/v1/doctor/wallet/payout-methods/bind",
-        Some(&doctor),
-        &serde_json::json!({"method_type":"MPESA","account_identifier":"+254788999000"}),
-    )
-    .await;
-    assert_eq!(second.status(), StatusCode::OK);
-    assert_eq!(
-        json_body(second).await["data"]["is_primary"],
-        false,
-        "a second destination must not silently displace the existing primary"
-    );
-    let second_id = json_body(post(
-        &app,
-        "/api/v1/doctor/wallet/payout-methods/bind",
-        Some(&doctor),
-        &serde_json::json!({"method_type":"MPESA","account_identifier":"+254788999001","make_primary":false}),
-    ).await).await["data"]["id"].as_str().unwrap().to_string();
-
-    let switched = post(
-        &app,
-        "/api/v1/doctor/wallet/payout-methods/set-primary",
-        Some(&doctor),
-        &serde_json::json!({"destination_id": second_id}),
-    )
-    .await;
-    assert_eq!(switched.status(), StatusCode::OK);
-
-    let final_list =
-        json_body(get(&app, "/api/v1/doctor/wallet/payout-methods", Some(&doctor)).await).await;
-    let items = final_list["data"].as_array().unwrap();
-    let first_dest = items.iter().find(|i| i["id"] == destination_id).unwrap();
-    assert_eq!(
-        first_dest["is_primary"], false,
-        "exactly one primary destination at a time"
-    );
-    let _ = items; // keep for readability of the above lookups
-}
-
 #[sqlx::test(migrations = "./migrations")]
 async fn test_client_incident_auth_and_server_controlled_fields(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
@@ -9289,137 +7430,6 @@ async fn test_document_download_url_enforces_ownership(pool: PgPool) {
     assert_eq!(res_wrong_appointment.status(), StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn test_wallet_credited_exactly_once_under_concurrent_completion(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let doctor1_token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
-    start_consultation(&pool, apt_id).await;
-
-    let apt = appointment_repo::find_by_id(&pool, apt_id)
-        .await
-        .unwrap()
-        .unwrap();
-
-    let mut handles = Vec::new();
-    for _ in 0..20 {
-        let app = app.clone();
-        let token = doctor1_token.clone();
-        let uri = format!("/api/v1/consultations/{}/complete", apt_id);
-        handles.push(tokio::spawn(async move {
-            post(
-                &app,
-                &uri,
-                Some(&token),
-                &serde_json::json!({ "outcome": "COMPLETED_WITH_RX" }),
-            )
-            .await
-            .status()
-        }));
-    }
-    let mut ok_count = 0;
-    for h in handles {
-        if h.await.unwrap() == StatusCode::OK {
-            ok_count += 1;
-        }
-    }
-    assert!(
-        ok_count >= 1,
-        "at least one of the 20 concurrent completion calls must succeed"
-    );
-
-    let wallet = wallet_repo::get_or_default(&pool, DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)))
-        .await
-        .unwrap();
-    assert_eq!(
-        wallet.lifetime_gross, apt.consultation_fee,
-        "20 concurrent completion calls for the SAME appointment must credit the wallet exactly \
-         once (the real bug this regression test guards: a stale payment_status snapshot read \
-         before the fix let every concurrent call pass the check and credit the wallet)"
-    );
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn test_consultation_wallet_failure_rolls_back_and_failed_payment_cannot_complete(
-    pool: PgPool,
-) {
-    let (app, pool) = test_app(pool).await;
-    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let (appointment, _) = book_and_confirm(&app, &patient).await;
-    start_consultation(&pool, appointment).await;
-    let uri = format!("/api/v1/consultations/{appointment}/complete");
-    let payload = serde_json::json!({"outcome":"COMPLETED_WITH_RX"});
-    sqlx::query("CREATE FUNCTION audit_reject_wallet_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Injected wallet write failure'; END $$")
-        .execute(&pool).await.unwrap();
-    sqlx::query("CREATE TRIGGER audit_reject_wallet_write BEFORE INSERT OR UPDATE ON doctor_wallets FOR EACH ROW EXECUTE FUNCTION audit_reject_wallet_write()")
-        .execute(&pool).await.unwrap();
-    assert_eq!(
-        post(&app, &uri, Some(&doctor), &payload).await.status(),
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
-    let state: (String,String) = sqlx::query_as("SELECT a.status::text,t.payment_status::text FROM appointments a JOIN transactions t ON t.appointment_id=a.id WHERE a.id=$1")
-        .bind(appointment).fetch_one(&pool).await.unwrap();
-    // The rollback restores the state before completion: the call had
-    // started (IN_CONSULTATION), nothing was settled.
-    assert_eq!(
-        state,
-        ("IN_CONSULTATION".into(), "PAYMENT_HELD".into()),
-        "wallet failure must roll back clinical completion and settlement"
-    );
-    sqlx::query("DROP TRIGGER audit_reject_wallet_write ON doctor_wallets")
-        .execute(&pool)
-        .await
-        .unwrap();
-    // A confirmed obligation cannot be reset to FAILED merely to build a
-    // fixture. Preserve that invariant and exercise failed-payment completion
-    // with a separate, genuinely unconfirmed booking instead.
-    assert!(
-        sqlx::query("UPDATE transactions SET payment_status='FAILED' WHERE appointment_id=$1")
-            .bind(appointment)
-            .execute(&pool)
-            .await
-            .is_err()
-    );
-    let (failed_appointment, _) = book_pending_payment(&app, &patient, None).await;
-    sqlx::query("UPDATE transactions SET payment_status='FAILED' WHERE appointment_id=$1")
-        .bind(failed_appointment)
-        .execute(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        post(
-            &app,
-            &format!("/api/v1/consultations/{failed_appointment}/complete"),
-            Some(&doctor),
-            &payload
-        )
-        .await
-        .status(),
-        StatusCode::CONFLICT
-    );
-    let wallet = wallet_repo::get_or_default(&pool, DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)))
-        .await
-        .unwrap();
-    assert_eq!(wallet.lifetime_net, bigdecimal::BigDecimal::from(0));
-    assert_eq!(
-        post(&app, &uri, Some(&doctor), &payload).await.status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        post(&app, &uri, Some(&doctor), &payload).await.status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        wallet_repo::get_or_default(&pool, DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)))
-            .await
-            .unwrap()
-            .lifetime_net,
-        bigdecimal::BigDecimal::from(640)
-    );
-}
-
 /// Business-logic ordering abuse: completing a CANCELLED consultation must be
 /// a clean rejection, never a 500 and never a silently-accepted state
 /// transition. `doctor_complete_consultation` only allows
@@ -9457,308 +7467,6 @@ async fn test_complete_consultation_rejects_cancelled_appointment(pool: PgPool) 
         state,
         ("CANCELLED".into(), None),
         "a cancelled appointment must not be silently transitioned to completed"
-    );
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn test_disbursement_claims_each_transaction_at_most_once_under_concurrency(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let doctor1_token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let admin_token = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
-
-    let res_comp = post(
-        &app,
-        &format!("/api/v1/consultations/{}/complete", apt_id),
-        Some(&doctor1_token),
-        &serde_json::json!({ "outcome": "COMPLETED_NO_RX" }),
-    )
-    .await;
-    assert_eq!(res_comp.status(), StatusCode::OK);
-
-    let wallet_before =
-        wallet_repo::get_or_default(&pool, DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)))
-            .await
-            .unwrap();
-    assert!(
-        wallet_before.pending_disbursement > 0,
-        "precondition: completing the consultation must have credited a real pending amount"
-    );
-
-    let month_start = Utc::now().date_naive().with_day(1).unwrap();
-    let month_end = (month_start + Duration::days(32)).with_day(1).unwrap() - Duration::days(1);
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/doctor/wallet/payout-methods/dev-bind",
-            Some(&doctor1_token),
-            &serde_json::json!({"method_type":"MPESA"})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/admin/finance/periods/finalize",
-            Some(&admin_token),
-            &serde_json::json!({"year":month_start.year(),"month":month_start.month()})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-
-    let mut handles = Vec::new();
-    for _ in 0..10 {
-        let app = app.clone();
-        let token = admin_token.clone();
-        handles.push(tokio::spawn(async move {
-            post(
-                &app,
-                "/api/v1/admin/disbursements/initiate",
-                Some(&token),
-                &serde_json::json!({ "period_start": month_start, "period_end": month_end }),
-            )
-            .await
-        }));
-    }
-    let mut prepared = 0;
-    let mut denied = 0;
-    for h in handles {
-        let response = h.await.unwrap();
-        match response.status() {
-            StatusCode::CREATED => prepared += 1,
-            StatusCode::CONFLICT => {
-                let body = json_body(response).await;
-                assert_eq!(body["error"]["code"], "RESOURCE_CONFLICT");
-                denied += 1;
-            }
-            _ => {
-                assert_controlled_shedding(response).await;
-                denied += 1;
-            }
-        }
-    }
-    assert_eq!(prepared, 1);
-    assert_eq!(denied, 9);
-    let batches: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM disbursement_batches")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(batches, 1, "retries cannot create empty financial batches");
-
-    let wallet_after =
-        wallet_repo::get_or_default(&pool, DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)))
-            .await
-            .unwrap();
-    assert_eq!(
-        wallet_after.pending_disbursement, wallet_before.pending_disbursement,
-        "preparation must not mark the payable wallet balance as paid"
-    );
-
-    // Ground truth, not just the wallet's own bookkeeping: sum every
-    // disbursement_item ever created for this doctor across all 10 calls —
-    // it must equal the original pending amount exactly, proving no
-    // transaction was paid out by more than one of the concurrent batches.
-    let items =
-        wallet_repo::list_items_for_doctor(&pool, DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)))
-            .await
-            .unwrap();
-    let total_items_net = items
-        .iter()
-        .fold(bigdecimal::BigDecimal::from(0), |acc, i| {
-            acc + &i.net_amount
-        });
-    assert_eq!(
-        total_items_net, wallet_before.pending_disbursement,
-        "the settled transaction must be claimed by exactly one of the 10 concurrent disbursement \
-         calls, not paid out by more than one (the real bug this regression test guards)"
-    );
-}
-
-/// Extends the `initiate`-stage concurrency regression immediately above to
-/// the two LATER stages of the same disbursement item lifecycle: `approve`
-/// and `confirm-paid`. Both use the same conditional-UPDATE-affects-at-most-
-/// one-row pattern (`wallet_repo::approve_disbursement_item`,
-/// `wallet_repo::confirm_disbursement_item_paid`) — this proves each stage
-/// really does yield exactly one economic effect under genuine concurrent
-/// racing on the SAME item, not merely under sequential retry (already
-/// covered by `test_payout_paid_notification_fires_once_for_genuine_confirmation`
-/// below, which retries one-at-a-time rather than racing).
-#[sqlx::test(migrations = "./migrations")]
-async fn test_disbursement_approve_and_confirm_paid_race_single_economic_effect(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let doctor1_token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let admin_token = make_token(uid(ADMIN_USER_ID), "ADMIN");
-
-    insert_real_payout_destination(&pool, uid(DOCTOR1_PROFILE_ID)).await;
-    let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
-    assert_eq!(
-        post(
-            &app,
-            &format!("/api/v1/consultations/{}/complete", apt_id),
-            Some(&doctor1_token),
-            &serde_json::json!({ "outcome": "COMPLETED_NO_RX" }),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-
-    let month_start = Utc::now().date_naive().with_day(1).unwrap();
-    let month_end = (month_start + Duration::days(32)).with_day(1).unwrap() - Duration::days(1);
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/admin/finance/periods/finalize",
-            Some(&admin_token),
-            &serde_json::json!({"year":month_start.year(),"month":month_start.month()}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/admin/disbursements/initiate",
-            Some(&admin_token),
-            &serde_json::json!({ "period_start": month_start, "period_end": month_end }),
-        )
-        .await
-        .status(),
-        StatusCode::CREATED
-    );
-    let item_id: Uuid = sqlx::query_scalar("SELECT id FROM disbursement_items WHERE doctor_id=$1")
-        .bind(uid(DOCTOR1_PROFILE_ID))
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-
-    // Race 1: 15 concurrent `approve` calls against the same PENDING_APPROVAL item.
-    let mut handles = Vec::new();
-    for _ in 0..15 {
-        let app = app.clone();
-        let token = admin_token.clone();
-        let uri = format!("/api/v1/admin/disbursements/{}/approve", item_id);
-        handles.push(tokio::spawn(async move {
-            post(&app, &uri, Some(&token), &serde_json::json!({})).await
-        }));
-    }
-    let mut approve_ok = 0;
-    let mut approve_denied = 0;
-    for h in handles {
-        let response = h.await.unwrap();
-        let status = response.status();
-        if status == StatusCode::OK {
-            approve_ok += 1;
-        } else if status == StatusCode::CONFLICT {
-            assert_eq!(
-                json_body(response).await["error"]["code"],
-                "RESOURCE_CONFLICT"
-            );
-            approve_denied += 1;
-        } else {
-            assert_controlled_shedding(response).await;
-            approve_denied += 1;
-        }
-    }
-    assert_eq!(
-        approve_ok, 1,
-        "exactly one of 15 concurrent approve calls on the same item must succeed"
-    );
-    assert_eq!(approve_denied, 14);
-
-    let status_after_approve: String =
-        sqlx::query_scalar("SELECT status FROM disbursement_items WHERE id=$1")
-            .bind(item_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(status_after_approve, "APPROVED");
-
-    // Race 2: 15 concurrent `confirm-paid` calls against the now-APPROVED
-    // item, each with its own distinct gateway_reference (as genuinely
-    // distinct concurrent Finance operators submitting the same real-world
-    // payout confirmation would).
-    let mut handles = Vec::new();
-    for i in 0..15 {
-        let app = app.clone();
-        let token = admin_token.clone();
-        let uri = format!("/api/v1/admin/disbursements/{}/confirm-paid", item_id);
-        let reference = format!("MPESA-RACE-{i:03}");
-        handles.push(tokio::spawn(async move {
-            post(
-                &app,
-                &uri,
-                Some(&token),
-                &serde_json::json!({ "gateway_reference": reference }),
-            )
-            .await
-        }));
-    }
-    let mut confirm_ok = 0;
-    let mut confirm_denied = 0;
-    for h in handles {
-        let response = h.await.unwrap();
-        let status = response.status();
-        if status == StatusCode::OK {
-            confirm_ok += 1;
-        } else if status == StatusCode::CONFLICT {
-            assert_eq!(
-                json_body(response).await["error"]["code"],
-                "RESOURCE_CONFLICT"
-            );
-            confirm_denied += 1;
-        } else {
-            assert_controlled_shedding(response).await;
-            confirm_denied += 1;
-        }
-    }
-    assert_eq!(
-        confirm_ok, 1,
-        "exactly one of 15 concurrent confirm-paid calls on the same item must succeed"
-    );
-    assert_eq!(confirm_denied, 14);
-
-    let (final_status, paid_at, gateway_reference): (
-        String,
-        Option<DateTime<Utc>>,
-        Option<String>,
-    ) = sqlx::query_as(
-        "SELECT status, paid_at, gateway_reference FROM disbursement_items WHERE id=$1",
-    )
-    .bind(item_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(final_status, "PAID");
-    assert!(
-        paid_at.is_some(),
-        "a genuinely confirmed payout must record paid_at exactly once"
-    );
-    assert!(
-        gateway_reference
-            .as_deref()
-            .is_some_and(|r| r.starts_with("MPESA-RACE-")),
-        "gateway_reference must reflect exactly the one winning concurrent confirmation, got {gateway_reference:?}"
-    );
-
-    let notification_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM notifications WHERE user_id=$1 AND type='PAYOUT_PAID' AND related_entity_id=$2",
-    )
-    .bind(uid(DOCTOR1_USER_ID))
-    .bind(item_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        notification_count, 1,
-        "exactly one PAYOUT_PAID notification must fire despite 15 concurrent confirm-paid attempts"
     );
 }
 
@@ -9811,7 +7519,7 @@ async fn test_grievance_cannot_be_adjudicated_twice(pool: PgPool) {
     // overwrite the first decision or insert a second adjudication record.
     let res_second = post(
         &app,
-        &format!("/api/v1/admin/grievances/{}/refund", grv_id),
+        &format!("/api/v1/admin/grievances/{}/warn", grv_id),
         Some(&admin_token),
         &serde_json::json!({ "audit_notes": "Attempting to override the prior decision." }),
     )
@@ -10414,7 +8122,6 @@ async fn test_doctor_contract_endpoints_and_qna_authorization(pool: PgPool) {
         "/api/v1/doctor/slots",
         "/api/v1/doctor/appointments",
         "/api/v1/doctor/chats",
-        "/api/v1/doctor/wallet/ledger",
         "/api/v1/doctor/qna/questions",
     ] {
         assert_eq!(
@@ -10561,19 +8268,6 @@ async fn test_doctor_lists_include_patient_display_name(pool: PgPool) {
         Some(expected_name.as_str())
     );
 
-    let ledger =
-        json_body(get(&app, "/api/v1/doctor/wallet/ledger", Some(&doctor_token)).await).await;
-    let ledger_row = ledger["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["appointment_id"].as_str() == Some(&apt_id.to_string()))
-        .expect("the settled transaction for this appointment must be in the doctor's own ledger");
-    assert_eq!(
-        ledger_row["patient_display_name"].as_str(),
-        Some(expected_name.as_str())
-    );
-
     // list_own_slots has the identical gap: a booked slot must carry the
     // appointment/patient that booked it, while an untouched available slot
     // must keep returning null (LEFT JOIN must not fabricate a match).
@@ -10654,8 +8348,6 @@ async fn test_doctor_queue_shows_upcoming_consultations_first(pool: PgPool) {
                 slot_id,
                 modality: Modality::Video,
                 status,
-                payment_policy: PaymentPolicy::Required,
-                consultation_fee: bigdecimal::BigDecimal::from(500),
                 clinical_outcome: None,
                 completed_at: if status == AppointmentStatus::Completed {
                     Some(start)
@@ -10700,8 +8392,6 @@ async fn test_doctor_queue_shows_upcoming_consultations_first(pool: PgPool) {
                 slot_id,
                 modality: Modality::Video,
                 status: AppointmentStatus::Cancelled,
-                payment_policy: PaymentPolicy::Required,
-                consultation_fee: bigdecimal::BigDecimal::from(500),
                 clinical_outcome: None,
                 completed_at: None,
                 created_at: Utc::now(),
@@ -11167,59 +8857,6 @@ async fn test_reject_doctor_professional_registration_creates_exactly_one_notifi
     );
 }
 
-/// `EARNING_CREDITED`: fires exactly once even if `complete_consultation` is
-/// called twice for the same appointment (the underlying SQL function is
-/// already idempotent on the wallet credit itself — this proves the
-/// notification layered on top inherits that same exactly-once property).
-#[sqlx::test(migrations = "./migrations")]
-async fn test_duplicate_consultation_completion_creates_one_earning_notification(pool: PgPool) {
-    let (app, pool, state) = test_app_and_state(pool).await;
-    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let doctor_token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
-
-    for _ in 0..2 {
-        let res = post(
-            &app,
-            &format!("/api/v1/consultations/{apt_id}/complete"),
-            Some(&doctor_token),
-            &serde_json::json!({ "outcome": "COMPLETED_NO_RX" }),
-        )
-        .await;
-        assert_eq!(res.status(), StatusCode::OK);
-    }
-
-    let (count,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND type = 'EARNING_CREDITED' \
-         AND related_entity_id = $2",
-    )
-    .bind(uid(DOCTOR1_USER_ID))
-    .bind(apt_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        count, 1,
-        "completing the same consultation twice must credit and notify exactly once"
-    );
-
-    let notif: (String,) = sqlx::query_as(
-        "SELECT body FROM notifications WHERE user_id = $1 AND type = 'EARNING_CREDITED' \
-         AND related_entity_id = $2",
-    )
-    .bind(uid(DOCTOR1_USER_ID))
-    .bind(apt_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert!(
-        notif.0.contains("credited"),
-        "earning notification body should read naturally: {}",
-        notif.0
-    );
-    let _ = &state; // state kept alive for pool role lifetime
-}
-
 /// Daily summary scheduler: exactly one `DAILY_CONSULTATION_SUMMARY` per
 /// Doctor per Kenya-local calendar day, with the correct eligible (non
 /// cancelled/expired) appointment count, and a second run on the same day
@@ -11266,8 +8903,6 @@ async fn test_daily_summary_scheduler_is_exactly_once_per_doctor_per_day(pool: P
             slot_id,
             modality: Modality::Video,
             status: AppointmentStatus::Confirmed,
-            payment_policy: PaymentPolicy::Required,
-            consultation_fee: bigdecimal::BigDecimal::from(500),
             clinical_outcome: None,
             completed_at: None,
             created_at: Utc::now(),
@@ -11614,8 +9249,6 @@ async fn test_daily_summary_excludes_cancelled_appointments_from_count(pool: PgP
                 slot_id,
                 modality: Modality::Video,
                 status: AppointmentStatus::Confirmed,
-                payment_policy: PaymentPolicy::Required,
-                consultation_fee: bigdecimal::BigDecimal::from(500),
                 clinical_outcome: None,
                 completed_at: None,
                 created_at: Utc::now(),
@@ -11653,8 +9286,6 @@ async fn test_daily_summary_excludes_cancelled_appointments_from_count(pool: PgP
             slot_id: cancelled_slot_id,
             modality: Modality::Video,
             status: AppointmentStatus::Cancelled,
-            payment_policy: PaymentPolicy::Required,
-            consultation_fee: bigdecimal::BigDecimal::from(500),
             clinical_outcome: None,
             completed_at: None,
             created_at: Utc::now(),
@@ -11747,295 +9378,6 @@ async fn test_t15_reminder_exact_boundary_times(pool: PgPool) {
     );
 }
 
-/// Inserts a real (non-`DEV_SIMULATED`), primary, payout-capable Kenya
-/// payout destination directly, bypassing the dev-bind HTTP fixture (which
-/// always creates a `DEV_SIMULATED` destination) — needed to exercise the
-/// genuine-provider-confirmed `PAYOUT_PAID` path.
-async fn insert_real_payout_destination(pool: &PgPool, doctor_profile_id: Uuid) -> Uuid {
-    // Seed data already gives every seeded doctor a DEV_SIMULATED primary KES
-    // destination; demote it first so this real one can become the unique
-    // active primary (mirrors `wallet_repo::create_dev_payout_destination`'s
-    // own demote-then-insert pattern).
-    sqlx::query(
-        "UPDATE doctor_payout_destinations SET is_primary=FALSE, updated_at=NOW() WHERE doctor_id=$1 AND currency='KES'",
-    )
-    .bind(doctor_profile_id)
-    .execute(pool)
-    .await
-    .unwrap();
-    let id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO doctor_payout_destinations (id, doctor_id, provider_code, method_type, currency, provider_reference, masked_destination, binding_status, verification_status, payout_capable, is_primary) \
-         VALUES ($1, $2, 'MPESA_DARAJA', 'MPESA', 'KES', 'mpesa-ref-prod-001', '****5678', 'ACTIVE', 'VERIFIED', TRUE, TRUE)",
-    )
-    .bind(id)
-    .bind(doctor_profile_id)
-    .execute(pool)
-    .await
-    .unwrap();
-    id
-}
-
-/// `PAYOUT_PAID` is fired exactly once, in the same transaction as the
-/// status transition, for a disbursement item that genuinely reaches a
-/// real-provider-confirmed `PAID` state via
-/// `POST /admin/disbursements/:item_id/confirm-paid` — and a retried
-/// confirmation (already `PAID`) must not duplicate it.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_payout_paid_notification_fires_once_for_genuine_confirmation(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let doctor1_token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let admin_token = make_token(uid(ADMIN_USER_ID), "ADMIN");
-
-    insert_real_payout_destination(&pool, uid(DOCTOR1_PROFILE_ID)).await;
-
-    let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
-    let comp_payload = serde_json::json!({ "outcome": "COMPLETED_NO_RX" });
-    assert_eq!(
-        post(
-            &app,
-            &format!("/api/v1/consultations/{}/complete", apt_id),
-            Some(&doctor1_token),
-            &comp_payload,
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-
-    let month_start = Utc::now().date_naive().with_day(1).unwrap();
-    let month_end = (month_start + Duration::days(32)).with_day(1).unwrap() - Duration::days(1);
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/admin/finance/periods/finalize",
-            Some(&admin_token),
-            &serde_json::json!({"year":month_start.year(),"month":month_start.month()}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let res_initiate = post(
-        &app,
-        "/api/v1/admin/disbursements/initiate",
-        Some(&admin_token),
-        &serde_json::json!({ "period_start": month_start, "period_end": month_end }),
-    )
-    .await;
-    assert_eq!(res_initiate.status(), StatusCode::CREATED);
-    let item_id: Uuid = sqlx::query_scalar("SELECT id FROM disbursement_items WHERE doctor_id=$1")
-        .bind(uid(DOCTOR1_PROFILE_ID))
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-
-    assert_eq!(
-        post(
-            &app,
-            &format!("/api/v1/admin/disbursements/{}/approve", item_id),
-            Some(&admin_token),
-            &serde_json::json!({}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-
-    let res_confirm = post(
-        &app,
-        &format!("/api/v1/admin/disbursements/{}/confirm-paid", item_id),
-        Some(&admin_token),
-        &serde_json::json!({ "gateway_reference": "MPESA-CONFIRM-0001" }),
-    )
-    .await;
-    assert_eq!(res_confirm.status(), StatusCode::OK);
-
-    let status: String = sqlx::query_scalar("SELECT status FROM disbursement_items WHERE id=$1")
-        .bind(item_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(status, "PAID");
-
-    let (count, body): (i64, String) = {
-        let rows: Vec<(String,)> = sqlx::query_as(
-            "SELECT body FROM notifications WHERE user_id=$1 AND type='PAYOUT_PAID' AND related_entity_id=$2",
-        )
-        .bind(uid(DOCTOR1_USER_ID))
-        .bind(item_id)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        (
-            rows.len() as i64,
-            rows.first().map(|r| r.0.clone()).unwrap_or_default(),
-        )
-    };
-    assert_eq!(
-        count, 1,
-        "a genuinely confirmed payout must get exactly one PAYOUT_PAID notification"
-    );
-    assert!(
-        body.contains("640"),
-        "body should mention the net payout amount: {body}"
-    );
-
-    // Retrying the confirmation against an item that already left
-    // APPROVED/PROCESSING must fail, not duplicate the notification.
-    let res_retry = post(
-        &app,
-        &format!("/api/v1/admin/disbursements/{}/confirm-paid", item_id),
-        Some(&admin_token),
-        &serde_json::json!({ "gateway_reference": "MPESA-CONFIRM-0002" }),
-    )
-    .await;
-    assert_eq!(res_retry.status(), StatusCode::CONFLICT);
-    let (count_after,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM notifications WHERE user_id=$1 AND type='PAYOUT_PAID' AND related_entity_id=$2",
-    )
-    .bind(uid(DOCTOR1_USER_ID))
-    .bind(item_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        count_after, 1,
-        "a retried confirmation must not duplicate the notification"
-    );
-}
-
-/// `PAYOUT_PAID` must never fire for an item that is merely
-/// PENDING_APPROVAL/APPROVED/PROCESSING (i.e. the confirm-paid action was
-/// never actually invoked and accepted), nor for a `DEV_SIMULATED` payout
-/// destination even once APPROVED — the confirm-paid endpoint itself must
-/// reject that case outright.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_payout_paid_notification_never_fires_for_unapproved_or_dev_simulated_items(
-    pool: PgPool,
-) {
-    let (app, pool) = test_app(pool).await;
-    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let doctor1_token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let admin_token = make_token(uid(ADMIN_USER_ID), "ADMIN");
-
-    // Dev-bind creates a DEV_SIMULATED destination, matching
-    // `test_monthly_finance_disbursement_batch`'s existing fixture pattern.
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/doctor/wallet/payout-methods/dev-bind",
-            Some(&doctor1_token),
-            &serde_json::json!({"method_type":"MPESA"}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-
-    let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
-    let comp_payload = serde_json::json!({ "outcome": "COMPLETED_NO_RX" });
-    assert_eq!(
-        post(
-            &app,
-            &format!("/api/v1/consultations/{}/complete", apt_id),
-            Some(&doctor1_token),
-            &comp_payload,
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-
-    let month_start = Utc::now().date_naive().with_day(1).unwrap();
-    let month_end = (month_start + Duration::days(32)).with_day(1).unwrap() - Duration::days(1);
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/admin/finance/periods/finalize",
-            Some(&admin_token),
-            &serde_json::json!({"year":month_start.year(),"month":month_start.month()}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        post(
-            &app,
-            "/api/v1/admin/disbursements/initiate",
-            Some(&admin_token),
-            &serde_json::json!({ "period_start": month_start, "period_end": month_end }),
-        )
-        .await
-        .status(),
-        StatusCode::CREATED
-    );
-    let item_id: Uuid = sqlx::query_scalar("SELECT id FROM disbursement_items WHERE doctor_id=$1")
-        .bind(uid(DOCTOR1_PROFILE_ID))
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-
-    // Still PENDING_APPROVAL: confirm-paid must reject it.
-    let res_pending = post(
-        &app,
-        &format!("/api/v1/admin/disbursements/{}/confirm-paid", item_id),
-        Some(&admin_token),
-        &serde_json::json!({ "gateway_reference": "SHOULD-NOT-APPLY" }),
-    )
-    .await;
-    assert_eq!(res_pending.status(), StatusCode::CONFLICT);
-
-    // Now approve it (still DEV_SIMULATED underneath) and try again.
-    assert_eq!(
-        post(
-            &app,
-            &format!("/api/v1/admin/disbursements/{}/approve", item_id),
-            Some(&admin_token),
-            &serde_json::json!({}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let res_dev_simulated = post(
-        &app,
-        &format!("/api/v1/admin/disbursements/{}/confirm-paid", item_id),
-        Some(&admin_token),
-        &serde_json::json!({ "gateway_reference": "SHOULD-NOT-APPLY-EITHER" }),
-    )
-    .await;
-    assert_eq!(
-        res_dev_simulated.status(),
-        StatusCode::CONFLICT,
-        "a DEV_SIMULATED destination must never be confirmed as genuinely paid"
-    );
-
-    let status: String = sqlx::query_scalar("SELECT status FROM disbursement_items WHERE id=$1")
-        .bind(item_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        status, "APPROVED",
-        "a DEV_SIMULATED item must never reach PAID"
-    );
-
-    let (count,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM notifications WHERE user_id=$1 AND type='PAYOUT_PAID'",
-    )
-    .bind(uid(DOCTOR1_USER_ID))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        count, 0,
-        "no PAYOUT_PAID notification may exist without a genuine confirmation"
-    );
-}
-
 /// Push-token ownership: a device token registered by Doctor 1 must never be
 /// readable/usable by Doctor 2, and logout disables (not deletes) it.
 #[sqlx::test(migrations = "./migrations")]
@@ -12111,7 +9453,7 @@ async fn test_push_token_ownership_and_logout_disable(pool: PgPool) {
 // ============================================================================
 // Notification Milestone 1 — Essential Transactional Events
 // (BOOKING_CONFIRMED, BOOKING_RESCHEDULED, PRESCRIPTION_AVAILABLE, and the
-// REFUND_APPROVED/REFUND_PROCESSING/REFUND_COMPLETED lifecycle).
+// notification lifecycle).
 // ============================================================================
 
 /// Positive: the real payment webhook (`book_and_confirm`'s end-to-end HTTP
@@ -12387,191 +9729,6 @@ async fn test_prescription_available_notifies_once_not_per_page(pool: PgPool) {
     assert_eq!(rows[0].1, format!("prescription-available:{appointment}"));
 }
 
-/// Full refund lifecycle via the real HTTP endpoints (mirrors
-/// `test_refund_request_has_a_finance_resolution_lifecycle`'s own flow):
-/// REFUND_APPROVED on adjudication, REFUND_PROCESSING on the PROCESSING
-/// transition, REFUND_COMPLETED only once a real `provider_reference`
-/// confirms the REFUNDED transition — never claiming paid on approval alone.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_refund_lifecycle_notifications(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let admin_token = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
-
-    let session = consultation_repo::find_by_appointment(&pool, apt_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let grv_json = json_body(
-        post(
-            &app,
-            "/api/v1/grievances",
-            Some(&patient_token),
-            &serde_json::json!({
-                "consultation_id": session.id,
-                "target": "DOCTOR",
-                "category": "Rushed Consultation / Ended Abruptly",
-                "claim_summary": "Milestone 1 refund-notification regression"
-            }),
-        )
-        .await,
-    )
-    .await;
-    let grv_id = Uuid::parse_str(grv_json["data"]["grievance_id"].as_str().unwrap()).unwrap();
-
-    let adj = post(
-        &app,
-        &format!("/api/v1/admin/grievances/{grv_id}/refund"),
-        Some(&admin_token),
-        &serde_json::json!({ "audit_notes": "Substantiated for notification regression." }),
-    )
-    .await;
-    assert_eq!(adj.status(), StatusCode::OK);
-
-    let approved: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT user_id, dedup_key FROM notifications \
-         WHERE related_entity_id = $1 AND type = 'REFUND_APPROVED'",
-    )
-    .bind(grv_id)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        approved.len(),
-        1,
-        "exactly one REFUND_APPROVED notification"
-    );
-    assert_eq!(approved[0].0, uid(PATIENT_USER_ID));
-
-    let refund_id: Uuid =
-        sqlx::query_scalar("SELECT id FROM financial_refund_requests WHERE grievance_id = $1")
-            .bind(grv_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-
-    let processing = post(
-        &app,
-        &format!("/api/v1/admin/finance/refund-requests/{refund_id}/transition"),
-        Some(&admin_token),
-        &serde_json::json!({ "status": "PROCESSING" }),
-    )
-    .await;
-    assert_eq!(processing.status(), StatusCode::OK);
-    let (processing_count,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM notifications WHERE related_entity_id = $1 AND type = 'REFUND_PROCESSING'",
-    )
-    .bind(refund_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(processing_count, 1);
-
-    let refunded = post(
-        &app,
-        &format!("/api/v1/admin/finance/refund-requests/{refund_id}/transition"),
-        Some(&admin_token),
-        &serde_json::json!({ "status": "REFUNDED", "provider_reference": "MPESA-NOTIF-TEST-1" }),
-    )
-    .await;
-    assert_eq!(refunded.status(), StatusCode::OK);
-    let completed: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT user_id, dedup_key FROM notifications \
-         WHERE related_entity_id = $1 AND type = 'REFUND_COMPLETED'",
-    )
-    .bind(refund_id)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        completed.len(),
-        1,
-        "exactly one REFUND_COMPLETED, created only once a real provider_reference confirmed the REFUNDED transition"
-    );
-    assert_eq!(completed[0].0, uid(PATIENT_USER_ID));
-
-    // No notification claims payment at approval time — REFUND_COMPLETED
-    // must not have existed before the REFUNDED transition actually happened.
-    let (total_refund_notifications,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM notifications WHERE related_entity_id = $1 AND type IN ('REFUND_APPROVED','REFUND_PROCESSING','REFUND_COMPLETED')",
-    )
-    .bind(refund_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    // REFUND_APPROVED is keyed by grievance_id, not refund_request_id, so it
-    // is not counted here — this assertion is scoped to the two
-    // refund-request-keyed types actually reachable from this id.
-    assert_eq!(total_refund_notifications, 2);
-}
-
-/// Negative / scope boundary: `FAILED` and `RECONCILIATION_REQUIRED` are
-/// operational escape hatches deliberately out of this milestone's bounded
-/// scope — transitioning to either must create no notification at all.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_refund_failed_transition_emits_no_notification(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let admin_token = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let (apt_id, _) = book_and_confirm(&app, &patient_token).await;
-
-    let session = consultation_repo::find_by_appointment(&pool, apt_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let grv_json = json_body(
-        post(
-            &app,
-            "/api/v1/grievances",
-            Some(&patient_token),
-            &serde_json::json!({
-                "consultation_id": session.id,
-                "target": "DOCTOR",
-                "category": "Rushed Consultation / Ended Abruptly",
-                "claim_summary": "Milestone 1 FAILED-transition regression"
-            }),
-        )
-        .await,
-    )
-    .await;
-    let grv_id = Uuid::parse_str(grv_json["data"]["grievance_id"].as_str().unwrap()).unwrap();
-    post(
-        &app,
-        &format!("/api/v1/admin/grievances/{grv_id}/refund"),
-        Some(&admin_token),
-        &serde_json::json!({ "audit_notes": "Substantiated." }),
-    )
-    .await;
-    let refund_id: Uuid =
-        sqlx::query_scalar("SELECT id FROM financial_refund_requests WHERE grievance_id = $1")
-            .bind(grv_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-
-    let failed = post(
-        &app,
-        &format!("/api/v1/admin/finance/refund-requests/{refund_id}/transition"),
-        Some(&admin_token),
-        &serde_json::json!({ "status": "FAILED" }),
-    )
-    .await;
-    assert_eq!(failed.status(), StatusCode::OK);
-
-    let (count,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM notifications WHERE related_entity_id = $1 AND type IN ('REFUND_PROCESSING','REFUND_COMPLETED')",
-    )
-    .bind(refund_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        count, 0,
-        "FAILED is out of this milestone's bounded scope and must emit nothing"
-    );
-}
-
 /// `appointment_notification_recipients` (the SECURITY DEFINER function every
 /// Milestone 1 notification goes through to resolve recipients) must not be
 /// a blanket RLS bypass: (1) its `search_path` is pinned (confirmed directly
@@ -12770,8 +9927,6 @@ async fn insert_confirmed_appointment_for(
             slot_id,
             modality: Modality::Video,
             status: AppointmentStatus::Confirmed,
-            payment_policy: PaymentPolicy::Required,
-            consultation_fee: bigdecimal::BigDecimal::from(500),
             clinical_outcome: None,
             completed_at: None,
             created_at: Utc::now(),
@@ -12781,88 +9936,6 @@ async fn insert_confirmed_appointment_for(
     .await
     .unwrap();
     (slot_id, apt_id)
-}
-
-/// Doctor payout method setup: there was previously nowhere for a doctor to
-/// tell Finance where a scheduled disbursement should go. Verifies the raw
-/// account identifier is never returned by the API, is never stored in the
-/// clear in the database, and is doctor-scoped (one doctor can't see
-/// another's).
-#[sqlx::test(migrations = "./migrations")]
-async fn test_doctor_payout_method_set_and_read_masks_account_identifier(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let doctor_token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let other_doctor_token = make_token(uid(DOCTOR2_USER_ID), "DOCTOR");
-
-    let initial = json_body(
-        get(
-            &app,
-            "/api/v1/doctor/wallet/payout-method",
-            Some(&doctor_token),
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(initial["data"]["configured"], false);
-
-    let set = put(
-        &app,
-        "/api/v1/doctor/wallet/payout-method",
-        Some(&doctor_token),
-        // Current Kenya fixture; the encryption/masking regression is unchanged.
-        &serde_json::json!({ "method_type": "MPESA", "account_identifier": "0712345678" }),
-    )
-    .await;
-    assert_eq!(set.status(), StatusCode::OK);
-    let set_body = json_body(set).await;
-    assert_eq!(set_body["data"]["account_identifier_last4"], "5678");
-    assert_eq!(set_body["data"]["display_label"], "M-Pesa •••• 5678");
-
-    let fetched = json_body(
-        get(
-            &app,
-            "/api/v1/doctor/wallet/payout-method",
-            Some(&doctor_token),
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(fetched["data"]["configured"], true);
-    assert_eq!(fetched["data"]["account_identifier_last4"], "5678");
-    assert!(fetched["data"].get("account_identifier").is_none());
-    assert!(fetched["data"]
-        .get("account_identifier_encrypted")
-        .is_none());
-
-    let raw_row: (Vec<u8>,) = sqlx::query_as(
-        "SELECT account_identifier_encrypted FROM doctor_payout_methods WHERE doctor_id = $1",
-    )
-    .bind(uid(DOCTOR1_PROFILE_ID))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    let stored_as_text = String::from_utf8_lossy(&raw_row.0);
-    assert!(!stored_as_text.contains("0712345678"));
-
-    let other = json_body(
-        get(
-            &app,
-            "/api/v1/doctor/wallet/payout-method",
-            Some(&other_doctor_token),
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(other["data"]["configured"], false);
-
-    let invalid = put(
-        &app,
-        "/api/v1/doctor/wallet/payout-method",
-        Some(&doctor_token),
-        &serde_json::json!({ "method_type": "MPESA", "account_identifier": "not-a-phone-number" }),
-    )
-    .await;
-    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -13147,7 +10220,7 @@ async fn test_doctor_qna_concurrent_answers_are_conflicts(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn test_doctor_duty_credentials_and_modality_contract(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
+    let (app, _pool) = test_app(pool).await;
     let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
     for value in [true, false] {
         let body = serde_json::json!({"is_on_duty":value});
@@ -13191,11 +10264,8 @@ async fn test_doctor_duty_credentials_and_modality_contract(pool: PgPool) {
             StatusCode::UNPROCESSABLE_ENTITY
         );
     }
-    sqlx::query("UPDATE doctor_profiles SET consultation_fee_chat=0 WHERE id=$1")
-        .bind(uid(DOCTOR1_PROFILE_ID))
-        .execute(&pool)
-        .await
-        .unwrap();
+    // Consultations are free: every verified doctor is listed for both
+    // modalities, and the directory carries no fee fields.
     for modality in ["VIDEO", "CHAT"] {
         let res = get(
             &app,
@@ -13205,19 +10275,11 @@ async fn test_doctor_duty_credentials_and_modality_contract(pool: PgPool) {
         .await;
         assert_eq!(res.status(), StatusCode::OK);
         let body = json_body(res).await;
-        let fee = if modality == "VIDEO" {
-            "consultation_fee_video"
-        } else {
-            "consultation_fee_chat"
-        };
-        for doc in body["data"].as_array().unwrap() {
-            let value = doc[fee]
-                .as_str()
-                .unwrap()
-                .parse::<bigdecimal::BigDecimal>()
-                .unwrap();
-            let zero = bigdecimal::BigDecimal::from(0);
-            assert_ne!(value, zero);
+        let doctors = body["data"].as_array().unwrap();
+        assert!(doctors.iter().any(|d| d["id"] == DOCTOR1_PROFILE_ID));
+        for doc in doctors {
+            assert!(doc.get("consultation_fee_video").is_none());
+            assert!(doc.get("consultation_fee_chat").is_none());
         }
     }
     assert_eq!(
@@ -14359,75 +11421,6 @@ async fn test_metrics_returns_prometheus_exposition(pool: PgPool) {
                 .is_some_and(|(_, value)| value.parse::<f64>().is_ok())));
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn test_admin_finance_transactions_month_filter_changes_result_set(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let platform = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let finance = token_for_real_role(&pool, "ADMIN").await;
-    let (december, _) = book_and_confirm(&app, &patient).await;
-    let (january, _) = book_and_confirm(&app, &patient).await;
-    for (appointment, timestamp) in [
-        (december, "2001-12-31T23:59:59.999999Z"),
-        (january, "2002-01-01T00:00:00Z"),
-    ] {
-        let result = sqlx::query("UPDATE transactions SET created_at=$2 WHERE appointment_id=$1")
-            .bind(appointment)
-            .bind(
-                DateTime::parse_from_rfc3339(timestamp)
-                    .unwrap()
-                    .with_timezone(&Utc),
-            )
-            .execute(&pool)
-            .await
-            .unwrap();
-        assert_eq!(result.rows_affected(), 1);
-    }
-    for token in [&platform, &finance] {
-        let response = get(&app, "/api/v1/admin/finance/transactions", Some(token)).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            json_body(response).await["data"].as_array().unwrap().len(),
-            2
-        );
-        for (month, appointment) in [("2001-12", december), ("2002-01", january)] {
-            let response = get(
-                &app,
-                &format!("/api/v1/admin/finance/transactions?month={month}"),
-                Some(token),
-            )
-            .await;
-            assert_eq!(response.status(), StatusCode::OK);
-            let body = json_body(response).await;
-            let transactions = body["data"].as_array().unwrap();
-            assert_eq!(
-                transactions.len(),
-                1,
-                "{month} must exclude the adjacent month's transaction"
-            );
-            assert_eq!(transactions[0]["appointment_id"], appointment.to_string());
-            assert_eq!(
-                DateTime::parse_from_rfc3339(transactions[0]["created_at"].as_str().unwrap())
-                    .unwrap()
-                    .format("%Y-%m")
-                    .to_string(),
-                month
-            );
-        }
-        let response = get(
-            &app,
-            "/api/v1/admin/finance/transactions?month=2001-11",
-            Some(token),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert!(json_body(response).await["data"]
-            .as_array()
-            .unwrap()
-            .is_empty());
-    }
-}
-
 // Authentication/session boundary regressions. Keep this group serialized,
 // like the rest of this suite; requests within concurrency tests still race.
 #[sqlx::test(migrations = "./migrations")]
@@ -14445,7 +11438,8 @@ async fn test_security_idempotency_requires_fresh_authentication_and_role(pool: 
     );
     let slot: Uuid = sqlx::query_scalar("SELECT id FROM doctor_schedule_slots WHERE doctor_id=$1 AND status='AVAILABLE' ORDER BY start_time LIMIT 1")
         .bind(uid(DOCTOR1_PROFILE_ID)).fetch_one(&pool).await.unwrap();
-    let payload = serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slot,"modality":"VIDEO","gateway":"BKASH"});
+    let payload =
+        serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slot,"modality":"VIDEO"});
     let uri = "/api/v1/appointments/book";
     let key = Uuid::new_v4().to_string();
     let first = post_idem(&app, uri, Some(&patient), &payload, &key).await;
@@ -14541,7 +11535,8 @@ async fn test_security_idempotency_subject_permissions_query_and_ownership_isola
     let mut appointments = Vec::new();
     let mut payloads = Vec::new();
     for (token, slot) in [(&patient, slots[0]), (&other, slots[1])] {
-        let payload = serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slot,"modality":"VIDEO","gateway":"BKASH"});
+        let payload =
+            serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slot,"modality":"VIDEO"});
         let response = post_idem(&app, uri, Some(token), &payload, &key).await;
         assert_eq!(
             response.status(),
@@ -14601,12 +11596,26 @@ async fn test_security_idempotency_subject_permissions_query_and_ownership_isola
         .execute(&pool)
         .await
         .unwrap();
+    // Bookings are confirmed at once and open their chat conversation, whose
+    // (appointment, patient, doctor) FK is deferrable: move both together.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET CONSTRAINTS chat_appointment_participants DEFERRED")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     sqlx::query("UPDATE appointments SET patient_id=$2 WHERE id=$1")
         .bind(appointments[0])
         .bind(other_profile.id)
-        .execute(&pool)
+        .execute(&mut *tx)
         .await
         .unwrap();
+    sqlx::query("UPDATE chat_conversations SET patient_id=$2 WHERE appointment_id=$1")
+        .bind(appointments[0])
+        .bind(other_profile.id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     assert_eq!(
         post_idem(&app, uri, Some(&patient), &payloads[0], &key)
             .await
@@ -14619,28 +11628,17 @@ async fn test_security_idempotency_subject_permissions_query_and_ownership_isola
 async fn test_security_idempotency_reads_keep_query_semantics_and_current_authorization(
     pool: PgPool,
 ) {
-    let (app, pool) = test_app(pool).await;
+    let (app, _pool) = test_app(pool).await;
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let (december, _) = book_and_confirm(&app, &patient).await;
-    let (january, _) = book_and_confirm(&app, &patient).await;
-    for (appointment, timestamp) in [
-        (december, "2001-12-31T23:59:59Z"),
-        (january, "2002-01-01T00:00:00Z"),
-    ] {
-        sqlx::query("UPDATE transactions SET created_at=$2 WHERE appointment_id=$1")
-            .bind(appointment)
-            .bind(DateTime::parse_from_rfc3339(timestamp).unwrap())
-            .execute(&pool)
-            .await
-            .unwrap();
-    }
+    // The same idempotency key on two reads with different query strings must
+    // never replay the first answer for the second query.
     let key = Uuid::new_v4().to_string();
-    for (month, expected) in [("2001-12", december), ("2002-01", january)] {
+    for days in [7, 30] {
         let response = send(
             &app,
             "GET",
-            &format!("/api/v1/admin/finance/transactions?month={month}"),
+            &format!("/api/v1/admin/programme-kpis?days={days}"),
             Some(&admin),
             None,
             Some(&key),
@@ -14648,10 +11646,9 @@ async fn test_security_idempotency_reads_keep_query_semantics_and_current_author
         .await;
         assert_eq!(response.status(), StatusCode::OK);
         let body = json_body(response).await;
-        assert_eq!(body["data"].as_array().unwrap().len(), 1);
-        assert_eq!(body["data"][0]["appointment_id"], expected.to_string());
+        assert_eq!(body["data"]["period"]["days"], days);
     }
-    let uri = "/api/v1/admin/finance/transactions?month=2001-12";
+    let uri = "/api/v1/admin/programme-kpis?days=7";
     assert_eq!(
         send(&app, "GET", uri, None, None, Some(&key))
             .await
@@ -15604,6 +12601,8 @@ async fn test_professional_review_migration_backfill_uses_latest_evidence_and_co
     ] {
         let user = Uuid::new_v4();
         sqlx::query("INSERT INTO users(id,phone_number,role,is_active,is_verified) VALUES($1,$2,'DOCTOR',true,true)").bind(user).bind(phone).execute(&pool).await.unwrap();
+        // The schema was rolled back above to before the payments removal, so
+        // the (NOT NULL, no default) consultation fee columns exist again.
         sqlx::query("INSERT INTO doctor_profiles(id,user_id,full_name,license_number,license_authority,license_country,primary_specialty,experience_years,current_hospital,qualifications,consultation_fee_video,consultation_fee_chat,residential_address,verified_phone,is_on_duty,is_verified) SELECT $1,$2,'Synthetic Legacy Review',$3,'KMPDC','KE',primary_specialty,experience_years,'Synthetic Clinic',qualifications,0,0,'Synthetic Nairobi',$4,false,false FROM doctor_profiles WHERE id=$5")
             .bind(id).bind(user).bind(license).bind(phone).bind(uid(DOCTOR1_PROFILE_ID)).execute(&pool).await.unwrap();
     }
@@ -16537,7 +13536,7 @@ async fn test_patient_synthetic_api_journey_articles_booking_completion_grievanc
         .await,
     )
     .await;
-    let booking = serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slots["data"][0]["id"],"modality":"VIDEO","gateway":"MPESA","chief_complaint":"Synthetic journey fixture"});
+    let booking = serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slots["data"][0]["id"],"modality":"VIDEO","chief_complaint":"Synthetic journey fixture"});
     let key = Uuid::new_v4().to_string();
     let booked = post_idem(
         &app,
@@ -16562,19 +13561,7 @@ async fn test_patient_synthetic_api_journey_articles_booking_completion_grievanc
     )
     .await;
     assert_eq!(replay["data"]["appointment_id"], booked["appointment_id"]);
-    // Existing development webhook fixture only; no live M-Pesa request/money.
-    let webhook=serde_json::json!({"payment_session_id":booked["payment_session_id"],"transaction_reference":format!("SYNTH-MPESA-{}",Uuid::new_v4()),"status":"SUCCESS","event_timestamp":Utc::now().to_rfc3339(),"provider_event_id":Uuid::new_v4().to_string()}).to_string();
-    assert_eq!(
-        send_webhook_provider(
-            &app,
-            "mpesa",
-            &webhook,
-            &sign_webhook_body(&webhook, TEST_WEBHOOK_SECRET)
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
+    assert_eq!(booked["status"], "CONFIRMED");
     assert_eq!(
         get(
             &app,
@@ -17261,50 +14248,6 @@ async fn reassign_isolated_appointment_doctor(pool: &PgPool, appointment: Uuid, 
     tx.commit().await.unwrap();
 }
 
-/// Books an appointment as `patient_token`, stopping before the payment
-/// webhook — the appointment is left genuinely `PENDING_PAYMENT`, which is
-/// the real steady state for almost every booking in this build (no real
-/// M-Pesa confirmation path exists for a patient to trigger themselves).
-/// Returns `(appointment_id, slot_id)`.
-async fn book_pending_payment(
-    app: &axum::Router,
-    patient_token: &str,
-    profile_id: Option<Uuid>,
-) -> (Uuid, Uuid) {
-    let res_slots = get(
-        app,
-        &format!("/api/v1/doctors/{}/slots", DOCTOR1_PROFILE_ID),
-        Some(patient_token),
-    )
-    .await;
-    assert_eq!(res_slots.status(), StatusCode::OK);
-    let json_slots = json_body(res_slots).await;
-    let slot_id = Uuid::parse_str(json_slots["data"][0]["id"].as_str().unwrap()).unwrap();
-
-    let mut book_payload = serde_json::json!({
-        "doctor_id": DOCTOR1_PROFILE_ID,
-        "slot_id": slot_id,
-        "modality": "VIDEO",
-        "gateway": "MPESA",
-        "chief_complaint": "Cancellation test booking"
-    });
-    if let Some(pid) = profile_id {
-        book_payload["profile_id"] = serde_json::json!(pid);
-    }
-    let res_book = post_idem(
-        app,
-        "/api/v1/appointments/book",
-        Some(patient_token),
-        &book_payload,
-        &Uuid::new_v4().to_string(),
-    )
-    .await;
-    assert_eq!(res_book.status(), StatusCode::CREATED);
-    let book_json = json_body(res_book).await;
-    let apt_id = Uuid::parse_str(book_json["data"]["appointment_id"].as_str().unwrap()).unwrap();
-    (apt_id, slot_id)
-}
-
 /// Gap #3 (plan `enumerated-wishing-pearl.md` §5/§6 M6): a patient previously
 /// had no way to resolve which `chat_conversations` row belongs to their own
 /// appointment. `chat_repo::find_conversation_by_appointment` already
@@ -17329,24 +14272,6 @@ async fn test_patient_can_resolve_conversation_for_confirmed_appointment(pool: P
     assert_eq!(json["data"]["appointment_id"], appointment_id.to_string());
     assert!(!json["data"]["id"].as_str().unwrap().is_empty());
     assert_eq!(json["data"]["is_locked"], false);
-}
-
-/// A conversation is only created once payment is confirmed — resolving one
-/// for a still-`PENDING_PAYMENT` appointment must be a clear 404, not a 500
-/// or an empty-but-200 response.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_conversation_lookup_404s_before_appointment_confirmed(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient = fresh_patient_token(&pool).await;
-    let (appointment_id, _) = book_pending_payment(&app, &patient, None).await;
-
-    let res = get(
-        &app,
-        &format!("/api/v1/appointments/{appointment_id}/conversation"),
-        Some(&patient),
-    )
-    .await;
-    assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
 /// BOLA guard: a different patient must not be able to resolve someone
@@ -17634,27 +14559,6 @@ async fn test_patient_can_resolve_consultation_for_grievance_filing(pool: PgPool
     )
     .await;
     assert_eq!(res_grievance.status(), StatusCode::CREATED);
-}
-
-/// A consultation session row is created once payment is confirmed (see
-/// `appointment_service::process_payment_webhook`), not when the RTC token
-/// is first minted — so the real 404 case is "not yet confirmed," matching
-/// the conversation-lookup test above. Resolving one for a still-
-/// `PENDING_PAYMENT` appointment must be a clear 404, not a 500 or an
-/// empty-but-200 response.
-#[sqlx::test(migrations = "./migrations")]
-async fn test_consultation_lookup_404s_before_appointment_confirmed(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient = fresh_patient_token(&pool).await;
-    let (appointment_id, _) = book_pending_payment(&app, &patient, None).await;
-
-    let res = get(
-        &app,
-        &format!("/api/v1/appointments/{appointment_id}/consultation"),
-        Some(&patient),
-    )
-    .await;
-    assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
 /// BOLA guard: a different patient must not be able to resolve someone
@@ -18077,7 +14981,7 @@ async fn test_patient_qna_guardian_open_read_is_context_bound(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_consultation_chat_booking_payment_shared_history_and_ownership(pool: PgPool) {
+async fn test_consultation_chat_booking_shared_history_and_ownership(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
@@ -18098,9 +15002,10 @@ async fn test_consultation_chat_booking_payment_shared_history_and_ownership(poo
     )
     .await;
     let slot = &slots["data"][0]["id"];
-    let payload = serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slot,"modality":"CHAT","gateway":"BKASH"});
+    let payload =
+        serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slot,"modality":"CHAT"});
     let key = Uuid::new_v4().to_string();
-    // `/appointments/book` classifies as Cost::Payment; regardless of its
+    // `/appointments/book` classifies as Cost::Booking; regardless of its
     // admission lane's concurrency ceiling (n.min(8) as of the Milestone 8.0
     // booking-fairness remediation — comfortably above 2), 2 genuinely
     // concurrent duplicate submissions already fully exercises the
@@ -18131,78 +15036,9 @@ async fn test_consultation_chat_booking_payment_shared_history_and_ownership(poo
         }
     }
     let booking = booking.expect("at least one booking succeeds");
-    assert_eq!(booking["status"], "PENDING_PAYMENT");
+    assert_eq!(booking["status"], "CONFIRMED");
     let id = Uuid::parse_str(booking["appointment_id"].as_str().unwrap()).unwrap();
-    let session = booking["payment_session_id"].as_str().unwrap();
-    let price: bigdecimal::BigDecimal =
-        sqlx::query_scalar("SELECT consultation_fee_chat FROM doctor_profiles WHERE id=$1")
-            .bind(uid(DOCTOR1_PROFILE_ID))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        booking["amount"]
-            .as_str()
-            .unwrap()
-            .parse::<bigdecimal::BigDecimal>()
-            .unwrap(),
-        price
-    );
-    let counts:(i64,i64)=sqlx::query_as("SELECT (SELECT COUNT(*) FROM appointments WHERE slot_id=$1),(SELECT COUNT(*) FROM transactions WHERE appointment_id=$2)").bind(Uuid::parse_str(slot.as_str().unwrap()).unwrap()).bind(id).fetch_one(&pool).await.unwrap();
-    assert_eq!(counts, (1, 1));
-    let pending =
-        json_body(get(&app, &format!("/api/v1/appointments/{id}"), Some(&patient)).await).await;
-    assert_eq!(pending["data"]["payment_status"], "INITIATED");
-    assert_eq!(
-        get(
-            &app,
-            &format!("/api/v1/appointments/{id}/conversation"),
-            Some(&patient)
-        )
-        .await
-        .status(),
-        StatusCode::NOT_FOUND
-    );
-    sqlx::query("UPDATE transactions SET payment_status='FAILED' WHERE appointment_id=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let failed =
-        json_body(get(&app, &format!("/api/v1/appointments/{id}"), Some(&patient)).await).await;
-    assert_eq!(failed["data"]["payment_status"], "FAILED");
-    assert_eq!(
-        get(
-            &app,
-            &format!("/api/v1/appointments/{id}/conversation"),
-            Some(&doctor)
-        )
-        .await
-        .status(),
-        StatusCode::NOT_FOUND
-    );
-    sqlx::query("UPDATE transactions SET payment_status='INITIATED' WHERE appointment_id=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let callback=serde_json::json!({"payment_session_id":session,"transaction_reference":"CHAT-TEST","status":"SUCCESS","event_timestamp":Utc::now().to_rfc3339(),"provider_event_id":Uuid::new_v4().to_string()}).to_string();
-    let sig = sign_webhook_body(&callback, TEST_WEBHOOK_SECRET);
-    // Webhook-cost admission is permanently fixed at 2 concurrent admissions
-    // (`limits[Cost::Webhook.index()] = 2` in `Admission::new`, a flat
-    // constant, not derived from pool capacity at all) — 2 genuinely
-    // concurrent replays of the same signed callback already fully
-    // exercises the idempotent find-or-create behavior this asserts.
-    let callbacks =
-        futures_util::future::join_all((0..2).map(|_| send_webhook(&app, &callback, &sig))).await;
-    for response in callbacks {
-        assert_eq!(response.status(), StatusCode::OK);
-    }
-    let activated =
-        json_body(get(&app, &format!("/api/v1/appointments/{id}"), Some(&patient)).await).await;
-    assert_eq!(activated["data"]["status"], "CONFIRMED");
-    assert_eq!(activated["data"]["payment_status"], "PAYMENT_HELD");
-    let counts:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT COUNT(*) FROM consultation_sessions WHERE appointment_id=$1),(SELECT COUNT(*) FROM chat_conversations WHERE appointment_id=$1),(SELECT COUNT(*) FROM payment_events e JOIN transactions t ON t.id=e.transaction_id WHERE t.appointment_id=$1)").bind(id).fetch_one(&pool).await.unwrap();
+    let counts:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT COUNT(*) FROM appointments WHERE slot_id=$1),(SELECT COUNT(*) FROM consultation_sessions WHERE appointment_id=$2),(SELECT COUNT(*) FROM chat_conversations WHERE appointment_id=$2)").bind(Uuid::parse_str(slot.as_str().unwrap()).unwrap()).bind(id).fetch_one(&pool).await.unwrap();
     assert_eq!(counts, (1, 1, 1));
     let conversation = json_body(
         get(
@@ -18367,7 +15203,7 @@ async fn test_consultation_chat_booking_payment_shared_history_and_ownership(poo
         .status(),
         StatusCode::FORBIDDEN
     );
-    let final_counts:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT COUNT(*) FROM appointments WHERE id=$1),(SELECT COUNT(*) FROM transactions WHERE appointment_id=$1),(SELECT COUNT(*) FROM chat_conversations WHERE appointment_id=$1)").bind(id).fetch_one(&pool).await.unwrap();
+    let final_counts:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT COUNT(*) FROM appointments WHERE id=$1),(SELECT COUNT(*) FROM consultation_sessions WHERE appointment_id=$1),(SELECT COUNT(*) FROM chat_conversations WHERE appointment_id=$1)").bind(id).fetch_one(&pool).await.unwrap();
     assert_eq!(final_counts, (1, 1, 1));
 }
 
@@ -18441,7 +15277,7 @@ async fn test_consultation_video_retains_identity_and_separate_chat_booking(pool
         Some(&patient),
         &serde_json::json!({
             "doctor_id": DOCTOR1_PROFILE_ID, "slot_id": slots["data"][0]["id"],
-            "modality": "CHAT", "gateway": "BKASH"
+            "modality": "CHAT"
         }),
         &Uuid::new_v4().to_string(),
     )
@@ -18450,19 +15286,7 @@ async fn test_consultation_video_retains_identity_and_separate_chat_booking(pool
     let booked = json_body(booked).await;
     let chat_id = booked["data"]["appointment_id"].as_str().unwrap();
     assert_ne!(chat_id, video.to_string());
-    let callback = serde_json::json!({"payment_session_id":booked["data"]["payment_session_id"],
-        "transaction_reference":format!("BK-SEPARATE-{}",Uuid::new_v4()),"status":"SUCCESS",
-        "event_timestamp":chrono::Utc::now().to_rfc3339(),"provider_event_id":Uuid::new_v4().to_string()}).to_string();
-    assert_eq!(
-        send_webhook(
-            &app,
-            &callback,
-            &sign_webhook_body(&callback, TEST_WEBHOOK_SECRET)
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
+    assert_eq!(booked["data"]["status"], "CONFIRMED");
     let both = json_body(
         get(
             &app,
@@ -18569,7 +15393,7 @@ async fn test_consultation_concurrent_video_start_shares_persisted_channel(pool:
 /// already started. The public calendar hides both elapsed and in-progress
 /// AVAILABLE rows; direct booking rejects them without financial side effects.
 #[sqlx::test(migrations = "./migrations")]
-async fn test_chat_booking_rejects_started_slots_without_financial_effect(pool: PgPool) {
+async fn test_chat_booking_rejects_started_slots(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let elapsed = schedule_slot_fixture(&app, &pool, "AVAILABLE", 100).await;
@@ -18595,11 +15419,8 @@ async fn test_chat_booking_rejects_started_slots_without_financial_effect(pool: 
     assert!(rows.iter().any(|r| r["id"] == future.to_string()));
 
     for slot in [elapsed, started] {
-        let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transactions")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        let payload = serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slot,"modality":"CHAT","gateway":"MPESA"});
+        let payload =
+            serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slot,"modality":"CHAT"});
         let response = post_idem(
             &app,
             "/api/v1/appointments/book",
@@ -18616,12 +15437,7 @@ async fn test_chat_booking_rejects_started_slots_without_financial_effect(pool: 
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transactions")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
         assert_eq!(appointments, 0);
-        assert_eq!(after, before);
     }
 }
 
@@ -18830,16 +15646,18 @@ async fn test_pre_e2e_slot_instant_boundaries_and_nairobi_date(pool: PgPool) {
         (crossing + Duration::hours(3)).date_naive()
     );
     for id in &ids[..3] {
-        let response=post_idem(&app,"/api/v1/appointments/book",Some(&patient),&serde_json::json!({"doctor_id":doctor,"slot_id":id,"modality":"CHAT","gateway":"MPESA"}),&Uuid::new_v4().to_string()).await;
+        let response = post_idem(
+            &app,
+            "/api/v1/appointments/book",
+            Some(&patient),
+            &serde_json::json!({"doctor_id":doctor,"slot_id":id,"modality":"CHAT"}),
+            &Uuid::new_v4().to_string(),
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::CONFLICT);
         assert_eq!(schedule_slot_status(&pool, *id).await, "AVAILABLE");
     }
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM appointments")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(count, 0);
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transactions")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -18880,100 +15698,6 @@ async fn test_pre_e2e_slot_start_crossed_while_waiting_for_row_lock(pool: PgPool
     holder.commit().await.unwrap();
     assert!(!task.await.unwrap());
     assert_eq!(schedule_slot_status(&pool, id).await, "AVAILABLE");
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn test_pre_e2e_payment_resume_has_no_duplicate_or_false_payment(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
-    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let slots = json_body(
-        get(
-            &app,
-            &format!("/api/v1/doctors/{DOCTOR1_PROFILE_ID}/slots"),
-            Some(&patient),
-        )
-        .await,
-    )
-    .await;
-    let response=post_idem(&app,"/api/v1/appointments/book",Some(&patient),&serde_json::json!({"doctor_id":DOCTOR1_PROFILE_ID,"slot_id":slots["data"][0]["id"],"modality":"CHAT","gateway":"MPESA"}),&Uuid::new_v4().to_string()).await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let body = json_body(response).await;
-    let id = body["data"]["appointment_id"].as_str().unwrap();
-    let path = format!("/api/v1/appointments/{id}/payment");
-    let mut tasks = Vec::new();
-    for _ in 0..4 {
-        let app = app.clone();
-        let token = patient.clone();
-        let path = path.clone();
-        tasks.push(tokio::spawn(async move {
-            post(&app, &path, Some(&token), &serde_json::json!({})).await
-        }));
-    }
-    let mut provider_unavailable = 0;
-    for task in tasks {
-        let response = task.await.unwrap();
-        match response.status() {
-            StatusCode::CONFLICT => {
-                let body = json_body(response).await;
-                assert_eq!(
-                    body["error"]["message"],
-                    "Payment service is currently unavailable. Please try again later."
-                );
-                provider_unavailable += 1;
-            }
-            StatusCode::SERVICE_UNAVAILABLE => {
-                assert_eq!(
-                    response
-                        .headers()
-                        .get("retry-after")
-                        .and_then(|v| v.to_str().ok()),
-                    Some("1")
-                );
-                let body = json_body(response).await;
-                assert_eq!(body["error"]["code"], "SERVICE_OVERLOADED");
-            }
-            status => panic!("unexpected payment-resume response: {status}"),
-        }
-    }
-    assert!(
-        provider_unavailable >= 1,
-        "the race must exercise the actual payment handler"
-    );
-    let status = json_body(
-        get_retrying_dependency_pressure(&app, &format!("/api/v1/appointments/{id}"), &patient)
-            .await,
-    )
-    .await;
-    assert_eq!(status["data"]["status"], "PENDING_PAYMENT");
-    assert_eq!(status["data"]["payment_status"], "INITIATED");
-    let counts: (i64, i64) = sqlx::query_as(
-        "SELECT (SELECT COUNT(*) FROM appointments),(SELECT COUNT(*) FROM transactions)",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(counts, (1, 1));
-    let other = fresh_patient_token(&pool).await;
-    assert_eq!(
-        post(&app, &path, Some(&other), &serde_json::json!({}))
-            .await
-            .status(),
-        StatusCode::NOT_FOUND
-    );
-    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    assert_eq!(
-        post(&app, &path, Some(&doctor), &serde_json::json!({}))
-            .await
-            .status(),
-        StatusCode::FORBIDDEN
-    );
-    let rejected:Vec<(Uuid,String,String)>=sqlx::query_as("SELECT actor_user_id,result,reason_code FROM consultation_trace_events WHERE appointment_id=$1 AND event_type='PAYMENT_INITIATION_REJECTED'").bind(uid(id)).fetch_all(&pool).await.unwrap();
-    assert_eq!(rejected.len(), provider_unavailable);
-    assert!(rejected
-        .iter()
-        .all(|(actor, result, reason)| *actor == uid(PATIENT_USER_ID)
-            && result == "REJECTED"
-            && reason == "PROVIDER_UNAVAILABLE"));
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -19425,7 +16149,7 @@ async fn test_milestone_trace_cleanup_never_touches_clinical_records(pool: PgPoo
             tx.rollback().await.unwrap();
         }
     }
-    let before:(i64,i64,i64,i64)=sqlx::query_as("SELECT (SELECT COUNT(*) FROM appointments),(SELECT COUNT(*) FROM transactions),(SELECT COUNT(*) FROM chat_conversations),(SELECT COUNT(*) FROM audit_events)").fetch_one(&pool).await.unwrap();
+    let before:(i64,i64,i64,i64)=sqlx::query_as("SELECT (SELECT COUNT(*) FROM appointments),(SELECT COUNT(*) FROM consultation_sessions),(SELECT COUNT(*) FROM chat_conversations),(SELECT COUNT(*) FROM audit_events)").fetch_one(&pool).await.unwrap();
     sqlx::query("UPDATE consultation_trace_events SET expires_at=clock_timestamp()-INTERVAL '1 second' WHERE appointment_id=$1").bind(appointment).execute(&pool).await.unwrap();
     assert_eq!(
         hellodoctor_backend::services::consultation_trace::maintenance(&state)
@@ -19433,7 +16157,7 @@ async fn test_milestone_trace_cleanup_never_touches_clinical_records(pool: PgPoo
             .unwrap(),
         expected as u64
     );
-    let after:(i64,i64,i64,i64)=sqlx::query_as("SELECT (SELECT COUNT(*) FROM appointments),(SELECT COUNT(*) FROM transactions),(SELECT COUNT(*) FROM chat_conversations),(SELECT COUNT(*) FROM audit_events)").fetch_one(&pool).await.unwrap();
+    let after:(i64,i64,i64,i64)=sqlx::query_as("SELECT (SELECT COUNT(*) FROM appointments),(SELECT COUNT(*) FROM consultation_sessions),(SELECT COUNT(*) FROM chat_conversations),(SELECT COUNT(*) FROM audit_events)").fetch_one(&pool).await.unwrap();
     assert_eq!(after, before);
     let traces: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM consultation_trace_events WHERE appointment_id=$1",
@@ -19601,7 +16325,6 @@ async fn milestone_book_chat(
         "doctor_id": doctor,
         "slot_id": slot_id,
         "modality": "CHAT",
-        "gateway": "BKASH",
         "chief_complaint": "Persistent fever and joint pain"
     });
     let res_book = post_idem(
@@ -19615,22 +16338,8 @@ async fn milestone_book_chat(
     assert_eq!(res_book.status(), StatusCode::CREATED);
     let book_json = json_body(res_book).await;
     let apt_id = Uuid::parse_str(book_json["data"]["appointment_id"].as_str().unwrap()).unwrap();
-    let payment_sess_id =
-        Uuid::parse_str(book_json["data"]["payment_session_id"].as_str().unwrap()).unwrap();
-
-    let webhook_payload = serde_json::json!({
-        "payment_session_id": payment_sess_id,
-        "transaction_reference": format!("BK-TEST-{}", Uuid::new_v4()),
-        "status": "SUCCESS",
-        "event_timestamp": chrono::Utc::now().to_rfc3339(),
-        "provider_event_id": Uuid::new_v4().to_string(),
-    });
-    let body_str = serde_json::to_string(&webhook_payload).unwrap();
-    let sig = sign_webhook_body(&body_str, TEST_WEBHOOK_SECRET);
-    let res_webhook = send_webhook(app, &body_str, &sig).await;
-    assert_eq!(res_webhook.status(), StatusCode::OK);
-
-    (apt_id, payment_sess_id)
+    assert_eq!(book_json["data"]["status"], "CONFIRMED");
+    (apt_id, slot_id)
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -19816,13 +16525,6 @@ async fn test_milestone_admin_reschedule_preserves_time_account_and_conversation
             .await
             .unwrap();
     assert_eq!(count, 1);
-    let transactions: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM transactions WHERE appointment_id=$1")
-            .bind(appointment)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(transactions, 1);
 }
 
 #[sqlx::test(migrations = false)]
@@ -20334,70 +17036,6 @@ async fn test_milestone_deduplicated_errors_preserve_each_consultation_request(p
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_milestone_unpaid_cancelled_booking_is_not_own_historical_encounter(pool: PgPool) {
-    let (app, pool, state) = test_app_and_state(pool).await;
-    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
-    let slots = json_body(
-        get(
-            &app,
-            &format!("/api/v1/doctors/{DOCTOR1_PROFILE_ID}/slots"),
-            Some(&patient),
-        )
-        .await,
-    )
-    .await;
-    let slot = uid(slots["data"][0]["id"].as_str().unwrap());
-    let response = post_idem(
-        &app,
-        "/api/v1/appointments/book",
-        Some(&patient),
-        &schedule_booking(slot),
-        &Uuid::new_v4().to_string(),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let appointment = uid(json_body(response).await["data"]["appointment_id"]
-        .as_str()
-        .unwrap());
-    sqlx::query("UPDATE appointments SET status='CANCELLED' WHERE id=$1")
-        .bind(appointment)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let ctx = hellodoctor_backend::auth_context::AuthContext {
-        user_id: UserId::from(uid(DOCTOR1_USER_ID)),
-        role: UserRole::Doctor,
-        permissions: vec![],
-        session_id: None,
-        request_id: None,
-    };
-    let mut tx = state.begin_authed(&ctx).await.unwrap();
-    let allowed: bool = sqlx::query_scalar("SELECT doctor_own_encounter_allowed($1,$2)")
-        .bind(appointment)
-        .bind(ctx.user_id)
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
-    assert!(!allowed);
-    tx.commit().await.unwrap();
-    let history = get(
-        &app,
-        &format!("/api/v1/doctor/appointments/{appointment}/patient-history"),
-        Some(&doctor),
-    )
-    .await;
-    assert_eq!(history.status(), StatusCode::NOT_FOUND);
-    let sessions: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM consultation_sessions WHERE appointment_id=$1")
-            .bind(appointment)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(sessions, 0);
-}
-
-#[sqlx::test(migrations = "./migrations")]
 async fn test_milestone_text_attachment_keys_share_one_logical_message(pool: PgPool) {
     let (app, pool, state) = test_app_and_state(pool).await;
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
@@ -20719,25 +17357,18 @@ async fn test_traffic_admin_timeline_pages_remain_complete_without_recursive_gro
 
 #[sqlx::test(migrations = "./migrations")]
 async fn test_traffic_admin_aggregate_summaries_match_existing_appointment_values(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
+    let (app, _pool) = test_app(pool).await;
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let (appointment, _) = book_and_confirm(&app, &patient).await;
-    let fee: bigdecimal::BigDecimal =
-        sqlx::query_scalar("SELECT consultation_fee FROM appointments WHERE id=$1")
-            .bind(appointment)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    book_and_confirm(&app, &patient).await;
     let overview = get(&app, "/api/v1/admin/overview", Some(&admin)).await;
     assert_eq!(overview.status(), StatusCode::OK);
     let overview = json_body(overview).await;
     assert_eq!(overview["data"]["modality_split"]["videoCount"], 1);
     assert_eq!(overview["data"]["modality_split"]["chatCount"], 0);
-    assert_eq!(
-        overview["data"]["modality_split"]["videoRevenue"],
-        fee.to_string()
-    );
+    assert!(overview["data"]["modality_split"]
+        .get("videoRevenue")
+        .is_none());
     let doctors = json_body(get(&app, "/api/v1/admin/doctors", Some(&admin)).await).await;
     let row = doctors["data"]
         .as_array()
@@ -20756,7 +17387,7 @@ async fn test_traffic_admin_aggregate_summaries_match_existing_appointment_value
         .unwrap();
     assert_eq!(row["video_count"], 1);
     assert_eq!(row["chat_count"], 0);
-    assert_eq!(row["consultation_fee_total"], fee.to_string());
+    assert!(row.get("consultation_fee_total").is_none());
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -20903,17 +17534,6 @@ async fn test_data_rights_patient_anonymized_when_history_exists(pool: PgPool) {
         "the clinical/financial trail must survive anonymization untouched"
     );
 
-    let transaction_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM transactions WHERE appointment_id=$1")
-            .bind(apt_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        transaction_count, 1,
-        "financial records are never touched by an erasure request"
-    );
-
     let (phone, is_active): (String, bool) =
         sqlx::query_as("SELECT phone_number, is_active FROM users WHERE id=$1")
             .bind(uid(PATIENT_USER_ID))
@@ -20924,13 +17544,17 @@ async fn test_data_rights_patient_anonymized_when_history_exists(pool: PgPool) {
     assert!(!is_active);
 }
 
-/// Every seeded doctor already has a `doctor_wallets` row from onboarding
-/// (`ON DELETE RESTRICT`), so a doctor erasure request must always resolve
-/// to anonymize, never a hard delete — confirmed live, not assumed.
+/// A doctor with a consultation on record is anonymized, never hard-deleted:
+/// the consultation references the profile, so the professional record stays.
+/// (A doctor with no consultations at all has nothing retained and is hard-
+/// deleted, like a patient; the wallet row that used to force anonymization
+/// for every doctor went with the payment integration.)
 #[sqlx::test(migrations = "./migrations")]
-async fn test_data_rights_doctor_anonymized_due_to_existing_wallet(pool: PgPool) {
+async fn test_data_rights_doctor_anonymized_when_records_exist(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
     let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    book_and_confirm(&app, &patient).await;
 
     let res = post(
         &app,

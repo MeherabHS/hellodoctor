@@ -78,22 +78,17 @@ void main() {
           ];
         } else if (r.path.endsWith('/trace-ack')) {
           data = {}; // observational acknowledgement only
-        } else if (r.path == '/config/booking-policy') {
-          data = {'payment_required': false};
         } else if (r.path == '/appointments/book') {
           bookings.add(Map<String, dynamic>.from(r.data as Map));
           data = {
             'appointment_id': 'appointment',
             'appointment_number': 'HD1',
             'status': 'CONFIRMED',
-            'payment_policy': 'NOT_REQUIRED',
-            'amount': '0'
           };
         } else if (r.path == '/appointments/appointment') {
           data = {
             'id': 'appointment',
             'status': 'CONFIRMED',
-            'payment_policy': 'NOT_REQUIRED',
           };
         } else if (r.path.endsWith('/conversation')) {
           data = {

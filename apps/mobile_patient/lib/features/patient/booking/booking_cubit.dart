@@ -19,42 +19,14 @@ class BookingState {
     this.uploading = false,
     this.uploadError,
     this.uploadedCount,
-    this.loadingPaymentMethods = false,
-    this.paymentMethodsError,
-    this.paymentMethods = const [],
-    this.selectedPaymentMethodId,
-    this.addingPaymentMethod = false,
-    this.addPaymentMethodError,
-    this.loadingPolicy = true,
-    this.paymentRequired = true,
-    this.policyLoadFailed = false,
   });
   final bool loadingSlots, submitting, uploading;
-
-  /// Whether this booking requires payment right now — server-decided
-  /// (`GET /config/booking-policy`), defaulting to `true` (today's existing
-  /// requirement) until the real policy has loaded, so the UI never briefly
-  /// flashes a "no payment needed" state before the server has actually said
-  /// so.
-  final bool loadingPolicy, paymentRequired;
-
-  /// The server's booking policy could not be read; booking waits for a retry.
-  final bool policyLoadFailed;
-
-  /// The server reports that bookings require payment, which this app never
-  /// collects. Booking is refused rather than creating an unpaid booking.
-  bool get paymentBlocked =>
-      !loadingPolicy && !policyLoadFailed && paymentRequired;
   final String? slotsError, submitError, uploadError, selectedSlotId;
   final List<DoctorSlotDto> slots;
   final DateTime? selectedDate;
   final String chiefComplaint;
   final BookingResultDto? result;
   final int? uploadedCount;
-  final bool loadingPaymentMethods, addingPaymentMethod;
-  final String? paymentMethodsError, addPaymentMethodError;
-  final List<PatientPaymentMethodDto> paymentMethods;
-  final String? selectedPaymentMethodId;
 
   /// Slots grouped by calendar day — the prototype's date-slider cards
   /// (`view-4`'s `.date-slider`), but built from real distinct dates present
@@ -79,23 +51,11 @@ class BookingState {
         .toList();
   }
 
-  /// Real validation the prototype's static demo lacks (plan §4, view-4
-  /// row): "Proceed" must stay disabled until both a date and a slot on that
-  /// date are actually selected, not merely pre-highlighted by default. Also
-  /// requires a real saved payment method to be selected whenever the
-  /// server-decided [paymentRequired] policy says payment is actually
-  /// needed for this booking — when it isn't (deferred mode), a payment
-  /// method is neither shown nor required.
-  ///
-  /// The patient app is payment-free: booking proceeds only once the server's
-  /// policy has loaded and says no payment is required. If an environment is
-  /// ever configured to require payment, booking is refused with a
-  /// configuration error ([paymentBlocked]) — no checkout is ever offered.
+  /// "Proceed" stays disabled until both a date and a slot on that date are
+  /// actually selected, not merely pre-highlighted by default.
   bool get canProceed =>
       selectedDate != null &&
       selectedSlotId != null &&
-      !loadingPolicy &&
-      !paymentRequired &&
       !loadingSlots &&
       slotsError == null &&
       !submitting &&
@@ -114,18 +74,8 @@ class BookingState {
     bool? uploading,
     Object? uploadError = _unset,
     Object? uploadedCount = _unset,
-    bool? loadingPaymentMethods,
-    Object? paymentMethodsError = _unset,
-    List<PatientPaymentMethodDto>? paymentMethods,
-    Object? selectedPaymentMethodId = _unset,
-    bool? addingPaymentMethod,
-    Object? addPaymentMethodError = _unset,
-    bool? loadingPolicy,
-    bool? paymentRequired,
-    bool? policyLoadFailed,
   }) =>
       BookingState(
-        policyLoadFailed: policyLoadFailed ?? this.policyLoadFailed,
         loadingSlots: loadingSlots ?? this.loadingSlots,
         slotsError: identical(slotsError, _unset)
             ? this.slotsError
@@ -152,21 +102,6 @@ class BookingState {
         uploadedCount: identical(uploadedCount, _unset)
             ? this.uploadedCount
             : uploadedCount as int?,
-        loadingPaymentMethods:
-            loadingPaymentMethods ?? this.loadingPaymentMethods,
-        paymentMethodsError: identical(paymentMethodsError, _unset)
-            ? this.paymentMethodsError
-            : paymentMethodsError as String?,
-        paymentMethods: paymentMethods ?? this.paymentMethods,
-        selectedPaymentMethodId: identical(selectedPaymentMethodId, _unset)
-            ? this.selectedPaymentMethodId
-            : selectedPaymentMethodId as String?,
-        addingPaymentMethod: addingPaymentMethod ?? this.addingPaymentMethod,
-        addPaymentMethodError: identical(addPaymentMethodError, _unset)
-            ? this.addPaymentMethodError
-            : addPaymentMethodError as String?,
-        loadingPolicy: loadingPolicy ?? this.loadingPolicy,
-        paymentRequired: paymentRequired ?? this.paymentRequired,
       );
 }
 
@@ -227,28 +162,6 @@ class BookingCubit extends Cubit<BookingState> {
     }
   }
 
-  /// Loads the real, server-decided booking policy once per screen — the
-  /// page calls this alongside [loadSlots] before showing any payment UI.
-  /// A transient load failure keeps the safe default (`paymentRequired:
-  /// true`, matching the constructor default) rather than ever assuming
-  /// payment is optional just because this call failed.
-  Future<void> loadBookingPolicy() async {
-    emit(state.copyWith(loadingPolicy: true, policyLoadFailed: false));
-    try {
-      final policy = await repo.bookingPolicy();
-      if (isClosed) return;
-      emit(state.copyWith(
-        loadingPolicy: false,
-        paymentRequired: policy.paymentRequired,
-      ));
-    } catch (_) {
-      if (isClosed) return;
-      // Keep paymentRequired at its safe default: booking stays disabled until
-      // the policy is actually known.
-      emit(state.copyWith(loadingPolicy: false, policyLoadFailed: true));
-    }
-  }
-
   void selectDate(DateTime date) {
     if (state.selectedDate == date) return;
     emit(state.copyWith(selectedDate: date, selectedSlotId: null));
@@ -258,72 +171,6 @@ class BookingCubit extends Cubit<BookingState> {
       emit(state.copyWith(selectedSlotId: slotId));
   void setChiefComplaint(String value) =>
       emit(state.copyWith(chiefComplaint: value));
-
-  /// [profileId]: whose saved payment methods to list — `null` = the
-  /// caller's own self profile, matching [submit]'s own `profileId`
-  /// semantics. Auto-selects the primary method (or the first one, if none
-  /// is marked primary) so a returning patient with exactly one saved method
-  /// never has to tap anything extra to proceed.
-  int _paymentMethodsGeneration = 0;
-  Future<void> loadPaymentMethods({String? profileId}) async {
-    final generation = ++_paymentMethodsGeneration;
-    emit(
-        state.copyWith(loadingPaymentMethods: true, paymentMethodsError: null));
-    try {
-      final methods = await repo.paymentMethods(profileId: profileId);
-      if (isClosed || generation != _paymentMethodsGeneration) return;
-      final primary = methods.where((m) => m.isPrimary);
-      final selected = primary.isNotEmpty
-          ? primary.first.id
-          : (methods.isNotEmpty ? methods.first.id : null);
-      emit(state.copyWith(
-        loadingPaymentMethods: false,
-        paymentMethods: methods,
-        selectedPaymentMethodId: selected,
-      ));
-    } catch (e) {
-      if (isClosed || generation != _paymentMethodsGeneration) return;
-      emit(state.copyWith(
-        loadingPaymentMethods: false,
-        paymentMethodsError: e is ApiException
-            ? e.userMessage
-            : 'Unable to load saved payment methods.',
-      ));
-    }
-  }
-
-  void selectPaymentMethod(String id) =>
-      emit(state.copyWith(selectedPaymentMethodId: id));
-
-  /// Saves a new M-Pesa number and immediately selects it — a patient who
-  /// just added their first method should not have to tap it again to pick
-  /// it. [profileId] mirrors [loadPaymentMethods]'s own scoping.
-  Future<bool> addMpesaPaymentMethod(String phoneNumber,
-      {String? profileId}) async {
-    if (state.addingPaymentMethod) return false;
-    emit(
-        state.copyWith(addingPaymentMethod: true, addPaymentMethodError: null));
-    try {
-      final method =
-          await repo.addMpesaPaymentMethod(phoneNumber, profileId: profileId);
-      if (isClosed) return true;
-      emit(state.copyWith(
-        addingPaymentMethod: false,
-        paymentMethods: [...state.paymentMethods, method],
-        selectedPaymentMethodId: method.id,
-      ));
-      return true;
-    } catch (e) {
-      if (isClosed) return false;
-      emit(state.copyWith(
-        addingPaymentMethod: false,
-        addPaymentMethodError: e is ApiException
-            ? e.userMessage
-            : 'Unable to save this payment method.',
-      ));
-      return false;
-    }
-  }
 
   /// [profileId]: the id to book for (`null` = self) — resolved by the
   /// caller from the active Family Profiles selection (§5b), threaded
@@ -337,8 +184,6 @@ class BookingCubit extends Cubit<BookingState> {
         doctorId: doctorId,
         slotId: state.selectedSlotId!,
         modality: modality,
-        // Payment-free: never sends a payment method or gateway.
-        paymentMethodId: null,
         chiefComplaint: state.chiefComplaint,
         profileId: profileId,
       );

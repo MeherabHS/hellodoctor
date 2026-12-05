@@ -46,6 +46,18 @@ fn text_field(value: &str, min: usize, max: usize, label: &str) -> Result<String
     Ok(clean.to_owned())
 }
 
+/// Counties Peer Navigators serve (product-owner decision, 2026-12-05).
+pub const PEER_COUNTIES: [&str; 2] = ["Kisumu", "Siaya"];
+
+/// A Peer Navigator's county: one of [`PEER_COUNTIES`], matched without
+/// regard to case or surrounding spaces and stored in its canonical form.
+pub fn peer_county(raw: &str) -> Result<String, AppError> {
+    crate::domain::facilities::canonical_county(raw)
+        .filter(|c| PEER_COUNTIES.contains(c))
+        .map(str::to_owned)
+        .ok_or_else(|| AppError::Validation("Choose Kisumu or Siaya County.".into()))
+}
+
 fn optional_text(value: Option<&str>, max: usize, label: &str) -> Result<Option<String>, AppError> {
     match value.map(str::trim).filter(|v| !v.is_empty()) {
         None => Ok(None),
@@ -103,8 +115,14 @@ pub async fn register(
     )
     .await?;
     let full_name = text_field(&payload.full_name, 2, 120, "Full name")?;
-    let county = text_field(&payload.county, 2, 60, "County")?;
-    let organization = optional_text(payload.organization.as_deref(), 150, "Organization")?;
+    let county = peer_county(&payload.county)?;
+    // Required at sign-up (product-owner decision, 2026-12-05).
+    let organization = text_field(
+        payload.organization.as_deref().unwrap_or(""),
+        2,
+        150,
+        "Facility / Organization",
+    )?;
     let phone = validation::normalize_kenya_phone_number(&payload.phone_number)?;
     validation::validate_email(&payload.email)?;
     validation::validate_password_strength(&payload.password)?;
@@ -186,7 +204,7 @@ pub async fn register(
         user_id,
         &full_name,
         &county,
-        organization.as_deref(),
+        Some(organization.as_str()),
         now,
     )
     .await?;
@@ -378,17 +396,14 @@ pub async fn update_profile(
         .as_deref()
         .map(|v| text_field(v, 2, 120, "Full name"))
         .transpose()?;
-    let county = body
-        .county
+    let county = body.county.as_deref().map(peer_county).transpose()?;
+    // The facility is required, so it can be changed but not cleared.
+    let organization = body
+        .organization
         .as_deref()
-        .map(|v| text_field(v, 2, 60, "County"))
+        .map(|v| text_field(v, 2, 150, "Facility / Organization"))
         .transpose()?;
-    // An empty string clears the optional fields.
-    let organization = match body.organization.as_deref() {
-        None => None,
-        Some(v) if v.trim().is_empty() => Some(String::new()),
-        Some(v) => Some(text_field(v, 1, 150, "Organization")?),
-    };
+    // An empty string clears the optional bio.
     let bio = match body.bio.as_deref() {
         None => None,
         Some(v) if v.trim().is_empty() => Some(String::new()),
@@ -560,6 +575,63 @@ pub async fn admin_list(
     let peers = peer_repo::admin_list(&mut *tx, status.as_deref()).await?;
     tx.commit().await?;
     Ok(ok(peers))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReferralDoctorQuery {
+    pub search: Option<String>,
+    pub specialty: Option<String>,
+}
+
+#[derive(serde::Serialize, sqlx::FromRow)]
+struct ReferralDoctor {
+    id: Uuid,
+    full_name: String,
+    primary_specialty: String,
+    current_hospital: String,
+    profile_picture_updated_at: Option<DateTime<Utc>>,
+    /// Earliest open slot from now, if any.
+    next_available: Option<DateTime<Utc>>,
+}
+
+/// `GET /peer/referral-doctors` — the doctors a Peer Navigator can refer a
+/// patient to (product owner board "Select a doctor"): verified, active, with
+/// their earliest open slot. Public directory details only.
+pub async fn referral_doctors(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Query(query): Query<ReferralDoctorQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::PeerSelf)?;
+    let profile = own_profile(&state, &ctx).await?;
+    if profile.approval_status != "APPROVED" {
+        return Err(AppError::Forbidden(
+            "Your Peer Navigator account is not active.".into(),
+        ));
+    }
+    let search = optional_text(query.search.as_deref(), 80, "Search")?;
+    let specialty = optional_text(query.specialty.as_deref(), 80, "Specialty")?;
+    let mut tx = state.begin_authed(&ctx).await?;
+    let doctors: Vec<ReferralDoctor> = sqlx::query_as(
+        "SELECT d.id, d.full_name, d.primary_specialty, d.current_hospital, \
+                d.profile_picture_updated_at, \
+                (SELECT min(s.start_time) FROM doctor_schedule_slots s \
+                  WHERE s.doctor_id = d.id AND s.status = 'AVAILABLE' \
+                    AND s.start_time > clock_timestamp()) AS next_available \
+         FROM doctor_public_directory d \
+         WHERE d.professional_verification_status = 'VERIFIED' AND d.account_active \
+           AND ($1::text IS NULL OR d.full_name ILIKE '%' || $1 || '%' \
+                OR d.primary_specialty ILIKE '%' || $1 || '%') \
+           AND ($2::text IS NULL OR lower(d.primary_specialty) = lower($2)) \
+         ORDER BY next_available NULLS LAST, d.full_name LIMIT 100",
+    )
+    .bind(search)
+    .bind(specialty)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(ok(doctors))
 }
 
 #[derive(serde::Serialize, sqlx::FromRow)]
@@ -1495,4 +1567,19 @@ pub async fn admin_peer_session_timeline(
             .map(|(at, event, actor)| json!({"at": at, "event": event, "actor": actor}))
             .collect::<Vec<_>>(),
     })))
+}
+
+#[cfg(test)]
+mod peer_county_tests {
+    use super::peer_county;
+
+    #[test]
+    fn only_kisumu_and_siaya_are_accepted_in_canonical_form() {
+        assert_eq!(peer_county("Kisumu").unwrap(), "Kisumu");
+        assert_eq!(peer_county("  siaya ").unwrap(), "Siaya");
+        assert_eq!(peer_county("KISUMU").unwrap(), "Kisumu");
+        for refused in ["Nairobi", "Mombasa", "", "  ", "Kisumu City", "Atlantis"] {
+            assert!(peer_county(refused).is_err(), "{refused:?} must be refused");
+        }
+    }
 }

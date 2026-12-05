@@ -80,15 +80,26 @@ struct PeerMessageRow {
     attachment_hash: Option<String>,
     is_read: bool,
     sent_at: DateTime<Utc>,
+    referral_id: Option<Uuid>,
 }
 
 const MESSAGE_COLUMNS: &str = "id, conversation_id, sender_id, content, attachment_object_key, \
-    attachment_mime, attachment_size, attachment_hash, is_read, sent_at";
+    attachment_mime, attachment_size, attachment_hash, is_read, sent_at, referral_id";
 
 /// Same public shape as doctor chat messages, so the Flutter chat screens can
 /// render both.
 fn public_message(m: &PeerMessageRow) -> serde_json::Value {
+    public_message_with(m, None)
+}
+
+/// A message as both parties see it; a referral message also carries its
+/// referral card (`referral`).
+fn public_message_with(
+    m: &PeerMessageRow,
+    referral: Option<&serde_json::Value>,
+) -> serde_json::Value {
     json!({
+        "referral": referral,
         "id": m.id, "conversation_id": m.conversation_id, "sender_id": m.sender_id,
         "content": m.content, "is_read": m.is_read, "sent_at": m.sent_at,
         "attachment_id": m.attachment_object_key.as_ref().map(|_| m.id),
@@ -179,9 +190,199 @@ pub async fn messages(
     .bind(page.before_id)
     .fetch_all(&mut *tx)
     .await?;
+    let referral_ids: Vec<Uuid> = rows.iter().filter_map(|m| m.referral_id).collect();
+    let cards = referral_cards(&mut tx, &referral_ids).await?;
     tx.commit().await?;
     rows.reverse();
-    Ok(ok(rows.iter().map(public_message).collect::<Vec<_>>()))
+    Ok(ok(rows
+        .iter()
+        .map(|m| public_message_with(m, m.referral_id.and_then(|r| cards.get(&r))))
+        .collect::<Vec<_>>()))
+}
+
+/// How soon the Peer Navigator recommends seeing the doctor (product owner
+/// board: "Recommended: Within 7 days").
+const REFERRAL_RECOMMENDED_DAYS: i64 = 7;
+
+#[derive(sqlx::FromRow)]
+struct ReferralCardRow {
+    id: Uuid,
+    doctor_id: Uuid,
+    reason: String,
+    created_at: DateTime<Utc>,
+    doctor_name: String,
+    primary_specialty: String,
+    profile_picture_updated_at: Option<DateTime<Utc>>,
+    peer_name: Option<String>,
+}
+
+/// The referral cards for `ids`, as both chat parties see them: the referred
+/// doctor's public directory details, the reason the peer wrote, and who
+/// referred. Read under the caller's RLS (only the two parties see a row).
+async fn referral_cards(
+    tx: &mut sqlx::PgConnection,
+    ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, serde_json::Value>, AppError> {
+    if ids.is_empty() {
+        return Ok(Default::default());
+    }
+    let rows: Vec<ReferralCardRow> = sqlx::query_as(
+        "SELECT f.id, f.doctor_id, f.reason, f.created_at, d.full_name AS doctor_name, \
+                d.primary_specialty, \
+                d.profile_picture_updated_at, p.full_name AS peer_name \
+         FROM peer_referrals f \
+         JOIN doctor_public_directory d ON d.id = f.doctor_id \
+         LEFT JOIN peer_profiles p ON p.id = f.peer_id \
+         WHERE f.id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            (
+                r.id,
+                json!({
+                    "id": r.id,
+                    "doctor_id": r.doctor_id,
+                    "doctor_name": r.doctor_name,
+                    "doctor_specialty": r.primary_specialty,
+                    "doctor_has_photo": r.profile_picture_updated_at.is_some(),
+                    "doctor_photo_updated_at": r.profile_picture_updated_at,
+                    "reason": r.reason,
+                    "peer_name": r.peer_name,
+                    "recommended_within_days": REFERRAL_RECOMMENDED_DAYS,
+                    "created_at": r.created_at,
+                }),
+            )
+        })
+        .collect())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SendReferral {
+    pub doctor_id: Uuid,
+    pub reason: String,
+}
+
+/// `POST /peer-chats/:id/referrals` — the Peer Navigator refers the patient
+/// to a doctor from the chat (product owner boards, 2026-12-04). Only the
+/// chat's own peer, for an accepted or completed session, to a verified
+/// active doctor, once per doctor per session. The referral is a chat
+/// message both sides see as a card; the patient is notified once (a
+/// referral notice, not a generic "new message").
+pub async fn refer(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path(id): Path<Uuid>,
+    Json(body): Json<SendReferral>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::PeerSelf)?;
+    crate::rate_limit::check_chat_message_limit(&state.redis, &ctx.user_id.to_string()).await?;
+    let reason =
+        crate::domain::validation::validate_text_field(&body.reason, "Referral reason", 250)?;
+    if reason.chars().count() < 10 {
+        return Err(AppError::Validation(
+            "Write a short reason for the referral (at least 10 characters).".into(),
+        ));
+    }
+    let mut tx = state.begin_authed(&ctx).await?;
+    let (request_id, patient, peer, status): (Uuid, UserId, UserId, String) = sqlx::query_as(
+        "SELECT r.id, c.patient_user_id, c.peer_user_id, r.status \
+         FROM peer_conversations c JOIN peer_requests r ON r.id = c.request_id WHERE c.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Chat not found.".into()))?;
+    if peer != ctx.user_id {
+        return Err(AppError::NotFound("Chat not found.".into()));
+    }
+    if !matches!(status.as_str(), "ACCEPTED" | "COMPLETED") {
+        return Err(AppError::Conflict(
+            "Only an accepted or completed session can be referred.".into(),
+        ));
+    }
+    let doctor_name: String = sqlx::query_scalar(
+        "SELECT full_name FROM doctor_public_directory \
+         WHERE id = $1 AND professional_verification_status = 'VERIFIED' AND account_active",
+    )
+    .bind(body.doctor_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Doctor not found.".into()))?;
+    let referral_id: Option<Uuid> = sqlx::query_scalar(
+        "INSERT INTO peer_referrals (request_id, peer_id, peer_user_id, patient_id, patient_user_id, doctor_id, reason) \
+         SELECT r.id, r.peer_id, r.peer_user_id, r.patient_id, r.patient_user_id, $2, $3 \
+         FROM peer_requests r WHERE r.id = $1 \
+         ON CONFLICT (request_id, doctor_id) DO NOTHING RETURNING id",
+    )
+    .bind(request_id)
+    .bind(body.doctor_id)
+    .bind(&reason)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let referral_id = referral_id.ok_or_else(|| {
+        AppError::Conflict("You already referred them to this doctor in this session.".into())
+    })?;
+    let row = sqlx::query_as::<_, PeerMessageRow>(&format!(
+        "INSERT INTO peer_messages (conversation_id, sender_id, content, referral_id) \
+         VALUES ($1,$2,$3,$4) RETURNING {MESSAGE_COLUMNS}"
+    ))
+    .bind(id)
+    .bind(ctx.user_id)
+    .bind(format!("Doctor referral: {doctor_name}"))
+    .bind(referral_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE peer_conversations SET last_message_at = $2 WHERE id = $1")
+        .bind(id)
+        .bind(row.sent_at)
+        .execute(&mut *tx)
+        .await?;
+    let sw = crate::services::NotificationService::user_language(&state.system_db, patient)
+        .await
+        .unwrap_or_else(|_| "en".into())
+        == "sw";
+    let (title, body_text) = crate::services::NotificationService::render(
+        &mut *tx,
+        "peer_referral",
+        if sw { "sw" } else { "en" },
+        &[],
+        if sw {
+            "Umepewa rufaa kwa daktari"
+        } else {
+            "You've been referred to a doctor"
+        },
+        if sw {
+            "Mwelekezi rika wako amekupa rufaa kwa daktari. Fungua mazungumzo uone rufaa na uweke miadi."
+        } else {
+            "Your peer navigator referred you to a doctor. Open the chat to see the referral and book a consultation."
+        },
+    )
+    .await?;
+    crate::repository::notification_repo::insert_if_new(
+        &mut *tx,
+        Uuid::new_v4(),
+        patient,
+        "PEER_REFERRAL",
+        &title,
+        &body_text,
+        Some("PEER_CHAT"),
+        Some(id),
+        None,
+        &format!("peer-referral:{referral_id}"),
+        None,
+    )
+    .await?;
+    let cards = referral_cards(&mut tx, &[referral_id]).await?;
+    tx.commit().await?;
+    Ok((
+        StatusCode::CREATED,
+        ok(public_message_with(&row, cards.get(&referral_id))),
+    ))
 }
 
 #[derive(Deserialize)]

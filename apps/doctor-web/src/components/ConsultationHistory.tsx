@@ -9,7 +9,7 @@ import { ModalityBadge } from './Dashboard';
 import { ClinicalAction, date, dayKey, time } from './Queue';
 
 type Filter = 'all' | 'completed' | 'cancelled' | 'other';
-const cancelled = ['CANCELLED', 'REFUNDED'];
+const cancelled = ['CANCELLED'];
 function bucket(a: Appointment): Filter { return a.status === 'COMPLETED' ? 'completed' : cancelled.includes(a.status) ? 'cancelled' : 'other'; }
 function duration(start?: unknown, end?: unknown) {
   if (typeof start !== 'string' || typeof end !== 'string') return null;
@@ -37,7 +37,7 @@ export function ConsultationHistory({ search, onDocument, action }: { search: st
     <div className="am-grid stats">
       <Stat icon="stethoscope" label="Total consultations" value={shown(counts.all)} sub={partial ? 'Load more to count older ones' : 'In your history'}/>
       <Stat icon="checkCircle" tone="teal" label="Completed" value={shown(counts.completed)}/>
-      <Stat icon="x" tone="amber" label="Cancelled or refunded" value={shown(counts.cancelled)}/>
+      <Stat icon="x" tone="amber" label="Cancelled" value={shown(counts.cancelled)}/>
       <Stat icon="clock" tone="red" label="Expired or ended early" value={shown(counts.other)}/>
     </div>
     <div className={selected ? 'am-grid main-side' : 'am-stack'} style={{ alignItems: 'start' }}>

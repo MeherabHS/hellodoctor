@@ -56,10 +56,10 @@ async fn fresh_account(pool: &PgPool, role: &str) -> (Uuid, String) {
     if role == "DOCTOR" {
         sqlx::query(
             "INSERT INTO doctor_profiles (id, user_id, full_name, license_number, license_authority, license_country, \
-             primary_specialty, experience_years, current_hospital, consultation_fee_video, consultation_fee_chat, \
+             primary_specialty, experience_years, current_hospital, \
              residential_address, verified_phone, is_verified, professional_verification_status, created_at, updated_at) \
              VALUES (gen_random_uuid(), $1, 'Admission Fairness Test Doctor', $2, 'KMPDC', 'KE', 'General Practice', \
-             5, 'Test Hospital', 500.00, 300.00, 'Test Address', '+254700000000', true, 'VERIFIED', NOW(), NOW())",
+             5, 'Test Hospital', 'Test Address', '+254700000000', true, 'VERIFIED', NOW(), NOW())",
         )
         .bind(user_id)
         .bind(format!("ADM-FAIR-{}", user_id.simple()))

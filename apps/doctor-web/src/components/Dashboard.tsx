@@ -1,13 +1,12 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useResource } from '../lib/client';
-import { Appointment, Profile, Question, RecordDto, consultationAction, consultationActionLabel, money } from '../lib/contracts';
+import { Appointment, Profile, Question, RecordDto, consultationAction, consultationActionLabel } from '../lib/contracts';
 import { Avatar, Badge, State, Stat, appointmentStatus, demographics } from './Common';
 import { Icon } from './Icons';
 import { ClinicalAction, QueueState, date, dayKey, time } from './Queue';
 import type { Page } from './Shell';
 
-export const PLATFORM_NOTE = 'Total calculation is based including the platform charge 20%';
 function greeting(now: number) {
   const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: 'Africa/Nairobi' }).format(new Date(now)));
   return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
@@ -23,12 +22,11 @@ export function ModalityBadge({ modality }: { modality: string }) {
   return modality === 'CHAT' ? <Badge tone="violet"><Icon name="chat" size={13}/>Chat</Badge> : <Badge tone="teal"><Icon name="video" size={13}/>Video</Badge>;
 }
 
-export function Dashboard({ profile, queue, duty, go, action, paymentRequired, openQuestions, search }: {
-  profile: Profile; queue: QueueState; duty: { value?: boolean }; go: (page: Page) => void; action: ClinicalAction; paymentRequired: boolean;
+export function Dashboard({ profile, queue, duty, go, action, openQuestions, search }: {
+  profile: Profile; queue: QueueState; duty: { value?: boolean }; go: (page: Page) => void; action: ClinicalAction;
   openQuestions: { data?: Question[]; loading: boolean; error: string }; search: () => void;
 }) {
   const all = useResource<Appointment[]>('doctor/appointments?view=all&limit=100&offset=0');
-  const wallet = useResource<RecordDto>(paymentRequired ? 'doctor/wallet/summary' : null);
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(timer); }, []);
   const today = dayKey(new Date(now).toISOString());
@@ -37,7 +35,7 @@ export function Dashboard({ profile, queue, duty, go, action, paymentRequired, o
   // Today's counts are exact only when the page reached rows older than today
   // (past rows are returned newest-first after all current and future ones).
   const complete = !!all.data && (rows.length < 100 || Date.parse(rows[rows.length - 1].start_time) < startOfToday);
-  const todays = rows.filter(a => dayKey(a.start_time) === today && !['CANCELLED', 'REFUNDED', 'EXPIRED', 'PENDING_PAYMENT'].includes(a.status));
+  const todays = rows.filter(a => dayKey(a.start_time) === today && !['CANCELLED', 'EXPIRED'].includes(a.status));
   const completedToday = todays.filter(a => a.status === 'COMPLETED').length;
   const live = queue.data.filter(a => a.queue_actionable === true);
   const upcoming = rows.filter(a => ['CONFIRMED', 'WAITING', 'IN_CONSULTATION'].includes(a.status) && (Date.parse(a.end_time) > now || a.status === 'IN_CONSULTATION'));
@@ -45,7 +43,6 @@ export function Dashboard({ profile, queue, duty, go, action, paymentRequired, o
   const loading = all.loading && !all.data;
   const value = (n: number) => loading || all.error ? '—' : complete ? n : '—';
   const agenda = todays.length ? todays.slice().sort((a, b) => Date.parse(a.start_time) - Date.parse(b.start_time)) : live;
-  const w = wallet.data;
   return <>
     <section className="am-hero">
       <div style={{ position: 'relative', zIndex: 1 }}>
@@ -94,17 +91,6 @@ export function Dashboard({ profile, queue, duty, go, action, paymentRequired, o
           </div>
         </section>
 
-        {paymentRequired && <section className="am-card">
-          <div className="am-card-head"><h2><Icon name="wallet"/>Eligible earnings</h2><button className="am-link" onClick={() => go('wallet')}>Details<Icon name="arrowRight" size={15}/></button></div>
-          <div className="am-card-body">
-            {w ? <div className="am-stack" style={{ gap: 8 }}>
-              <div className="am-row between"><span className="am-muted">1. Gross earnings</span><strong className="am-strong">{money(w.total_gross)}</strong></div>
-              <div className="am-row between"><span className="am-muted">2. Platform charge (20%)</span><strong style={{ color: 'var(--am-red-fg)' }}>− {money(w.withheld_fee)}</strong></div>
-              <div className="am-row between" style={{ paddingTop: 8, borderTop: '1px dashed var(--am-line)' }}><span className="am-strong">3. Net take-home</span><strong style={{ color: 'var(--am-green-deep)', fontSize: 20 }}>{money(w.final_net)}</strong></div>
-              <p className="am-faint">{PLATFORM_NOTE}</p>
-            </div> : <State compact loading={wallet.loading} error={wallet.error} retry={() => void wallet.refresh()}/>}
-          </div>
-        </section>}
 
         <section className="am-card">
           <div className="am-card-head"><h2><Icon name="sparkle"/>Quick actions</h2></div>

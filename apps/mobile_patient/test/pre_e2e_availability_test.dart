@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
 import 'package:hellodoctor_mobile_patient/core/l10n/kenya_time.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
 import 'package:hellodoctor_mobile_patient/core/network/availability_refresh.dart';
@@ -11,11 +10,7 @@ import 'package:hellodoctor_mobile_patient/core/network/connectivity_service.dar
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_models.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_repository.dart';
-import 'package:hellodoctor_mobile_patient/features/patient/chat/consultation_status_page.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/chat/chat_models.dart';
-import 'package:hellodoctor_mobile_patient/features/patient/home/home_models.dart';
-import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_cubit.dart';
-import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_repository.dart';
 
 class ControlledAvailability extends BookingRepository {
   ControlledAvailability() : super(ApiClient(dio: Dio()));
@@ -23,25 +18,6 @@ class ControlledAvailability extends BookingRepository {
   @override
   Future<List<DoctorSlotDto>> slots(String id) =>
       (request = Completer<List<DoctorSlotDto>>()).future;
-}
-
-class ControlledPayment extends BookingRepository {
-  ControlledPayment() : super(ApiClient(dio: Dio()));
-  int calls = 0;
-  final payment = Completer<Uri>();
-  @override
-  Future<AppointmentDetailDto> appointment(String id) async =>
-      const AppointmentDetailDto(
-        id: 'a',
-        status: 'PENDING_PAYMENT',
-        paymentPolicy: 'REQUIRED',
-        paymentStatus: 'INITIATED',
-      );
-  @override
-  Future<Uri> initiatePayment(String id) {
-    calls++;
-    return payment.future;
-  }
 }
 
 void main() {
@@ -62,8 +38,6 @@ void main() {
         slots: [slot],
         selectedDate: slot.startTime,
         selectedSlotId: slot.id,
-        loadingPolicy: false,
-        paymentRequired: false,
       ),
     );
     expect(cubit.state.canProceed, isTrue);
@@ -99,8 +73,6 @@ void main() {
           slots: [today, tomorrow],
           selectedDate: tomorrow.startTime,
           selectedSlotId: 'tomorrow',
-          loadingPolicy: false,
-          paymentRequired: false,
         ),
       );
       final refresh = cubit.loadSlots();
@@ -178,54 +150,6 @@ void main() {
       await network.close();
     },
   );
-  for (final width in [320.0, 360.0, 390.0, 412.0]) {
-    testWidgets(
-      'a legacy unpaid booking offers no payment, no fake success, safe layout at $width',
-      (tester) async {
-        tester.view.physicalSize = Size(width, 850);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        final repo = ControlledPayment();
-        final family = FamilyProfilesCubit(
-          FamilyProfilesRepository(ApiClient(dio: Dio())),
-        );
-        final now = DateTime.now().toUtc();
-        await tester.pumpWidget(
-          MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: ConsultationStatusPage(
-              appointment: AppointmentSummaryDto(
-                id: 'a',
-                appointmentNumber: 'APT-TEST',
-                doctorId: 'd',
-                doctorDisplayName: 'Dr. Test',
-                primarySpecialty: 'General Medicine',
-                modality: 'CHAT',
-                status: 'PENDING_PAYMENT',
-                startTime: now.add(const Duration(hours: 1)),
-                endTime: now.add(const Duration(hours: 2)),
-                fee: '500',
-              ),
-              repo: repo,
-              familyProfilesCubit: family,
-            ),
-          ),
-        );
-        await tester.pump();
-        for (final text in const ['payment', 'Payment', 'KES', '500']) {
-          expect(find.textContaining(text), findsNothing, reason: text);
-        }
-        expect(find.text('Consultation confirmed'), findsNothing);
-        expect(find.text('Open chat waiting room'), findsNothing);
-        expect(repo.calls, 0);
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox.shrink());
-        await family.close();
-      },
-    );
-  }
   test(
       'attachment metadata maps to shared message identity without raw storage URLs',
       () {

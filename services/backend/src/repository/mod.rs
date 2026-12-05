@@ -21,15 +21,11 @@ pub mod notification_repo;
 pub mod password_reset_repo;
 pub mod patient_auth_repo;
 pub mod patient_repo;
-pub mod payment_event_repo;
-pub mod payment_methods_repo;
 pub mod peer_repo;
 pub mod prescription_repo;
 pub mod session_repo;
 pub mod system_error_repo;
-pub mod transaction_repo;
 pub mod user_repo;
-pub mod wallet_repo;
 
 /// Which of the five least-privilege capability-role pools a transaction should
 /// run against. Chosen by the service/handler code based on *what operation is

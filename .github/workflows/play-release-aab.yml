@@ -1,0 +1,260 @@
+name: Google Play release bundle (manual, approval-gated)
+
+# Builds the signed Android App Bundles (.aab) that are uploaded to Google
+# Play, for the Patient app (com.hellodoctor.patient) and the Care app
+# (com.hellodoctor.doctor). Manual dispatch only, and every build job waits for
+# approval in the `play-release` environment, so the upload key is never used
+# on push or pull-request code.
+#
+# This workflow does not upload to Play. Upload the bundle in Play Console
+# (the first release of each app has to be uploaded by hand anyway), choose
+# the track, and use a staged rollout for production updates.
+#
+# Secrets (environment `play-release`; never printed):
+#   PLAY_UPLOAD_KEYSTORE_BASE64   base64 of the upload keystore (.jks)
+#   PLAY_UPLOAD_KEYSTORE_PASSWORD keystore password
+#   PLAY_UPLOAD_KEY_ALIAS         key alias
+#   PLAY_UPLOAD_KEY_PASSWORD      key password (optional; defaults to the
+#                                 keystore password)
+#   GOOGLE_SERVICES_JSON_PATIENT / GOOGLE_SERVICES_JSON_DOCTOR
+#                                 base64 Firebase client configs (already used
+#                                 by mobile-test-apk-build.yml)
+# Variable:
+#   PLAY_UPLOAD_CERT_SHA256       SHA-256 fingerprint of the upload
+#                                 certificate (public, not a secret). The
+#                                 build fails unless the bundle is signed by
+#                                 exactly this certificate.
+#
+# Version code: Play rejects a bundle whose version code is not higher than
+# every earlier upload of that app. By default this workflow uses
+# 1000 + the workflow's run number, which only ever increases. Pass
+# `build_number` only to jump ahead (never backwards).
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_patient:
+        description: Build the Patient app bundle
+        type: boolean
+        default: true
+      build_doctor:
+        description: Build the Care (Doctor) app bundle
+        type: boolean
+        default: true
+      version_name:
+        description: Version name shown to users, e.g. 1.0.0 (blank = pubspec.yaml)
+        type: string
+        default: ""
+      build_number:
+        description: Version code override (blank = 1000 + run number)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-release-aab
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Determine which apps to build
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+      has_apps: ${{ steps.set-matrix.outputs.has_apps }}
+      build_number: ${{ steps.version.outputs.build_number }}
+    steps:
+      - name: Build the app matrix
+        id: set-matrix
+        env:
+          BUILD_PATIENT: ${{ inputs.build_patient }}
+          BUILD_DOCTOR: ${{ inputs.build_doctor }}
+        run: |
+          set -euo pipefail
+          entries=()
+          if [ "${BUILD_PATIENT}" = "true" ]; then
+            entries+=('{"app":"mobile_patient","label":"Patient","package":"com.hellodoctor.patient","google_services_secret":"GOOGLE_SERVICES_JSON_PATIENT","output_name":"afyamkononi-patient"}')
+          fi
+          if [ "${BUILD_DOCTOR}" = "true" ]; then
+            entries+=('{"app":"mobile","label":"Care","package":"com.hellodoctor.doctor","google_services_secret":"GOOGLE_SERVICES_JSON_DOCTOR","output_name":"afyamkononi-care"}')
+          fi
+          if [ "${#entries[@]}" -eq 0 ]; then
+            echo 'matrix={"include":[]}' >> "$GITHUB_OUTPUT"
+            echo "has_apps=false" >> "$GITHUB_OUTPUT"
+          else
+            joined=$(IFS=,; echo "${entries[*]}")
+            echo "matrix={\"include\":[${joined}]}" >> "$GITHUB_OUTPUT"
+            echo "has_apps=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Work out the version code
+        id: version
+        env:
+          OVERRIDE: ${{ inputs.build_number }}
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          set -euo pipefail
+          if [ -n "${OVERRIDE}" ]; then
+            if ! [[ "${OVERRIDE}" =~ ^[0-9]+$ ]] || [ "${OVERRIDE}" -lt 1 ] || [ "${OVERRIDE}" -gt 2100000000 ]; then
+              echo "::error::build_number must be a whole number between 1 and 2100000000."
+              exit 1
+            fi
+            build_number="${OVERRIDE}"
+          else
+            build_number=$((1000 + ${{ github.run_number }}))
+          fi
+          if [ -n "${VERSION_NAME}" ] && ! [[ "${VERSION_NAME}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version_name must look like 1.2.3."
+            exit 1
+          fi
+          echo "build_number=${build_number}" >> "$GITHUB_OUTPUT"
+          echo "Version code for this release: ${build_number}"
+
+  build:
+    name: Build ${{ matrix.label }} release bundle
+    needs: prepare
+    if: needs.prepare.outputs.has_apps == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: play-release
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Record checked-out revision
+        id: rev
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: "3.47.6"
+          channel: stable
+          cache: true
+
+      - name: Decode Firebase client config (required)
+        working-directory: apps/${{ matrix.app }}/android/app
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets[matrix.google_services_secret] }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GOOGLE_SERVICES_JSON_B64}" ]; then
+            echo "::error::${{ matrix.google_services_secret }} is not set; a Play build without Firebase would ship without push notifications."
+            exit 1
+          fi
+          echo "${GOOGLE_SERVICES_JSON_B64}" | base64 -d > google-services.json
+          grep -q '"package_name": *"${{ matrix.package }}"' google-services.json || {
+            echo "::error::google-services.json has no client for ${{ matrix.package }}."
+            exit 1
+          }
+
+      - name: Decode the Play upload key (required; never falls back to a test or debug key)
+        working-directory: apps/${{ matrix.app }}/android/app
+        env:
+          KEYSTORE_B64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.PLAY_UPLOAD_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_B64}" ] || [ -z "${KEYSTORE_PASSWORD}" ] || [ -z "${KEY_ALIAS}" ]; then
+            echo "::error::PLAY_UPLOAD_KEYSTORE_BASE64, PLAY_UPLOAD_KEYSTORE_PASSWORD and PLAY_UPLOAD_KEY_ALIAS must all be set."
+            exit 1
+          fi
+          if [ -z "${EXPECTED_CERT}" ]; then
+            echo "::error::Repository variable PLAY_UPLOAD_CERT_SHA256 is not set; it is needed to prove the bundle is signed with the right key."
+            exit 1
+          fi
+          echo "${KEYSTORE_B64}" | base64 -d > upload-keystore.jks
+          cat > upload-keystore.properties <<EOF
+          storeFile=upload-keystore.jks
+          storePassword=${KEYSTORE_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          keyPassword=${KEY_PASSWORD:-${KEYSTORE_PASSWORD}}
+          EOF
+
+      - name: flutter pub get
+        working-directory: apps/${{ matrix.app }}
+        run: flutter pub get
+
+      - name: flutter analyze
+        working-directory: apps/${{ matrix.app }}
+        run: flutter analyze
+
+      - name: flutter test
+        working-directory: apps/${{ matrix.app }}
+        run: flutter test
+
+      - name: Build the release bundle (production backend)
+        working-directory: apps/${{ matrix.app }}
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          args=(--release --build-number="${BUILD_NUMBER}"
+                --dart-define=API_BASE_URL=https://api.hellodoctor.asia/api/v1
+                --dart-define=ENVIRONMENT=production)
+          if [ -n "${VERSION_NAME}" ]; then args+=(--build-name="${VERSION_NAME}"); fi
+          flutter build appbundle "${args[@]}"
+
+      - name: Verify package, version and signing certificate
+        working-directory: apps/${{ matrix.app }}
+        env:
+          EXPECTED_CERT: ${{ vars.PLAY_UPLOAD_CERT_SHA256 }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          aab=build/app/outputs/bundle/release/app-release.aab
+          out="$GITHUB_WORKSPACE/dist"
+          mkdir -p "$out"
+          name="${{ matrix.output_name }}-${BUILD_NUMBER}.aab"
+          cp "$aab" "$out/$name"
+
+          actual=$(keytool -printcert -jarfile "$out/$name" | grep -m1 'SHA256:' | grep -oE '[0-9A-Fa-f:]{64,}' | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          expected=$(echo "${EXPECTED_CERT}" | tr -d ': ' | tr '[:upper:]' '[:lower:]')
+          if [ -z "${actual}" ] || [ "${actual}" != "${expected}" ]; then
+            echo "::error::The bundle is not signed with the Play upload certificate in PLAY_UPLOAD_CERT_SHA256."
+            exit 1
+          fi
+
+          curl -fsSL -o /tmp/bundletool.jar https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
+          manifest=$(java -jar /tmp/bundletool.jar dump manifest --bundle "$out/$name")
+          echo "$manifest" | grep -q "package=\"${{ matrix.package }}\"" || { echo "::error::Unexpected package in the bundle."; exit 1; }
+          echo "$manifest" | grep -q "android:versionCode=\"${BUILD_NUMBER}\"" || { echo "::error::Unexpected version code in the bundle."; exit 1; }
+          if echo "$manifest" | grep -q 'android:debuggable="true"'; then
+            echo "::error::The bundle is debuggable; Play rejects it."
+            exit 1
+          fi
+
+          {
+            echo "package: ${{ matrix.package }}"
+            echo "$manifest" | grep -oE 'android:version(Code|Name)="[^"]*"'
+            echo "$manifest" | grep -oE 'android:(minSdkVersion|targetSdkVersion)="[^"]*"'
+            echo "commit: ${{ steps.rev.outputs.sha }}"
+            echo "upload certificate SHA-256: ${actual}"
+          } | tee "$out/release-info.txt"
+          (cd "$out" && sha256sum "$name" | tee "$name.sha256")
+
+          mapping=build/app/outputs/mapping/release/mapping.txt
+          if [ -f "$mapping" ]; then cp "$mapping" "$out/mapping.txt"; fi
+
+      - name: Remove decoded key and Firebase config
+        if: always()
+        working-directory: apps/${{ matrix.app }}/android/app
+        run: rm -f upload-keystore.jks upload-keystore.properties google-services.json
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.label }}-play-bundle-${{ needs.prepare.outputs.build_number }}
+          path: dist/
+          retention-days: 90

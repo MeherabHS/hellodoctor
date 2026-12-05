@@ -19,8 +19,7 @@ import 'chat_repository.dart';
 import 'patient_chat_page.dart';
 
 /// "Consultation Confirmed" / consultation status. Everything shown is read
-/// from the server's appointment state; the app is payment-free, so no price,
-/// payment status or checkout appears here. Confirmed consultations continue
+/// from the server's appointment state. Confirmed consultations continue
 /// into the modality-aware waiting room (video or chat), completed ones into
 /// the outcome screen, and ended ones show their real state.
 class ConsultationStatusPage extends StatefulWidget {
@@ -41,7 +40,6 @@ class ConsultationStatusPage extends StatefulWidget {
 const _activeStatuses = ['CONFIRMED', 'WAITING', 'IN_CONSULTATION'];
 const _endedStatuses = [
   'CANCELLED',
-  'REFUNDED',
   'EXPIRED',
   'PREMATURE_TERMINATION',
   'DISPUTED',

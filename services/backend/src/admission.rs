@@ -54,7 +54,8 @@ pub enum Cost {
     Consultation,
     Auth,
     Upload,
-    Payment,
+    /// Appointment booking (`POST /appointments/book`).
+    Booking,
     Expensive,
     Normal,
     /// Token refresh and logout (2026-11-18). Separate from `Auth` so that
@@ -71,7 +72,7 @@ impl Cost {
             Self::Consultation => "consultation",
             Self::Auth => "auth",
             Self::Upload => "upload",
-            Self::Payment => "payment",
+            Self::Booking => "booking",
             Self::Expensive => "expensive",
             Self::Normal => "normal",
             Self::Session => "session",
@@ -90,9 +91,6 @@ pub fn classify(method: &Method, path: &str) -> Cost {
     if matches!(path, "/healthz" | "/metrics") {
         return Cost::Health;
     }
-    if path.starts_with("/api/v1/webhooks/payment/") {
-        return Cost::Webhook;
-    }
     if matches!(path, "/api/v1/auth/refresh" | "/api/v1/auth/logout") {
         return Cost::Session;
     }
@@ -106,8 +104,8 @@ pub fn classify(method: &Method, path: &str) -> Cost {
     {
         return Cost::Upload;
     }
-    if path == "/api/v1/appointments/book" || path.ends_with("/payment") {
-        return Cost::Payment;
+    if path == "/api/v1/appointments/book" {
+        return Cost::Booking;
     }
     if path.starts_with("/api/v1/documents/")
         || path.contains("/documents/")
@@ -644,7 +642,7 @@ pub async fn middleware(
         Cost::Health => &[],
         Cost::Webhook => &[("payment", &state.payment_db)],
         Cost::Auth | Cost::Session => &[("auth", &state.auth_db)],
-        Cost::Payment => &[("auth", &state.auth_db), ("payment", &state.payment_db)],
+        Cost::Booking => &[("auth", &state.auth_db), ("payment", &state.payment_db)],
         Cost::Expensive => &[
             ("auth", &state.auth_db),
             ("api", &state.db),
@@ -763,7 +761,7 @@ pub async fn middleware(
             // figure without being unbounded, and does not touch
             // `check_booking_limit`, booking-conflict detection, or payment
             // webhook signature/idempotency integrity.
-            Cost::Payment => 1200,
+            Cost::Booking => 1200,
             Cost::Expensive => 600,
             _ => 30000,
         };
@@ -918,7 +916,7 @@ mod tests {
         for (cost, expected_cap) in [
             (Cost::Auth, 4),
             (Cost::Upload, 4),
-            (Cost::Payment, 8),
+            (Cost::Booking, 8),
             (Cost::Expensive, 4),
             (Cost::Session, 8),
         ] {
@@ -959,8 +957,8 @@ mod tests {
             Cost::Upload
         );
         assert_eq!(
-            classify(&Method::POST, "/api/v1/appointments/a/payment"),
-            Cost::Payment
+            classify(&Method::POST, "/api/v1/appointments/book"),
+            Cost::Booking
         );
         assert_eq!(
             classify(&Method::GET, "/api/v1/chat/a/messages"),

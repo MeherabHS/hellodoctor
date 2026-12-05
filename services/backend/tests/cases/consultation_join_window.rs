@@ -9,9 +9,8 @@
 //! boundary (16 vs 14 minutes before start; 30 vs 90 minutes after end).
 use super::*;
 
-fn deferred_config() -> AppConfig {
+fn window_config() -> AppConfig {
     AppConfig {
-        financial_module_mode: hellodoctor_backend::config::FinancialModuleMode::Deferred,
         // The shared test_config() widens the window so far-future seeded slots
         // can mint; these tests assert the real default policy instead.
         agora_token_window_before_mins: 15,
@@ -97,7 +96,7 @@ async fn eligibility(app: &axum::Router, b: &Booked, token: &str) -> serde_json:
 
 #[sqlx::test(migrations = "./migrations")]
 async fn test_too_early_is_denied_with_stable_code_and_issues_no_session(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+    let (app, pool) = test_app_with_config(pool, window_config()).await;
     let b = book(&app, &pool).await;
     move_slot(&pool, b.slot, 16).await; // 16 minutes before start: closed
                                         // A confirmed booking is activated at booking time (session INITIALIZED,
@@ -142,7 +141,7 @@ async fn test_too_early_is_denied_with_stable_code_and_issues_no_session(pool: P
 
 #[sqlx::test(migrations = "./migrations")]
 async fn test_inside_window_both_roles_are_eligible_and_mint_matches(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+    let (app, pool) = test_app_with_config(pool, window_config()).await;
     let b = book(&app, &pool).await;
     move_slot(&pool, b.slot, 14).await; // 14 minutes before start: open
     let e = eligibility(&app, &b, &b.doctor).await;
@@ -156,7 +155,7 @@ async fn test_inside_window_both_roles_are_eligible_and_mint_matches(pool: PgPoo
 
 #[sqlx::test(migrations = "./migrations")]
 async fn test_post_end_grace_is_permitted_then_window_closes(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+    let (app, pool) = test_app_with_config(pool, window_config()).await;
     let b = book(&app, &pool).await;
     move_slot(&pool, b.slot, -40).await; // ended 30 minutes ago: inside the 60-minute grace
     assert_eq!(eligibility(&app, &b, &b.doctor).await["eligible"], true);
@@ -173,7 +172,7 @@ async fn test_post_end_grace_is_permitted_then_window_closes(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn test_completed_and_cancelled_appointments_are_invalid_state(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+    let (app, pool) = test_app_with_config(pool, window_config()).await;
     for (i, (status_value, label)) in [("COMPLETED", "completed"), ("CANCELLED", "cancelled")]
         .into_iter()
         .enumerate()
@@ -197,7 +196,7 @@ async fn test_completed_and_cancelled_appointments_are_invalid_state(pool: PgPoo
 
 #[sqlx::test(migrations = "./migrations")]
 async fn test_interrupted_session_needing_review_is_not_rejoinable(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+    let (app, pool) = test_app_with_config(pool, window_config()).await;
     let b = book(&app, &pool).await;
     move_slot(&pool, b.slot, 5).await;
     let (status, _) = mint(&app, &b, &b.doctor).await; // creates the session
@@ -217,7 +216,7 @@ async fn test_interrupted_session_needing_review_is_not_rejoinable(pool: PgPool)
 
 #[sqlx::test(migrations = "./migrations")]
 async fn test_non_participants_cannot_read_eligibility_or_mint(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+    let (app, pool) = test_app_with_config(pool, window_config()).await;
     let b = book(&app, &pool).await;
     move_slot(&pool, b.slot, 5).await;
     let stranger = fresh_patient_token(&pool).await;
@@ -251,7 +250,7 @@ async fn test_non_participants_cannot_read_eligibility_or_mint(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn test_appointment_lists_carry_the_same_server_derived_join_state(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+    let (app, pool) = test_app_with_config(pool, window_config()).await;
     let b = book(&app, &pool).await;
     move_slot(&pool, b.slot, 16).await;
 
@@ -315,7 +314,7 @@ async fn test_appointment_lists_carry_the_same_server_derived_join_state(pool: P
 /// sends anyone to a waiting room for it.
 #[sqlx::test(migrations = "./migrations")]
 async fn test_an_unjoined_booking_lapses_out_of_upcoming_once_its_window_closes(pool: PgPool) {
-    let (app, pool) = test_app_with_config(pool, deferred_config()).await;
+    let (app, pool) = test_app_with_config(pool, window_config()).await;
     let b = book(&app, &pool).await;
     let ids = |body: &serde_json::Value| -> Vec<String> {
         body["data"]

@@ -19,60 +19,32 @@ void main() {
   String jwtFor(String subject) =>
       'e30.${base64UrlEncode(utf8.encode(jsonEncode({'sub': subject})))}.sig';
 
-  test('concurrent statement writes remain indexed and logout removes all',
+  test('earnings data cached by older builds is deleted and never written',
       () async {
     final store = MemoryStore();
     final cache = DoctorCacheStore(store);
     await cache.initializeScope(jwtFor('doctor-a'));
-    await Future.wait(List.generate(
-        12,
-        (month) => cache.write(
-            'statement_2026-${(month + 1).toString().padLeft(2, '0')}',
-            {'payable': '$month'})));
-    final pendingWrite =
-        cache.write('statement_2025-12', {'payable': 'private'});
-    final clearing = cache.clear();
-    await Future.wait([pendingWrite, clearing]);
-    expect(store.values.keys.where((key) => key.startsWith('doctor_cache_')),
-        isEmpty);
-    expect(store.values.containsKey('doctor_statement_cache_keys_v1'), isFalse);
-    await cache.initializeScope(jwtFor('doctor-b'));
-    expect(await cache.read('statement_2025-12'), isNull);
-  });
-
-  test('monthly statements and payout setup cache are protected and cleared',
-      () async {
-    final store = MemoryStore();
-    final cache = DoctorCacheStore(store);
-    await cache.initializeScope(jwtFor('doctor-a'));
-    await cache
-        .write('statement_2026-09', {'payable': '600', 'currency': 'KES'});
-    await cache.write('payout_method', {'masked_destination': '•••• 1111'});
-    expect((await cache.read('statement_2026-09'))?.data['payable'], '600');
-    expect(await cache.read('payout_method'), isNotNull);
-    await cache.initializeScope(jwtFor('doctor-b'));
-    expect(await cache.read('statement_2026-09'), isNull);
-    expect(await store.read('doctor_cache_v1_statement_2026-09'), isNull);
-    expect(await cache.read('payout_method'), isNull);
-    await cache.write('statement_2026-08', {'payable': '80'});
+    // What a build from before the payment removal left on the phone.
+    store.values['doctor_cache_v1_wallet'] = '{"data":{"total_gross":"800"}}';
+    store.values['doctor_cache_v1_ledger'] = '{"data":[]}';
+    store.values['doctor_cache_v1_payout_method'] = '{"data":{}}';
+    store.values['doctor_cache_v1_statement_2026-09'] = '{"data":{}}';
+    store.values['doctor_statement_cache_keys_v1'] =
+        jsonEncode(['statement_2026-09']);
+    await cache.write('wallet', {'total_gross': '900'});
+    await cache.write('statement_2026-10', {'payable': '80'});
+    expect(await store.read('doctor_cache_v1_statement_2026-10'), isNull);
+    expect(await cache.read('wallet'), isNull);
     await cache.clear();
-    expect(await store.read('doctor_cache_v1_statement_2026-08'), isNull);
-  });
-
-  test('statement cache is bounded and rejects arbitrary keys', () async {
-    final store = MemoryStore();
-    final cache = DoctorCacheStore(store);
-    await cache.initializeScope(jwtFor('doctor-a'));
-    for (var month = 0; month < 25; month++) {
-      final date = DateTime(2024, month + 1);
-      final key =
-          'statement_${date.year}-${date.month.toString().padLeft(2, '0')}';
-      await cache.write(key, {'payable': '$month'});
+    for (final key in [
+      'doctor_cache_v1_wallet',
+      'doctor_cache_v1_ledger',
+      'doctor_cache_v1_payout_method',
+      'doctor_cache_v1_statement_2026-09',
+      'doctor_statement_cache_keys_v1',
+    ]) {
+      expect(store.values.containsKey(key), isFalse, reason: key);
     }
-    expect(await cache.read('statement_2024-01'), isNull);
-    expect(await cache.read('statement_2026-01'), isNotNull);
-    await cache.write('statement_2026-13', {'payable': 'invalid'});
-    expect(await cache.read('statement_2026-13'), isNull);
   });
 
   test('cache is scoped, versioned and records freshness metadata', () async {

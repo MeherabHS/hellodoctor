@@ -83,9 +83,6 @@ pub enum AppError {
     #[error("Unprocessable entity: {0}")]
     UnprocessableEntity(String),
 
-    #[error("Payment required: {0}")]
-    PaymentRequired(String),
-
     /// Consultation room join denied by the authoritative join-window policy
     /// (`domain::join_window`). `reason` is a stable machine-readable code
     /// returned as the error `code`, so Doctor Web and the Patient app can
@@ -285,11 +282,6 @@ impl IntoResponse for AppError {
                 };
                 (status, *reason, message.clone())
             }
-            AppError::PaymentRequired(msg) => (
-                StatusCode::PAYMENT_REQUIRED,
-                "PAYMENT_REQUIRED",
-                msg.clone(),
-            ),
             AppError::CapacityLimitReached(msg) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "CAPACITY_LIMIT_REACHED",

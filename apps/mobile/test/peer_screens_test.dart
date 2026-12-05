@@ -42,7 +42,11 @@ ApiClient _api() {
 final _soon = DateTime.now().add(const Duration(hours: 2));
 
 PeerInboxItem _item(String id, String status,
-        {String name = 'Amina M.', String? chat, String type = 'CHAT'}) =>
+        {String name = 'Amina M.',
+        String? chat,
+        String type = 'CHAT',
+        DateTime? missedAt,
+        DateTime? referredAt}) =>
     PeerInboxItem(
         id: id,
         patientName: name,
@@ -52,7 +56,9 @@ PeerInboxItem _item(String id, String status,
         supportType: type,
         topic: 'Staying on track',
         status: status,
-        conversationId: chat);
+        conversationId: chat,
+        missedAt: missedAt,
+        referredAt: referredAt);
 
 class _FakeRepo extends PeerRepository {
   _FakeRepo(
@@ -67,13 +73,44 @@ class _FakeRepo extends PeerRepository {
   final List<PeerInboxItem> items;
   final List<PeerChatSummary>? chatList;
   final decisions = <String>[];
+  final referrals = <String>[];
+  @override
+  Future<List<ReferralDoctor>> referralDoctors(
+          {String? search, String? specialty}) async =>
+      [
+        ReferralDoctor(
+            id: 'd1',
+            name: 'Dr. Amina Hassan',
+            specialty: 'General Practice',
+            nextAvailable: DateTime.now().add(const Duration(hours: 2))),
+        const ReferralDoctor(
+            id: 'd2', name: 'Dr. Kevin Otieno', specialty: 'HIV Care'),
+      ];
+  @override
+  Future<PeerChatMessage> refer(
+      String chatId, String doctorId, String reason) async {
+    referrals.add('$chatId:$doctorId:$reason');
+    return PeerChatMessage(
+        id: 'm-ref',
+        senderId: 'me',
+        content: 'Doctor referral: Dr. Amina Hassan',
+        sentAt: DateTime.now(),
+        hasImage: false,
+        referral: PeerReferral(
+            id: 'f1',
+            doctorId: doctorId,
+            doctorName: 'Dr. Amina Hassan',
+            specialty: 'General Practice',
+            reason: reason));
+  }
+
   final created = <DateTime>[];
   final sent = <String>[];
   final images = <String>[];
   PeerProfile profileValue = const PeerProfile(
       id: 'p1',
       fullName: 'Grace Wanjiku',
-      county: 'Nairobi',
+      county: 'Kisumu',
       approvalStatus: 'APPROVED');
 
   @override
@@ -120,6 +157,9 @@ class _FakeRepo extends PeerRepository {
   @override
   Future<PeerInboxItem> decide(String id, String action, {String? note}) async {
     decisions.add('$action:$id');
+    if (action == 'refer') {
+      return _item(id, 'ACCEPTED', chat: 'c1', referredAt: DateTime.now());
+    }
     return _item(id, action == 'accept' ? 'ACCEPTED' : 'COMPLETED', chat: 'c1');
   }
 
@@ -188,18 +228,34 @@ class _FakeRepo extends PeerRepository {
   @override
   Future<void> markRead(String chatId) async {}
 
+  final registrations = <Map<String, Object?>>[];
+  @override
+  Future<void> register(
+      {required String fullName,
+      required String email,
+      required String phone,
+      required String password,
+      required String county,
+      String? organization,
+      required List<Map<String, dynamic>> acceptedDocuments}) async {
+    registrations.add({'county': county, 'organization': organization});
+  }
+
   @override
   Future<List<Map<String, dynamic>>> peerDocuments() async => [
-        for (final t in [
-          'Peer Navigator Terms',
-          'Peer Navigator Privacy Notice',
-          'Peer Navigator Confidentiality, Conduct & Safeguarding Agreement'
+        for (final (type, t) in [
+          ('PEER_TERMS', 'Peer Navigator Terms'),
+          ('PEER_PRIVACY_NOTICE', 'Peer Navigator Privacy Notice'),
+          (
+            'PEER_CONDUCT_SAFEGUARDING',
+            'Peer Navigator Confidentiality, Conduct & Safeguarding Agreement'
+          )
         ])
           {
-            'document_type': 'PEER_X',
+            'document_type': type,
             'version': '1.0',
             'title': t,
-            'body': 'Text'
+            'body': 'Text of $t'
           }
       ];
 }
@@ -369,6 +425,72 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('mark-complete')));
     await tester.pumpAndSettle();
     expect(repo.decisions, ['accept:r1', 'complete:r1']);
+  });
+
+  testWidgets(
+      'a missed session reads Missed; the peer refers through select, reason, confirm',
+      (tester) async {
+    _phone(tester, height: 3400);
+    final repo = _FakeRepo();
+    await tester.pumpWidget(_host(PeerRequestDetailPage(
+        repo: repo,
+        request:
+            _item('r3', 'ACCEPTED', chat: 'c3', missedAt: DateTime.now()))));
+    await tester.pumpAndSettle();
+    expect(find.text('Missed'), findsOneWidget);
+    expect(find.textContaining('This session was missed'), findsOneWidget);
+    expect(find.byKey(const ValueKey('peer-referred')), findsNothing);
+    await tester.ensureVisible(find.byKey(const ValueKey('peer-detail-refer')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('peer-detail-refer')));
+    await tester.pumpAndSettle();
+
+    // 1. Select a doctor: Continue stays off until one is chosen.
+    expect(find.text('Refer to a Doctor'), findsOneWidget);
+    expect(find.text('HIV Care'), findsWidgets);
+    expect(find.textContaining('Next available: Today'), findsOneWidget);
+    final continueButton = find.descendant(
+        of: find.byKey(const ValueKey('referral-continue')),
+        matching: find.byType(FilledButton));
+    expect(tester.widget<FilledButton>(continueButton).onPressed, isNull);
+    await tester.tap(find.byKey(const ValueKey('referral-doctor-d1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('referral-continue')));
+    await tester.pumpAndSettle();
+
+    // 2. The reason is required (at least 10 characters).
+    expect(find.text('Referral Details'), findsOneWidget);
+    final review = find.descendant(
+        of: find.byKey(const ValueKey('referral-review')),
+        matching: find.byType(FilledButton));
+    await tester.enterText(
+        find.byKey(const ValueKey('referral-reason')), 'too short');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(review).onPressed, isNull);
+    const reason = 'Persistent symptoms, needs medical assessment.';
+    await tester.enterText(
+        find.byKey(const ValueKey('referral-reason')), reason);
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('referral-review')));
+    await tester.pumpAndSettle();
+
+    // 3. Confirm shows the doctor and the reason; nothing sent yet.
+    expect(find.text('Confirm Referral'), findsOneWidget);
+    expect(find.text(reason), findsOneWidget);
+    expect(repo.referrals, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('referral-send')));
+    await tester.pumpAndSettle();
+    expect(repo.referrals, ['c3:d1:$reason']);
+    expect(find.byKey(const ValueKey('peer-referred')), findsOneWidget);
+    expect(find.text('Refer to Another Doctor'), findsOneWidget);
+  });
+
+  testWidgets('a pending request cannot be referred', (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(_host(PeerRequestDetailPage(
+        repo: _FakeRepo(), request: _item('r1', 'PENDING'))));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('peer-detail-refer')), findsNothing);
   });
 
   testWidgets('schedule: presets set the range and create 10-minute slots',
@@ -555,7 +677,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('My Profile'), findsOneWidget);
     expect(find.text('Approved'), findsOneWidget);
-    expect(find.text('Nairobi'), findsOneWidget);
+    expect(find.text('Kisumu'), findsOneWidget);
+    // Location is picked from Kisumu or Siaya only.
+    await tester.tap(find.byKey(const ValueKey('peer-profile-location')));
+    await tester.pumpAndSettle();
+    expect(find.byType(RadioListTile<String>), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('peer-county-Kisumu')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('peer-county-Siaya')));
+    await tester.pumpAndSettle();
+    expect(repo.profileValue.county, 'Siaya');
+    expect(find.text('Siaya'), findsOneWidget);
+    // The facility is required: an empty value is not saved.
+    final facilityBefore = repo.profileValue.organization;
+    await tester.tap(find.byKey(const ValueKey('peer-profile-organization')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byKey(const ValueKey('peer-profile-edit-field')), '   ');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter your facility or organization.'), findsOneWidget);
+    expect(repo.profileValue.organization, facilityBefore);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('peer-profile-edit-about')));
     await tester.pumpAndSettle();
     await tester.enterText(
@@ -579,5 +722,103 @@ void main() {
         find.text(
             'Peer Navigator Confidentiality, Conduct & Safeguarding Agreement'),
         findsOneWidget);
+  });
+
+  testWidgets(
+      'sign-up: each peer document pops up its text with the website links '
+      'under it, and no website links sit outside the pop-ups', (tester) async {
+    _phone(tester, height: 4000);
+    final opened = <String>[];
+    await tester.pumpWidget(_host(PeerRegistrationPage(
+        repo: _FakeRepo(), onOpenPage: (p) => opened.add(p.path))));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('afyamkononi.app'), findsNothing);
+    expect(find.textContaining('By registering you agree'), findsNothing);
+    const cases = [
+      ('Peer Navigator Terms', ['afyamkononi.app/peer-terms']),
+      (
+        'Peer Navigator Privacy Notice',
+        [
+          'afyamkononi.app/peer-navigator-privacy',
+          'afyamkononi.app/data-retention'
+        ]
+      ),
+      (
+        'Peer Navigator Confidentiality, Conduct & Safeguarding Agreement',
+        ['afyamkononi.app/peer-terms#conduct-safeguarding']
+      ),
+    ];
+    for (final (title, urls) in cases) {
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      final body =
+          find.descendant(of: dialog, matching: find.text('Text of $title'));
+      expect(body, findsOneWidget);
+      for (final url in urls) {
+        final link = find.descendant(of: dialog, matching: find.text(url));
+        expect(link, findsOneWidget);
+        expect(tester.getTopLeft(link).dy,
+            greaterThan(tester.getTopLeft(body).dy));
+      }
+      await tester
+          .tap(find.descendant(of: dialog, matching: find.text(urls.first)));
+      await tester.pump();
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+    }
+    expect(opened, [
+      '/peer-terms',
+      '/peer-navigator-privacy',
+      '/peer-terms#conduct-safeguarding'
+    ]);
+  });
+
+  testWidgets('sign-up location offers Kisumu and Siaya only', (tester) async {
+    _phone(tester, height: 4000);
+    await tester.pumpWidget(_host(PeerRegistrationPage(repo: _FakeRepo())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select your location (required)'));
+    await tester.pumpAndSettle();
+    final items = find.byType(DropdownMenuItem<String>);
+    expect(
+        tester
+            .widgetList<DropdownMenuItem<String>>(items)
+            .map((i) => i.value)
+            .toSet(),
+        {'Kisumu', 'Siaya'});
+    expect(find.text('Nairobi'), findsNothing);
+  });
+
+  testWidgets('sign-up requires a facility, then registers with it',
+      (tester) async {
+    _phone(tester, height: 4000);
+    final repo = _FakeRepo();
+    await tester.pumpWidget(_host(PeerRegistrationPage(repo: repo)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('(Optional)', findRichText: true), findsNothing);
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'Neema Kamau');
+    await tester.enterText(fields.at(1), 'neema@example.test');
+    await tester.enterText(fields.at(2), '0712345678');
+    await tester.enterText(fields.at(3), 'Abcdefg1!');
+    await tester.enterText(fields.at(4), 'Abcdefg1!');
+    await tester.tap(find.text('Select your location (required)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Siaya').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Checkbox));
+    await tester.pump();
+    await tester.tap(find.text('Register as Peer Navigator').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter your facility or organization.'), findsOneWidget);
+    expect(repo.registrations, isEmpty);
+
+    await tester.enterText(fields.at(5), 'Siaya County Referral Hospital');
+    await tester.tap(find.text('Register as Peer Navigator').last);
+    await tester.pumpAndSettle();
+    expect(repo.registrations, [
+      {'county': 'Siaya', 'organization': 'Siaya County Referral Hospital'}
+    ]);
   });
 }

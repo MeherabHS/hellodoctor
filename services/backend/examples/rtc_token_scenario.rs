@@ -22,9 +22,6 @@
 //!      end_time 15 minutes later.
 //!   3. POST /api/v1/appointments/book against that real slot (VIDEO
 //!      modality, same as capacity_test's own booking shape).
-//!   4. POST /api/v1/webhooks/payment/bkash with a real HMAC signature to
-//!      confirm payment (same mechanism as capacity_test.rs's
-//!      `booking_action` -- an unmodified, already-reviewed flow).
 //!   5. POST /api/v1/consultations/{appointment_id}/rtc-token as BOTH the
 //!      patient and the doctor -- the window is open immediately because
 //!      the slot's own start_time (now+90s) already falls inside
@@ -52,14 +49,6 @@ use std::env;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-fn hmac_sign(body: &str, secret: &str) -> String {
-    use hmac::{Hmac, Mac};
-    use sha2::Sha256;
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(secret.as_bytes()).unwrap();
-    mac.update(body.as_bytes());
-    hex::encode(mac.finalize().into_bytes())
-}
-
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
@@ -75,7 +64,6 @@ async fn main() {
     });
     let jwt_private_key =
         env::var("JWT_ED25519_PRIVATE_KEY_B64").expect("JWT_ED25519_PRIVATE_KEY_B64 must be set");
-    let webhook_secret = env::var("WEBHOOK_HMAC_SECRET").expect("WEBHOOK_HMAC_SECRET must be set");
 
     let pg = PgPoolOptions::new()
         .max_connections(2)
@@ -184,7 +172,7 @@ async fn main() {
             .header("Idempotency-Key", Uuid::new_v4().to_string())
             .json(&json!({
                 "doctor_id": doctor_profile_id, "slot_id": slot_id, "modality": "VIDEO",
-                "gateway": "BKASH", "chief_complaint": "RTC-token legitimacy scenario"
+                "chief_complaint": "RTC-token legitimacy scenario"
             }))
             .send()
             .await
@@ -200,33 +188,6 @@ async fn main() {
             .as_str()
             .and_then(|s| Uuid::parse_str(s).ok())
             .expect("appointment_id in response");
-        let payment_session_id = book_body["data"]["payment_session_id"]
-            .as_str()
-            .expect("payment_session_id in response");
-
-        let webhook_body = json!({
-            "payment_session_id": payment_session_id,
-            "transaction_reference": format!("RTC-{}", Uuid::new_v4()),
-            "status": "SUCCESS",
-            "event_timestamp": Utc::now().to_rfc3339(),
-            "provider_event_id": Uuid::new_v4().to_string(),
-        });
-        let body_str = serde_json::to_string(&webhook_body).unwrap();
-        let sig = hmac_sign(&body_str, &webhook_secret);
-        let wh_status = client
-            .post(format!("{base_url}/api/v1/webhooks/payment/bkash"))
-            .header("Content-Type", "application/json")
-            .header("X-Signature", sig)
-            .body(body_str)
-            .send()
-            .await
-            .expect("webhook request")
-            .status();
-        if !wh_status.is_success() {
-            eprintln!("[iter {i}] FAIL webhook confirm: status={wh_status}");
-            failures += 1;
-            continue;
-        }
 
         for (role, token) in [("PATIENT", &patient_token), ("DOCTOR", &doctor_token)] {
             let start = Instant::now();

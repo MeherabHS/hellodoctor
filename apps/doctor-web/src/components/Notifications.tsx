@@ -6,7 +6,7 @@ import { State } from './Common';
 import { Icon } from './Icons';
 import { date, time } from './Queue';
 
-const openable = ['DAILY_CONSULTATION_SUMMARY', 'CONSULTATION_REMINDER_15M', 'EARNING_CREDITED', 'PAYOUT_PAID', 'REGISTRATION_VERIFIED', 'REGISTRATION_REJECTED', 'ARTICLE_STATUS_CHANGED'];
+const openable = ['DAILY_CONSULTATION_SUMMARY', 'CONSULTATION_REMINDER_15M', 'REGISTRATION_VERIFIED', 'REGISTRATION_REJECTED', 'ARTICLE_STATUS_CHANGED'];
 export function Notifications({ onChanged, onOpen }: { onChanged: () => void; onOpen: (notice: DoctorNotification) => void }) {
   const inbox = useResource<DoctorNotification[]>('notifications?limit=25&offset=0');
   const [busy, setBusy] = useState(''); const [error, setError] = useState(''); const [more, setMore] = useState(true); const lock = useRef(false);

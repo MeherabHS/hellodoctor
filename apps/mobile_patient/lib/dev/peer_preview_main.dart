@@ -5,6 +5,8 @@
 //
 // Shows labelled sample content (every name and message ends in "(sample)")
 // answered in-process; nothing reaches a server. Refuses to run in release.
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -16,6 +18,8 @@ import '../features/patient/modules/module_screens.dart';
 import '../features/patient/modules/patient_modules.dart';
 import '../features/patient/peer/peer_pages.dart';
 import '../features/patient/peer/peer_repository.dart';
+import '../features/patient/profile/family_profiles_cubit.dart';
+import '../features/patient/profile/family_profiles_repository.dart';
 import '../l10n/app_localizations.dart';
 import 'preview_avatar.dart';
 
@@ -36,8 +40,59 @@ class _NoTokens implements TokenStore {
 
 ApiClient _api() => ApiClient(
     dio: Dio(BaseOptions(baseUrl: 'http://preview.invalid/api/v1'))
-      ..httpClientAdapter = PreviewPhotoAdapter(),
+      ..httpClientAdapter = _ReferredDoctorAdapter(),
     tokenStore: _NoTokens());
+
+/// Answers the referred doctor's profile and open slots, so "Book
+/// Consultation" on the referral card opens a real-looking profile and
+/// booking page; everything else falls through to the photo adapter.
+class _ReferredDoctorAdapter implements HttpClientAdapter {
+  final _photos = PreviewPhotoAdapter();
+
+  ResponseBody _json(Object data) =>
+      ResponseBody.fromString(jsonEncode({'success': true, 'data': data}), 200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          });
+
+  @override
+  Future<ResponseBody> fetch(RequestOptions options,
+      Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
+    final path = options.uri.path;
+    if (options.method == 'GET' && path.endsWith('/doctors/d1')) {
+      return _json({
+        'id': 'd1',
+        'full_name': 'Dr. Amina Hassan (sample)',
+        'license_number': 'SAMPLE-0001',
+        'license_authority': 'KMPDC',
+        'license_country': 'KE',
+        'primary_specialty': 'General Practitioner',
+        'experience_years': 9,
+        'current_hospital': 'Sample Clinic, Nairobi',
+        'qualifications': ['MBChB'],
+        'is_on_duty': true,
+      });
+    }
+    if (options.method == 'GET' && path.endsWith('/doctors/d1/slots')) {
+      final day = DateTime.now().toUtc().add(const Duration(days: 1));
+      final base = DateTime.utc(day.year, day.month, day.day, 6);
+      return _json([
+        for (var i = 0; i < 6; i++)
+          {
+            'id': 'slot-$i',
+            'doctor_id': 'd1',
+            'start_time': base.add(Duration(minutes: 30 * i)).toIso8601String(),
+            'end_time':
+                base.add(Duration(minutes: 30 * i + 15)).toIso8601String(),
+          }
+      ]);
+    }
+    return _photos.fetch(options, requestStream, cancelFuture);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
 
 DateTime _at(int dayOffset, int hour, [int minute = 0]) {
   final n = DateTime.now();
@@ -132,6 +187,28 @@ class _PreviewRepo extends PatientPeerRepository {
             sentAt: _at(0, 11, 6),
             hasImage: false,
             isRead: true),
+        PeerChatMessageDto(
+            id: 'm4',
+            senderId: 'peer',
+            content:
+                "I'm referring you to a doctor on AfyaMkononi for a further assessment. (sample)",
+            sentAt: _at(0, 11, 8),
+            hasImage: false),
+        // Doctor referral card (product owner boards, 2026-12-04).
+        PeerChatMessageDto.fromJson({
+          'id': 'm5',
+          'sender_id': 'peer',
+          'content': 'Doctor referral: Dr. Amina Hassan (sample)',
+          'sent_at': _at(0, 11, 9).toUtc().toIso8601String(),
+          'referral': {
+            'id': 'f1',
+            'doctor_id': 'd1',
+            'doctor_name': 'Dr. Amina Hassan (sample)',
+            'doctor_specialty': 'General Practitioner',
+            'peer_name': 'Neema K. (sample)',
+            'recommended_within_days': 7,
+          },
+        }),
       ];
 
   @override
@@ -177,7 +254,10 @@ void main() {
         requestId: 'r2',
         peerName: 'Neema K. (sample)',
         requestStatus: 'ACCEPTED',
-        myUserId: 'me'),
+        myUserId: 'me',
+        // Shows Book Consultation on the referral card.
+        familyProfilesCubit:
+            FamilyProfilesCubit(FamilyProfilesRepository(_api()))),
     _ => PeerNavigatorPage(
         nav: nav, repo: repo, bookingRepo: booking, myUserId: 'me'),
   };

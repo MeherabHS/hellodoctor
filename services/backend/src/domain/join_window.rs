@@ -152,14 +152,7 @@ mod tests {
     }
     #[test]
     fn only_confirmed_and_in_consultation_may_join() {
-        for s in [
-            "COMPLETED",
-            "CANCELLED",
-            "PENDING_PAYMENT",
-            "WAITING",
-            "REFUNDED",
-            "EXPIRED",
-        ] {
+        for s in ["COMPLETED", "CANCELLED", "WAITING", "EXPIRED"] {
             let e = at(t(12, 5, 0), s);
             assert!(!e.eligible, "{s}");
             assert_eq!(e.reason, REASON_INVALID_STATE, "{s}");

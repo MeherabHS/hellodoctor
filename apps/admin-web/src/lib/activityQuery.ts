@@ -1,5 +1,5 @@
 /** Pure helpers for the Activity Log (no imports, unit-tested). */
-export type ActivityArea = 'all' | 'content' | 'people' | 'operations' | 'campaigns' | 'finance' | 'security' | 'team';
+export type ActivityArea = 'all' | 'content' | 'people' | 'operations' | 'campaigns' | 'security' | 'team';
 export interface ActivityItem {
   id: string;
   at: string;

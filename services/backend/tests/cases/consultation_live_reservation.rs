@@ -36,8 +36,8 @@ async fn raw_slot(
 async fn insert_confirmed(pool: &PgPool, patient_id: Uuid, doctor_id: Uuid, slot_id: Uuid) -> Uuid {
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, consultation_fee, created_at, updated_at) \
-         VALUES ($1,$2,$3,$4,$5,'VIDEO','CONFIRMED',100.00,clock_timestamp(),clock_timestamp())",
+        "INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status, created_at, updated_at) \
+         VALUES ($1,$2,$3,$4,$5,'VIDEO','CONFIRMED',clock_timestamp(),clock_timestamp())",
     )
     .bind(id)
     .bind(format!("APT-TEST-{}", id.to_string()[0..8].to_uppercase()))
@@ -630,19 +630,16 @@ async fn test_reservation_logic_does_not_affect_financial_or_interruption_state(
         1
     );
 
-    let (session_status, appointment_status, payment_status): (String, String, String) =
-        sqlx::query_as(
-            "SELECT cs.status::text, a.status::text, t.payment_status::text \
+    let (session_status, appointment_status): (String, String) = sqlx::query_as(
+        "SELECT cs.status::text, a.status::text \
          FROM consultation_sessions cs \
          JOIN appointments a ON a.id = cs.appointment_id \
-         JOIN transactions t ON t.appointment_id = a.id \
          WHERE cs.appointment_id = $1",
-        )
-        .bind(appointment_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    )
+    .bind(appointment_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(session_status, "PREMATURE_TERMINATION");
     assert_eq!(appointment_status, "IN_CONSULTATION");
-    assert_eq!(payment_status, "PAYMENT_HELD");
 }

@@ -135,45 +135,6 @@ class AfyaAuthField extends StatelessWidget {
   }
 }
 
-/// Field with its label above it (panel 12, "Professional Details").
-class AfyaLabeledField extends StatelessWidget {
-  const AfyaLabeledField(
-      {super.key,
-      required this.label,
-      required this.controller,
-      this.requiredMark = true,
-      this.keyboardType,
-      this.maxLength,
-      this.hint = ''});
-  final String label, hint;
-  final TextEditingController controller;
-  final bool requiredMark;
-  final TextInputType? keyboardType;
-  final int? maxLength;
-  @override
-  Widget build(BuildContext context) => Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text.rich(TextSpan(
-            text: label,
-            style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: DoctorTokens.navy),
-            children: [
-              if (requiredMark)
-                const TextSpan(
-                    text: ' *', style: TextStyle(color: DoctorTokens.danger))
-            ])),
-        const SizedBox(height: 6),
-        AfyaAuthField(
-            controller: controller,
-            hint: hint,
-            keyboardType: keyboardType,
-            maxLength: maxLength)
-      ]));
-}
-
 /// Full-width green button (panel 1 "Sign In": 54 dp tall, 14 dp radius).
 class AfyaPrimaryButton extends StatelessWidget {
   const AfyaPrimaryButton(

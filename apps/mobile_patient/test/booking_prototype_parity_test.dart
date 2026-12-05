@@ -32,10 +32,7 @@ void main() {
         .load();
   });
 
-  Future<void> pump(WidgetTester tester,
-      {required bool paymentRequired,
-      required String fee,
-      double? width}) async {
+  Future<void> pump(WidgetTester tester, {double? width}) async {
     width ??= _width.toDouble();
     tester.view.physicalSize = Size(width, 1500);
     tester.view.devicePixelRatio = 1;
@@ -62,8 +59,6 @@ void main() {
                   base.add(Duration(minutes: 10 * i + 10)).toIso8601String(),
             }
         ];
-      } else if (o.path.endsWith('/config/booking-policy')) {
-        data = {'payment_required': paymentRequired};
       } else {
         data = [];
       }
@@ -74,11 +69,7 @@ void main() {
     }));
     final family = FamilyProfilesCubit(FamilyProfilesRepository(api));
     addTearDown(family.close);
-    final doctor = PublicDoctorDto.fromJson({
-      ...doctorJson,
-      'consultation_fee_video': fee,
-      'consultation_fee_chat': '0'
-    });
+    final doctor = PublicDoctorDto.fromJson(doctorJson);
     await tester.pumpWidget(host(RepaintBoundary(
         key: const Key('cap'),
         child: PatientBookingPage(
@@ -118,7 +109,7 @@ void main() {
 
   testWidgets('booking shows every step and no payment element',
       (tester) async {
-    await pump(tester, paymentRequired: false, fee: '630');
+    await pump(tester);
     expect(find.text('Scheduled Video Consultation'), findsOneWidget);
     expect(find.text('Select Date'), findsOneWidget);
     expect(find.text('Available Slots'), findsOneWidget);
@@ -133,45 +124,6 @@ void main() {
     final button = tester.widget<FilledButton>(
         find.widgetWithText(FilledButton, 'Confirm Booking →'));
     expect(button.onPressed, isNotNull);
-    await shot(tester, 'payment_free_booking_$_width');
-  });
-
-  testWidgets(
-      'a server that requires payment gets a configuration error, never a checkout',
-      (tester) async {
-    await pump(tester, paymentRequired: true, fee: '630');
-    expect(find.textContaining('configuration issue'), findsOneWidget);
-    expect(find.text('KES 630'), findsNothing);
-    expect(find.textContaining('M-Pesa'), findsNothing);
-    await tester.tap(find.text('10:00 AM').first);
-    await tester.pumpAndSettle();
-    final button = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Confirm Booking →'));
-    expect(button.onPressed, isNull);
-    await shot(tester, 'payment_required_blocked_$_width');
-  });
-
-  List<String> chipLabels(WidgetTester tester) => tester
-      .widgetList<Text>(find.byType(Text))
-      .map((t) => t.data ?? '')
-      .where((t) => RegExp(r'^\d{2}:\d{2} [AP]M$').hasMatch(t))
-      .toList();
-
-  testWidgets('slot times are identical in paid and deferred mode',
-      (tester) async {
-    await pump(tester, paymentRequired: false, fee: '0');
-    final deferred = chipLabels(tester);
-    await pump(tester, paymentRequired: true, fee: '630');
-    final paid = chipLabels(tester);
-    // 07:00Z + 10-minute steps == 10:00 AM EAT onward, same in both modes.
-    expect(deferred, [
-      '10:00 AM',
-      '10:10 AM',
-      '10:20 AM',
-      '10:30 AM',
-      '10:40 AM',
-      '10:50 AM'
-    ]);
-    expect(paid, deferred);
+    await shot(tester, 'booking_$_width');
   });
 }

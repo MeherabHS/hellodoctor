@@ -50,8 +50,21 @@ class PeerInboxItem {
       required this.status,
       this.ageRange,
       this.conversationId,
-      this.callClosed = false});
+      this.callClosed = false,
+      this.missedAt,
+      this.referredAt});
   final String id, patientName, supportType, topic, status;
+
+  /// Recorded by the server once the joining window closed and the session
+  /// never took place; cleared if it is completed later.
+  final DateTime? missedAt;
+
+  /// When this peer referred the patient to a doctor from this session.
+  final DateTime? referredAt;
+
+  /// The status to show: an accepted session that was missed reads MISSED.
+  String get displayStatus =>
+      status == 'ACCEPTED' && missedAt != null ? 'MISSED' : status;
 
   /// Server-decided: the session's call window has passed or the call was
   /// hung up, so no call can be started for it.
@@ -69,7 +82,9 @@ class PeerInboxItem {
       topic: _text(j['topic']),
       status: _text(j['status']),
       conversationId: j['conversation_id']?.toString(),
-      callClosed: j['call_closed'] == true);
+      callClosed: j['call_closed'] == true,
+      missedAt: _time(j['missed_at']),
+      referredAt: _time(j['referred_at']));
 }
 
 class PeerSlot {
@@ -127,10 +142,14 @@ class PeerChatMessage {
       required this.content,
       required this.sentAt,
       required this.hasImage,
-      this.isRead = false});
+      this.isRead = false,
+      this.referral});
   final String id, senderId, content;
   final DateTime sentAt;
   final bool hasImage;
+
+  /// Set when the message is a doctor referral card.
+  final PeerReferral? referral;
 
   /// The other person has read it (double tick).
   final bool isRead;
@@ -140,10 +159,65 @@ class PeerChatMessage {
       content: _text(j['content']),
       sentAt: _time(j['sent_at']) ?? DateTime.now(),
       hasImage: j['attachment'] != null,
-      isRead: j['is_read'] == true);
+      isRead: j['is_read'] == true,
+      referral: j['referral'] is Map
+          ? PeerReferral.fromJson(_map(j['referral']))
+          : null);
+}
+
+/// A doctor referral as both chat parties see it (product owner boards
+/// "Peer Navigator Doctor Referral Workflow" and "Dual-Sided Doctor Referral
+/// Chat", 2026-12-04).
+class PeerReferral {
+  const PeerReferral(
+      {required this.id,
+      required this.doctorId,
+      required this.doctorName,
+      required this.specialty,
+      required this.reason,
+      this.peerName,
+      this.doctorHasPhoto = false,
+      this.recommendedWithinDays = 7});
+  final String id, doctorId, doctorName, specialty, reason;
+  final String? peerName;
+  final bool doctorHasPhoto;
+  final int recommendedWithinDays;
+  factory PeerReferral.fromJson(Json j) => PeerReferral(
+      id: _text(j['id']),
+      doctorId: _text(j['doctor_id']),
+      doctorName: _text(j['doctor_name']),
+      specialty: _text(j['doctor_specialty']),
+      reason: _text(j['reason']),
+      peerName: j['peer_name']?.toString(),
+      doctorHasPhoto: j['doctor_has_photo'] == true,
+      recommendedWithinDays:
+          (j['recommended_within_days'] as num?)?.toInt() ?? 7);
+}
+
+/// A doctor a Peer Navigator can refer to (`GET /peer/referral-doctors`).
+class ReferralDoctor {
+  const ReferralDoctor(
+      {required this.id,
+      required this.name,
+      required this.specialty,
+      this.hasPhoto = false,
+      this.nextAvailable});
+  final String id, name, specialty;
+  final bool hasPhoto;
+  final DateTime? nextAvailable;
+  factory ReferralDoctor.fromJson(Json j) => ReferralDoctor(
+      id: _text(j['id']),
+      name: _text(j['full_name']),
+      specialty: _text(j['primary_specialty']),
+      hasPhoto: j['profile_picture_updated_at'] != null,
+      nextAvailable: _time(j['next_available'])?.toLocal());
 }
 
 /// The Care app's Peer Navigator API (backend Phase 1-3).
+/// Counties Peer Navigators serve (product-owner decision, 2026-12-05);
+/// the server accepts only these (`peer_handlers::PEER_COUNTIES`).
+const peerCounties = ['Kisumu', 'Siaya'];
+
 class PeerRepository {
   PeerRepository(this.api);
   final ApiClient api;
@@ -214,6 +288,23 @@ class PeerRepository {
           '/peer-chats/$chatId/messages',
           data: {'content': content},
           idempotent: true))));
+
+  /// Verified doctors to refer to, with their earliest open slot.
+  Future<List<ReferralDoctor>> referralDoctors(
+          {String? search, String? specialty}) async =>
+      _list(_data(await api.get('/peer/referral-doctors', query: {
+        if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+        if (specialty != null) 'specialty': specialty,
+      })))
+          .map(ReferralDoctor.fromJson)
+          .toList();
+
+  /// Sends a doctor referral into the chat; returns the referral message.
+  Future<PeerChatMessage> refer(
+          String chatId, String doctorId, String reason) async =>
+      PeerChatMessage.fromJson(_map(_data(await api.post(
+          '/peer-chats/$chatId/referrals',
+          data: {'doctor_id': doctorId, 'reason': reason.trim()}))));
 
   /// One JPEG or PNG; the server compresses and stores it encrypted.
   Future<PeerChatMessage> sendImage(

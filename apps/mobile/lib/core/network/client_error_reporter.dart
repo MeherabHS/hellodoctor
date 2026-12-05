@@ -224,7 +224,6 @@ String safeClientScreen(String value) => const {
       'Chat',
       'SmartRx',
       'Schedule',
-      'Wallet',
       'Qna',
       'Telehealth',
       'Settings',

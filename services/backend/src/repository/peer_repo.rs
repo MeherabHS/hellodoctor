@@ -362,6 +362,12 @@ pub struct PatientPeerRequest {
     /// Set by [`mark_call_closed`]: the call can no longer be joined.
     #[sqlx(default)]
     pub call_closed: bool,
+    /// Recorded once the joining window closed and the session never took
+    /// place (scheduler, `fn_mark_missed_sessions`); cleared if held later.
+    pub missed_at: Option<DateTime<Utc>>,
+    /// When the Peer Navigator referred the patient to a doctor from this
+    /// session, if they did.
+    pub referred_at: Option<DateTime<Utc>>,
 }
 
 /// A request as the peer sees it: no patient identity beyond the snapshot.
@@ -384,6 +390,12 @@ pub struct PeerInboxRequest {
     /// Set by [`mark_call_closed`]: the call can no longer be joined.
     #[sqlx(default)]
     pub call_closed: bool,
+    /// Recorded once the joining window closed and the session never took
+    /// place (scheduler, `fn_mark_missed_sessions`); cleared if held later.
+    pub missed_at: Option<DateTime<Utc>>,
+    /// When the Peer Navigator referred the patient to a doctor from this
+    /// session, if they did.
+    pub referred_at: Option<DateTime<Utc>>,
 }
 
 /// The peer behind a slot that is still open and in the future, locking it.
@@ -529,7 +541,8 @@ pub async fn set_request_status<'e, E: PgExecutor<'e>>(
 const PATIENT_REQUEST_SELECT: &str =
     "SELECT r.id, r.peer_id, p.full_name AS peer_name, s.start_time, s.end_time, \
      r.support_type, r.topic, r.status, r.decline_note, r.created_at, r.decided_at, \
-     cv.id AS conversation_id, \
+     cv.id AS conversation_id, r.missed_at, \
+     (SELECT max(rf.created_at) FROM peer_referrals rf WHERE rf.request_id = r.id) AS referred_at, \
      EXISTS (SELECT 1 FROM peer_call_sessions pc WHERE pc.request_id = r.id AND pc.status = 'ENDED') AS call_ended \
      FROM peer_requests r JOIN peer_slots s ON s.id = r.slot_id \
      LEFT JOIN peer_profiles p ON p.id = r.peer_id \
@@ -564,6 +577,7 @@ pub async fn patient_request<'e, E: PgExecutor<'e>>(
 const PEER_REQUEST_SELECT: &str =
     "SELECT r.id, r.patient_display_name, r.patient_age_range, s.start_time, s.end_time, \
      r.support_type, r.topic, r.status, r.created_at, r.decided_at, cv.id AS conversation_id, \
+     r.missed_at, (SELECT max(rf.created_at) FROM peer_referrals rf WHERE rf.request_id = r.id) AS referred_at, \
      EXISTS (SELECT 1 FROM peer_call_sessions pc WHERE pc.request_id = r.id AND pc.status = 'ENDED') AS call_ended \
      FROM peer_requests r JOIN peer_slots s ON s.id = r.slot_id \
      LEFT JOIN peer_conversations cv ON cv.request_id = r.id";
@@ -652,6 +666,8 @@ mod call_window_tests {
             conversation_id: None,
             call_ended,
             call_closed: false,
+            missed_at: None,
+            referred_at: None,
         }
     }
 

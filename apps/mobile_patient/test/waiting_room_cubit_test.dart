@@ -18,8 +18,7 @@ class FakeBookingRepository extends BookingRepository {
   Future<AppointmentDetailDto> appointment(String appointmentId) async {
     if (pollError != null) throw pollError!;
     return pollResult ??
-        const AppointmentDetailDto(
-            id: 'apt-1', status: 'PENDING_PAYMENT', paymentPolicy: 'REQUIRED');
+        const AppointmentDetailDto(id: 'apt-1', status: 'CONFIRMED');
   }
 }
 
@@ -42,9 +41,9 @@ void main() {
   });
 
   group('initial state', () {
-    test('a PENDING_PAYMENT appointment is not terminal', () {
+    test('a CONFIRMED appointment is not terminal', () {
       final cubit = WaitingRoomCubit(repo,
-          appointmentId: 'apt-1', initialStatus: 'PENDING_PAYMENT');
+          appointmentId: 'apt-1', initialStatus: 'CONFIRMED');
       expect(cubit.state.terminal, isFalse);
       cubit.close();
     });
@@ -52,13 +51,6 @@ void main() {
     test('a CANCELLED appointment starts terminal', () {
       final cubit = WaitingRoomCubit(repo,
           appointmentId: 'apt-1', initialStatus: 'CANCELLED');
-      expect(cubit.state.terminal, isTrue);
-      cubit.close();
-    });
-
-    test('a REFUNDED appointment starts terminal', () {
-      final cubit = WaitingRoomCubit(repo,
-          appointmentId: 'apt-1', initialStatus: 'REFUNDED');
       expect(cubit.state.terminal, isTrue);
       cubit.close();
     });
@@ -74,9 +66,9 @@ void main() {
   group('poll', () {
     test('updates status and terminal from the server response', () async {
       final cubit = WaitingRoomCubit(repo,
-          appointmentId: 'apt-1', initialStatus: 'PENDING_PAYMENT');
-      repo.pollResult = const AppointmentDetailDto(
-          id: 'apt-1', status: 'CONFIRMED', paymentPolicy: 'REQUIRED');
+          appointmentId: 'apt-1', initialStatus: 'CONFIRMED');
+      repo.pollResult =
+          const AppointmentDetailDto(id: 'apt-1', status: 'CONFIRMED');
       await cubit.poll();
       expect(cubit.state.status, 'CONFIRMED');
       expect(cubit.state.terminal, isFalse);
@@ -86,8 +78,8 @@ void main() {
     test('a terminal status stops being joinable', () async {
       final cubit = WaitingRoomCubit(repo,
           appointmentId: 'apt-1', initialStatus: 'CONFIRMED');
-      repo.pollResult = const AppointmentDetailDto(
-          id: 'apt-1', status: 'COMPLETED', paymentPolicy: 'REQUIRED');
+      repo.pollResult =
+          const AppointmentDetailDto(id: 'apt-1', status: 'COMPLETED');
       await cubit.poll();
       expect(cubit.state.terminal, isTrue);
       cubit.close();
@@ -95,18 +87,18 @@ void main() {
 
     test('a transient failure is silent and does not change state', () async {
       final cubit = WaitingRoomCubit(repo,
-          appointmentId: 'apt-1', initialStatus: 'PENDING_PAYMENT');
+          appointmentId: 'apt-1', initialStatus: 'CONFIRMED');
       repo.pollError = const ApiException(null, 'offline');
       await cubit.poll();
-      expect(cubit.state.status, 'PENDING_PAYMENT');
+      expect(cubit.state.status, 'CONFIRMED');
       cubit.close();
     });
 
     test('a terminal state is never re-polled', () async {
       final cubit = WaitingRoomCubit(repo,
           appointmentId: 'apt-1', initialStatus: 'CANCELLED');
-      repo.pollResult = const AppointmentDetailDto(
-          id: 'apt-1', status: 'CONFIRMED', paymentPolicy: 'REQUIRED');
+      repo.pollResult =
+          const AppointmentDetailDto(id: 'apt-1', status: 'CONFIRMED');
       await cubit.poll();
       expect(cubit.state.status, 'CANCELLED',
           reason: 'a terminal session must not revive');
@@ -120,7 +112,6 @@ void main() {
       repo.pollResult = const AppointmentDetailDto(
         id: 'apt-1',
         status: 'COMPLETED',
-        paymentPolicy: 'REQUIRED',
         clinicalOutcome: 'COMPLETED_WITH_RX',
         completedAt: '2026-10-10T09:00:00Z',
       );

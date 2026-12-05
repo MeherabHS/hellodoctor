@@ -22,8 +22,7 @@ pub const PATIENT_MAX_IMAGES_PER_CONSULTATION: usize = 20;
 fn patient_intake_status_allowed(status: AppointmentStatus) -> bool {
     matches!(
         status,
-        AppointmentStatus::PendingPayment
-            | AppointmentStatus::Confirmed
+        AppointmentStatus::Confirmed
             | AppointmentStatus::Waiting
             | AppointmentStatus::InConsultation
     )
@@ -1002,12 +1001,8 @@ mod doctor_rx_rule_tests {
     }
 
     #[test]
-    fn never_for_unpaid_cancelled_or_expired() {
-        for status in [
-            AppointmentStatus::PendingPayment,
-            AppointmentStatus::Cancelled,
-            AppointmentStatus::Expired,
-        ] {
+    fn never_for_cancelled_or_expired() {
+        for status in [AppointmentStatus::Cancelled, AppointmentStatus::Expired] {
             let f = RxFacts {
                 both_messaged: true,
                 both_joined: true,

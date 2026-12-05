@@ -673,7 +673,7 @@ async fn test_admin_notifications_feed(pool: PgPool) {
         &app,
         "/api/v1/admin/system-errors/simulate",
         Some(&admin),
-        &json!({"scenario": "mpesa_timeout", "severity": "CRITICAL", "custom_note": "Notification feed check"}),
+        &json!({"scenario": "webrtc_ice", "severity": "CRITICAL", "custom_note": "Notification feed check"}),
     )
     .await;
     assert!(res.status().is_success());

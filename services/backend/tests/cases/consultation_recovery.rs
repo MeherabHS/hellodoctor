@@ -201,13 +201,6 @@ async fn test_provider_presence_recovery_grace_rejoin_and_expiry(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(appointment_status, "IN_CONSULTATION");
-    let payment_status: String =
-        sqlx::query_scalar("SELECT payment_status::text FROM transactions WHERE appointment_id=$1")
-            .bind(appointment_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(payment_status, "PAYMENT_HELD");
     assert!(
         !presence_event(
             &state,
@@ -319,7 +312,7 @@ async fn test_agora_notification_signature_and_event_mapping(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_interrupted_completion_preserves_payment_and_normal_completion_settles(pool: PgPool) {
+async fn test_interrupted_completion_is_rejected_and_normal_completion_succeeds(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
@@ -342,25 +335,17 @@ async fn test_interrupted_completion_preserves_payment_and_normal_completion_set
     )
     .await;
     assert_eq!(rejected.status(), StatusCode::CONFLICT);
-    let state: (String, String, String) = sqlx::query_as(
-        "SELECT a.status::text, cs.status::text, t.payment_status::text
+    let state: (String, String) = sqlx::query_as(
+        "SELECT a.status::text, cs.status::text
            FROM appointments a
            JOIN consultation_sessions cs ON cs.appointment_id=a.id
-           JOIN transactions t ON t.appointment_id=a.id
           WHERE a.id=$1",
     )
     .bind(appointment_id)
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(
-        state,
-        (
-            "CONFIRMED".into(),
-            "PREMATURE_TERMINATION".into(),
-            "PAYMENT_HELD".into()
-        )
-    );
+    assert_eq!(state, ("CONFIRMED".into(), "PREMATURE_TERMINATION".into()));
 
     let normal_patient = fresh_patient_token(&pool).await;
     let (normal_appointment, _) = book_and_confirm(&app, &normal_patient).await;
@@ -372,19 +357,13 @@ async fn test_interrupted_completion_preserves_payment_and_normal_completion_set
     )
     .await;
     assert_eq!(accepted.status(), StatusCode::OK);
-    let normal_state: (String, String) = sqlx::query_as(
-        "SELECT a.status::text, t.payment_status::text
-           FROM appointments a JOIN transactions t ON t.appointment_id=a.id
-          WHERE a.id=$1",
-    )
-    .bind(normal_appointment)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        normal_state,
-        ("COMPLETED".into(), "SETTLED_TO_DOCTOR".into())
-    );
+    let normal_state: String =
+        sqlx::query_scalar("SELECT a.status::text FROM appointments a WHERE a.id=$1")
+            .bind(normal_appointment)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(normal_state, "COMPLETED");
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -423,11 +402,10 @@ async fn test_interruption_and_completion_race_never_settles_interrupted_session
     let complete_body = serde_json::json!({"outcome":"COMPLETED_NO_RX"});
     let complete = post(&app, &complete_uri, Some(&doctor), &complete_body);
     let (_, completion_response) = tokio::join!(interrupt, complete);
-    let final_state: (String, String, String) = sqlx::query_as(
-        "SELECT a.status::text, cs.status::text, t.payment_status::text
+    let final_state: (String, String) = sqlx::query_as(
+        "SELECT a.status::text, cs.status::text
            FROM appointments a
            JOIN consultation_sessions cs ON cs.appointment_id=a.id
-           JOIN transactions t ON t.appointment_id=a.id
           WHERE a.id=$1",
     )
     .bind(appointment_id)
@@ -436,17 +414,16 @@ async fn test_interruption_and_completion_race_never_settles_interrupted_session
     .unwrap();
     assert!(
         (final_state.1 == "PREMATURE_TERMINATION"
-            && final_state.2 == "PAYMENT_HELD"
             && completion_response.status() == StatusCode::CONFLICT)
-            || (final_state.1 == "COMPLETED"
-                && final_state.2 == "SETTLED_TO_DOCTOR"
+            || (final_state.0 == "COMPLETED"
+                && final_state.1 == "COMPLETED"
                 && completion_response.status() == StatusCode::OK),
-        "race produced an invalid mixed financial/session state: {final_state:?}"
+        "race produced an invalid mixed appointment/session state: {final_state:?}"
     );
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn test_admin_monitor_and_resolution_preserve_interrupted_financial_state(pool: PgPool) {
+async fn test_admin_monitor_and_resolution_preserve_interrupted_state(pool: PgPool) {
     let (app, pool, _state) = test_app_and_state(pool).await;
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
@@ -481,8 +458,8 @@ async fn test_admin_monitor_and_resolution_preserve_interrupted_financial_state(
         &format!("/api/v1/admin/consultations/{session_id}/recovery-resolution"),
         Some(&admin),
         &serde_json::json!({
-            "outcome": "PENDING_FINANCE_ACTION",
-            "reason": "Review interruption evidence before finance action."
+            "outcome": "RESOLVED_NO_SETTLEMENT",
+            "reason": "Reviewed interruption evidence; nothing further due."
         }),
     )
     .await;
@@ -492,23 +469,20 @@ async fn test_admin_monitor_and_resolution_preserve_interrupted_financial_state(
         &format!("/api/v1/admin/consultations/{session_id}/recovery-resolution"),
         Some(&admin),
         &serde_json::json!({
-            "outcome": "PENDING_FINANCE_ACTION",
-            "reason": "Review interruption evidence before finance action."
+            "outcome": "RESOLVED_NO_SETTLEMENT",
+            "reason": "Reviewed interruption evidence; nothing further due."
         }),
     )
     .await;
     assert_eq!(duplicate.status(), StatusCode::OK);
 
-    let state: (String, String) = sqlx::query_as(
-        "SELECT cs.recovery_state, t.payment_status::text
-         FROM consultation_sessions cs JOIN transactions t ON t.appointment_id=cs.appointment_id
-         WHERE cs.id=$1",
-    )
-    .bind(session_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(state, ("NEEDS_REVIEW".into(), "PAYMENT_HELD".into()));
+    let state: String =
+        sqlx::query_scalar("SELECT cs.recovery_state FROM consultation_sessions cs WHERE cs.id=$1")
+            .bind(session_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(state, "NEEDS_REVIEW");
 }
 
 // ============================================================================
@@ -923,7 +897,7 @@ async fn test_late_rejoin_after_deadline_notifies_interrupted_not_rejoin(pool: P
 /// moved, and a replayed identical resolution (`ALREADY_RESOLVED`) must not
 /// create a second pair.
 #[sqlx::test(migrations = "./migrations")]
-async fn test_consultation_recovery_resolution_notifies_without_promising_payment(pool: PgPool) {
+async fn test_consultation_recovery_resolution_notifies_once(pool: PgPool) {
     let (app, pool, _state) = test_app_and_state(pool).await;
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
@@ -944,12 +918,12 @@ async fn test_consultation_recovery_resolution_notifies_without_promising_paymen
     .await
     .unwrap();
 
-    let reason = "Review interruption evidence before finance action.";
+    let reason = "Reviewed interruption evidence; nothing further due.";
     let first = post(
         &app,
         &format!("/api/v1/admin/consultations/{session_id}/recovery-resolution"),
         Some(&admin),
-        &serde_json::json!({"outcome": "PENDING_FINANCE_ACTION", "reason": reason}),
+        &serde_json::json!({"outcome": "RESOLVED_NO_SETTLEMENT", "reason": reason}),
     )
     .await;
     assert_eq!(first.status(), StatusCode::OK);
@@ -957,7 +931,7 @@ async fn test_consultation_recovery_resolution_notifies_without_promising_paymen
         &app,
         &format!("/api/v1/admin/consultations/{session_id}/recovery-resolution"),
         Some(&admin),
-        &serde_json::json!({"outcome": "PENDING_FINANCE_ACTION", "reason": reason}),
+        &serde_json::json!({"outcome": "RESOLVED_NO_SETTLEMENT", "reason": reason}),
     )
     .await;
     assert_eq!(second.status(), StatusCode::OK);
@@ -977,10 +951,10 @@ async fn test_consultation_recovery_resolution_notifies_without_promising_paymen
     );
     for (_, body) in &rows {
         let lower = body.to_lowercase();
-        assert!(lower.contains("pending"));
+        assert!(lower.contains("review"), "{body}");
         assert!(
-            !lower.contains("refund has been") && !lower.contains("payment has been issued"),
-            "PENDING_FINANCE_ACTION must never claim money already moved: {body}"
+            !lower.contains("refund") && !lower.contains("payment"),
+            "{body}"
         );
     }
 }

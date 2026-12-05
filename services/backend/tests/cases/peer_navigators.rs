@@ -23,7 +23,7 @@ async fn register_peer(
             "email": email,
             "phone_number": phone,
             "password": PEER_PASSWORD,
-            "county": "Nairobi",
+            "county": "Kisumu",
             "organization": "Kenyatta Youth Centre",
             "accepted_documents": docs
         }),
@@ -89,6 +89,23 @@ async fn peer_signs_up_waits_for_approval_then_opens_slots_patients_can_see(pool
             .status(),
         StatusCode::UNPROCESSABLE_ENTITY
     );
+    // Peers serve Kisumu or Siaya only.
+    let elsewhere = post(
+        &app,
+        "/api/v1/auth/peer/register",
+        None,
+        &serde_json::json!({
+            "full_name": "Neema Kamau",
+            "email": PEER_EMAIL,
+            "phone_number": "+254711220001",
+            "password": PEER_PASSWORD,
+            "county": "Nairobi",
+            "organization": "Kenyatta Youth Centre",
+            "accepted_documents": peer_docs(&pool).await
+        }),
+    )
+    .await;
+    assert_eq!(elsewhere.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let created = register_peer(&app, &peer_docs(&pool).await, PEER_EMAIL, "+254711220001").await;
     assert_eq!(created.status(), StatusCode::CREATED);
     let created = json_body(created).await;
@@ -114,6 +131,40 @@ async fn peer_signs_up_waits_for_approval_then_opens_slots_patients_can_see(pool
     let profile = json_body(get(&app, "/api/v1/peer/profile", Some(&peer)).await).await;
     assert_eq!(profile["data"]["approval_status"], "PENDING");
     assert_eq!(profile["data"]["full_name"], "Neema Kamau");
+    assert_eq!(profile["data"]["county"], "Kisumu");
+    // A profile edit cannot move the peer outside Kisumu or Siaya, and the
+    // county is stored in its canonical spelling.
+    let moved = send(
+        &app,
+        "PATCH",
+        "/api/v1/peer/profile",
+        Some(&peer),
+        Some(&serde_json::json!({"county": "Nairobi"})),
+        None,
+    )
+    .await;
+    assert_eq!(moved.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let moved = send(
+        &app,
+        "PATCH",
+        "/api/v1/peer/profile",
+        Some(&peer),
+        Some(&serde_json::json!({"county": " siaya "})),
+        None,
+    )
+    .await;
+    assert_eq!(moved.status(), StatusCode::OK);
+    assert_eq!(json_body(moved).await["data"]["county"], "Siaya");
+    let cleared = send(
+        &app,
+        "PATCH",
+        "/api/v1/peer/profile",
+        Some(&peer),
+        Some(&serde_json::json!({"organization": ""})),
+        None,
+    )
+    .await;
+    assert_eq!(cleared.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
     // Pending: no slots, and patients do not see the peer.
     let slot = serde_json::json!({"start_time": in_minutes(120)});
@@ -355,7 +406,8 @@ async fn approved_peer_with_slots(
             "email": email,
             "phone_number": phone,
             "password": PEER_PASSWORD,
-            "county": "Nairobi",
+            "county": "Kisumu",
+            "organization": "Kisumu Youth Centre",
             "accepted_documents": peer_docs(pool).await
         }),
     )
@@ -1468,12 +1520,30 @@ async fn peer_inputs_reject_spoofing_files_and_treat_sql_as_text(pool: PgPool) {
             "email": "spoof.peer@example.test",
             "phone_number": "+254711220081",
             "password": PEER_PASSWORD,
-            "county": "Nairobi",
+            "county": "Kisumu",
+            "organization": "Kisumu Youth Centre",
             "accepted_documents": peer_docs(&pool).await
         }),
     )
     .await;
     assert_eq!(spoofed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    // The facility is required at sign-up.
+    let no_facility = post(
+        &app,
+        "/api/v1/auth/peer/register",
+        None,
+        &serde_json::json!({
+            "full_name": "Neema Kamau",
+            "email": "nofacility.peer@example.test",
+            "phone_number": "+254711220083",
+            "password": PEER_PASSWORD,
+            "county": "Siaya",
+            "organization": "  ",
+            "accepted_documents": peer_docs(&pool).await
+        }),
+    )
+    .await;
+    assert_eq!(no_facility.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
     let (peer, _peer_id, slots) =
         approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220082", 1).await;
@@ -1900,4 +1970,503 @@ async fn admin_dashboard_tracks_peer_sessions_without_content(pool: PgPool) {
         .status(),
         StatusCode::FORBIDDEN
     );
+}
+
+/// A doctor appointment in any status at `start`, for the programme indicators.
+async fn programme_appointment(
+    pool: &PgPool,
+    patient: Uuid,
+    start: DateTime<Utc>,
+    status: &str,
+) -> Uuid {
+    let (_, appointment) =
+        insert_confirmed_appointment_for(pool, uid(DOCTOR1_PROFILE_ID), patient, start).await;
+    if status != "CONFIRMED" {
+        sqlx::query("UPDATE appointments SET status = $2::appointment_status_enum WHERE id = $1")
+            .bind(appointment)
+            .bind(status)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    appointment
+}
+
+/// A peer session for `patient` at `start`, requested a day before it.
+async fn programme_peer_session(
+    pool: &PgPool,
+    peer_id: Uuid,
+    patient: Uuid,
+    start: DateTime<Utc>,
+    status: &str,
+) -> Uuid {
+    let slot: Uuid = sqlx::query_scalar(
+        "INSERT INTO peer_slots (peer_id, start_time, end_time, status) VALUES ($1, $2, $3, 'BOOKED') RETURNING id",
+    )
+    .bind(peer_id)
+    .bind(start)
+    .bind(start + Duration::minutes(30))
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query_scalar(
+        "INSERT INTO peer_requests (patient_id, patient_user_id, peer_id, peer_user_id, slot_id, support_type, topic, \
+         patient_display_name, status, created_at, decided_at, completed_at) \
+         SELECT $1, pt.user_id, p.id, p.user_id, $3, 'CHAT', 'Programme indicator fixture', 'Client', $4, \
+                $5 - interval '1 day', $5 - interval '1 day', CASE WHEN $4 = 'COMPLETED' THEN $5 END \
+         FROM patient_profiles pt, peer_profiles p WHERE pt.id = $1 AND p.id = $2 RETURNING id",
+    )
+    .bind(patient)
+    .bind(peer_id)
+    .bind(slot)
+    .bind(status)
+    .bind(start)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn missed_at(pool: &PgPool, table: &str, id: Uuid) -> Option<DateTime<Utc>> {
+    sqlx::query_scalar(&format!("SELECT missed_at FROM {table} WHERE id = $1"))
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// GHI Programme Dashboard (product owner, 2026-12-04): missed sessions are
+/// recorded by the scheduler, referrals are made explicitly by the Peer
+/// Navigator, and the Admin indicators are counts only.
+#[sqlx::test(migrations = "./migrations")]
+async fn programme_kpis_record_missed_sessions_and_explicit_referrals(pool: PgPool) {
+    use hellodoctor_backend::services::notification_scheduler::run_missed_session_pass;
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let (peer, peer_id, _) =
+        approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220041", 0).await;
+    let (other_peer, _, _) =
+        approved_peer_with_slots(&app, &pool, "other.peer@example.test", "+254711220042", 0).await;
+    let peer_id: Uuid = peer_id.parse().unwrap();
+    let now = Utc::now();
+    let day = Duration::days(1);
+    let a = uid(PATIENT_PROFILE_ID);
+    let (b, c, d, e, f, g, h, x) = (
+        fresh_patient_profile_id(&pool).await,
+        fresh_patient_profile_id(&pool).await,
+        fresh_patient_profile_id(&pool).await,
+        fresh_patient_profile_id(&pool).await,
+        fresh_patient_profile_id(&pool).await,
+        fresh_patient_profile_id(&pool).await,
+        fresh_patient_profile_id(&pool).await,
+        fresh_patient_profile_id(&pool).await,
+    );
+
+    // Doctor consultations. Previous 30 days: A and B attended. This period:
+    // A came back; C and X never joined; E cancelled. D is next week.
+    programme_appointment(&pool, a, now - day * 40, "COMPLETED").await;
+    programme_appointment(&pool, b, now - day * 50, "COMPLETED").await;
+    programme_appointment(&pool, a, now - day * 10, "COMPLETED").await;
+    let missed_c = programme_appointment(&pool, c, now - day * 5, "CONFIRMED").await;
+    let late_x = programme_appointment(&pool, x, now - day * 6, "CONFIRMED").await;
+    let future_d = programme_appointment(&pool, d, now + day * 2, "CONFIRMED").await;
+    let cancelled_e = programme_appointment(&pool, e, now - day * 3, "CANCELLED").await;
+
+    // Peer sessions. Previous period: A. This period: A again, F held, G
+    // accepted but nothing happened. H's request is pending for next week.
+    programme_peer_session(&pool, peer_id, a, now - day * 40, "COMPLETED").await;
+    let a_session = programme_peer_session(&pool, peer_id, a, now - day * 10, "COMPLETED").await;
+    programme_peer_session(&pool, peer_id, f, now - day * 20, "COMPLETED").await;
+    let missed_g = programme_peer_session(&pool, peer_id, g, now - day * 2, "ACCEPTED").await;
+    let pending_h = programme_peer_session(&pool, peer_id, h, now + day, "PENDING").await;
+
+    // The scheduler records what was missed, once.
+    assert_eq!(run_missed_session_pass(&state).await.unwrap(), (2, 1));
+    assert_eq!(
+        run_missed_session_pass(&state).await.unwrap(),
+        (0, 0),
+        "idempotent"
+    );
+    assert!(missed_at(&pool, "appointments", missed_c).await.is_some());
+    assert!(missed_at(&pool, "peer_requests", missed_g).await.is_some());
+    for untouched in [future_d, cancelled_e] {
+        assert!(missed_at(&pool, "appointments", untouched).await.is_none());
+    }
+    assert!(missed_at(&pool, "peer_requests", pending_h).await.is_none());
+    let status_after: String =
+        sqlx::query_scalar("SELECT status::text FROM appointments WHERE id = $1")
+            .bind(missed_c)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        status_after, "CONFIRMED",
+        "the marker never changes the appointment status"
+    );
+    // X was held after all (e.g. recovered by an Admin): the marker clears.
+    sqlx::query("UPDATE appointments SET status = 'COMPLETED' WHERE id = $1")
+        .bind(late_x)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(missed_at(&pool, "appointments", late_x).await.is_none());
+
+    // The doctor's history and the peer's inbox say it was missed.
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let history = json_body(
+        get(
+            &app,
+            "/api/v1/doctor/appointments?view=history&limit=100",
+            Some(&doctor),
+        )
+        .await,
+    )
+    .await;
+    let row = history["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == missed_c.to_string().as_str())
+        .expect("missed appointment in history")
+        .clone();
+    assert!(row["missed_at"].is_string());
+
+    // Doctor referral from the chat (product owner boards): only the chat's
+    // own peer, a verified doctor, a real reason, once per doctor per
+    // session; the patient sees the card and is notified once.
+    let chat_a: Uuid = sqlx::query_scalar(
+        "INSERT INTO peer_conversations (request_id, patient_user_id, peer_user_id) \
+         SELECT id, patient_user_id, peer_user_id FROM peer_requests WHERE id = $1 RETURNING id",
+    )
+    .bind(a_session)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let doctors =
+        json_body(get(&app, "/api/v1/peer/referral-doctors?search=a", Some(&peer)).await).await;
+    assert!(doctors["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["id"] == DOCTOR1_PROFILE_ID));
+    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    assert_eq!(
+        get(&app, "/api/v1/peer/referral-doctors", Some(&patient_token))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN,
+        "the referral list is for Peer Navigators"
+    );
+    let reason = "Persistent symptoms, needs medical assessment and management.";
+    let refer = |token: &str, chat: Uuid, reason: &str| {
+        let app = app.clone();
+        let token = token.to_owned();
+        let body = serde_json::json!({"doctor_id": DOCTOR1_PROFILE_ID, "reason": reason});
+        async move {
+            post(
+                &app,
+                &format!("/api/v1/peer-chats/{chat}/referrals"),
+                Some(&token),
+                &body,
+            )
+            .await
+        }
+    };
+    assert_eq!(
+        refer(&peer, chat_a, "too short").await.status(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "a reason is required"
+    );
+    assert_eq!(
+        refer(&other_peer, chat_a, reason).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let sent = refer(&peer, chat_a, reason).await;
+    assert_eq!(sent.status(), StatusCode::CREATED);
+    let sent = json_body(sent).await;
+    assert_eq!(sent["data"]["referral"]["doctor_id"], DOCTOR1_PROFILE_ID);
+    assert_eq!(sent["data"]["referral"]["reason"], reason);
+    assert_eq!(sent["data"]["referral"]["recommended_within_days"], 7);
+    assert_eq!(
+        refer(&peer, chat_a, reason).await.status(),
+        StatusCode::CONFLICT,
+        "not twice to the same doctor in one session"
+    );
+    // The patient's chat shows the same card, from their peer navigator.
+    let thread = json_body(
+        get(
+            &app,
+            &format!("/api/v1/peer-chats/{chat_a}/messages"),
+            Some(&patient_token),
+        )
+        .await,
+    )
+    .await;
+    let card = thread["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|m| m["referral"].as_object().cloned())
+        .expect("referral card in the patient's chat");
+    assert_eq!(card["reason"], reason);
+    assert_eq!(card["peer_name"], "Neema Kamau");
+    let notified: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM notifications n JOIN patient_profiles p ON p.user_id = n.user_id \
+         WHERE p.id = $1 AND n.type = 'PEER_REFERRAL' AND n.related_entity_type = 'PEER_CHAT'",
+    )
+    .bind(a)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(notified, 1, "one referral notice, opening the chat");
+    let new_message_notices: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM notifications n JOIN patient_profiles p ON p.user_id = n.user_id \
+         WHERE p.id = $1 AND n.type = 'NEW_CHAT_MESSAGE'",
+    )
+    .bind(a)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        new_message_notices, 0,
+        "not also a generic new-message notice"
+    );
+    let inbox = json_body(get(&app, "/api/v1/peer/requests", Some(&peer)).await).await;
+    let find = |id: Uuid| {
+        inbox["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id.to_string().as_str())
+            .unwrap()
+            .clone()
+    };
+    assert!(find(missed_g)["missed_at"].is_string());
+    assert!(find(a_session)["referred_at"].is_string());
+    assert!(find(pending_h)["referred_at"].is_null());
+
+    let admin = token_for_real_role(&pool, "ADMIN").await;
+    let referral_counts = |admin: String| {
+        let app = app.clone();
+        async move {
+            let body =
+                json_body(get(&app, "/api/v1/admin/programme-kpis?days=30", Some(&admin)).await)
+                    .await;
+            let peer = body["data"]["peer"].clone();
+            (
+                peer["referrals"].as_i64().unwrap(),
+                peer["referrals_booked"].as_i64().unwrap(),
+                peer["referrals_held"].as_i64().unwrap(),
+                peer["referrals_by_peer"].clone(),
+            )
+        }
+    };
+    // Not booked yet: a referral, but no success.
+    let (made, booked, held, _) = referral_counts(admin.clone()).await;
+    assert_eq!((made, booked, held), (1, 0, 0));
+    // A books the referred doctor: booked, still not held.
+    let follow_up = programme_appointment(&pool, a, now + day * 3, "CONFIRMED").await;
+    let (_, booked, held, _) = referral_counts(admin.clone()).await;
+    assert_eq!((booked, held), (1, 0));
+    // The consultation took place: the referral succeeded.
+    sqlx::query("UPDATE appointments SET status = 'COMPLETED' WHERE id = $1")
+        .bind(follow_up)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, booked, held, by_peer) = referral_counts(admin.clone()).await;
+    assert_eq!((booked, held), (1, 1));
+    let row = &by_peer.as_array().unwrap()[0];
+    assert_eq!(row["peer_name"], "Neema Kamau");
+    assert_eq!(row["referrals"], 1);
+    assert_eq!(row["held"], 1);
+    assert_eq!(row["held_percent"], 100);
+
+    let response = get(&app, "/api/v1/admin/programme-kpis?days=30", Some(&admin)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    let k = &body["data"];
+    assert_eq!(k["period"]["days"], 30);
+
+    let peer_kpis = &k["peer"];
+    assert_eq!(
+        peer_kpis["contacts"], 4,
+        "requests made in the period (H's included, A's older one not)"
+    );
+    assert_eq!(peer_kpis["sessions_held"], 2);
+    assert_eq!(peer_kpis["missed"], 1);
+    assert_eq!(peer_kpis["attendance_percent"], 67);
+    assert_eq!(peer_kpis["patients_reached"], 2);
+    assert_eq!(peer_kpis["referrals"], 1);
+    assert_eq!(peer_kpis["referrals_booked"], 1);
+    assert_eq!(peer_kpis["referrals_held"], 1);
+    assert_eq!(peer_kpis["referrals_held_percent"], 100);
+    assert_eq!(peer_kpis["retention_cohort"], 1);
+    assert_eq!(peer_kpis["retention_returned"], 1);
+    assert_eq!(peer_kpis["retention_percent"], 100);
+
+    let doctor_kpis = &k["doctor"];
+    assert_eq!(
+        doctor_kpis["booked"], 4,
+        "A, C, X and E; D and A's follow-up are in the future"
+    );
+    assert_eq!(doctor_kpis["attended"], 2);
+    assert_eq!(doctor_kpis["missed"], 1);
+    assert_eq!(doctor_kpis["cancelled"], 1);
+    assert_eq!(doctor_kpis["attendance_percent"], 67);
+    assert_eq!(doctor_kpis["patients_reached"], 2);
+    assert_eq!(doctor_kpis["doctors_active"], 1);
+    assert_eq!(doctor_kpis["retention_cohort"], 2);
+    assert_eq!(doctor_kpis["retention_returned"], 1);
+    assert_eq!(doctor_kpis["retention_percent"], 50);
+
+    // Anonymised: no patient identifier, name, topic or referral reason.
+    // Peer Navigators are staff: the per-peer referral table names them.
+    let raw = body.to_string();
+    for id in [
+        a, b, c, d, e, f, g, h, x, missed_c, missed_g, a_session, chat_a,
+    ] {
+        assert!(!raw.contains(&id.to_string()), "identifier {id} leaked");
+    }
+    for text in [
+        "Client",
+        "Programme indicator fixture",
+        "Reminder Scheduler Test Patient",
+        reason,
+    ] {
+        assert!(!raw.contains(text), "{text} leaked");
+    }
+
+    // A 7-day window: G missed, nothing held; C missed and X attended; A
+    // (seen 10 days ago by both) is last week's cohort and has not come back.
+    let week =
+        json_body(get(&app, "/api/v1/admin/programme-kpis?days=7", Some(&admin)).await).await;
+    assert_eq!(week["data"]["peer"]["missed"], 1);
+    assert_eq!(week["data"]["peer"]["attendance_percent"], 0);
+    assert_eq!(week["data"]["peer"]["retention_cohort"], 1);
+    assert_eq!(week["data"]["peer"]["retention_percent"], 0);
+    assert_eq!(week["data"]["doctor"]["booked"], 3);
+    assert_eq!(week["data"]["doctor"]["attendance_percent"], 50);
+    assert_eq!(week["data"]["doctor"]["retention_cohort"], 1);
+    assert_eq!(week["data"]["doctor"]["retention_percent"], 0);
+
+    // History (product owner, 2026-12-04): all time from the first record,
+    // any date range, and one row per month to the current one.
+    let all = json_body(
+        get(
+            &app,
+            "/api/v1/admin/programme-kpis?period=all",
+            Some(&admin),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(all["data"]["period"]["kind"], "all");
+    assert!(all["data"]["period"]["first_activity"].is_string());
+    assert_eq!(
+        all["data"]["doctor"]["booked"], 6,
+        "every past booking: A twice, B, C, X and E"
+    );
+    let kenya_today = (Utc::now() + Duration::hours(3)).date_naive();
+    let range = json_body(
+        get(
+            &app,
+            &format!(
+                "/api/v1/admin/programme-kpis?from={}&to={}",
+                kenya_today - Duration::days(12),
+                kenya_today
+            ),
+            Some(&admin),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(range["data"]["period"]["kind"], "range");
+    assert_eq!(range["data"]["doctor"]["booked"], 4, "A, C, X and E");
+    let history =
+        json_body(get(&app, "/api/v1/admin/programme-kpis/history", Some(&admin)).await).await;
+    let months = history["data"]["months"].as_array().unwrap();
+    assert!(months.len() >= 2, "the data spans about 50 days");
+    assert_eq!(
+        months[0]["in_progress"], true,
+        "newest month first, still running"
+    );
+    let booked_by_month: i64 = months
+        .iter()
+        .map(|m| m["doctor"]["booked"].as_i64().unwrap())
+        .sum();
+    assert_eq!(booked_by_month, 6, "months add up to all time");
+    assert!(!history.to_string().contains(&a.to_string()), "counts only");
+    for bad in [
+        "period=ever",
+        "days=7&period=all",
+        "from=2026-12-05&to=2026-12-01",
+        "from=2026-12-01",
+    ] {
+        let refused = get(
+            &app,
+            &format!("/api/v1/admin/programme-kpis?{bad}"),
+            Some(&admin),
+        )
+        .await;
+        assert!(
+            refused.status().is_client_error(),
+            "{bad}: {}",
+            refused.status()
+        );
+    }
+    for token in [&peer, &doctor] {
+        assert_eq!(
+            get(&app, "/api/v1/admin/programme-kpis/history", Some(token))
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    // Out-of-range periods are refused; only Admins may read the indicators.
+    for days in ["0", "366", "x"] {
+        let refused = get(
+            &app,
+            &format!("/api/v1/admin/programme-kpis?days={days}"),
+            Some(&admin),
+        )
+        .await;
+        assert!(
+            refused.status().is_client_error(),
+            "days={days}: {}",
+            refused.status()
+        );
+    }
+    let patient = token_for_real_role(&pool, "PATIENT").await;
+    for token in [&peer, &patient, &doctor] {
+        assert_eq!(
+            get(&app, "/api/v1/admin/programme-kpis", Some(token))
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    // The database refuses both functions outside their context too.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.current_role', 'PATIENT', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let denied =
+        sqlx::query("SELECT * FROM fn_admin_programme_kpis(now() - interval '30 days', now())")
+            .execute(&mut *tx)
+            .await;
+    assert!(denied.unwrap_err().to_string().contains("Admins only"));
+    drop(tx);
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.current_role', 'PEER', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let denied = sqlx::query("SELECT * FROM fn_mark_missed_sessions(interval '1 hour')")
+        .execute(&mut *tx)
+        .await;
+    assert!(denied
+        .unwrap_err()
+        .to_string()
+        .contains("Only the scheduler"));
 }

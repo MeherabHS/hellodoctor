@@ -167,7 +167,7 @@ pub async fn grievance_timeline(
         appointment,
     )
     .await?;
-    let facts:Value=sqlx::query_scalar("SELECT jsonb_build_object('appointment_id',a.id,'appointment_number',a.appointment_number,'consultation_id',cs.id,'doctor_id',a.doctor_id,'doctor_name',d.full_name,'patient_id',a.patient_id,'patient_name',p.full_name,'modality',a.modality,'status',a.status,'consultation_session_status',cs.status,'recovery_state',cs.recovery_state,'interruption_reason',CASE WHEN cs.recovery_state='NEEDS_REVIEW' THEN 'EMPTY_ROOM_GRACE_EXPIRED' ELSE NULL END,'empty_room_deadline',cs.empty_room_deadline,'patient_present',cs.patient_present,'doctor_present',cs.doctor_present,'patient_presence_sequence',cs.patient_presence_sequence,'doctor_presence_sequence',cs.doctor_presence_sequence,'start_time',s.start_time,'end_time',s.end_time,'transaction_id',t.id,'payment_status',t.payment_status,'conversation_id',c.id,'chat_expires_at',c.expires_at,'chat_locked',c.is_locked) FROM appointments a JOIN consultation_sessions cs ON cs.appointment_id=a.id JOIN doctor_profiles d ON d.id=a.doctor_id JOIN patient_profiles p ON p.id=a.patient_id JOIN doctor_schedule_slots s ON s.id=a.slot_id LEFT JOIN LATERAL (SELECT tx.* FROM transactions tx WHERE tx.appointment_id=a.id ORDER BY (tx.payment_status<>'FAILED') DESC,tx.created_at DESC,tx.id DESC LIMIT 1) t ON TRUE LEFT JOIN chat_conversations c ON c.appointment_id=a.id WHERE a.id=$1").bind(appointment).fetch_one(&mut *tx).await?;
+    let facts:Value=sqlx::query_scalar("SELECT jsonb_build_object('appointment_id',a.id,'appointment_number',a.appointment_number,'consultation_id',cs.id,'doctor_id',a.doctor_id,'doctor_name',d.full_name,'patient_id',a.patient_id,'patient_name',p.full_name,'modality',a.modality,'status',a.status,'consultation_session_status',cs.status,'recovery_state',cs.recovery_state,'interruption_reason',CASE WHEN cs.recovery_state='NEEDS_REVIEW' THEN 'EMPTY_ROOM_GRACE_EXPIRED' ELSE NULL END,'empty_room_deadline',cs.empty_room_deadline,'patient_present',cs.patient_present,'doctor_present',cs.doctor_present,'patient_presence_sequence',cs.patient_presence_sequence,'doctor_presence_sequence',cs.doctor_presence_sequence,'start_time',s.start_time,'end_time',s.end_time,'conversation_id',c.id,'chat_expires_at',c.expires_at,'chat_locked',c.is_locked) FROM appointments a JOIN consultation_sessions cs ON cs.appointment_id=a.id JOIN doctor_profiles d ON d.id=a.doctor_id JOIN patient_profiles p ON p.id=a.patient_id JOIN doctor_schedule_slots s ON s.id=a.slot_id LEFT JOIN chat_conversations c ON c.appointment_id=a.id WHERE a.id=$1").bind(appointment).fetch_one(&mut *tx).await?;
     let snapshot: chrono::DateTime<chrono::Utc> =
         sqlx::query_scalar("SELECT LEAST(COALESCE($1,clock_timestamp()),clock_timestamp())")
             .bind(page.snapshot_at)
@@ -222,7 +222,6 @@ pub async fn grievance_timeline(
        ("messages","SELECT jsonb_build_object('id',m.id,'sender_id',m.sender_id,'sent_at',m.sent_at,'attachment',m.attachment_object_key IS NOT NULL) AS payload,m.sent_at AS at,m.id AS id FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id WHERE c.appointment_id=$1"),
        ("prescriptions","SELECT jsonb_build_object('id',r.id,'doctor_id',r.doctor_id,'created_at',r.created_at,'page_number',r.page_number) AS payload,r.created_at AS at,r.id AS id FROM prescriptions r WHERE r.appointment_id=$1"),
        ("documents","SELECT jsonb_build_object('id',d.id,'created_at',d.created_at,'patient_id',d.patient_id) AS payload,d.created_at AS at,d.id AS id FROM prescription_intake_documents d WHERE d.appointment_id=$1"),
-       ("payments","SELECT to_jsonb(e)-'metadata' AS payload,e.created_at AS at,e.id AS id FROM payment_events e JOIN transactions t ON t.id=e.transaction_id WHERE t.appointment_id=$1"),
        ("reschedules","SELECT to_jsonb(r) AS payload,r.created_at AS at,r.id AS id FROM appointment_reschedules r WHERE r.appointment_id=$1"),
        ("adjudications","SELECT jsonb_build_object('id',g.id,'actor_user_id',g.adjudicated_by_admin_id,'action',g.action_type,'adjudicated_at',g.adjudicated_at,'board_remedy',g.board_remedy,'audit_notes',g.audit_notes) AS payload,g.adjudicated_at AS at,g.id AS id FROM grievance_adjudications g WHERE g.grievance_id=$2"),
        ("recovery_resolutions","SELECT jsonb_build_object('id',r.id,'session_id',r.session_id,'outcome',r.outcome,'reason',r.reason,'admin_user_id',r.admin_user_id,'created_at',r.created_at) AS payload,r.created_at AS at,r.id AS id FROM consultation_recovery_resolutions r WHERE r.session_id=(SELECT id FROM consultation_sessions WHERE appointment_id=$1)"),
@@ -335,15 +334,6 @@ pub async fn reschedule(
         .bind(format!("patient-booking:{patient}"))
         .execute(&mut *tx)
         .await?;
-    let window = state.config.payment_reservation_window_secs;
-    appointment_repo::expire_abandoned_hold_for_slot(&mut tx, body.slot_id, window).await?;
-    appointment_repo::expire_due_holds_overlapping_for_patient(
-        &mut tx,
-        patient,
-        body.slot_id,
-        window,
-    )
-    .await?;
     if !crate::repository::doctor_repo::try_lock_slot(&mut tx, body.slot_id, old.1.into()).await? {
         return Err(AppError::Conflict(
             "The replacement slot is no longer available.".into(),

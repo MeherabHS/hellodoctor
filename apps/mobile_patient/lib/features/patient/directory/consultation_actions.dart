@@ -6,30 +6,26 @@ import 'directory_models.dart';
 import 'directory_repository.dart';
 import 'doctor_photo_avatar.dart';
 
-/// Paid CHAT uses the existing slot picker and payment flow, never instant chat.
+/// CHAT uses the same slot picker as VIDEO, never instant chat.
 Future<void> showConsultationChoices(BuildContext context,
     {required PublicDoctorDto doctor,
-    bool paymentRequired = true,
     required ValueChanged<String> onBook}) async {
   final modality = await showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (_) =>
-        ConsultationChoices(doctor: doctor, paymentRequired: paymentRequired),
+    builder: (_) => ConsultationChoices(doctor: doctor),
   );
   if (context.mounted && modality != null) onBook(modality);
 }
 
 class ConsultationChoices extends StatelessWidget {
-  const ConsultationChoices(
-      {super.key, required this.doctor, this.paymentRequired = true});
+  const ConsultationChoices({super.key, required this.doctor});
   final PublicDoctorDto doctor;
-  final bool paymentRequired;
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final video = doctor.videoBookable(paymentRequired: paymentRequired);
+    final video = doctor.supportsVideo;
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
@@ -130,17 +126,15 @@ class PatientDoctorCard extends StatelessWidget {
       required this.doctor,
       required this.repo,
       required this.onProfile,
-      required this.onBook,
-      this.paymentRequired = true});
+      required this.onBook});
   final PublicDoctorDto doctor;
-  final bool paymentRequired;
   final DirectoryRepository repo;
   final VoidCallback onProfile;
   final ValueChanged<String> onBook;
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final video = doctor.videoBookable(paymentRequired: paymentRequired);
+    final video = doctor.supportsVideo;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -200,9 +194,7 @@ class PatientDoctorCard extends StatelessWidget {
                   onPressed: () {
                     if (video && doctor.supportsChat) {
                       showConsultationChoices(context,
-                          doctor: doctor,
-                          paymentRequired: paymentRequired,
-                          onBook: onBook);
+                          doctor: doctor, onBook: onBook);
                     } else {
                       onBook(video ? 'VIDEO' : 'CHAT');
                     }
@@ -237,8 +229,7 @@ class PatientDoctorCard extends StatelessWidget {
     );
   }
 
-  /// Offered consultation type, shown as a small label (no price: the app is
-  /// payment-free).
+  /// Offered consultation type, shown as a small label.
   Widget _modality(IconData icon, String label) => Row(
         mainAxisSize: MainAxisSize.min,
         children: [

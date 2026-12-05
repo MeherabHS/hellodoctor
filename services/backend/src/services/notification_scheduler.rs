@@ -34,7 +34,7 @@ use uuid::Uuid;
 pub fn start(state: AppState) {
     if state.config.recovery_mode {
         tracing::warn!(
-            "RECOVERY_MODE=true: notification, campaign, reminder and payment-hold scheduler is disabled"
+            "RECOVERY_MODE=true: notification, campaign and reminder scheduler is disabled"
         );
         return;
     }
@@ -91,9 +91,6 @@ pub fn start(state: AppState) {
             if let Err(error) = super::consultation_trace::maintenance(&state).await {
                 tracing::error!(error = ?error, "consultation trace maintenance failed");
             }
-            if let Err(error) = run_hold_expiry_sweep(&state).await {
-                tracing::error!(error = ?error, "payment-hold expiry sweep failed");
-            }
             if let Err(error) = run_expired_upload_cleanup(&state).await {
                 tracing::error!(error = ?error, "expired clinical-upload cleanup failed");
             }
@@ -107,8 +104,8 @@ pub fn start(state: AppState) {
             if let Err(error) = run_consultation_presence_sweep(&state).await {
                 tracing::error!(error = ?error, "consultation presence grace sweep failed");
             }
-            if let Err(error) = run_hold_notification_pass(&state).await {
-                tracing::error!(error = ?error, "payment-hold notification pass failed");
+            if let Err(error) = run_missed_session_pass(&state).await {
+                tracing::error!(error = ?error, "missed-session marking failed");
             }
             if let Err(e) = run_daily_summary_pass(&state, now).await {
                 tracing::error!(error = ?e, "notification scheduler: daily-summary pass failed");
@@ -293,8 +290,8 @@ async fn run_one_campaign_fanout(
 /// Re-validates a claimed notification against the LIVE authoritative state
 /// immediately before dispatch — see the call site's own doc comment for why
 /// TTL alone is not sufficient. Every type other than the two time-sensitive
-/// ones below is unconditionally eligible: once a `BOOKING_CONFIRMED` or
-/// `EARNING_CREDITED` happened, it stays a true historical fact forever, so
+/// ones below is unconditionally eligible: once a `BOOKING_CONFIRMED`
+/// happened, it stays a true historical fact forever, so
 /// there is nothing to re-check.
 async fn is_still_eligible_for_dispatch(
     state: &AppState,
@@ -886,8 +883,7 @@ pub async fn run_push_delivery_pass(state: &AppState) -> Result<u64, crate::erro
     Ok(claimed_total)
 }
 
-/// Expires empty-room grace periods without completing the appointment or
-/// touching payment state. The database deadline survives process restarts and
+/// Expires empty-room grace periods without completing the appointment. The database deadline survives process restarts and
 /// `SKIP LOCKED` makes concurrent backend instances safe.
 pub async fn run_consultation_presence_sweep(
     state: &AppState,
@@ -898,40 +894,32 @@ pub async fn run_consultation_presence_sweep(
     Ok(doctor_rooms + peer_rooms)
 }
 
-/// Upper bound per transaction. A backlog is drained over successive ticks
-/// rather than in one long transaction that would hold many row locks.
-const HOLD_SWEEP_BATCH: i64 = 100;
-
-/// INV-BOOK-03: expires every abandoned payment hold whose deadline has
-/// passed, independent of whether anyone tries to book the same slot. Safe to
-/// run on several backend instances at once (`FOR UPDATE SKIP LOCKED`) and
-/// idempotent (status compare-and-set), so a crashed or duplicated tick cannot
-/// double-expire or resurrect a hold. Returns the number expired.
-pub async fn run_hold_expiry_sweep(state: &AppState) -> Result<u64, crate::error::AppError> {
+/// Records doctor appointments and peer sessions that were missed: their
+/// joining window (slot end + `AGORA_TOKEN_WINDOW_AFTER_MINS`) closed and the
+/// session never took place (`fn_mark_missed_sessions`). Only sets the
+/// `missed_at` marker: the appointment status is untouched. Idempotent; returns (appointments, peer sessions) marked.
+pub async fn run_missed_session_pass(
+    state: &AppState,
+) -> Result<(i64, i64), crate::error::AppError> {
     let ctx = crate::auth_context::AuthContext::system();
-    let mut total = 0u64;
-    // Bounded number of batches per tick so one tick can never run unboundedly.
-    for _ in 0..10 {
-        let mut tx = state
-            .begin_authed_as(&ctx, crate::repository::DbRole::PaymentWorker)
-            .await?;
-        let expired = crate::repository::appointment_repo::expire_due_holds_batch(
-            &mut tx,
-            state.config.payment_reservation_window_secs,
-            HOLD_SWEEP_BATCH,
-        )
+    let grace_minutes = state.config.agora_token_window_after_mins.clamp(0, 24 * 60) as i32;
+    let mut tx = state
+        .begin_authed_as(&ctx, crate::repository::DbRole::SystemWorker)
         .await?;
-        tx.commit().await?;
-        total += expired.len() as u64;
-        if (expired.len() as i64) < HOLD_SWEEP_BATCH {
-            break;
-        }
+    let marked: (i64, i64) =
+        sqlx::query_as("SELECT * FROM fn_mark_missed_sessions(make_interval(mins => $1))")
+            .bind(grace_minutes)
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    if marked.0 + marked.1 > 0 {
+        tracing::info!(
+            appointments = marked.0,
+            peer_sessions = marked.1,
+            "recorded missed sessions"
+        );
     }
-    if total > 0 {
-        metrics::counter!("payment_holds_expired_total").increment(total);
-        tracing::info!(expired = total, "expired abandoned payment holds");
-    }
-    Ok(total)
+    Ok(marked)
 }
 
 /// Retries physical deletion after the expiry transaction has removed all
@@ -1084,206 +1072,6 @@ pub async fn run_intake_removal_cleanup(state: &AppState) -> Result<u64, crate::
         }
     }
     Ok(completed)
-}
-
-#[derive(Debug, sqlx::FromRow)]
-struct HoldNotificationTarget {
-    appointment_id: Uuid,
-    user_id: UserId,
-    hold_expires_at: DateTime<Utc>,
-    // Milestone 8 Phase 6 (2026-11-02): this pass runs every 60s and a hold
-    // lives up to 10 minutes, so the same still-pending appointment was
-    // re-selected on every tick -- confirmed live, 4.6M cumulative
-    // notification-template-lookup calls traced back to exactly this
-    // (docs/MILESTONE_8_PHASE5_EFFICIENCY_INVESTIGATION.md's
-    // notification_templates finding). The unique `dedup_key` already made
-    // re-INSERTing safe (insert_if_new catches 23505 and no-ops), but did
-    // nothing to stop the wasted user_language()/render() work and the
-    // INSERT attempt itself on every tick before that catch. These two
-    // columns are computed once per row, index-backed
-    // (notifications_dedup_key_unique), so the Rust loop below can skip
-    // work it already knows is redundant instead of discovering that after
-    // paying for it. Both default back to `true` (do the work) the instant
-    // the underlying notification row is ever deleted or a prior attempt
-    // failed before insertion -- this is a read of current persisted state
-    // each tick, not a separate "already tried" flag, so genuine failures
-    // still retry on the very next tick with no special-casing needed.
-    needs_hold_created_notification: bool,
-    needs_one_minute_notification: bool,
-}
-
-/// Creates non-clinical Patient inbox notifications. The unique dedup key is
-/// the event identity, so retries and multiple scheduler instances are safe.
-pub async fn run_hold_notification_pass(state: &AppState) -> Result<(), sqlx::Error> {
-    let now = Utc::now();
-    let active: Vec<HoldNotificationTarget> = sqlx::query_as(
-        "SELECT a.id AS appointment_id, COALESCE(p.user_id, g.user_id) AS user_id, \
-                COALESCE(a.hold_expires_at, a.created_at + make_interval(secs => 600)) AS hold_expires_at, \
-                NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedup_key = 'booking-hold-created:' || a.id::text) AS needs_hold_created_notification, \
-                NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedup_key = 'booking-hold-one-minute:' || a.id::text) AS needs_one_minute_notification \
-           FROM appointments a \
-           JOIN patient_profiles p ON p.id=a.patient_id \
-           LEFT JOIN patient_profiles g ON g.id=p.guardian_patient_id \
-          WHERE a.status='PENDING_PAYMENT' AND a.hold_expires_at > clock_timestamp() \
-            AND COALESCE(p.user_id, g.user_id) IS NOT NULL",
-    )
-    .fetch_all(&state.system_db)
-    .await?;
-    for target in active {
-        if target.needs_hold_created_notification {
-            insert_hold_created_notification(state, &target).await?;
-        }
-        if target.needs_one_minute_notification
-            && target.hold_expires_at <= now + chrono::Duration::minutes(1)
-        {
-            let one_minute_key = format!("booking-hold-one-minute:{}", target.appointment_id);
-            let language = crate::services::NotificationService::user_language(
-                &state.system_db,
-                target.user_id,
-            )
-            .await?;
-            let (title, body) = crate::services::NotificationService::render(
-                &state.system_db,
-                "booking_hold_one_minute",
-                &language,
-                &[],
-                "One minute left to complete payment",
-                "Your consultation reservation expires in about one minute. Complete payment now or choose a new slot after expiry.",
-            )
-            .await?;
-            notification_repo::insert_if_new(
-                &state.system_db,
-                Uuid::new_v4(),
-                target.user_id,
-                "BOOKING_HOLD_ONE_MINUTE",
-                &title,
-                &body,
-                Some("APPOINTMENT"),
-                Some(target.appointment_id),
-                Some(target.hold_expires_at - chrono::Duration::minutes(1)),
-                &one_minute_key,
-                None,
-            )
-            .await?;
-        }
-    }
-
-    // Milestone 8 Phase 6: this loop's source rows never go away --
-    // `appointment_expiry_cleanup_jobs` rows are updated in place
-    // (storage-cleanup bookkeeping in appointment_repo.rs), never deleted,
-    // and `a.status='EXPIRED'` is a terminal state that never reverts. Live
-    // data at the time this was found: 16,902 already-expired appointments,
-    // ALL 16,902 already carrying their BOOKING_HOLD_EXPIRED notification --
-    // every one was being re-selected and re-rendered on every single tick,
-    // forever, with the wasted volume growing unbounded as more
-    // appointments expire over the product's lifetime (unlike the
-    // active-holds loop above, which is at least bounded by the 10-minute
-    // hold window). Unlike that loop, nothing else in this function needs
-    // the full historical list, so filtering directly in the WHERE clause
-    // (same index-backed NOT EXISTS) is correct and sufficient here.
-    let expired: Vec<(Uuid, UserId)> = sqlx::query_as(
-        "SELECT j.appointment_id, COALESCE(p.user_id, g.user_id) \
-           FROM appointment_expiry_cleanup_jobs j \
-           JOIN appointments a ON a.id=j.appointment_id \
-           JOIN patient_profiles p ON p.id=a.patient_id \
-           LEFT JOIN patient_profiles g ON g.id=p.guardian_patient_id \
-          WHERE a.status='EXPIRED' AND COALESCE(p.user_id, g.user_id) IS NOT NULL \
-            AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedup_key = 'booking-hold-expired:' || a.id::text)",
-    )
-    .fetch_all(&state.system_db)
-    .await?;
-    for (appointment_id, user_id) in expired {
-        let key = format!("booking-hold-expired:{appointment_id}");
-        let language =
-            crate::services::NotificationService::user_language(&state.system_db, user_id).await?;
-        let (title, body) = crate::services::NotificationService::render(
-            &state.system_db,
-            "booking_hold_expired",
-            &language,
-            &[],
-            "Consultation reservation expired",
-            "This unpaid consultation reservation expired. Please make a new booking and upload your records again.",
-        )
-        .await?;
-        notification_repo::insert_if_new(
-            &state.system_db,
-            Uuid::new_v4(),
-            user_id,
-            "BOOKING_HOLD_EXPIRED",
-            &title,
-            &body,
-            Some("APPOINTMENT"),
-            Some(appointment_id),
-            None,
-            &key,
-            None,
-        )
-        .await?;
-    }
-    Ok(())
-}
-
-/// Best-effort immediate creation after a booking commits. The periodic pass
-/// remains the durable reconciliation path if this post-commit attempt is
-/// interrupted.
-pub async fn ensure_hold_created_notification(
-    state: &AppState,
-    appointment_id: Uuid,
-) -> Result<(), sqlx::Error> {
-    // The two flags complete HoldNotificationTarget. Without them every
-    // booking failed with ColumnNotFound and the notice waited for the
-    // scheduler. The insert's dedup key still makes a repeat a no-op.
-    let target: Option<HoldNotificationTarget> = sqlx::query_as(
-        "SELECT a.id AS appointment_id, COALESCE(p.user_id, g.user_id) AS user_id, \
-                COALESCE(a.hold_expires_at, a.created_at + make_interval(secs => 600)) AS hold_expires_at, \
-                TRUE AS needs_hold_created_notification, TRUE AS needs_one_minute_notification \
-           FROM appointments a \
-           JOIN patient_profiles p ON p.id=a.patient_id \
-           LEFT JOIN patient_profiles g ON g.id=p.guardian_patient_id \
-          WHERE a.id=$1 AND a.status='PENDING_PAYMENT' \
-            AND COALESCE(p.user_id, g.user_id) IS NOT NULL",
-    )
-    .bind(appointment_id)
-    .fetch_optional(&state.system_db)
-    .await?;
-    if let Some(target) = target {
-        insert_hold_created_notification(state, &target).await?;
-    }
-    Ok(())
-}
-
-async fn insert_hold_created_notification(
-    state: &AppState,
-    target: &HoldNotificationTarget,
-) -> Result<(), sqlx::Error> {
-    let created_key = format!("booking-hold-created:{}", target.appointment_id);
-    let language =
-        crate::services::NotificationService::user_language(&state.system_db, target.user_id)
-            .await?;
-    let (title, body) = crate::services::NotificationService::render(
-        &state.system_db,
-        "booking_hold_created",
-        &language,
-        &[],
-        "Consultation slot reserved",
-        "Your consultation slot is reserved for 10 minutes. Complete payment before the timer ends.",
-    )
-    .await?;
-    notification_repo::insert_if_new(
-        &state.system_db,
-        Uuid::new_v4(),
-        target.user_id,
-        "BOOKING_HOLD_CREATED",
-        &title,
-        &body,
-        Some("APPOINTMENT"),
-        Some(target.appointment_id),
-        None,
-        &created_key,
-        None,
-    )
-    .await?;
-    Ok(())
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -1578,7 +1366,7 @@ mod t15_reminder_text_tests {
 /// Creates a `CONSULTATION_READY` the moment an eligible (`CONFIRMED`,
 /// video — the only modality the Agora join window applies to; a chat
 /// consultation's conversation is already available from the moment
-/// payment confirms it, with no window to wait for) appointment's own
+/// it is booked, with no window to wait for) appointment's own
 /// authorized join window opens — the SAME window
 /// `ConsultationService::mint_agora_token` already enforces
 /// (`AGORA_TOKEN_WINDOW_BEFORE_MINS`/`_AFTER_MINS`), never a new clinical

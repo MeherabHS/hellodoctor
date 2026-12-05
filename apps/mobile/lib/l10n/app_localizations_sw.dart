@@ -118,9 +118,6 @@ class AppLocalizationsSw extends AppLocalizations {
       'Imeshindwa kuhifadhi mipangilio ya arifa.';
 
   @override
-  String get appointmentStatusPendingPayment => 'Inasubiri malipo';
-
-  @override
   String get appointmentStatusConfirmed => 'Imethibitishwa';
 
   @override
@@ -140,9 +137,6 @@ class AppLocalizationsSw extends AppLocalizations {
 
   @override
   String get appointmentStatusExpired => 'Muda umeisha';
-
-  @override
-  String get appointmentStatusRefunded => 'Malipo yamerejeshwa';
 
   @override
   String get appointmentStatusDisputed => 'Inakaguliwa';
