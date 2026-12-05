@@ -8,9 +8,9 @@ AfyaMkononi is a focused, public-facing digital healthcare product website desig
 | :--- | :--- | :--- | :--- |
 | **Home** | `/` | `index.html` | Brand identity, Sauti V4 editorial hero, How it works, **For Patients** section with real Flutter App carousel, **For Doctors** section with real Doctor Flutter App carousel, Trust & Safety, About preview, and final download CTA. |
 | **About** | `/about` | `about.html` | Mission, bilingual dignity (English & Kiswahili), 4-party governance model (GHI, Circle Technology Ltd, AfyaMkononi.app, RMCL), and platform technology. |
-| **Support & Safety** | `/support` | `support.html` | Emergency Casualty Warning, technical support, account services & Google Play web deletion procedure, patient grievances, doctor support, M-Pesa billing, privacy inquiries, and ODPC/KMPDC escalation. |
+| **Support & Safety** | `/support` | `support.html` | Emergency Casualty Warning, technical support, account services & Google Play web deletion procedure, patient grievances, doctor support, privacy inquiries, and ODPC/KMPDC escalation. |
 | **Privacy Policy** | `/privacy` | `privacy.html` | Full 19-section Kenya Data Protection Act 2019 policy, 5-day temporary trace rule, retention principles, and Google Play health data disclosures. |
-| **Terms of Service** | `/terms` | `terms.html` | Full 29-section Terms of Service, medical device disclaimer, emergency limitations, consultation booking, payments, cancellations, and Kenyan governing law. |
+| **Terms of Service** | `/terms` | `terms.html` | Full 29-section Terms of Service, medical device disclaimer, emergency limitations, consultation booking, cancellations, and Kenyan governing law. |
 | **Patient Consent** | `/patient-consent` | `patient-consent.html` | Patient Telemedicine and Health Data Consent under the Kenya Health Act 2017 & Digital Health Act 2023. The old `/consent` address (a duplicate copy) 301-redirects here. |
 | **Peer Navigator Privacy Notice** | `/peer-navigator-privacy` | `peer-navigator-privacy.html` | Version 1.0 of the notice Peer Navigators accept at sign-up in the Care app (same text as the backend's `PEER_PRIVACY_NOTICE`): data held, purposes and lawful bases, who sees it, patient information peers see, retention, rights, contacts. |
 
@@ -20,14 +20,13 @@ AfyaMkononi is a focused, public-facing digital healthcare product website desig
 
 ## 2. Interactive App Screenshot Carousels
 
-- **Patient Showcase (`#patients`)**:
-  - Refined device shell with titanium bezel, speaker grille, camera notch, and shadow.
-  - 7 genuine Flutter Patient App screens: Dashboard, Doctor Discovery, Clinician Credentials, Appointment Booking, Encrypted Clinical Chat, M-Pesa Confirmation, and Care Continuity.
-  - Interactive touch/swipe, keyboard navigation (Left/Right/Home/End), previous/next controls, pill indicators, and ARIA live announcements.
-- **Doctor Showcase (`#doctors`)**:
-  - Distinct midnight-forest art direction (`var(--v4-deep)` and luminous ivory with ochre signals).
-  - 7 genuine Doctor Flutter App screens: Patient Queue & Triage, Sovereign Schedule Controls, Centralized Inbox, Clinical Encounter Interface, Smart Rx Digital Prescriptions, Community Q&A Advice, and Practice Earnings Wallet.
-  - Full keyboard accessibility, touch/swipe gestures, and synchronized editorial captions.
+The homepage shows three carousels of real app screens from `assets/app/` (PNG + WebP):
+
+- **Patient app screens** (5): Home, HIV Prevention & Sexual Health, HIV Support Chat, Peer Navigator, Video Consultation.
+- **Care app screens, doctor** (5): Home, Appointments, Patient Details, Consultation Schedule, Open Health Q&A.
+- **Peer Navigator app screens** (4): Home, Support Requests, Schedule & Availability, Peer Support Chat.
+
+Each supports touch/swipe, keyboard navigation (Left/Right/Home/End), previous/next controls and ARIA live announcements. No screen shows fees or payments (payments were removed on 2026-12-04).
 
 ---
 
