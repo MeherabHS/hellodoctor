@@ -12,7 +12,7 @@
 //! to another device. Redis outages fail closed.
 
 use crate::auth_context::AuthContext;
-use crate::error::AppError;
+use crate::error::{AppError, Refusal};
 use crate::repository::AppState;
 use std::time::Duration;
 
@@ -53,8 +53,9 @@ pub async fn confirm_password(
     audit_resource: &'static str,
 ) -> Result<(), AppError> {
     if password.is_empty() || password.len() > 128 {
-        return Err(AppError::Forbidden(
-            "Enter your current password to continue.".into(),
+        return Err(AppError::refused(
+            Refusal::StepUpPasswordIncorrect,
+            "Enter your current password to continue.",
         ));
     }
     let failures_key = format!("ratelimit:admin-reauth-failures:{}", ctx.user_id);
@@ -89,8 +90,9 @@ pub async fn confirm_password(
             ),
         )
         .await?;
-        return Err(AppError::Forbidden(
-            "Your current password is incorrect.".into(),
+        return Err(AppError::refused(
+            Refusal::StepUpPasswordIncorrect,
+            "Your current password is incorrect.",
         ));
     }
     Ok(())

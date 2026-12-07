@@ -1,5 +1,6 @@
 use crate::auth_context::AuthContext;
 use axum::{extract::Request, middleware::Next, response::Response};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
@@ -9,6 +10,25 @@ pub struct RequestContext {
     pub client_type: Option<String>,
     pub client_build: Option<String>,
     pub evidence: Arc<Mutex<RequestEvidence>>,
+    /// Set when anything in this request reported an incident under this
+    /// request's id (see `system_error::report`). The incident middleware
+    /// then adds no second, generic row for the same request.
+    pub incident_reported: Arc<AtomicBool>,
+}
+
+/// Records that an incident carrying `request_id` was reported while this
+/// request's context is active.
+pub fn mark_incident_reported(request_id: &str) {
+    if let Some(context) = current() {
+        if context.id == request_id {
+            context.incident_reported.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// True when this request already reported an incident of its own.
+pub fn incident_already_reported() -> bool {
+    current().is_some_and(|context| context.incident_reported.load(Ordering::Relaxed))
 }
 #[derive(Clone, Debug, Default)]
 pub struct RequestEvidence {
@@ -87,6 +107,7 @@ pub async fn middleware(request: Request, next: Next) -> Response {
                 client_type,
                 client_build,
                 evidence: Arc::new(Mutex::new(RequestEvidence::default())),
+                incident_reported: Arc::new(AtomicBool::new(false)),
             },
             async move {
                 let mut response = next.run(request).await;

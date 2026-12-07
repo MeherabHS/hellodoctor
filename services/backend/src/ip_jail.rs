@@ -42,6 +42,18 @@ const IP_BREADTH_WINDOW_SECS: i64 = 900; // 15 minutes
 /// acceptable tradeoff even against shared-IP collateral impact.
 const IP_JAIL_COOLDOWN_SECS: i64 = 1800; // 30 minutes
 
+/// The sign-in surface of an account key (`patient`, `doctor`, `peer`,
+/// `admin`, `password-reset`), never the address after it.
+fn account_realm(account_key: &str) -> &str {
+    account_key.split(':').next().unwrap_or("account")
+}
+
+/// A short, stable reference for correlating one account's lock events
+/// without storing its address.
+fn account_ref(account_key: &str) -> String {
+    crate::crypto::hash_code(account_key)[..12].to_string()
+}
+
 fn redis_unavailable(e: impl std::fmt::Display) -> AppError {
     // A distinct variant (503, "SERVICE_UNAVAILABLE"), not `AppError::Internal`
     // (500, "INTERNAL_SERVER_ERROR") — the fail-closed design above is
@@ -99,7 +111,19 @@ pub async fn record_failure(pool: &Pool, ip: &str, account_key: &str) -> Result<
             )
             .await
             .map_err(redis_unavailable)?;
-        tracing::warn!(account = %account_key, "account temporarily locked after repeated authentication failures");
+        // Security escalation, aggregated by the existing counter: one row
+        // per lock (grouped per hour by the incident log), not one per wrong
+        // password. WARNING, because a user who forgot their password locks
+        // their own account the same way. The account is named only by its
+        // realm and a short hash: the key embeds the email address, which
+        // must not reach the incident log or the server log.
+        tracing::warn!(
+            incident = crate::system_error::log_class::SECURITY,
+            realm = account_realm(account_key),
+            account_ref = %account_ref(account_key),
+            failures = acct_count,
+            "account temporarily locked after repeated authentication failures"
+        );
     }
 
     let targets_key = format!("ip_targets:{ip}");
@@ -117,7 +141,17 @@ pub async fn record_failure(pool: &Pool, ip: &str, account_key: &str) -> Result<
             .set_ex(format!("jailed:ip:{ip}"), "1", IP_JAIL_COOLDOWN_SECS as u64)
             .await
             .map_err(redis_unavailable)?;
-        tracing::warn!(ip = %ip, distinct_accounts = breadth, "IP jailed after credential-stuffing-shaped failure pattern");
+        // Security alert (ERROR, every Admin is notified): one address failing
+        // against IP_BREADTH_THRESHOLD different accounts in 15 minutes is
+        // the credential-stuffing signature this jail exists for, set well
+        // above what carrier-NAT traffic produces. The address is kept so an
+        // Admin can act on it at the edge.
+        tracing::warn!(
+            incident = crate::system_error::log_class::SECURITY_ALERT,
+            ip = %ip,
+            distinct_accounts = breadth,
+            "IP jailed after credential-stuffing-shaped failure pattern"
+        );
     }
 
     Ok(())
@@ -134,4 +168,22 @@ pub async fn record_success(pool: &Pool, account_key: &str) -> Result<(), AppErr
         .await
         .map_err(redis_unavailable)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The lock event names the surface and a stable reference, never the
+    /// email address embedded in the key.
+    #[test]
+    fn lock_events_never_carry_the_address() {
+        let key = "patient:jane.synthetic@example.test";
+        assert_eq!(account_realm(key), "patient");
+        let reference = account_ref(key);
+        assert_eq!(reference.len(), 12);
+        assert!(!reference.contains('@') && !reference.contains("jane"));
+        assert_eq!(reference, account_ref(key));
+        assert_ne!(reference, account_ref("patient:other@example.test"));
+    }
 }

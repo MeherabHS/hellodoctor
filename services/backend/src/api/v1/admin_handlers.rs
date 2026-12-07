@@ -1728,6 +1728,9 @@ pub async fn list_system_errors(
     let total = system_error_repo::count(&mut *tx, &filter).await?;
     let open_count = system_error_repo::count_open(&mut *tx).await?;
     let open_critical_count = system_error_repo::count_open_critical(&mut *tx).await?;
+    // Additive: whole-table counts for the page's tiles, tabs and badges, so
+    // they no longer depend on which page of rows was loaded.
+    let summary = system_error_repo::summary(&mut *tx).await?;
     tx.commit().await?;
 
     Ok(Json(ApiResponse {
@@ -1739,6 +1742,7 @@ pub async fn list_system_errors(
             "total": total,
             "open_count": open_count,
             "open_critical_count": open_critical_count,
+            "summary": summary,
         }),
     }))
 }

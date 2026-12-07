@@ -27,10 +27,26 @@ export function safeIncident(error: unknown, context: IncidentContext = {}, kind
     route: transportTypes.includes(error_type) && typeof context.route === 'string' && context.route.length <= 200 ? context.route : undefined,
   };
 }
-export function unexpected(error: unknown): boolean {
-  if (error && typeof error === 'object' && 'status' in error && typeof error.status === 'number') {
-    return error.status >= 500;
-  }
+const backendReference = (context: IncidentContext) => /^[a-f0-9-]{36}$/i.test(context.backendReference ?? '');
+/**
+ * Whether a failure is worth an incident report from the browser.
+ * - Transport failures (the proxy answered because the backend did not, or
+ *   the request timed out): yes, throttled per kind and route below. The
+ *   backend has no record of them.
+ * - API_FAILURE carrying the backend's request id: no. The backend already
+ *   recorded that 5xx in full and alerted on it; a second, client-side row
+ *   would double-count it. Without a reference it is reported.
+ * - Any other error carrying an HTTP status: no. The server answered; an
+ *   expected answer (401, 403, 404, 409, 422, 429) is not an exception even
+ *   if a caller leaves it unhandled, and a 5xx is the backend's to record.
+ * - Aborted or timed-out fetches: no (navigation, ordinary connectivity).
+ * - Everything else (render errors, runtime exceptions, unreadable
+ *   responses): yes.
+ */
+export function unexpected(error: unknown, kind?: string, context: IncidentContext = {}): boolean {
+  if (kind && transportTypes.includes(kind)) return true;
+  if (kind === 'API_FAILURE') return !backendReference(context);
+  if (error && typeof error === 'object' && 'status' in error && typeof error.status === 'number') return false;
   return !(error instanceof DOMException && ['AbortError', 'TimeoutError'].includes(error.name));
 }
 export function createIncidentReporter(authenticated: () => boolean,
@@ -43,7 +59,7 @@ export function createIncidentReporter(authenticated: () => boolean,
   return async (error: unknown, context: IncidentContext = {}, kind?: string): Promise<boolean> => {
     let ownsSend = false;
     try {
-      if (sending || !authenticated() || !unexpected(error)) return false;
+      if (sending || !authenticated() || !unexpected(error, kind, context)) return false;
       if (kind && transportTypes.includes(kind)) {
         const key = `${kind} ${context.route ?? ''}`;
         const now = Date.now();

@@ -22,6 +22,29 @@ pub async fn otp_delivery(state: &AppState, recipient: &str) -> Result<(), AppEr
 }
 
 /// Never punish a caller for saturation/dependency failure as a bad credential.
+/// Every 401 counts, including the typed `Refusal::InvalidCredentials` and
+/// `Refusal::InvalidVerificationCode` answers: keeping a wrong password off
+/// the incident log must not stop it counting towards the account lock.
 pub fn credential_failure(error: &AppError) -> bool {
-    matches!(error, AppError::Unauthorized(_))
+    error.is_unauthorized()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::Refusal;
+
+    #[test]
+    fn typed_wrong_credentials_still_count_towards_the_lock() {
+        let password = AppError::refused(Refusal::InvalidCredentials, "x");
+        let code = AppError::refused(Refusal::InvalidVerificationCode, "x");
+        let generic = AppError::Unauthorized("x".into());
+        let store_down = AppError::RateLimitServiceUnavailable("x".into());
+        let full = AppError::CapacityLimitReached("x".into());
+        assert!(credential_failure(&password));
+        assert!(credential_failure(&code));
+        assert!(credential_failure(&generic));
+        assert!(!credential_failure(&store_down));
+        assert!(!credential_failure(&full));
+    }
 }

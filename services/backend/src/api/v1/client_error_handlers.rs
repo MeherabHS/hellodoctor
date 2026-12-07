@@ -4,10 +4,16 @@
 use crate::{
     auth_context::AuthContext,
     domain::models::{ErrorSeverity, UserRole},
+    error::{ErrorResponseInfo, IncidentDisposition},
     repository::AppState,
     system_error::{self, ErrorEvent},
 };
-use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
+use axum::{
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    Json,
+};
 use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde::Deserialize;
@@ -177,6 +183,25 @@ pub fn safe_stack(raw: &str) -> String {
         .join("\n")
 }
 
+/// How much a client report needs an operator.
+/// - `CLIENT_TIMEOUT`: one device gave up waiting. Usually its own network;
+///   a real backend slowdown shows up server-side (request timeouts, load
+///   shedding) and through gateway reports. Telemetry only: INFO.
+/// - `API_FAILURE` carrying the backend's request id: the backend already
+///   recorded that 5xx with full detail and alerted on it. The client row is
+///   kept for correlation at INFO so it never alerts a second time. Current
+///   web clients no longer send these; older app builds still may.
+/// - Gateway failures (the proxy answered because the backend did not),
+///   unreadable responses and app exceptions: the backend has no record of
+///   these, so they are real failures: ERROR.
+fn client_severity(kind: &str, has_backend_reference: bool) -> ErrorSeverity {
+    match kind {
+        "CLIENT_TIMEOUT" => ErrorSeverity::Info,
+        "API_FAILURE" if has_backend_reference => ErrorSeverity::Info,
+        _ => ErrorSeverity::Error,
+    }
+}
+
 fn normalize(p: &ClientErrorRequest, user: Uuid) -> Result<ErrorEvent, &'static str> {
     if p.message.len() > 2000
         || p.stack_trace.len() > 6000
@@ -243,13 +268,7 @@ fn normalize(p: &ClientErrorRequest, user: Uuid) -> Result<ErrorEvent, &'static 
     } else {
         None
     };
-    // A timeout may be the phone's network; the backend being unreachable
-    // (GATEWAY_*) or an app exception is a real failure.
-    let severity = if kind == "CLIENT_TIMEOUT" {
-        ErrorSeverity::Warning
-    } else {
-        ErrorSeverity::Error
-    };
+    let severity = client_severity(kind, p.backend_reference.is_some());
     let mut event = ErrorEvent::new(
         severity,
         subsystem,
@@ -291,32 +310,60 @@ fn normalize(p: &ClientErrorRequest, user: Uuid) -> Result<ErrorEvent, &'static 
     Ok(event)
 }
 
+/// A refused or failed submission never becomes an incident of its own: the
+/// response tells the incident middleware so, by type. Its 422/429 answers
+/// are normal outcomes; a wrong-role caller stays security-visible; an
+/// unavailable store is reported once, independently, below.
+fn rejected(
+    status: StatusCode,
+    message: &'static str,
+    disposition: IncidentDisposition,
+    already_reported: bool,
+) -> Response {
+    let mut response = (
+        status,
+        Json(serde_json::json!({"success": false,
+            "error": {"code": "CLIENT_INCIDENT_REJECTED", "message": message}})),
+    )
+        .into_response();
+    let info = ErrorResponseInfo::new("CLIENT_INCIDENT_REJECTED", message, disposition);
+    let info = if already_reported {
+        info.reported()
+    } else {
+        info
+    };
+    response.extensions_mut().insert(info);
+    response
+}
+
 pub async fn submit_client_error(
     State(state): State<AppState>,
     ctx: AuthContext,
     Json(payload): Json<ClientErrorRequest>,
-) -> impl IntoResponse {
-    let fail = |status, message| {
-        (
-            status,
-            Json(serde_json::json!({"success": false,
-        "error": {"code": "CLIENT_INCIDENT_REJECTED", "message": message}})),
-        )
-    };
+) -> Response {
     if !matches!(
         (ctx.role, payload.client.as_str()),
         (UserRole::Doctor, "DOCTOR_WEB" | "DOCTOR_FLUTTER")
             | (UserRole::Patient, "PATIENT_FLUTTER")
             | (UserRole::Admin, "ADMIN_WEB")
     ) {
-        return fail(
+        return rejected(
             StatusCode::FORBIDDEN,
             "Patient, Doctor, or Admin session required.",
+            IncidentDisposition::Security,
+            false,
         );
     }
     let event = match normalize(&payload, ctx.user_id.into()) {
         Ok(event) => event,
-        Err(message) => return fail(StatusCode::UNPROCESSABLE_ENTITY, message),
+        Err(message) => {
+            return rejected(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                message,
+                IncidentDisposition::Expected,
+                false,
+            )
+        }
     };
     // Dedicated per-actor ceiling, fail closed. A reporting-store failure is not
     // recursively converted into another operational incident.
@@ -330,16 +377,23 @@ pub async fn submit_client_error(
     {
         Ok(()) => {}
         Err(crate::error::AppError::RateLimitExceeded(_)) => {
-            return fail(
+            return rejected(
                 StatusCode::TOO_MANY_REQUESTS,
                 "Incident rate limit reached.",
+                IncidentDisposition::Expected,
+                false,
             )
         }
         Err(_) => {
-            return fail(
+            // The rate-limit store is down: reported once per 30 s through
+            // the shared limiter-outage path, not once per refused report.
+            state.admission.report_limiter_outage();
+            return rejected(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Incident reporting unavailable.",
-            )
+                IncidentDisposition::Failure,
+                true,
+            );
         }
     }
     match tokio::time::timeout(
@@ -351,11 +405,25 @@ pub async fn submit_client_error(
         Ok(Ok(id)) => (
             StatusCode::ACCEPTED,
             Json(serde_json::json!({"success": true, "data": {"incident_id": id}})),
-        ),
-        _ => fail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Incident reporting unavailable.",
-        ),
+        )
+            .into_response(),
+        outcome => {
+            // Incident storage itself failed or was too slow. Monitored
+            // independently of this request: this line goes through the
+            // background writer (grouped per hour), never back through this
+            // endpoint, so a storage outage cannot multiply its own rows.
+            tracing::error!(
+                incident = crate::system_error::log_class::FAILURE,
+                timed_out = outcome.is_err(),
+                "a client incident report could not be stored"
+            );
+            rejected(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Incident reporting unavailable.",
+                IncidentDisposition::Failure,
+                true,
+            )
+        }
     }
 }
 
@@ -407,6 +475,22 @@ mod tests {
             "{exception}"
         );
     }
+    /// Phase 8 items 14-15: gateway failures and app exceptions stay
+    /// actionable; one device's timeout and a 5xx the backend already
+    /// recorded do not alert anyone a second time.
+    #[test]
+    fn client_reports_alert_only_when_the_backend_has_no_record() {
+        let level = |kind, reference| client_severity(kind, reference).as_str();
+        assert_eq!(level("CLIENT_TIMEOUT", false), "INFO");
+        assert_eq!(level("API_FAILURE", true), "INFO");
+        assert_eq!(level("API_FAILURE", false), "ERROR");
+        assert_eq!(level("GATEWAY_502", false), "ERROR");
+        assert_eq!(level("GATEWAY_503", true), "ERROR");
+        assert_eq!(level("GATEWAY_504", false), "ERROR");
+        assert_eq!(level("RESPONSE_INVALID", false), "ERROR");
+        assert_eq!(level("TypeError", false), "ERROR");
+    }
+
     #[test]
     fn stack_keeps_source_locations_only() {
         let result = safe_stack("patient=Jane diagnosis=asthma token=secret\n#0 load (package:hellodoctor_mobile/features/doctor/doctor_repository.dart:33:7)\n at send (https://example.org/_next/static/chunks/app/page.js:22:8)\nhttps://documents.test/private?token=secret");

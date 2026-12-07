@@ -1,0 +1,580 @@
+//! Incident reporting remediation (2026-12-07). Normal answers to users create
+//! no incident; security events, failures and escalations stay visible and
+//! alert; counts agree across statuses. Disposable test databases and
+//! synthetic accounts only.
+use super::*;
+use hellodoctor_backend::system_error::{log_class, report_sync, ErrorEvent};
+
+/// Lets the background incident writer drain.
+async fn settle() {
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+}
+
+type IncidentRow = (String, String, Option<String>, Option<String>, String);
+
+/// Rows that a refused request, a security event or a dependency failure
+/// produces (log-line warnings from app start-up are not counted).
+async fn request_incidents(pool: &PgPool) -> Vec<IncidentRow> {
+    sqlx::query_as(
+        "SELECT subsystem, severity, error_code, endpoint, error_message \
+         FROM system_error_logs \
+         WHERE subsystem IN ('CLIENT_REQUEST', 'HTTP', 'SECURITY', 'REDIS', 'DEPENDENCY') \
+         ORDER BY logged_at",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+fn has_endpoint(rows: &[IncidentRow], endpoint: &str) -> bool {
+    rows.iter().any(|r| r.3.as_deref() == Some(endpoint))
+}
+
+fn expired_patient_token() -> String {
+    let past = Utc::now().timestamp() as usize - 600;
+    let claims = Claims {
+        sub: PATIENT_USER_ID.to_string(),
+        user_id: PATIENT_USER_ID.to_string(),
+        sid: PATIENT_USER_ID.to_string(),
+        role: "PATIENT".into(),
+        permissions: vec![],
+        iss: "hellodoctor-backend".into(),
+        aud: "hellodoctor-mobile".into(),
+        exp: past,
+        iat: past - 900,
+    };
+    let key = EncodingKey::from_ed_der(&STANDARD.decode(TEST_JWT_PRIVATE_KEY_B64).unwrap());
+    encode(&Header::new(Algorithm::EdDSA), &claims, &key).unwrap()
+}
+
+/// Phase 8 items 1, 2, 3, 5, 6 and 7: wrong passwords, wrong or unknown
+/// codes, an expired access token, an incomplete profile, validation,
+/// a booking conflict and routine rate limiting create no incident.
+#[sqlx::test(migrations = "./migrations")]
+async fn expected_refusals_create_no_incident(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    give_seed_patient_email_credentials(&pool).await;
+
+    // 1. Incorrect credentials (twice: below the account lock).
+    let wrong =
+        serde_json::json!({"email": SEED_PATIENT_TEST_EMAIL, "password": "Not-The-Password-1!"});
+    for _ in 0..2 {
+        let res = post(&app, "/api/v1/auth/patient/login", None, &wrong).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        let body = json_body(res).await;
+        assert_eq!(body["error"]["code"], "UNAUTHORIZED");
+        assert_eq!(body["error"]["message"], "Invalid email or password.");
+    }
+
+    // 2. A wrong code, then an unknown verification session.
+    let (challenge, _) =
+        patient_email_challenge(&app, SEED_PATIENT_TEST_EMAIL, SEED_PATIENT_TEST_PASSWORD).await;
+    let wrong_code = serde_json::json!({"challenge_token": challenge, "otp_code": "000000"});
+    let res = post(&app, "/api/v1/auth/patient/verify-otp", None, &wrong_code).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let unknown =
+        serde_json::json!({"challenge_token": Uuid::new_v4().to_string(), "otp_code": "123456"});
+    let res = post(&app, "/api/v1/auth/patient/verify-otp", None, &unknown).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let body = json_body(res).await;
+    assert_eq!(
+        body["error"]["message"],
+        "Invalid or expired verification session."
+    );
+
+    // 5. A genuine access token that has expired.
+    let expired = expired_patient_token();
+    let res = get(&app, "/api/v1/patients/me", Some(&expired)).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // 3. Signed in, profile not created yet.
+    let bare = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO users(id, phone_number, role, is_active, is_verified) \
+         VALUES($1, $2, 'PATIENT', true, true)",
+    )
+    .bind(bare)
+    .bind("+254700009911")
+    .execute(&pool)
+    .await
+    .unwrap();
+    fixture_session(&pool, bare).await;
+    let bare_token = make_token(bare, "PATIENT");
+    let res = get(&app, "/api/v1/patients/me", Some(&bare_token)).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let body = json_body(res).await;
+    assert_eq!(body["error"]["code"], "RESOURCE_NOT_FOUND");
+
+    // 6. Ordinary validation and a scheduling conflict.
+    let invalid = serde_json::json!({
+        "full_name": "X", "date_of_birth": "1990-05-01", "gender": "FEMALE",
+        "residential_address": "Kilimani, Nairobi", "email": "validation.synthetic@example.test",
+        "phone_number": "+254700009912", "password": "Synthetic-Pass-2026!"
+    });
+    let res = post(&app, "/api/v1/auth/patient/register", None, &invalid).await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let slots_uri = format!("/api/v1/doctors/{DOCTOR1_PROFILE_ID}/slots");
+    let slots = json_body(get(&app, &slots_uri, Some(&patient)).await).await;
+    let slot_id = slots["data"][0]["id"].as_str().unwrap().to_string();
+    let booking = serde_json::json!({
+        "doctor_id": DOCTOR1_PROFILE_ID, "slot_id": slot_id,
+        "modality": "VIDEO", "chief_complaint": "x"
+    });
+    let first = post_idem(
+        &app,
+        "/api/v1/appointments/book",
+        Some(&patient),
+        &booking,
+        "noise-1",
+    )
+    .await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let second = post_idem(
+        &app,
+        "/api/v1/appointments/book",
+        Some(&patient),
+        &booking,
+        "noise-2",
+    )
+    .await;
+    assert_eq!(second.status(), StatusCode::CONFLICT);
+
+    // 7. Routine rate limiting (the client-incident ceiling is 12 a minute).
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let report = client_incident_fixture("DOCTOR_WEB");
+    let mut last = StatusCode::OK;
+    for _ in 0..13 {
+        last = post(&app, "/api/v1/client-errors", Some(&doctor), &report)
+            .await
+            .status();
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+
+    settle().await;
+    let rows = request_incidents(&pool).await;
+    assert!(rows.is_empty(), "expected outcomes recorded: {rows:?}");
+}
+
+/// Phase 8 item 4: step-up required is a normal answer; a wrong step-up
+/// password is not an incident either, but its audit row is kept.
+#[sqlx::test(migrations = "./migrations")]
+async fn reauth_required_creates_no_incident_and_keeps_its_audit(pool: PgPool) {
+    let mut config = test_config();
+    config.admin_step_up_required = true;
+    let (app, pool) = test_app_with_config(pool, config).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let trace = serde_json::json!({
+        "target_type": "USER", "target_id": ADMIN_USER_ID, "reason": "Incident policy check"
+    });
+    let res = post(&app, "/api/v1/admin/compliance/trace", Some(&admin), &trace).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_body(res).await["error"]["code"], "REAUTH_REQUIRED");
+
+    let wrong = serde_json::json!({"current_password": "definitely-not-the-password"});
+    let res = post(&app, "/api/v1/admin/reauth", Some(&admin), &wrong).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    settle().await;
+    let rows = request_incidents(&pool).await;
+    assert!(rows.is_empty(), "step-up answers recorded: {rows:?}");
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_events WHERE action = 'ADMIN_REAUTH_FAILED'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 1, "wrong-password audit kept");
+}
+
+/// Phase 8 items 8 and 9: a tampered token stays visible, and repeated wrong
+/// passwords escalate once, through the existing account lock, without the
+/// email address reaching the incident log.
+#[sqlx::test(migrations = "./migrations")]
+async fn tampered_tokens_and_account_locks_stay_visible(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let tampered = format!("{}x", make_token(uid(PATIENT_USER_ID), "PATIENT"));
+    let res = get(&app, "/api/v1/patients/me", Some(&tampered)).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    give_seed_patient_email_credentials(&pool).await;
+    let wrong =
+        serde_json::json!({"email": SEED_PATIENT_TEST_EMAIL, "password": "Not-The-Password-1!"});
+    for _ in 0..5 {
+        let res = post(&app, "/api/v1/auth/patient/login", None, &wrong).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+    // Locked now: refused before the password is checked, as before.
+    let res = post(&app, "/api/v1/auth/patient/login", None, &wrong).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    settle().await;
+    let rows = request_incidents(&pool).await;
+    let token_row = rows
+        .iter()
+        .find(|r| r.0 == "CLIENT_REQUEST" && r.3.as_deref() == Some("GET /api/v1/patients/me"))
+        .unwrap_or_else(|| panic!("the tampered token is recorded: {rows:?}"));
+    assert_eq!(token_row.1, "WARNING");
+    let locks: Vec<_> = rows.iter().filter(|r| r.0 == "SECURITY").collect();
+    assert_eq!(locks.len(), 1, "one escalation row for the lock: {rows:?}");
+    assert_eq!(locks[0].1, "WARNING");
+    assert_eq!(locks[0].2.as_deref(), Some("SECURITY_EVENT"));
+    let lock = &locks[0].4;
+    assert!(lock.contains("account temporarily locked"), "{lock}");
+    assert!(!lock.contains('@'), "no email address: {lock}");
+    assert!(
+        !has_endpoint(&rows, "POST /api/v1/auth/patient/login"),
+        "the wrong passwords themselves are not incidents: {rows:?}"
+    );
+}
+
+/// Phase 8 item 10: reuse of a rotated refresh token is an Admin alert (ERROR
+/// under SECURITY, on the notification feed), recorded once for the request.
+#[sqlx::test(migrations = "./migrations")]
+async fn refresh_token_reuse_is_an_actionable_security_alert(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let login = seed_patient_email_login(&app, &pool).await;
+    let original = login["refresh_token"].as_str().unwrap().to_string();
+    let body = serde_json::json!({"refresh_token": original});
+    let rotated = post(&app, "/api/v1/auth/refresh", None, &body).await;
+    assert_eq!(rotated.status(), StatusCode::OK);
+    let reused = post(&app, "/api/v1/auth/refresh", None, &body).await;
+    assert_eq!(reused.status(), StatusCode::UNAUTHORIZED);
+
+    settle().await;
+    let alert: (Uuid, String, Option<String>) = sqlx::query_as(
+        "SELECT id, severity, error_code FROM system_error_logs \
+         WHERE subsystem = 'SECURITY' AND error_message LIKE '%SESSION_REFRESH_REUSE_DETECTED%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(alert.1, "ERROR");
+    assert_eq!(alert.2.as_deref(), Some("SECURITY_ALERT"));
+    let duplicates: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM system_error_logs WHERE endpoint = 'POST /api/v1/auth/refresh'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(duplicates, 0, "the alert is the only row");
+
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let feed = json_body(get(&app, "/api/v1/admin/notifications", Some(&admin)).await).await;
+    let alerted = feed["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["kind"] == "incident" && item["id"] == alert.0.to_string());
+    assert!(alerted, "every Admin is notified: {feed}");
+}
+
+/// Phase 8 item 11: the rate-limit store failing is recorded at ERROR.
+#[sqlx::test(migrations = "./migrations")]
+async fn redis_rate_limit_outage_is_actionable(pool: PgPool) {
+    let (_, pool, mut state) = test_app_and_state(pool).await;
+    let config = deadpool_redis::Config::from_url("redis://127.0.0.1:1/15");
+    state.redis = config
+        .create_pool(Some(deadpool_redis::Runtime::Tokio1))
+        .unwrap();
+    let app = create_router(state);
+    let body = serde_json::json!({});
+    for _ in 0..3 {
+        let res = post(&app, "/api/v1/auth/patient/login", None, &body).await;
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+    settle().await;
+    let severities: Vec<String> = sqlx::query_scalar(
+        "SELECT severity FROM system_error_logs WHERE error_code = 'RATE_LIMIT_SERVICE_UNAVAILABLE'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(!severities.is_empty(), "the outage is recorded");
+    assert!(
+        severities.iter().all(|s| s == "ERROR"),
+        "a security-critical dependency failure is actionable: {severities:?}"
+    );
+}
+
+/// Phase 8 item 12 (database half; the panic half is
+/// `test_handler_panic_reports_to_system_error_logs`): a PostgreSQL failure
+/// is still reported at ERROR.
+#[sqlx::test(migrations = "./migrations")]
+async fn database_failures_are_still_reported(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let app = app.route(
+        "/__test_db_failure",
+        axum::routing::get(|| async {
+            Err::<axum::Json<Value>, _>(hellodoctor_backend::error::AppError::from(
+                sqlx::Error::PoolTimedOut,
+            ))
+        }),
+    );
+    let res = get(&app, "/__test_db_failure", None).await;
+    assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    settle().await;
+    let row: (String, String) = sqlx::query_as(
+        "SELECT subsystem, severity FROM system_error_logs WHERE error_code = 'DB_QUERY_FAILED'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(row, ("DATABASE".to_string(), "ERROR".to_string()));
+}
+
+/// Phase 8 items 13 and 17: background failures stay visible; a line marked
+/// expected never becomes an incident, so expected outcomes cannot come back
+/// in through the logging layer; classified security lines alert.
+#[sqlx::test(migrations = "./migrations")]
+async fn log_lines_follow_their_incident_class(pool: PgPool) {
+    let (_app, pool) = test_app(pool).await;
+    tracing::warn!(
+        target: "hellodoctor_backend::services::incident_probe",
+        incident = log_class::EXPECTED,
+        "probe: expected outcome"
+    );
+    tracing::error!(
+        target: "hellodoctor_backend::services::incident_probe",
+        incident = log_class::EXPECTED,
+        "probe: expected outcome at error level"
+    );
+    tracing::warn!(
+        target: "hellodoctor_backend::services::incident_probe",
+        incident = log_class::SECURITY_ALERT,
+        "probe: security alert"
+    );
+    tracing::error!(
+        target: "hellodoctor_backend::services::incident_probe",
+        job = "probe",
+        "probe: background job failed"
+    );
+    settle().await;
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT subsystem, severity, error_message FROM system_error_logs \
+         WHERE component = 'hellodoctor_backend::services::incident_probe' ORDER BY subsystem",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let expected_logged = rows.iter().any(|r| r.2.contains("expected outcome"));
+    assert!(!expected_logged, "{rows:?}");
+    let first = (rows[0].0.as_str(), rows[0].1.as_str());
+    let second = (rows[1].0.as_str(), rows[1].1.as_str());
+    assert_eq!(first, ("SECURITY", "ERROR"));
+    assert_eq!(second, ("SERVER_LOG", "ERROR"));
+    assert!(!rows[0].2.contains("incident="), "class not stored as text");
+}
+
+fn probe(severity: ErrorSeverity, request: &str) -> ErrorEvent {
+    ErrorEvent::new(
+        severity,
+        "INTERNAL",
+        "test::escalation_probe",
+        "TEST_ESCALATION",
+        "synthetic escalation probe",
+        request,
+    )
+}
+
+async fn occurrences(pool: &PgPool, id: Uuid) -> (i32, String, String) {
+    sqlx::query_as("SELECT occurrence_count, severity, status FROM system_error_logs WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Phase 8 item 16 and Phase 5: repeats aggregate, an escalation is not lost
+/// in deduplication, an acknowledged incident absorbs its repeats, a
+/// resolved one that recurs is visible again, and concurrent reports become
+/// one row.
+#[sqlx::test(migrations = "./migrations")]
+async fn repeated_incidents_aggregate_and_escalate(pool: PgPool) {
+    let (_app, pool, state) = test_app_and_state(pool).await;
+    let db = &state.system_db;
+    let first = report_sync(db, probe(ErrorSeverity::Warning, "esc-1"))
+        .await
+        .unwrap();
+    let again = report_sync(db, probe(ErrorSeverity::Warning, "esc-2"))
+        .await
+        .unwrap();
+    assert_eq!(first, again);
+    assert_eq!(occurrences(&pool, first).await.0, 2);
+
+    let escalated = report_sync(db, probe(ErrorSeverity::Error, "esc-3"))
+        .await
+        .unwrap();
+    assert_ne!(escalated, first, "an escalation gets its own row");
+    assert_eq!(occurrences(&pool, escalated).await.1, "ERROR");
+    let lower = report_sync(db, probe(ErrorSeverity::Warning, "esc-4"))
+        .await
+        .unwrap();
+    assert_eq!(lower, escalated, "later repeats count on the newer row");
+    assert_eq!(occurrences(&pool, escalated).await.0, 2);
+
+    sqlx::query("UPDATE system_error_logs SET status = 'ACKNOWLEDGED' WHERE id = $1")
+        .bind(escalated)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let investigating = report_sync(db, probe(ErrorSeverity::Error, "esc-5"))
+        .await
+        .unwrap();
+    assert_eq!(investigating, escalated, "no duplicate OPEN row");
+    assert_eq!(
+        occurrences(&pool, escalated).await,
+        (3, "ERROR".to_string(), "ACKNOWLEDGED".to_string())
+    );
+
+    sqlx::query("UPDATE system_error_logs SET status = 'RESOLVED' WHERE id = $1")
+        .bind(escalated)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let regression = report_sync(db, probe(ErrorSeverity::Error, "esc-6"))
+        .await
+        .unwrap();
+    assert_ne!(regression, escalated, "recurs after resolution: new row");
+
+    let jobs = (0..8).map(|i| {
+        let event = ErrorEvent::new(
+            ErrorSeverity::Error,
+            "INTERNAL",
+            "test::concurrent_probe",
+            "TEST_CONCURRENT",
+            "synthetic concurrent probe",
+            format!("concurrent-{i}"),
+        );
+        report_sync(db, event)
+    });
+    let ids = futures_util::future::join_all(jobs).await;
+    let first_id = ids[0].as_ref().unwrap();
+    assert!(ids.iter().all(|id| id.as_ref().unwrap() == first_id));
+    assert_eq!(occurrences(&pool, *first_id).await.0, 8);
+}
+
+async fn seed_incident(pool: &PgPool, severity: &str, status: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO system_error_logs \
+         (id, trace_id, subsystem, component, severity, action_attempted, error_message, \
+          error_code, fingerprint, occurrence_count, first_seen_at, last_seen_at, status, logged_at) \
+         VALUES ($1, $1::text, 'TEST', 'test::counts', $2, 'test::counts', 'synthetic row', \
+          'TEST_COUNTS', $1::text, 1, now(), now(), $3, now())",
+    )
+    .bind(id)
+    .bind(severity)
+    .bind(status)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// Phase 8 items 18 and 19: IGNORED rows raise no open, actionable, critical
+/// or resolved figure and no alert; the whole-table summary is what Admin
+/// Web shows, independent of the page of rows loaded.
+#[sqlx::test(migrations = "./migrations")]
+async fn ignored_incidents_do_not_inflate_counts_or_alerts(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    settle().await;
+    sqlx::query("DELETE FROM system_error_logs")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let open_error = seed_incident(&pool, "ERROR", "OPEN").await;
+    let acknowledged = seed_incident(&pool, "CRITICAL", "ACKNOWLEDGED").await;
+    seed_incident(&pool, "WARNING", "RESOLVED").await;
+    let ignored = seed_incident(&pool, "ERROR", "IGNORED").await;
+    let info = seed_incident(&pool, "INFO", "OPEN").await;
+
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let uri = "/api/v1/admin/system-errors?page_size=2";
+    let body = json_body(get(&app, uri, Some(&admin)).await).await;
+    let data = &body["data"];
+    assert_eq!(data["items"].as_array().unwrap().len(), 2, "one page only");
+    let summary = &data["summary"];
+    for (field, expected) in [
+        ("total", 5),
+        ("open", 2),
+        ("acknowledged", 1),
+        ("resolved", 1),
+        ("ignored", 1),
+        ("unresolved", 3),
+        ("actionable_unresolved", 2),
+        ("critical_unresolved", 1),
+        ("severity_critical", 1),
+        ("severity_error", 2),
+        ("severity_warning", 1),
+        ("severity_info", 1),
+    ] {
+        assert_eq!(summary[field], expected, "{field}: {summary}");
+    }
+    assert_eq!(data["open_count"], 2);
+
+    let feed = json_body(get(&app, "/api/v1/admin/notifications", Some(&admin)).await).await;
+    let alerted: Vec<String> = feed["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "incident")
+        .map(|item| item["id"].as_str().unwrap().to_string())
+        .collect();
+    assert!(alerted.contains(&open_error.to_string()), "{alerted:?}");
+    assert!(alerted.contains(&acknowledged.to_string()), "{alerted:?}");
+    assert!(!alerted.contains(&ignored.to_string()), "{alerted:?}");
+    assert!(!alerted.contains(&info.to_string()), "{alerted:?}");
+}
+
+/// Phase 8 items 14 and 15: a gateway failure and an app exception alert; one
+/// device's timeout and a 5xx the backend already recorded do not.
+#[sqlx::test(migrations = "./migrations")]
+async fn client_reports_alert_only_without_a_backend_record(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let cases = [
+        ("CLIENT_TIMEOUT", false, "INFO"),
+        ("API_FAILURE", true, "INFO"),
+        ("GATEWAY_502", false, "ERROR"),
+        ("TypeError", false, "ERROR"),
+    ];
+    let mut ids = Vec::new();
+    for (kind, with_reference, _) in cases {
+        let mut report = client_incident_fixture("DOCTOR_WEB");
+        report["error_type"] = serde_json::json!(kind);
+        if kind != "TypeError" {
+            report["operation"] = serde_json::json!("transport");
+            report["route"] = serde_json::json!("GET /api/v1/doctors");
+        }
+        if with_reference {
+            report["backend_reference"] = serde_json::json!(Uuid::new_v4().to_string());
+        }
+        let res = post(&app, "/api/v1/client-errors", Some(&doctor), &report).await;
+        assert_eq!(res.status(), StatusCode::ACCEPTED, "{kind}");
+        ids.push(json_body(res).await["data"]["incident_id"].clone());
+    }
+    for ((kind, _, expected), id) in cases.iter().zip(&ids) {
+        let severity: String =
+            sqlx::query_scalar("SELECT severity FROM system_error_logs WHERE id = $1::uuid")
+                .bind(id.as_str().unwrap())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(&severity, expected, "{kind}");
+    }
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let feed = json_body(get(&app, "/api/v1/admin/notifications", Some(&admin)).await).await;
+    let alerted: Vec<Value> = feed["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "incident")
+        .map(|item| item["id"].clone())
+        .collect();
+    assert!(!alerted.contains(&ids[0]), "a timeout is not an outage");
+    assert!(!alerted.contains(&ids[1]), "the backend already alerted");
+    assert!(alerted.contains(&ids[2]), "a gateway failure alerts");
+    assert!(alerted.contains(&ids[3]), "an app exception alerts");
+}

@@ -8,7 +8,7 @@ use crate::auth_context::AuthContext;
 use crate::domain::ids::UserId;
 use crate::domain::models::{User, UserRole};
 use crate::domain::validation;
-use crate::error::AppError;
+use crate::error::{AppError, Refusal};
 use crate::repository::{peer_repo, user_repo, AppState, DbRole};
 use crate::services::audit_service::{AuditLogEntry, AuditService};
 use crate::services::auth_service::AuthService;
@@ -287,13 +287,15 @@ pub async fn login(
     let email = validation::normalize_email(&payload.email);
     let account_key = format!("peer:{email}");
     if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-        return Err(AppError::Forbidden(
-            "Too many failed login attempts for this account. Try again later.".into(),
+        return Err(AppError::refused(
+            Refusal::AttemptsLocked,
+            "Too many failed login attempts for this account. Try again later.",
         ));
     }
     if ip_jail::is_ip_jailed(&state.redis, &ip).await? {
-        return Err(AppError::Forbidden(
-            "Too many failed login attempts from this network. Try again later.".into(),
+        return Err(AppError::refused(
+            Refusal::AttemptsLocked,
+            "Too many failed login attempts from this network. Try again later.",
         ));
     }
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
@@ -1400,13 +1402,15 @@ pub async fn care_login(
     let email = validation::normalize_email(&payload.email);
     let account_key = format!("care:{email}");
     if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-        return Err(AppError::Forbidden(
-            "Too many failed login attempts for this account. Try again later.".into(),
+        return Err(AppError::refused(
+            Refusal::AttemptsLocked,
+            "Too many failed login attempts for this account. Try again later.",
         ));
     }
     if ip_jail::is_ip_jailed(&state.redis, &ip).await? {
-        return Err(AppError::Forbidden(
-            "Too many failed login attempts from this network. Try again later.".into(),
+        return Err(AppError::refused(
+            Refusal::AttemptsLocked,
+            "Too many failed login attempts from this network. Try again later.",
         ));
     }
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;

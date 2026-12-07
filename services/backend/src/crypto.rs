@@ -1,4 +1,4 @@
-use crate::error::AppError;
+use crate::error::{AppError, Refusal};
 use aes_gcm::aead::{Aead, KeyInit, OsRng as AesOsRng};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use argon2::password_hash::{
@@ -9,10 +9,10 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
 
 /// The exact message for an access token that is genuine but past its
-/// 15-minute lifetime. Clients refresh and retry on it, so the incident log
-/// skips it (`api/middleware/incident_reporting.rs`); a forged, tampered or
-/// malformed token keeps the "Invalid or expired access token" message and
-/// is still recorded.
+/// 15-minute lifetime. Clients refresh and retry on it, so it is returned as
+/// the typed `Refusal::AccessTokenExpired`, which the incident log skips by
+/// type; a forged, tampered or malformed token keeps the "Invalid or expired
+/// access token" message as a generic `Unauthorized` and is still recorded.
 pub const EXPIRED_ACCESS_TOKEN: &str = "Access token expired.";
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -547,7 +547,7 @@ fn verify_with_single_key(token: &str, public_key_der_b64: &str) -> Result<Claim
             // Signature, issuer and audience were already checked before
             // expiry, so this is a genuine token that simply aged out.
             jsonwebtoken::errors::ErrorKind::ExpiredSignature => {
-                AppError::Unauthorized(EXPIRED_ACCESS_TOKEN.into())
+                AppError::refused(Refusal::AccessTokenExpired, EXPIRED_ACCESS_TOKEN)
             }
             _ => AppError::Unauthorized(format!("Invalid or expired access token: {e}")),
         })
@@ -635,8 +635,13 @@ mod jwt_key_rotation_tests {
             let key = EncodingKey::from_ed_der(&STANDARD.decode(private).unwrap());
             encode(&Header::new(Algorithm::EdDSA), &expired_claims, &key).unwrap()
         };
+        // A genuine expired token is the typed expected refusal (same 401,
+        // same message); a forged one stays a generic, recorded 401.
         match verify_access_token(&sign(&private), &public) {
-            Err(AppError::Unauthorized(message)) => assert_eq!(message, EXPIRED_ACCESS_TOKEN),
+            Err(AppError::Refused {
+                reason: Refusal::AccessTokenExpired,
+                message,
+            }) => assert_eq!(message, EXPIRED_ACCESS_TOKEN),
             other => panic!("expected the expired message, got {other:?}"),
         }
         match verify_access_token(&sign(&forger_private), &public) {

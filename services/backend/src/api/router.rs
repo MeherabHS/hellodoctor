@@ -154,13 +154,14 @@ pub fn handle_panic(payload: Box<dyn Any + Send + 'static>) -> Response {
     );
     // Reported above in full; the incident-reporting layer must not add a
     // second, less detailed row.
-    response
-        .extensions_mut()
-        .insert(crate::error::ErrorResponseInfo {
-            code: "INTERNAL_SERVER_ERROR",
-            message: "An unexpected error occurred.".into(),
-            already_reported: true,
-        });
+    response.extensions_mut().insert(
+        crate::error::ErrorResponseInfo::new(
+            "INTERNAL_SERVER_ERROR",
+            "An unexpected error occurred.",
+            crate::error::IncidentDisposition::Failure,
+        )
+        .reported(),
+    );
     response
 }
 

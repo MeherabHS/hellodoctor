@@ -22,7 +22,7 @@ use crate::crypto;
 use crate::domain::models::UserRole;
 use crate::domain::validation;
 use crate::email_delivery::{self, OtpEmailKind, TransactionalEmailKind};
-use crate::error::AppError;
+use crate::error::{AppError, Refusal};
 use crate::ip_jail;
 use crate::repository::{
     doctor_repo, password_reset_repo, patient_repo, session_repo, user_repo, AppState,
@@ -150,16 +150,23 @@ impl PasswordResetService {
         Self::feature_gate(state)?;
         let email = crate::domain::validation::normalize_email(email);
         let account_key = format!("password-reset:{email}");
-        let invalid = || AppError::Unauthorized("Invalid or expired verification code.".into());
+        let invalid = || {
+            AppError::refused(
+                Refusal::InvalidVerificationCode,
+                "Invalid or expired verification code.",
+            )
+        };
 
         if ip_jail::is_ip_jailed(&state.redis, ip).await? {
-            return Err(AppError::Forbidden(
-                "Too many failed attempts from this network. Try again later.".into(),
+            return Err(AppError::refused(
+                Refusal::AttemptsLocked,
+                "Too many failed attempts from this network. Try again later.",
             ));
         }
         if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-            return Err(AppError::Forbidden(
-                "Too many failed attempts for this account. Try again later.".into(),
+            return Err(AppError::refused(
+                Refusal::AttemptsLocked,
+                "Too many failed attempts for this account. Try again later.",
             ));
         }
 
@@ -192,15 +199,17 @@ impl PasswordResetService {
         if Utc::now() > request.otp_expires_at {
             password_reset_repo::delete(&mut *tx, &request.token).await?;
             tx.commit().await?;
-            return Err(AppError::Unauthorized(
-                "Verification code expired. Please request a new one.".into(),
+            return Err(AppError::refused(
+                Refusal::InvalidVerificationCode,
+                "Verification code expired. Please request a new one.",
             ));
         }
         if request.attempt_count >= request.max_attempts {
             password_reset_repo::delete(&mut *tx, &request.token).await?;
             tx.commit().await?;
-            return Err(AppError::Unauthorized(
-                "Too many incorrect attempts. Please request a new code.".into(),
+            return Err(AppError::refused(
+                Refusal::InvalidVerificationCode,
+                "Too many incorrect attempts. Please request a new code.",
             ));
         }
         if !crypto::verify_code(otp_code, &request.code_hash) {

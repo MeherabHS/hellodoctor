@@ -5,7 +5,7 @@ use crate::domain::ids::{DoctorProfileId, UserId};
 use crate::domain::models::{
     DoctorProfile, LegalAcceptance, ProfessionalVerificationStatus, User, UserRole,
 };
-use crate::error::AppError;
+use crate::error::{AppError, Refusal};
 use crate::ip_jail;
 use crate::rate_limit;
 use crate::repository::{doctor_repo, legal_repo, AppState, DbRole};
@@ -300,13 +300,15 @@ pub async fn patient_login(
     let account_key = format!("patient:{normalized_email}");
 
     if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-        return Err(AppError::Forbidden(
-            "Too many failed login attempts for this account. Try again later.".into(),
+        return Err(AppError::refused(
+            Refusal::AttemptsLocked,
+            "Too many failed login attempts for this account. Try again later.",
         ));
     }
     if ip_jail::is_ip_jailed(&state.redis, &ip).await? {
-        return Err(AppError::Forbidden(
-            "Too many failed login attempts from this network. Try again later.".into(),
+        return Err(AppError::refused(
+            Refusal::AttemptsLocked,
+            "Too many failed login attempts from this network. Try again later.",
         ));
     }
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
@@ -648,13 +650,15 @@ pub async fn doctor_login(
     let account_key = format!("doctor:{normalized_email}");
 
     if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-        return Err(AppError::Forbidden(
-            "Too many failed login attempts for this account. Try again later.".into(),
+        return Err(AppError::refused(
+            Refusal::AttemptsLocked,
+            "Too many failed login attempts for this account. Try again later.",
         ));
     }
     if ip_jail::is_ip_jailed(&state.redis, &ip).await? {
-        return Err(AppError::Forbidden(
-            "Too many failed login attempts from this network. Try again later.".into(),
+        return Err(AppError::refused(
+            Refusal::AttemptsLocked,
+            "Too many failed login attempts from this network. Try again later.",
         ));
     }
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
@@ -722,13 +726,15 @@ pub async fn admin_login(
     let account_key = format!("admin:{normalized_email}");
 
     if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-        return Err(AppError::Forbidden(
-            "Too many failed login attempts for this account. Try again later.".into(),
+        return Err(AppError::refused(
+            Refusal::AttemptsLocked,
+            "Too many failed login attempts for this account. Try again later.",
         ));
     }
     if ip_jail::is_ip_jailed(&state.redis, &ip).await? {
-        return Err(AppError::Forbidden(
-            "Too many failed login attempts from this network. Try again later.".into(),
+        return Err(AppError::refused(
+            Refusal::AttemptsLocked,
+            "Too many failed login attempts from this network. Try again later.",
         ));
     }
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
@@ -932,8 +938,9 @@ pub async fn request_password_reset(
     let ip = addr.ip().to_string();
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
     if ip_jail::is_ip_jailed(&state.redis, &ip).await? {
-        return Err(AppError::Forbidden(
-            "Too many failed attempts from this network. Try again later.".into(),
+        return Err(AppError::refused(
+            Refusal::AttemptsLocked,
+            "Too many failed attempts from this network. Try again later.",
         ));
     }
 

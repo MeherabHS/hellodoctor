@@ -38,6 +38,16 @@ test('system failures including 503 carry generic operations and references',asy
   }
   assert.deepEqual(bodies.map((b:any)=>b.operation),['send_message','create_slot','login','call_telemetry']);
 });
+test('a 5xx the backend already recorded is not reported again; gateway failures still are',async()=>{
+  const kinds:string[]=[]; const report=createIncidentReporter(()=>true,async b=>{kinds.push(b.error_type);});
+  const backendReference='11111111-1111-4111-8111-111111111111';
+  const context={...operationContext('/api/proxy/doctor/slots','POST'),backendReference};
+  assert.equal(await report({status:500},context,'API_FAILURE'),false,'the backend owns this incident');
+  assert.equal(await report({status:503},{...context,route:'POST /api/v1/doctor/slots'},'GATEWAY_503'),true);
+  assert.equal(await report({status:500}),false,'an API answer is never a client exception');
+  assert.equal(await report(new TypeError('synthetic')),true);
+  assert.deepEqual(kinds,['GATEWAY_503','TypeError']);
+});
 test('reporter failure/reentrancy cannot recurse or release another active send',async()=>{
   let sends=0; let report:ReturnType<typeof createIncidentReporter>;
   report=createIncidentReporter(()=>true,async()=>{

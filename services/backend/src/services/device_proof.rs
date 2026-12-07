@@ -73,7 +73,11 @@ pub async fn verify(
         .await
         .map_err(|_| AppError::service_unavailable("Session proof store unavailable.".into()))??;
     if accepted.is_none() {
-        tracing::warn!(event = "DEVICE_PROOF_REPLAY", "Session proof denied");
+        tracing::warn!(
+            incident = crate::system_error::log_class::SECURITY,
+            event = "DEVICE_PROOF_REPLAY",
+            "Session proof denied"
+        );
         return Err(denied());
     }
     Ok(thumbprint)

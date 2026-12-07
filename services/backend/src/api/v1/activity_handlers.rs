@@ -269,9 +269,14 @@ pub async fn notifications(
     .await?;
     let incidents: Vec<(Uuid, DateTime<Utc>, String, String)> = sqlx::query_as(
         // Only incidents that need someone pop up; WARNING/INFO stay on the
-        // incident log (rate limits, refusals and load shedding are expected).
+        // incident log (refusals and load shedding are context). An incident
+        // already resolved or ignored before this poll needs no one. A
+        // recurrence that escalates gets a new row (system_error::persist),
+        // so it is new here and alerts; plain recurrences only raise the
+        // count on the row already notified, which never alerts again.
         "SELECT id, logged_at, severity::text, COALESCE(component, subsystem::text, 'app') FROM system_error_logs \
-         WHERE logged_at > $1 AND severity IN ('ERROR', 'CRITICAL') ORDER BY logged_at DESC LIMIT 20",
+         WHERE logged_at > $1 AND severity IN ('ERROR', 'CRITICAL') \
+           AND status IN ('OPEN', 'ACKNOWLEDGED') ORDER BY logged_at DESC LIMIT 20",
     )
     .bind(since)
     .fetch_all(&mut *tx)

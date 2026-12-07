@@ -3,9 +3,12 @@ use chrono::{DateTime, Utc};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
-/// Find an existing OPEN row with the same fingerprint reported within the
-/// dedup window, so a recurring failure increments one counter instead of
-/// flooding the admin list with one row per occurrence.
+/// Find an existing unresolved row (OPEN, or ACKNOWLEDGED: an Admin is
+/// investigating it) with the same fingerprint seen within the dedup window,
+/// so a recurring failure increments one counter instead of flooding the
+/// admin list with one row per occurrence. Recurrences of an acknowledged
+/// incident used to open a duplicate OPEN row. A RESOLVED or IGNORED
+/// incident that recurs opens a new row, so a regression stays visible.
 pub async fn find_open_by_fingerprint<'e, E: PgExecutor<'e>>(
     executor: E,
     fingerprint: &str,
@@ -13,7 +16,7 @@ pub async fn find_open_by_fingerprint<'e, E: PgExecutor<'e>>(
 ) -> Result<Option<SystemErrorLog>, sqlx::Error> {
     sqlx::query_as::<_, SystemErrorLog>(
         "SELECT * FROM system_error_logs \
-         WHERE fingerprint = $1 AND status = 'OPEN' AND last_seen_at > $2 \
+         WHERE fingerprint = $1 AND status IN ('OPEN', 'ACKNOWLEDGED') AND last_seen_at > $2 \
          ORDER BY last_seen_at DESC LIMIT 1",
     )
     .bind(fingerprint)
@@ -209,6 +212,50 @@ pub async fn find_related<'e, E: PgExecutor<'e>>(
     .bind(since)
     .bind(until)
     .fetch_all(executor)
+    .await
+}
+
+/// Whole-table counts for the Admin incident page, computed in one pass so
+/// the page never derives totals from the page of rows it happened to load.
+/// IGNORED rows are counted only as `ignored` and in `total`; they never
+/// raise the unresolved, actionable or resolved figures. "Actionable" means
+/// unresolved (OPEN or ACKNOWLEDGED) at ERROR or CRITICAL, the severities
+/// that alert Admins.
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, sqlx::FromRow)]
+pub struct IncidentSummary {
+    pub total: i64,
+    pub open: i64,
+    pub acknowledged: i64,
+    pub resolved: i64,
+    pub ignored: i64,
+    pub unresolved: i64,
+    pub actionable_unresolved: i64,
+    pub critical_unresolved: i64,
+    pub severity_critical: i64,
+    pub severity_error: i64,
+    pub severity_warning: i64,
+    pub severity_info: i64,
+}
+
+pub async fn summary<'e, E: PgExecutor<'e>>(executor: E) -> Result<IncidentSummary, sqlx::Error> {
+    sqlx::query_as::<_, IncidentSummary>(
+        "SELECT COUNT(*) AS total, \
+           COUNT(*) FILTER (WHERE status = 'OPEN') AS open, \
+           COUNT(*) FILTER (WHERE status = 'ACKNOWLEDGED') AS acknowledged, \
+           COUNT(*) FILTER (WHERE status = 'RESOLVED') AS resolved, \
+           COUNT(*) FILTER (WHERE status = 'IGNORED') AS ignored, \
+           COUNT(*) FILTER (WHERE status IN ('OPEN', 'ACKNOWLEDGED')) AS unresolved, \
+           COUNT(*) FILTER (WHERE status IN ('OPEN', 'ACKNOWLEDGED') \
+                              AND severity IN ('ERROR', 'CRITICAL')) AS actionable_unresolved, \
+           COUNT(*) FILTER (WHERE status IN ('OPEN', 'ACKNOWLEDGED') \
+                              AND severity = 'CRITICAL') AS critical_unresolved, \
+           COUNT(*) FILTER (WHERE severity = 'CRITICAL') AS severity_critical, \
+           COUNT(*) FILTER (WHERE severity = 'ERROR') AS severity_error, \
+           COUNT(*) FILTER (WHERE severity = 'WARNING') AS severity_warning, \
+           COUNT(*) FILTER (WHERE severity = 'INFO') AS severity_info \
+         FROM system_error_logs",
+    )
+    .fetch_one(executor)
     .await
 }
 

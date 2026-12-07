@@ -25,6 +25,12 @@ thread_local! {
     static LAST_ERROR_LOCATION: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
+/// Severity recorded for a 503 refused because a needed dependency is down
+/// (`ServiceUnavailable`, `RateLimitServiceUnavailable`). The same as the
+/// incident middleware gives any other 5xx.
+pub(crate) const SERVICE_UNAVAILABLE_SEVERITY: crate::domain::models::ErrorSeverity =
+    crate::domain::models::ErrorSeverity::Error;
+
 fn take_last_error_location() -> Option<String> {
     LAST_ERROR_LOCATION.with(|cell| cell.borrow_mut().take())
 }
@@ -110,6 +116,16 @@ pub enum AppError {
     #[error("Service unavailable: {0}")]
     ServiceUnavailable(String),
 
+    /// An expected refusal named by the call site that decides it (wrong
+    /// password, wrong one-time code, expired access token, ...). The
+    /// response is exactly what the matching generic variant gives: the same
+    /// status, `code` and `message` (see [`Refusal::status`]), so clients see
+    /// no difference. Only the incident pipeline does: these are normal
+    /// outcomes, kept off the Admin incident log and counted in privacy-safe
+    /// metrics instead.
+    #[error("Refused ({reason:?}): {message}")]
+    Refused { reason: Refusal, message: String },
+
     /// Deliberately not `#[from] sqlx::Error` — a manual `From` impl below is
     /// used instead so `#[track_caller]` can record exactly which call site's
     /// `?` triggered the conversion (see `LAST_ERROR_LOCATION` above), giving
@@ -117,6 +133,112 @@ pub enum AppError {
     /// instead of a permanently-null `stack_trace` column.
     #[error("Database error: {0}")]
     Database(#[source] sqlx::Error),
+}
+
+/// How the incident pipeline treats a failed request. Internal only: never
+/// serialized, never changes a response. Decided once from the error's type
+/// (`AppError::incident_disposition`), or by the component that built a
+/// response without an `AppError` (admission control, the panic handler,
+/// client-incident ingestion), and carried to
+/// `api::middleware::incident_reporting` on [`ErrorResponseInfo`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IncidentDisposition {
+    /// A normal answer to a user or a policy (wrong password, validation,
+    /// a booking conflict, routine rate limiting). Not an incident: counted
+    /// in metrics and logged at INFO only.
+    Expected,
+    /// A refusal that can indicate probing or misuse (a forged token, a
+    /// forbidden action). Recorded at WARNING for visibility. Admin alerts
+    /// come from the abuse counters (`ip_jail`), not from each request.
+    Security,
+    /// A protection working under load (load shedding, a capacity ceiling).
+    /// Recorded at WARNING.
+    Degradation,
+    /// Something actually failed (a 5xx, a dependency down). Recorded at
+    /// ERROR or CRITICAL, which alerts every Admin.
+    Failure,
+    /// Not classified by its producer. Kept visible, never suppressed.
+    Unclassified,
+}
+
+impl IncidentDisposition {
+    pub fn label(self) -> &'static str {
+        match self {
+            IncidentDisposition::Expected => "expected",
+            IncidentDisposition::Security => "security",
+            IncidentDisposition::Degradation => "degradation",
+            IncidentDisposition::Failure => "failure",
+            IncidentDisposition::Unclassified => "unclassified",
+        }
+    }
+}
+
+/// Why an [`AppError::Refused`] was refused. Each reason fixes the status and
+/// public code, which match the generic variant the call site used before
+/// (`Unauthorized`, `Forbidden` or `NotFound`), so no client contract
+/// changes. Add a reason only for an outcome that is genuinely normal; a
+/// refusal that can mean an attack stays a generic variant and is recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// Wrong email/password, or an unknown account given the same answer.
+    /// Still counted by `ip_jail` (see `auth_abuse::credential_failure`).
+    InvalidCredentials,
+    /// A wrong, expired or used-up one-time code or verification session.
+    InvalidVerificationCode,
+    /// A genuine access token past its lifetime: every client refreshes and
+    /// retries. Forged, tampered or malformed tokens are not this.
+    AccessTokenExpired,
+    /// A refresh token past its lifetime: the user signs in again. Reuse of a
+    /// rotated refresh token is not this (it stays a security alert).
+    RefreshTokenExpired,
+    /// The failed-attempt jail is holding this account or network. The lock
+    /// itself was the security signal (`ip_jail` reports it).
+    AttemptsLocked,
+    /// Signed in, but the role's profile does not exist yet.
+    ProfileIncomplete,
+    /// A Doctor whose professional verification is still pending.
+    VerificationPending,
+    /// The Admin step-up password was wrong. Audited as
+    /// `ADMIN_REAUTH_FAILED` and limited by `admin_step_up`.
+    StepUpPasswordIncorrect,
+}
+
+impl Refusal {
+    pub fn status(self) -> StatusCode {
+        match self {
+            Refusal::InvalidCredentials
+            | Refusal::InvalidVerificationCode
+            | Refusal::AccessTokenExpired
+            | Refusal::RefreshTokenExpired => StatusCode::UNAUTHORIZED,
+            Refusal::AttemptsLocked
+            | Refusal::VerificationPending
+            | Refusal::StepUpPasswordIncorrect => StatusCode::FORBIDDEN,
+            Refusal::ProfileIncomplete => StatusCode::NOT_FOUND,
+        }
+    }
+
+    /// The public error code, identical to the generic variant's.
+    pub fn code(self) -> &'static str {
+        match self.status() {
+            StatusCode::UNAUTHORIZED => "UNAUTHORIZED",
+            StatusCode::FORBIDDEN => "FORBIDDEN",
+            _ => "RESOURCE_NOT_FOUND",
+        }
+    }
+
+    /// Bounded metric label; never contains user data.
+    pub fn label(self) -> &'static str {
+        match self {
+            Refusal::InvalidCredentials => "invalid_credentials",
+            Refusal::InvalidVerificationCode => "invalid_verification_code",
+            Refusal::AccessTokenExpired => "access_token_expired",
+            Refusal::RefreshTokenExpired => "refresh_token_expired",
+            Refusal::AttemptsLocked => "attempts_locked",
+            Refusal::ProfileIncomplete => "profile_incomplete",
+            Refusal::VerificationPending => "verification_pending",
+            Refusal::StepUpPasswordIncorrect => "step_up_password_incorrect",
+        }
+    }
 }
 
 /// Maps the PostgreSQL exclusion violations that enforce appointment interval
@@ -182,6 +304,56 @@ impl AppError {
         record_error_location(Location::caller());
         AppError::RateLimitServiceUnavailable(msg)
     }
+
+    /// An expected refusal; see [`AppError::Refused`].
+    pub fn refused(reason: Refusal, message: &str) -> Self {
+        AppError::Refused {
+            reason,
+            message: message.to_string(),
+        }
+    }
+
+    /// True for every 401 answer, generic or [`Refusal`]-typed.
+    pub fn is_unauthorized(&self) -> bool {
+        match self {
+            AppError::Unauthorized(_) => true,
+            AppError::Refused { reason, .. } => reason.status() == StatusCode::UNAUTHORIZED,
+            _ => false,
+        }
+    }
+
+    /// The incident policy for this error, decided from its type alone (see
+    /// [`IncidentDisposition`]). Generic `Unauthorized`/`Forbidden` stay
+    /// security-visible and `NotFound` stays unclassified, because the same
+    /// codes also answer forged tokens, cross-account access and broken
+    /// links; only call sites that name a [`Refusal`] are suppressed.
+    pub fn incident_disposition(&self) -> IncidentDisposition {
+        match self {
+            AppError::Validation(_)
+            | AppError::FieldValidation { .. }
+            | AppError::UnprocessableEntity(_)
+            | AppError::Conflict(_)
+            | AppError::ReauthRequired
+            | AppError::RateLimitExceeded(_)
+            | AppError::PayloadTooLarge(_)
+            | AppError::JoinDenied { .. }
+            | AppError::Refused { .. } => IncidentDisposition::Expected,
+            AppError::Unauthorized(_) | AppError::Forbidden(_) => IncidentDisposition::Security,
+            AppError::NotFound(_) => IncidentDisposition::Unclassified,
+            AppError::CapacityLimitReached(_) => IncidentDisposition::Degradation,
+            AppError::Internal(_)
+            | AppError::Database(_)
+            | AppError::ServiceUnavailable(_)
+            | AppError::RateLimitServiceUnavailable(_) => IncidentDisposition::Failure,
+        }
+    }
+
+    fn refusal_label(&self) -> Option<&'static str> {
+        match self {
+            AppError::Refused { reason, .. } => Some(reason.label()),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -209,6 +381,32 @@ pub struct ErrorResponseInfo {
     pub code: &'static str,
     pub message: String,
     pub already_reported: bool,
+    /// The producer's classification; see [`IncidentDisposition`].
+    pub disposition: IncidentDisposition,
+    /// The [`Refusal`] label of a typed refusal (metrics only).
+    pub reason: Option<&'static str>,
+}
+
+impl ErrorResponseInfo {
+    pub fn new(
+        code: &'static str,
+        message: impl Into<String>,
+        disposition: IncidentDisposition,
+    ) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            already_reported: false,
+            disposition,
+            reason: None,
+        }
+    }
+
+    /// Marks a response whose failure its producer already reported in full.
+    pub fn reported(mut self) -> Self {
+        self.already_reported = true;
+        self
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -282,6 +480,9 @@ impl IntoResponse for AppError {
                 };
                 (status, *reason, message.clone())
             }
+            AppError::Refused { reason, message } => {
+                (reason.status(), reason.code(), message.clone())
+            }
             AppError::CapacityLimitReached(msg) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "CAPACITY_LIMIT_REACHED",
@@ -293,11 +494,26 @@ impl IntoResponse for AppError {
                 } else {
                     "SERVICE_UNAVAILABLE"
                 };
+                // ERROR, matching the incident middleware's classification of
+                // the same 503: the request was refused because a dependency
+                // it needs is down. For the rate-limit and abuse-control store
+                // that dependency is the abuse boundary itself, which fails
+                // closed, so sign-ins are refused until it is back. This used
+                // to be recorded as WARNING here, which alerted nobody.
                 tracing::warn!("Service unavailable: {}", crate::system_error::redact(msg));
+                let rate_limit_store = matches!(&self, AppError::RateLimitServiceUnavailable(_));
                 let mut event = crate::system_error::ErrorEvent::new(
-                    crate::domain::models::ErrorSeverity::Warning,
-                    "DEPENDENCY",
-                    "AppError::ServiceUnavailable",
+                    SERVICE_UNAVAILABLE_SEVERITY,
+                    if rate_limit_store {
+                        "REDIS"
+                    } else {
+                        "DEPENDENCY"
+                    },
+                    if rate_limit_store {
+                        "AppError::RateLimitServiceUnavailable"
+                    } else {
+                        "AppError::ServiceUnavailable"
+                    },
                     code,
                     msg.clone(),
                     request_id.clone(),
@@ -392,6 +608,8 @@ impl IntoResponse for AppError {
             code,
             message: body.error.message.clone(),
             already_reported,
+            disposition: self.incident_disposition(),
+            reason: self.refusal_label(),
         };
         let mut response = (status, Json(body)).into_response();
         response.extensions_mut().insert(info);
@@ -456,6 +674,115 @@ mod tests {
             loc.ends_with(&format!("error.rs:{expected_line}")),
             "expected location to point at the `?` call site, got {loc:?}"
         );
+    }
+
+    async fn parts(error: AppError) -> (StatusCode, serde_json::Value, ErrorResponseInfo) {
+        let response = error.into_response();
+        let status = response.status();
+        let info = response
+            .extensions()
+            .get::<ErrorResponseInfo>()
+            .cloned()
+            .expect("every error response carries incident info");
+        let body = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&body).unwrap(), info)
+    }
+
+    /// A typed refusal answers exactly what the generic variant it replaced
+    /// answered (status, code, message, no details): the client contract does
+    /// not change, only the incident classification does.
+    #[tokio::test]
+    async fn typed_refusals_keep_the_public_contract_of_the_generic_variant() {
+        let expired = crate::crypto::EXPIRED_ACCESS_TOKEN;
+        let m = "Fixed message.";
+        let cases = [
+            (
+                Refusal::InvalidCredentials,
+                AppError::Unauthorized(m.into()),
+            ),
+            (
+                Refusal::InvalidVerificationCode,
+                AppError::Unauthorized(m.into()),
+            ),
+            (
+                Refusal::RefreshTokenExpired,
+                AppError::Unauthorized(m.into()),
+            ),
+            (Refusal::AttemptsLocked, AppError::Forbidden(m.into())),
+            (Refusal::VerificationPending, AppError::Forbidden(m.into())),
+            (
+                Refusal::StepUpPasswordIncorrect,
+                AppError::Forbidden(m.into()),
+            ),
+            (Refusal::ProfileIncomplete, AppError::NotFound(m.into())),
+        ];
+        for (reason, generic) in cases {
+            let (typed_status, typed_body, typed_info) = parts(AppError::refused(reason, m)).await;
+            let (generic_status, generic_body, generic_info) = parts(generic).await;
+            assert_eq!(typed_status, generic_status, "{reason:?}");
+            assert_eq!(typed_body["error"], generic_body["error"], "{reason:?}");
+            assert_eq!(typed_body["success"], false);
+            assert_eq!(typed_info.code, generic_info.code);
+            assert_eq!(typed_info.disposition, IncidentDisposition::Expected);
+            assert_eq!(typed_info.reason, Some(reason.label()));
+            assert_ne!(generic_info.disposition, IncidentDisposition::Expected);
+        }
+        let (status, body, _) =
+            parts(AppError::refused(Refusal::AccessTokenExpired, expired)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["error"]["code"], "UNAUTHORIZED");
+        assert_eq!(body["error"]["message"], expired);
+    }
+
+    /// Generic 401/403/404 are never suppressed by type: they also answer
+    /// forged tokens, forbidden actions and cross-account access.
+    #[test]
+    fn generic_refusals_stay_visible_and_failures_stay_actionable() {
+        use IncidentDisposition::*;
+        let d = |e: AppError| e.incident_disposition();
+        let m = || "x".to_string();
+        let join = AppError::JoinDenied {
+            reason: "NOT_YET_OPEN",
+            message: m(),
+        };
+        assert_eq!(d(AppError::Unauthorized(m())), Security);
+        assert_eq!(d(AppError::Forbidden(m())), Security);
+        assert_eq!(d(AppError::NotFound(m())), Unclassified);
+        assert_eq!(d(AppError::Validation(m())), Expected);
+        assert_eq!(d(AppError::Conflict(m())), Expected);
+        assert_eq!(d(AppError::ReauthRequired), Expected);
+        assert_eq!(d(AppError::RateLimitExceeded(m())), Expected);
+        assert_eq!(d(join), Expected);
+        assert_eq!(d(AppError::CapacityLimitReached(m())), Degradation);
+        assert_eq!(d(AppError::Internal(m())), Failure);
+        assert_eq!(d(AppError::RateLimitServiceUnavailable(m())), Failure);
+        assert_eq!(d(AppError::ServiceUnavailable(m())), Failure);
+    }
+
+    /// The abuse-control store failing is recorded at an actionable severity,
+    /// consistent with the incident middleware (it was WARNING here, ERROR
+    /// there), and the response is still reported only once.
+    #[tokio::test]
+    async fn rate_limit_store_outage_is_actionable_and_reported_once() {
+        assert_eq!(SERVICE_UNAVAILABLE_SEVERITY.as_str(), "ERROR");
+        let outage = AppError::rate_limit_service_unavailable("store down".into());
+        let (status, body, info) = parts(outage).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["error"]["code"], "RATE_LIMIT_SERVICE_UNAVAILABLE");
+        assert!(info.already_reported);
+        assert_eq!(info.disposition, IncidentDisposition::Failure);
+    }
+
+    #[test]
+    fn only_401_refusals_count_as_unauthorized() {
+        assert!(AppError::Unauthorized("x".into()).is_unauthorized());
+        assert!(AppError::refused(Refusal::InvalidCredentials, "x").is_unauthorized());
+        assert!(AppError::refused(Refusal::InvalidVerificationCode, "x").is_unauthorized());
+        assert!(!AppError::refused(Refusal::AttemptsLocked, "x").is_unauthorized());
+        assert!(!AppError::Forbidden("x".into()).is_unauthorized());
+        assert!(!AppError::RateLimitServiceUnavailable("x".into()).is_unauthorized());
     }
 
     /// A bare `AppError::Internal(...)` construction (bypassing the tracked
