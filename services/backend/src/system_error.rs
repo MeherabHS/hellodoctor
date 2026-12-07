@@ -218,18 +218,60 @@ pub fn report(event: ErrorEvent) {
     crate::api::middleware::request_context::mark_incident_reported(&event.request_id);
     let guard = SENDER.read().unwrap_or_else(|e| e.into_inner());
     if let Some(tx) = guard.as_ref() {
-        if let Err(TrySendError::Full(_)) = tx.try_send(event) {
-            metrics::counter!("system_error_reports_dropped_total").increment(1);
-            // One line per thousand drops, not one per drop. This module's
-            // own lines are never forwarded back into `report()`.
-            if DROPPED.fetch_add(1, Ordering::Relaxed).is_multiple_of(1000) {
-                tracing::error!(
-                    queue_capacity = QUEUE_CAPACITY,
-                    "incident queue full; new incident events are being dropped"
-                );
-            }
-        }
+        enqueue(tx, event);
     }
+}
+
+/// What happened to one event offered to the writer queue.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Enqueued {
+    Queued,
+    /// The queue was full: counted, and kept in the server log if it was an
+    /// ERROR or CRITICAL.
+    Dropped,
+    /// The writer has stopped (shutdown or a replaced test writer).
+    Closed,
+}
+
+/// Total events dropped because the writer queue was full, since start-up.
+pub fn dropped_reports() -> u64 {
+    DROPPED.load(Ordering::Relaxed)
+}
+
+/// Offers one event to the bounded writer queue without waiting. A full
+/// queue drops the event, but never silently:
+/// - every drop is counted in `system_error_reports_dropped_total{severity}`
+///   and in [`dropped_reports`];
+/// - a dropped CRITICAL (a panic) is written to the server log every time,
+///   and a dropped ERROR on the first drop and every thousandth after, with
+///   its category and code (never its message), so a failure that could not
+///   reach the incident log stays in the container log;
+/// - WARNING and INFO drops are only counted.
+///
+/// This module's own log lines are never forwarded back into `report()`.
+pub fn enqueue(tx: &Sender<ErrorEvent>, event: ErrorEvent) -> Enqueued {
+    let event = match tx.try_send(event) {
+        Ok(()) => return Enqueued::Queued,
+        Err(TrySendError::Closed(_)) => return Enqueued::Closed,
+        Err(TrySendError::Full(event)) => event,
+    };
+    let severity = event.severity.as_str();
+    metrics::counter!("system_error_reports_dropped_total", "severity" => severity).increment(1);
+    let dropped = DROPPED.fetch_add(1, Ordering::Relaxed);
+    let critical = matches!(event.severity, ErrorSeverity::Critical);
+    let error = matches!(event.severity, ErrorSeverity::Error);
+    if critical || (error && dropped.is_multiple_of(1000)) {
+        tracing::error!(
+            queue_capacity = QUEUE_CAPACITY,
+            dropped_total = dropped + 1,
+            severity,
+            subsystem = event.subsystem,
+            error_code = event.error_code.unwrap_or(""),
+            request_id = %event.request_id,
+            "incident queue full; this incident was not stored"
+        );
+    }
+    Enqueued::Dropped
 }
 
 /// Synchronous variant of `report()` — persists immediately and returns the
@@ -490,7 +532,8 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for IncidentLogLayer {
             class: None,
         };
         event.record(&mut text);
-        let Some((severity, subsystem, code)) = log_line_policy(meta.level(), text.class.as_deref())
+        let Some((severity, subsystem, code)) =
+            log_line_policy(meta.level(), text.class.as_deref())
         else {
             return;
         };
@@ -583,6 +626,51 @@ mod tests {
             Some(("ERROR", SERVER_LOG, "LOGGED_ERROR"))
         );
         assert_eq!(policy(Level::INFO, Some(log_class::SECURITY_ALERT)), None);
+    }
+
+    fn queued(severity: ErrorSeverity) -> ErrorEvent {
+        ErrorEvent::new(severity, "TEST", "test::queue", "TEST_QUEUE", "x", "req")
+    }
+
+    /// Counts ERROR lines written to the server log.
+    struct ErrorLines(std::sync::Arc<AtomicU64>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ErrorLines {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            if *event.metadata().level() == tracing::Level::ERROR {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// A saturated queue drops without blocking, counts every drop, keeps a
+    /// dropped CRITICAL in the server log, and accepts again once drained.
+    #[test]
+    fn a_full_queue_drops_counts_and_keeps_critical_events_visible() {
+        use tracing_subscriber::layer::SubscriberExt;
+        use ErrorSeverity::*;
+        let (tx, mut rx) = mpsc::channel::<ErrorEvent>(2);
+        assert_eq!(enqueue(&tx, queued(Error)), Enqueued::Queued);
+        assert_eq!(enqueue(&tx, queued(Warning)), Enqueued::Queued);
+        let before = dropped_reports();
+        let lines = std::sync::Arc::new(AtomicU64::new(0));
+        let subscriber = tracing_subscriber::registry().with(ErrorLines(lines.clone()));
+        tracing::subscriber::with_default(subscriber, || {
+            assert_eq!(enqueue(&tx, queued(Warning)), Enqueued::Dropped);
+            assert_eq!(enqueue(&tx, queued(Info)), Enqueued::Dropped);
+            assert_eq!(lines.load(Ordering::Relaxed), 0, "counted only");
+            assert_eq!(enqueue(&tx, queued(Critical)), Enqueued::Dropped);
+            assert_eq!(lines.load(Ordering::Relaxed), 1, "CRITICAL logged");
+        });
+        assert!(dropped_reports() >= before + 3);
+        assert!(rx.try_recv().is_ok());
+        assert_eq!(enqueue(&tx, queued(Critical)), Enqueued::Queued);
+        drop(rx);
+        assert_eq!(enqueue(&tx, queued(Error)), Enqueued::Closed);
     }
 
     #[test]

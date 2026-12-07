@@ -56,7 +56,8 @@ async fn expected_refusals_create_no_incident(pool: PgPool) {
     give_seed_patient_email_credentials(&pool).await;
 
     // 1. Incorrect credentials (twice: below the account lock).
-    let wrong = serde_json::json!({"email": SEED_PATIENT_TEST_EMAIL, "password": "Not-The-Password-1!"});
+    let wrong =
+        serde_json::json!({"email": SEED_PATIENT_TEST_EMAIL, "password": "Not-The-Password-1!"});
     for _ in 0..2 {
         let res = post(&app, "/api/v1/auth/patient/login", None, &wrong).await;
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
@@ -71,7 +72,8 @@ async fn expected_refusals_create_no_incident(pool: PgPool) {
     let wrong_code = serde_json::json!({"challenge_token": challenge, "otp_code": "000000"});
     let res = post(&app, "/api/v1/auth/patient/verify-otp", None, &wrong_code).await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    let unknown = serde_json::json!({"challenge_token": Uuid::new_v4().to_string(), "otp_code": "123456"});
+    let unknown =
+        serde_json::json!({"challenge_token": Uuid::new_v4().to_string(), "otp_code": "123456"});
     let res = post(&app, "/api/v1/auth/patient/verify-otp", None, &unknown).await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     let body = json_body(res).await;
@@ -196,7 +198,8 @@ async fn tampered_tokens_and_account_locks_stay_visible(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 
     give_seed_patient_email_credentials(&pool).await;
-    let wrong = serde_json::json!({"email": SEED_PATIENT_TEST_EMAIL, "password": "Not-The-Password-1!"});
+    let wrong =
+        serde_json::json!({"email": SEED_PATIENT_TEST_EMAIL, "password": "Not-The-Password-1!"});
     for _ in 0..5 {
         let res = post(&app, "/api/v1/auth/patient/login", None, &wrong).await;
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
@@ -376,13 +379,11 @@ fn probe(severity: ErrorSeverity, request: &str) -> ErrorEvent {
 }
 
 async fn occurrences(pool: &PgPool, id: Uuid) -> (i32, String, String) {
-    sqlx::query_as(
-        "SELECT occurrence_count, severity, status FROM system_error_logs WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_one(pool)
-    .await
-    .unwrap()
+    sqlx::query_as("SELECT occurrence_count, severity, status FROM system_error_logs WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 /// Phase 8 item 16 and Phase 5: repeats aggregate, an escalation is not lost
@@ -413,13 +414,11 @@ async fn repeated_incidents_aggregate_and_escalate(pool: PgPool) {
     assert_eq!(lower, escalated, "later repeats count on the newer row");
     assert_eq!(occurrences(&pool, escalated).await.0, 2);
 
-    sqlx::query(
-        "UPDATE system_error_logs SET status = 'ACKNOWLEDGED' WHERE id = $1",
-    )
-    .bind(escalated)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE system_error_logs SET status = 'ACKNOWLEDGED' WHERE id = $1")
+        .bind(escalated)
+        .execute(&pool)
+        .await
+        .unwrap();
     let investigating = report_sync(db, probe(ErrorSeverity::Error, "esc-5"))
         .await
         .unwrap();
@@ -429,13 +428,11 @@ async fn repeated_incidents_aggregate_and_escalate(pool: PgPool) {
         (3, "ERROR".to_string(), "ACKNOWLEDGED".to_string())
     );
 
-    sqlx::query(
-        "UPDATE system_error_logs SET status = 'RESOLVED' WHERE id = $1",
-    )
-    .bind(escalated)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE system_error_logs SET status = 'RESOLVED' WHERE id = $1")
+        .bind(escalated)
+        .execute(&pool)
+        .await
+        .unwrap();
     let regression = report_sync(db, probe(ErrorSeverity::Error, "esc-6"))
         .await
         .unwrap();

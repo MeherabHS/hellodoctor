@@ -698,12 +698,24 @@ mod tests {
         let expired = crate::crypto::EXPIRED_ACCESS_TOKEN;
         let m = "Fixed message.";
         let cases = [
-            (Refusal::InvalidCredentials, AppError::Unauthorized(m.into())),
-            (Refusal::InvalidVerificationCode, AppError::Unauthorized(m.into())),
-            (Refusal::RefreshTokenExpired, AppError::Unauthorized(m.into())),
+            (
+                Refusal::InvalidCredentials,
+                AppError::Unauthorized(m.into()),
+            ),
+            (
+                Refusal::InvalidVerificationCode,
+                AppError::Unauthorized(m.into()),
+            ),
+            (
+                Refusal::RefreshTokenExpired,
+                AppError::Unauthorized(m.into()),
+            ),
             (Refusal::AttemptsLocked, AppError::Forbidden(m.into())),
             (Refusal::VerificationPending, AppError::Forbidden(m.into())),
-            (Refusal::StepUpPasswordIncorrect, AppError::Forbidden(m.into())),
+            (
+                Refusal::StepUpPasswordIncorrect,
+                AppError::Forbidden(m.into()),
+            ),
             (Refusal::ProfileIncomplete, AppError::NotFound(m.into())),
         ];
         for (reason, generic) in cases {
