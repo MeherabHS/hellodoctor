@@ -1,4 +1,4 @@
-package com.hellodoctor.doctor
+package app.afyamkononi.doctor
 
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine

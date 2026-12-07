@@ -29,7 +29,7 @@ Project state:
 
 | Item | Value |
 |---|---|
-| Package / applicationId | `com.hellodoctor.patient`, label "AfyaMkononi" |
+| Package / applicationId | `app.afyamkononi.patient` (was `com.hellodoctor.patient` until 2026-12-08), label "AfyaMkononi" |
 | `pubspec.lock` | Tracked, present |
 | Run configurations | Only the IDE default `apps/mobile_patient/.idea/runConfigurations/main_dart.xml` (plain `lib/main.dart`, no dart-defines). No `.vscode/launch.json`, no flavors |
 | `integration_test/` | Does not exist |

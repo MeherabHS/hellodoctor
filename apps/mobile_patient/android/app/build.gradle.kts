@@ -41,7 +41,7 @@ if (uploadKeystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "com.hellodoctor.patient"
+    namespace = "app.afyamkononi.patient"
     // Matches apps/mobile's working configuration. The file_picker-driven
     // compileSdk=36 override that was here previously is obsolete: file_picker
     // is now pinned to ^8.1.2 (see pubspec.yaml), which no longer needs it, and
@@ -61,7 +61,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.hellodoctor.patient"
+        applicationId = "app.afyamkononi.patient"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

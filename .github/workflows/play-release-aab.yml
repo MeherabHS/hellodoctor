@@ -1,8 +1,9 @@
 name: Google Play release bundle (manual, approval-gated)
 
 # Builds the signed Android App Bundles (.aab) that are uploaded to Google
-# Play, for the Patient app (com.hellodoctor.patient) and the Care app
-# (com.hellodoctor.doctor). Manual dispatch only, and every build job waits for
+# Play, for the Patient app (app.afyamkononi.patient) and the Care app
+# (app.afyamkononi.doctor). The original com.hellodoctor.* ids were
+# unavailable in Play Console (2026-12-08). Manual dispatch only, and every build job waits for
 # approval in the `play-release` environment, so the upload key is never used
 # on push or pull-request code.
 #
@@ -75,10 +76,10 @@ jobs:
           set -euo pipefail
           entries=()
           if [ "${BUILD_PATIENT}" = "true" ]; then
-            entries+=('{"app":"mobile_patient","label":"Patient","package":"com.hellodoctor.patient","google_services_secret":"GOOGLE_SERVICES_JSON_PATIENT","output_name":"afyamkononi-patient"}')
+            entries+=('{"app":"mobile_patient","label":"Patient","package":"app.afyamkononi.patient","google_services_secret":"GOOGLE_SERVICES_JSON_PATIENT","output_name":"afyamkononi-patient"}')
           fi
           if [ "${BUILD_DOCTOR}" = "true" ]; then
-            entries+=('{"app":"mobile","label":"Care","package":"com.hellodoctor.doctor","google_services_secret":"GOOGLE_SERVICES_JSON_DOCTOR","output_name":"afyamkononi-care"}')
+            entries+=('{"app":"mobile","label":"Care","package":"app.afyamkononi.doctor","google_services_secret":"GOOGLE_SERVICES_JSON_DOCTOR","output_name":"afyamkononi-care"}')
           fi
           if [ "${#entries[@]}" -eq 0 ]; then
             echo 'matrix={"include":[]}' >> "$GITHUB_OUTPUT"
@@ -236,8 +237,31 @@ jobs:
             exit 1
           fi
 
+          # Play requirements: 64-bit native code, and 16 KB memory pages
+          # for apps targeting Android 15+ (every 64-bit native library's
+          # LOAD segments aligned to at least 16 KB). Agora ships large native
+          # libraries, so this is checked on the bundle itself.
+          libs=$(mktemp -d)
+          unzip -q -o "$out/$name" 'base/lib/*' -d "$libs"
+          abis=$(ls "$libs/base/lib" | tr '\n' ' ')
+          echo "native ABIs: ${abis}"
+          echo "${abis}" | grep -q 'arm64-v8a' || { echo "::error::No arm64-v8a native libraries in the bundle."; exit 1; }
+          misaligned=0
+          for so in "$libs"/base/lib/arm64-v8a/*.so "$libs"/base/lib/x86_64/*.so; do
+            [ -f "$so" ] || continue
+            for align in $(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }' | sort -u); do
+              if [ $((align)) -lt 16384 ]; then
+                echo "::error::$(basename "$(dirname "$so")")/$(basename "$so"): LOAD alignment ${align} is below 16 KB."
+                misaligned=1
+              fi
+            done
+          done
+          [ "${misaligned}" -eq 0 ] || exit 1
+
           {
             echo "package: ${{ matrix.package }}"
+            echo "native ABIs: ${abis}"
+            echo "16 KB page alignment (64-bit libraries): verified"
             echo "$manifest" | grep -oE 'android:version(Code|Name)="[^"]*"'
             echo "$manifest" | grep -oE 'android:(minSdkVersion|targetSdkVersion)="[^"]*"'
             echo "commit: ${{ steps.rev.outputs.sha }}"

@@ -20,14 +20,16 @@ name: Mobile internal-test APK build (manual, approval-gated)
 #   - GOOGLE_SERVICES_JSON_DOCTOR (required for any build that selects the
 #     Doctor app): base64 of apps/mobile/android/app/google-services.json,
 #     the real Firebase Android client config for the afyamkononi-ec314
-#     project's com.hellodoctor.doctor app registration (renamed from the
-#     com.example.hellodoctor_mobile template id on 2026-11-17). These
+#     project's app.afyamkononi.doctor app registration (was
+#     com.hellodoctor.doctor until 2026-12-08, and the
+#     com.example.hellodoctor_mobile template id before 2026-11-17). These
 #     builds exist specifically for real-device FCM end-to-end testing, so a
 #     missing Firebase config now fails the build closed rather than quietly
 #     producing a push-notification-dead APK.
 #   - GOOGLE_SERVICES_JSON_PATIENT (required for any build that selects the
-#     Patient app): same, for apps/mobile_patient's com.hellodoctor.patient
-#     Firebase app registration.
+#     Patient app): same, for apps/mobile_patient's app.afyamkononi.patient
+#     Firebase app registration (was com.hellodoctor.patient until
+#     2026-12-08).
 # This workflow never reads, needs, or accepts any Firebase *server-side*
 # service-account credential (FCM_PROJECT_ID/FCM_CLIENT_EMAIL/
 # FCM_PRIVATE_KEY_B64) -- those stay exactly where they already are, on the

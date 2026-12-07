@@ -1,4 +1,4 @@
-package com.hellodoctor.doctor
+package app.afyamkononi.patient
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties

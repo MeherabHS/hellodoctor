@@ -1,4 +1,4 @@
-package com.hellodoctor.patient
+package app.afyamkononi.patient
 
 import android.Manifest
 import android.app.Activity
