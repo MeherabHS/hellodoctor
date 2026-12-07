@@ -179,7 +179,13 @@ pub async fn apply_provider_event(
             )
             .await?;
         }
-        tracing::warn!(%appointment_id, "late provider join rejected after empty-room deadline");
+        // A consultation-window decision working as designed (the session
+        // is already moved to review and both parties notified above).
+        tracing::warn!(
+            incident = crate::system_error::log_class::EXPECTED,
+            %appointment_id,
+            "late provider join rejected after empty-room deadline"
+        );
         tx.commit().await?;
         return Ok(false);
     }

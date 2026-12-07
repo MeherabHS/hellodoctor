@@ -7,7 +7,7 @@
 //! separate from `grievance_reports` (clinical/service complaints) and
 //! `audit_events` (administrator accountability) — see `docs/CHECKPOINT.md` §8.
 //!
-//! Reporting is fire-and-forget over an unbounded channel: `report()` never
+//! Reporting is fire-and-forget over a bounded channel: `report()` never
 //! blocks the request it's describing, and a failure to persist the log row
 //! itself falls back to a plain structured `tracing::error!` line rather than
 //! recursing into another `report()` call.
@@ -18,12 +18,49 @@ use chrono::{Duration as ChronoDuration, Utc};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, RwLock};
-use tokio::sync::mpsc::{self, UnboundedSender};
+use tokio::sync::mpsc::{self, error::TrySendError, Sender};
 use uuid::Uuid;
 
-static SENDER: RwLock<Option<UnboundedSender<ErrorEvent>>> = RwLock::new(None);
+static SENDER: RwLock<Option<Sender<ErrorEvent>>> = RwLock::new(None);
 const DEDUP_WINDOW_MINUTES: i64 = 60;
+/// Events waiting for the single background writer. It was unbounded: during
+/// a database outage every failing request queued another event that could
+/// not be written, so memory grew for as long as the outage lasted and the
+/// writer then replayed the backlog into a recovering database. A full queue
+/// now drops the new event, counted in `system_error_reports_dropped_total`.
+/// 1024 covers bursts far above the incident log's observed volume; events
+/// beyond it during a storm are repeats that deduplication would have folded
+/// into existing rows anyway.
+const QUEUE_CAPACITY: usize = 1024;
+static DROPPED: AtomicU64 = AtomicU64::new(0);
+
+/// Values of the structured `incident` field a log line may carry, read by
+/// [`IncidentLogLayer`]. Classification is explicit at the line that knows,
+/// never inferred from message text:
+///
+/// ```ignore
+/// tracing::warn!(incident = log_class::SECURITY_ALERT, "...");
+/// ```
+///
+/// A WARN or ERROR line without the field is still recorded at its level, so
+/// an unclassified line can never disappear.
+pub mod log_class {
+    /// An expected outcome logged for diagnosis only: stays in the server log
+    /// at its level, never becomes an incident.
+    pub const EXPECTED: &str = "expected";
+    /// Security-relevant: recorded under `SECURITY` at WARNING.
+    pub const SECURITY: &str = "security";
+    /// Security event an operator must look at now: `SECURITY` at ERROR,
+    /// which alerts every Admin.
+    pub const SECURITY_ALERT: &str = "security_alert";
+    /// A genuine failure, whatever the log level: ERROR.
+    pub const FAILURE: &str = "failure";
+}
+
+/// Category of security events recorded from classified log lines.
+pub const SECURITY: &str = "SECURITY";
 
 thread_local! {
     /// Mirrors `error.rs`'s `LAST_ERROR_LOCATION` pattern for the one case
@@ -163,7 +200,7 @@ impl ErrorEvent {
 /// and exits cleanly rather than leaking.
 pub fn init(pool: PgPool) {
     ensure_panic_location_capture();
-    let (tx, mut rx) = mpsc::unbounded_channel::<ErrorEvent>();
+    let (tx, mut rx) = mpsc::channel::<ErrorEvent>(QUEUE_CAPACITY);
     *SENDER.write().unwrap() = Some(tx);
 
     tokio::spawn(async move {
@@ -178,9 +215,20 @@ pub fn init(pool: PgPool) {
 /// Non-blocking. If `init` was never called, the event is silently dropped —
 /// diagnostics must never be able to crash or stall the request they describe.
 pub fn report(event: ErrorEvent) {
+    crate::api::middleware::request_context::mark_incident_reported(&event.request_id);
     let guard = SENDER.read().unwrap_or_else(|e| e.into_inner());
     if let Some(tx) = guard.as_ref() {
-        let _ = tx.send(event);
+        if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+            metrics::counter!("system_error_reports_dropped_total").increment(1);
+            // One line per thousand drops, not one per drop. This module's
+            // own lines are never forwarded back into `report()`.
+            if DROPPED.fetch_add(1, Ordering::Relaxed).is_multiple_of(1000) {
+                tracing::error!(
+                    queue_capacity = QUEUE_CAPACITY,
+                    "incident queue full; new incident events are being dropped"
+                );
+            }
+        }
     }
 }
 
@@ -189,7 +237,18 @@ pub fn report(event: ErrorEvent) {
 /// by the dev/staging-only admin simulator and bounded authenticated client
 /// ingestion, which need the persisted row's ID in the acceptance response.
 pub async fn report_sync(pool: &PgPool, event: ErrorEvent) -> Result<Uuid, sqlx::Error> {
+    crate::api::middleware::request_context::mark_incident_reported(&event.request_id);
     persist(pool, event).await
+}
+
+/// Orders the four severities for escalation: INFO < WARNING < ERROR < CRITICAL.
+fn severity_rank(severity: &str) -> u8 {
+    match severity {
+        "CRITICAL" => 3,
+        "ERROR" => 2,
+        "WARNING" => 1,
+        _ => 0,
+    }
 }
 
 async fn persist(pool: &PgPool, event: ErrorEvent) -> Result<Uuid, sqlx::Error> {
@@ -203,12 +262,14 @@ async fn persist(pool: &PgPool, event: ErrorEvent) -> Result<Uuid, sqlx::Error> 
     }
     // Transaction-scoped evidence context must never leak through the system pool.
     let mut tx = pool.begin().await?;
-    if event.client_context.is_some() {
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
-            .bind(&fp)
-            .execute(&mut *tx)
-            .await?;
-    }
+    // Serializes find-then-insert per fingerprint for every writer (the
+    // background writer, client ingestion, other backend instances), so two
+    // concurrent reports of one failure become one row with a count of two.
+    // It used to be taken for client reports only.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(&fp)
+        .execute(&mut *tx)
+        .await?;
     let scope = event.consultation_evidence.clone();
     let request = event.request_id.clone();
     let code = event.error_code;
@@ -239,8 +300,16 @@ async fn persist_row(
     if let Some(existing) =
         system_error_repo::find_open_by_fingerprint(&mut *connection, &fp, since).await?
     {
-        system_error_repo::bump_occurrence(&mut *connection, existing.id, now).await?;
-        return Ok(existing.id);
+        // A recurrence at the same or a lower severity is one more occurrence
+        // of the same incident. A more severe recurrence is an escalation: it
+        // gets its own row at the higher severity, so the Admin alert for a
+        // new ERROR/CRITICAL row fires instead of the escalation being folded
+        // into a WARNING row nobody is alerted about. Later recurrences then
+        // count on that newer row (the most recently seen).
+        if severity_rank(&existing.severity) >= severity_rank(event.severity.as_str()) {
+            system_error_repo::bump_occurrence(&mut *connection, existing.id, now).await?;
+            return Ok(existing.id);
+        }
     }
 
     let id = Uuid::new_v4();
@@ -328,7 +397,34 @@ pub(crate) fn redact(message: &str) -> String {
 /// redacted with the same rules as every other incident. Modules that
 /// already report their failures in full, and this module itself (so a
 /// failure to store an incident can never loop), are skipped.
+///
+/// A line may classify itself with the structured `incident` field (see
+/// [`log_class`]): `expected` keeps it in the server log only, `security`
+/// and `security_alert` record it under [`SECURITY`] at WARNING or ERROR,
+/// `failure` records it at ERROR whatever its level. The decision is made
+/// from that field, never from the message text; a line without it (or with
+/// an unknown value) is recorded at its level as before.
 pub struct IncidentLogLayer;
+
+/// What [`IncidentLogLayer`] does with one WARN/ERROR line, from its level
+/// and its `incident` field. `None`: not an incident.
+pub fn log_line_policy(
+    level: &tracing::Level,
+    class: Option<&str>,
+) -> Option<(ErrorSeverity, &'static str, &'static str)> {
+    let by_level = match *level {
+        tracing::Level::ERROR => (ErrorSeverity::Error, SERVER_LOG, "LOGGED_ERROR"),
+        tracing::Level::WARN => (ErrorSeverity::Warning, SERVER_LOG_WARNING, "LOGGED_WARNING"),
+        _ => return None,
+    };
+    match class {
+        Some(log_class::EXPECTED) => None,
+        Some(log_class::SECURITY) => Some((ErrorSeverity::Warning, SECURITY, "SECURITY_EVENT")),
+        Some(log_class::SECURITY_ALERT) => Some((ErrorSeverity::Error, SECURITY, "SECURITY_ALERT")),
+        Some(log_class::FAILURE) => Some((ErrorSeverity::Error, SERVER_LOG, "LOGGED_ERROR")),
+        _ => Some(by_level),
+    }
+}
 
 pub const SERVER_LOG: &str = "SERVER_LOG";
 pub const SERVER_LOG_WARNING: &str = "SERVER_LOG_WARNING";
@@ -348,11 +444,9 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for IncidentLogLayer {
         _ctx: tracing_subscriber::layer::Context<'_, S>,
     ) {
         let meta = event.metadata();
-        let (severity, subsystem, code) = match *meta.level() {
-            tracing::Level::ERROR => (ErrorSeverity::Error, SERVER_LOG, "LOGGED_ERROR"),
-            tracing::Level::WARN => (ErrorSeverity::Warning, SERVER_LOG_WARNING, "LOGGED_WARNING"),
-            _ => return,
-        };
+        if *meta.level() > tracing::Level::WARN {
+            return;
+        }
         let target = meta.target();
         if !target.starts_with("hellodoctor_backend")
             || ALREADY_REPORTED
@@ -361,24 +455,46 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for IncidentLogLayer {
         {
             return;
         }
-        struct Text(String);
+        struct Text {
+            text: String,
+            class: Option<String>,
+        }
         impl tracing::field::Visit for Text {
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                if field.name() == "incident" {
+                    self.class = Some(value.to_string());
+                } else {
+                    self.record_debug(field, &value);
+                }
+            }
             fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                if self.0.len() > 600 {
+                if field.name() == "incident" {
+                    self.class = Some(format!("{value:?}").trim_matches('"').to_string());
                     return;
                 }
-                if !self.0.is_empty() {
-                    self.0.push_str("; ");
+                if self.text.len() > 600 {
+                    return;
+                }
+                if !self.text.is_empty() {
+                    self.text.push_str("; ");
                 }
                 if field.name() == "message" {
-                    self.0.push_str(&format!("{value:?}"));
+                    self.text.push_str(&format!("{value:?}"));
                 } else {
-                    self.0.push_str(&format!("{}={value:?}", field.name()));
+                    self.text.push_str(&format!("{}={value:?}", field.name()));
                 }
             }
         }
-        let mut text = Text(String::new());
+        let mut text = Text {
+            text: String::new(),
+            class: None,
+        };
         event.record(&mut text);
+        let Some((severity, subsystem, code)) = log_line_policy(meta.level(), text.class.as_deref())
+        else {
+            return;
+        };
+        let text = text.text;
         let location = match (meta.file(), meta.line()) {
             (Some(file), Some(line)) => format!("{file}:{line}"),
             _ => meta.name().to_string(),
@@ -388,7 +504,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for IncidentLogLayer {
             subsystem,
             target,
             code,
-            redact(&text.0),
+            redact(&text),
             crate::api::middleware::request_context::request_id(),
         )
         .with_stack_trace(location.clone());
@@ -429,5 +545,50 @@ mod tests {
         assert_eq!(a, b);
         let c = fingerprint("PAYMENT", "AppError::Database", Some("DB_QUERY_FAILED"));
         assert_ne!(a, c);
+    }
+
+    /// Log-line classification comes from the structured `incident` field
+    /// only; a line without it keeps its level-based visibility.
+    #[test]
+    fn log_lines_are_classified_by_their_incident_field() {
+        use tracing::Level;
+        let policy = |level, class| {
+            log_line_policy(&level, class).map(|(s, sub, code)| (s.as_str(), sub, code))
+        };
+        assert_eq!(policy(Level::WARN, Some(log_class::EXPECTED)), None);
+        assert_eq!(policy(Level::ERROR, Some(log_class::EXPECTED)), None);
+        assert_eq!(
+            policy(Level::WARN, Some(log_class::SECURITY)),
+            Some(("WARNING", SECURITY, "SECURITY_EVENT"))
+        );
+        assert_eq!(
+            policy(Level::WARN, Some(log_class::SECURITY_ALERT)),
+            Some(("ERROR", SECURITY, "SECURITY_ALERT"))
+        );
+        assert_eq!(
+            policy(Level::WARN, Some(log_class::FAILURE)),
+            Some(("ERROR", SERVER_LOG, "LOGGED_ERROR"))
+        );
+        assert_eq!(
+            policy(Level::WARN, None),
+            Some(("WARNING", SERVER_LOG_WARNING, "LOGGED_WARNING"))
+        );
+        assert_eq!(
+            policy(Level::ERROR, None),
+            Some(("ERROR", SERVER_LOG, "LOGGED_ERROR"))
+        );
+        // An unknown value never hides a line.
+        assert_eq!(
+            policy(Level::ERROR, Some("whatever")),
+            Some(("ERROR", SERVER_LOG, "LOGGED_ERROR"))
+        );
+        assert_eq!(policy(Level::INFO, Some(log_class::SECURITY_ALERT)), None);
+    }
+
+    #[test]
+    fn escalation_order_matches_the_severity_vocabulary() {
+        assert!(severity_rank("CRITICAL") > severity_rank("ERROR"));
+        assert!(severity_rank("ERROR") > severity_rank("WARNING"));
+        assert!(severity_rank("WARNING") > severity_rank("INFO"));
     }
 }

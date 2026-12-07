@@ -260,6 +260,20 @@ export interface AdminGrievance {
   } | null;
 }
 
+/**
+ * A request the backend (or this portal's proxy) answered with an error.
+ * The message is unchanged from the plain `Error` thrown before, so callers
+ * that read it keep working; the numeric `status` lets the incident reporter
+ * recognise it as an API answer and never report it as an unexpected client
+ * exception if a caller leaves it unhandled (client-incidents.ts `unexpected`).
+ */
+export class ApiRequestError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+    this.name = 'ApiRequestError';
+  }
+}
+
 // Network Request Helper
 let runtimeGeneration=0;
 // Identical reads share one request while in flight and reuse its answer for
@@ -307,7 +321,7 @@ async function performRequest<T>(path: string, options?: RequestInit, steppedUp 
     // surfacing a confusing in-page error.
     // Clear the authenticated document/runtime rather than retaining its caches.
     window.location.assign(new URL('/login', window.location.origin).href);
-    throw new Error("Not authenticated.");
+    throw new ApiRequestError(401, "Not authenticated.");
   }
 
   if (!res.ok) {
@@ -323,9 +337,9 @@ async function performRequest<T>(path: string, options?: RequestInit, steppedUp 
     if (!steppedUp && typeof window !== "undefined" && isReauthRequired(res.status, errorBody)) {
       clearStepUpExpiry();
       if (await confirmStepUp()) return performRequest<T>(path, options, true);
-      throw new Error(tr('stepUp.cancelled'));
+      throw new ApiRequestError(res.status, tr('stepUp.cancelled'));
     }
-    throw new Error(`API Error [${res.status}]: ${errorBody}`);
+    throw new ApiRequestError(res.status, `API Error [${res.status}]: ${errorBody}`);
   }
 
   const json: ApiResponse<T> = await res.json();
@@ -548,6 +562,8 @@ export interface SystemErrorListResult {
   total: number;
   open_count: number;
   open_critical_count: number;
+  /** Whole-table counts (see lib/incidentSummary.ts); absent from older backends. */
+  summary?: unknown;
 }
 
 export async function getSystemErrors(params?: {

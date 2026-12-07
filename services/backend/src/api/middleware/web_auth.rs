@@ -118,11 +118,14 @@ pub async fn middleware(
             return admission::reject(StatusCode::FORBIDDEN, Cost::Auth, "web_challenge_replay")
         }
         _ => {
+            // `reject` marks a limiter outage as already reported; this is
+            // the report (one incident per 30 s).
+            state.admission.report_limiter_outage();
             return admission::reject(
                 StatusCode::SERVICE_UNAVAILABLE,
                 Cost::Auth,
                 "limiter_unavailable",
-            )
+            );
         }
     }
     *request.body_mut() = Body::from(bytes);

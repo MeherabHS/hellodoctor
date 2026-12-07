@@ -410,11 +410,20 @@ pub async fn send_templated_email(
     )
     .await
     {
-        tracing::warn!(
-            email_type = kind.as_db_value(),
-            error = ?error,
-            "Transactional email skipped (rate limit reached or limiter unavailable)"
-        );
+        // The per-recipient cap is policy; the limiter store failing is not.
+        if matches!(error, AppError::RateLimitExceeded(_)) {
+            tracing::info!(
+                email_type = kind.as_db_value(),
+                "Transactional email skipped: recipient rate limit reached"
+            );
+        } else {
+            tracing::warn!(
+                incident = crate::system_error::log_class::FAILURE,
+                email_type = kind.as_db_value(),
+                error = ?error,
+                "Transactional email skipped: rate limiter unavailable"
+            );
+        }
         return;
     }
 

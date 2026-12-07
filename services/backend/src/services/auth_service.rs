@@ -2,7 +2,7 @@ use crate::crypto;
 use crate::domain::ids::{PatientProfileId, UserId};
 use crate::domain::models::*;
 use crate::domain::validation;
-use crate::error::AppError;
+use crate::error::{AppError, Refusal};
 use crate::ip_jail;
 use crate::repository::{
     doctor_repo, email_outbox_repo, legal_repo, notification_repo, patient_auth_repo, patient_repo,
@@ -118,7 +118,10 @@ impl AuthService {
                 ));
             }
         } else if password.is_empty() || password.len() > 1024 {
-            return Err(AppError::Unauthorized("Invalid email or password.".into()));
+            return Err(AppError::refused(
+                Refusal::InvalidCredentials,
+                "Invalid email or password.",
+            ));
         }
         if let Some(phone) = phone {
             validation::validate_phone_number(phone)?;
@@ -155,19 +158,26 @@ impl AuthService {
                         if !crypto::verify_password_async(password.to_owned(), hash.to_owned())
                             .await?
                         {
-                            return Err(AppError::Unauthorized(
-                                "Invalid email or password.".into(),
+                            return Err(AppError::refused(
+                                Refusal::InvalidCredentials,
+                                "Invalid email or password.",
                             ));
                         }
                     }
                     None => {
                         crypto::verify_password_dummy_async().await?;
-                        return Err(AppError::Unauthorized("Invalid email or password.".into()));
+                        return Err(AppError::refused(
+                            Refusal::InvalidCredentials,
+                            "Invalid email or password.",
+                        ));
                     }
                 },
                 None => {
                     crypto::verify_password_dummy_async().await?;
-                    return Err(AppError::Unauthorized("Invalid email or password.".into()));
+                    return Err(AppError::refused(
+                        Refusal::InvalidCredentials,
+                        "Invalid email or password.",
+                    ));
                 }
             }
         }
@@ -265,7 +275,10 @@ impl AuthService {
         let challenge = patient_auth_repo::find_for_update(&mut tx, token)
             .await?
             .ok_or_else(|| {
-                AppError::Unauthorized("Invalid or expired verification session.".into())
+                AppError::refused(
+                    Refusal::InvalidVerificationCode,
+                    "Invalid or expired verification session.",
+                )
             })?;
         let documents = if challenge.flow == "REGISTER" {
             let documents = legal_repo::list_current(&mut *tx).await?;
@@ -298,8 +311,9 @@ impl AuthService {
         if Utc::now() >= challenge.expires_at {
             patient_auth_repo::delete(&mut *tx, token).await?;
             tx.commit().await?;
-            return Err(AppError::Unauthorized(
-                "Verification session expired. Please try again.".into(),
+            return Err(AppError::refused(
+                Refusal::InvalidVerificationCode,
+                "Verification session expired. Please try again.",
             ));
         }
         if challenge.attempts >= OTP_MAX_ATTEMPTS {
@@ -310,8 +324,9 @@ impl AuthService {
         if !crypto::verify_code(otp_code, &challenge.code_hash) {
             patient_auth_repo::increment_attempts(&mut tx, token).await?;
             tx.commit().await?;
-            return Err(AppError::Unauthorized(
-                "Incorrect verification code.".into(),
+            return Err(AppError::refused(
+                Refusal::InvalidVerificationCode,
+                "Incorrect verification code.",
             ));
         }
         patient_auth_repo::delete(&mut *tx, token).await?;
@@ -531,7 +546,8 @@ impl AuthService {
         password: &str,
         care: CareRole,
     ) -> Result<(String, Option<String>), AppError> {
-        let invalid_credentials = || AppError::Unauthorized("Invalid email or password.".into());
+        let invalid_credentials =
+            || AppError::refused(Refusal::InvalidCredentials, "Invalid email or password.");
         validation::validate_email(email)?;
         if password.is_empty() || password.len() > 1024 {
             return Err(invalid_credentials());
@@ -702,8 +718,9 @@ impl AuthService {
         care: CareRole,
     ) -> Result<LoginResponseDto, AppError> {
         if ip_jail::is_ip_jailed(&state.redis, ip).await? {
-            return Err(AppError::Forbidden(
-                "Too many failed login attempts from this network. Try again later.".into(),
+            return Err(AppError::refused(
+                Refusal::AttemptsLocked,
+                "Too many failed login attempts from this network. Try again later.",
             ));
         }
 
@@ -712,7 +729,10 @@ impl AuthService {
         let challenge = session_repo::find_pending_challenge_for_update(&mut tx, session_token)
             .await?
             .ok_or_else(|| {
-                AppError::Unauthorized("Invalid or expired verification session.".into())
+                AppError::refused(
+                    Refusal::InvalidVerificationCode,
+                    "Invalid or expired verification session.",
+                )
             })?;
 
         // Fetched once and reused below for the final login response too —
@@ -741,25 +761,27 @@ impl AuthService {
         );
 
         if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-            return Err(AppError::Forbidden(
-                "Too many failed login attempts for this account. Try again later.".into(),
+            return Err(AppError::refused(
+                Refusal::AttemptsLocked,
+                "Too many failed login attempts for this account. Try again later.",
             ));
         }
 
         if Utc::now() > challenge.expires_at {
             session_repo::delete_pending_challenge(&mut *tx, session_token).await?;
             tx.commit().await?;
-            return Err(AppError::Unauthorized(
-                "Verification session expired. Please log in again.".into(),
+            return Err(AppError::refused(
+                Refusal::InvalidVerificationCode,
+                "Verification session expired. Please log in again.",
             ));
         }
 
         if challenge.attempt_count >= challenge.max_attempts {
             session_repo::delete_pending_challenge(&mut *tx, session_token).await?;
             tx.commit().await?;
-            return Err(AppError::Unauthorized(
-                "Too many incorrect attempts for this verification session. Please log in again."
-                    .into(),
+            return Err(AppError::refused(
+                Refusal::InvalidVerificationCode,
+                "Too many incorrect attempts for this verification session. Please log in again.",
             ));
         }
 
@@ -767,8 +789,9 @@ impl AuthService {
             session_repo::increment_challenge_attempts(&mut tx, session_token).await?;
             tx.commit().await?;
             ip_jail::record_failure(&state.redis, ip, &account_key).await?;
-            return Err(AppError::Unauthorized(
-                "Incorrect verification code.".into(),
+            return Err(AppError::refused(
+                Refusal::InvalidVerificationCode,
+                "Incorrect verification code.",
             ));
         }
 
@@ -792,7 +815,8 @@ impl AuthService {
         email: &str,
         password: &str,
     ) -> Result<(String, Option<String>), AppError> {
-        let invalid_credentials = || AppError::Unauthorized("Invalid credentials.".into());
+        let invalid_credentials =
+            || AppError::refused(Refusal::InvalidCredentials, "Invalid credentials.");
         validation::validate_email(email)?;
         if password.is_empty() || password.len() > 1024 {
             return Err(invalid_credentials());
@@ -886,8 +910,9 @@ impl AuthService {
         otp_code: &str,
     ) -> Result<LoginResponseDto, AppError> {
         if ip_jail::is_ip_jailed(&state.redis, ip).await? {
-            return Err(AppError::Forbidden(
-                "Too many failed login attempts from this network. Try again later.".into(),
+            return Err(AppError::refused(
+                Refusal::AttemptsLocked,
+                "Too many failed login attempts from this network. Try again later.",
             ));
         }
 
@@ -896,7 +921,10 @@ impl AuthService {
         let challenge = session_repo::find_pending_challenge_for_update(&mut tx, session_token)
             .await?
             .ok_or_else(|| {
-                AppError::Unauthorized("Invalid or expired verification session.".into())
+                AppError::refused(
+                    Refusal::InvalidVerificationCode,
+                    "Invalid or expired verification session.",
+                )
             })?;
 
         let user = user_repo::find_by_id(&mut *tx, challenge.user_id)
@@ -919,25 +947,27 @@ impl AuthService {
         );
 
         if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-            return Err(AppError::Forbidden(
-                "Too many failed login attempts for this account. Try again later.".into(),
+            return Err(AppError::refused(
+                Refusal::AttemptsLocked,
+                "Too many failed login attempts for this account. Try again later.",
             ));
         }
 
         if Utc::now() > challenge.expires_at {
             session_repo::delete_pending_challenge(&mut *tx, session_token).await?;
             tx.commit().await?;
-            return Err(AppError::Unauthorized(
-                "Verification session expired. Please log in again.".into(),
+            return Err(AppError::refused(
+                Refusal::InvalidVerificationCode,
+                "Verification session expired. Please log in again.",
             ));
         }
 
         if challenge.attempt_count >= challenge.max_attempts {
             session_repo::delete_pending_challenge(&mut *tx, session_token).await?;
             tx.commit().await?;
-            return Err(AppError::Unauthorized(
-                "Too many incorrect attempts for this verification session. Please log in again."
-                    .into(),
+            return Err(AppError::refused(
+                Refusal::InvalidVerificationCode,
+                "Too many incorrect attempts for this verification session. Please log in again.",
             ));
         }
 
@@ -945,8 +975,9 @@ impl AuthService {
             session_repo::increment_challenge_attempts(&mut tx, session_token).await?;
             tx.commit().await?;
             ip_jail::record_failure(&state.redis, ip, &account_key).await?;
-            return Err(AppError::Unauthorized(
-                "Incorrect verification code.".into(),
+            return Err(AppError::refused(
+                Refusal::InvalidVerificationCode,
+                "Incorrect verification code.",
             ));
         }
 
@@ -971,7 +1002,13 @@ impl AuthService {
         )
         .await
         {
-            tracing::warn!(error = ?error, "Admin sign-in audit write failed");
+            // Actionable: an Admin sign-in without its audit row is a gap in
+            // the accountability trail, so it is recorded at ERROR.
+            tracing::warn!(
+                incident = crate::system_error::log_class::FAILURE,
+                error = ?error,
+                "Admin sign-in audit write failed"
+            );
         }
         Ok(response)
     }
@@ -1035,7 +1072,16 @@ impl AuthService {
         if session.rotated_at.is_some() {
             session_repo::revoke_family(&mut *tx, session.token_family_id).await?;
             tx.commit().await?;
-            tracing::warn!(event = "SESSION_REFRESH_REUSE_DETECTED", family_id = %session.token_family_id, "Refresh family revoked");
+            // A rotated refresh token presented again means it was copied:
+            // the family is revoked above, and every Admin is alerted (ERROR
+            // under SECURITY). This row is the request's incident; the 401
+            // below adds no second, generic one.
+            tracing::warn!(
+                incident = crate::system_error::log_class::SECURITY_ALERT,
+                event = "SESSION_REFRESH_REUSE_DETECTED",
+                family_id = %session.token_family_id,
+                "Refresh family revoked"
+            );
             return Err(AppError::Unauthorized(
                 "Refresh token reuse detected; all sessions in this family have been revoked."
                     .into(),
@@ -1043,7 +1089,10 @@ impl AuthService {
         }
         let now = Utc::now();
         if now >= session.expires_at {
-            return Err(AppError::Unauthorized("Refresh token has expired.".into()));
+            return Err(AppError::refused(
+                Refusal::RefreshTokenExpired,
+                "Refresh token has expired.",
+            ));
         }
         let user = user_repo::find_by_id(&mut *tx, session.user_id)
             .await?

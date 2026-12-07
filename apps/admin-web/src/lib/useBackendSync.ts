@@ -28,6 +28,7 @@ import {
   SystemErrorLog,
 } from '@/lib/api';
 import { backendDocToStoreItem, backendPatientToStoreItem, backendGrievanceToStoreItem } from './adminProjection';
+import { parseIncidentSummary, storeStatus, type IncidentSummary } from './incidentSummary';
 
 export { backendDocToStoreItem, backendPatientToStoreItem, backendGrievanceToStoreItem } from './adminProjection';
 
@@ -41,12 +42,6 @@ export { backendDocToStoreItem, backendPatientToStoreItem, backendGrievanceToSto
 // (when the backend could capture one via `#[track_caller]`) is the "code
 // snippet" field.
 export function backendSystemErrorToStoreItem(log: SystemErrorLog): AppErrorLogItem {
-  const statusMap: Record<SystemErrorLog['status'], AppErrorLogItem['status']> = {
-    OPEN: 'UNRESOLVED',
-    ACKNOWLEDGED: 'INVESTIGATING',
-    RESOLVED: 'RESOLVED',
-    IGNORED: 'RESOLVED',
-  };
   return {
     id: log.id,
     traceId: log.trace_id,
@@ -74,7 +69,7 @@ export function backendSystemErrorToStoreItem(log: SystemErrorLog): AppErrorLogI
     errorCode: log.error_code || log.status,
     errorMessage: log.error_message + (log.client_context?.source === 'deferred_startup_report' ? ' Deferred startup report; associated doctor is the uploader.' : '') + (typeof log.client_context?.startup_reference === 'string' ? ` Startup reference: ${log.client_context.startup_reference}` : ''),
     stackTrace: log.stack_trace || '(no source-code location was captured for this incident)',
-    status: statusMap[log.status],
+    status: storeStatus(log.status),
     resolvedAt: log.resolved_at,
     resolutionNote: log.resolution_note,
     occurrenceCount: log.occurrence_count,
@@ -94,7 +89,8 @@ export interface ModalitySplit {
 interface BackendSyncCallbacks {
   onDoctorsUpdate: (merge: Record<string, DoctorHistoryItem>) => void;
   onPatientsUpdate: (merge: Record<string, PatientRecordItem>) => void;
-  onLogsUpdate: (logs: AppErrorLogItem[]) => void;
+  /** Rows for the page, and the whole-table counts (null from a backend without them). */
+  onLogsUpdate: (logs: AppErrorLogItem[], summary: IncidentSummary | null) => void;
   onGrievancesUpdate: (grvs: GrievanceItem[]) => void;
   onOverviewUpdate: (overview: AdminOverview) => void;
   onCommandTelemetryUpdate: (telemetry: CommandTelemetry) => void;
@@ -142,7 +138,7 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
   // any other consumer of the logs feed) accurate everywhere, matching the
   // backend's own system_error_logs state rather than whatever page the
   // admin last happened to visit.
-  jobs.push(async()=>{const feed=await getSystemErrors();if(current())cbRef.current.onLogsUpdate(feed.items.map(backendSystemErrorToStoreItem));});
+  jobs.push(async()=>{const feed=await getSystemErrors();if(current())cbRef.current.onLogsUpdate(feed.items.map(backendSystemErrorToStoreItem),parseIncidentSummary(feed.summary));});
   if(activePage==='grievances')jobs.push(async()=>{const rows=await getAdminGrievances();if(current())cbRef.current.onGrievancesUpdate(rows.map(backendGrievanceToStoreItem));});
   if(activePage==='command')jobs.push(async()=>{const result=await getCommandTelemetry();if(current())cbRef.current.onCommandTelemetryUpdate(result);});
   // Unconditional, same reasoning as the system-errors job above: the

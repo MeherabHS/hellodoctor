@@ -84,6 +84,8 @@ mod facilities;
 mod free_booking;
 #[path = "cases/grievance_appeals.rs"]
 mod grievance_appeals;
+#[path = "cases/incident_noise.rs"]
+mod incident_noise;
 #[path = "cases/intake_removal_and_doctor_window.rs"]
 mod intake_removal_and_doctor_window;
 #[path = "cases/notification_localization_preferences.rs"]
@@ -16996,6 +16998,7 @@ async fn test_milestone_deduplicated_errors_preserve_each_consultation_request(p
                 conversation: None,
                 retention_days: 5,
             })),
+            incident_reported: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         let group = REQUEST_CONTEXT
             .scope(context, async {

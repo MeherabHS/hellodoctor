@@ -21,6 +21,7 @@ import { PeerNavigators } from '@/components/people/PeerNavigators';
 import { CommandCenter } from '@/components/operations/CommandCenter';
 import { SlotMatrix } from '@/components/operations/SlotMatrix';
 import { IncidentsPage } from '@/components/operations/IncidentsPage';
+import { incidentCounts, type IncidentSummary } from '@/lib/incidentSummary';
 import { AuditPage } from '@/components/operations/AuditPage';
 import { GrievancesPage } from '@/components/operations/GrievancesPage';
 import { FacilityManager } from '@/components/facilities/FacilityManager';
@@ -99,6 +100,7 @@ function AdminPortalContent() {
   const [doctorStore, setDoctorStore] = useState<Record<string, DoctorHistoryItem>>({});
   const [patientStore, setPatientStore] = useState<Record<string, PatientRecordItem>>({});
   const [errorLogs, setErrorLogs] = useState<AppErrorLogItem[]>([]);
+  const [incidentSummary, setIncidentSummary] = useState<IncidentSummary | null>(null);
   const [grievances, setGrievances] = useState<GrievanceItem[]>([]);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [commandTelemetry, setCommandTelemetry] = useState<CommandTelemetry | null>(null);
@@ -150,8 +152,9 @@ function AdminPortalContent() {
     onPatientsUpdate: (backendPatients) => {
       setPatientStore(backendPatients);
     },
-    onLogsUpdate: (backendLogs) => {
+    onLogsUpdate: (backendLogs, summary) => {
       setErrorLogs(backendLogs);
+      setIncidentSummary(summary);
     },
     onGrievancesUpdate: (backendGrvs) => {
       setGrievances(backendGrvs);
@@ -438,7 +441,9 @@ function AdminPortalContent() {
   }
 
   // Counters
-  const unresolvedLogsCount = errorLogs.filter((l) => l.status !== 'RESOLVED').length;
+  // Badges show actionable incidents only (unresolved ERROR/CRITICAL, whole
+  // table, IGNORED excluded): see lib/incidentSummary.ts.
+  const unresolvedLogsCount = incidentCounts(incidentSummary, errorLogs).actionable;
   const pendingGrievancesCount = grievances.filter((g) => g.status === 'PENDING_REVIEW' || g.status === 'UNDER_INVESTIGATION').length;
 
   // Filtered lists
@@ -466,7 +471,7 @@ function AdminPortalContent() {
     if (logQuickFilter === 'critical' && log.severity !== 'CRITICAL') return false;
     if (logQuickFilter === 'webrtc' && log.subsystem !== 'AGORA_RTC') return false;
     if (logQuickFilter === 'offline' && log.subsystem !== 'SYNC_OFFLINE_CACHE') return false;
-    if (logQuickFilter === 'unresolved' && log.status === 'RESOLVED') return false;
+    if (logQuickFilter === 'unresolved' && (log.status === 'RESOLVED' || log.status === 'IGNORED')) return false;
 
     if (logSeverityFilter !== 'ALL' && log.severity !== logSeverityFilter) return false;
     if (logSubsystemFilter !== 'ALL' && log.subsystem !== logSubsystemFilter) return false;
@@ -740,6 +745,7 @@ function AdminPortalContent() {
             <div className="admin-page-view active" id="adminPage_logs">
               <IncidentsPage
                 logs={errorLogs}
+                summary={incidentSummary}
                 filtered={filteredLogs}
                 search={logSearchQuery} setSearch={setLogSearchQuery}
                 severity={logSeverityFilter} setSeverity={setLogSeverityFilter}

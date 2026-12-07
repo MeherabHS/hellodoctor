@@ -54,8 +54,9 @@ pub async fn global_guard_middleware(
         .await?;
         match ip_jail::is_ip_jailed(&state.redis, &ip).await {
             Ok(true) => {
-                return Err(crate::error::AppError::Forbidden(
-                    "Too many attempts. Please try again later.".into(),
+                return Err(crate::error::AppError::refused(
+                    crate::error::Refusal::AttemptsLocked,
+                    "Too many attempts. Please try again later.",
                 ));
             }
             Ok(false) => {}

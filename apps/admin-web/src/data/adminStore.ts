@@ -100,7 +100,8 @@ export interface AppErrorLogItem {
   errorCode: string;
   errorMessage: string;
   stackTrace: string;
-  status: 'UNRESOLVED' | 'INVESTIGATING' | 'RESOLVED';
+  /** IGNORED is kept distinct: it is closed, but never counted as resolved. */
+  status: 'UNRESOLVED' | 'INVESTIGATING' | 'RESOLVED' | 'IGNORED';
   resolvedAt: string | null;
   resolutionNote: string | null;
   occurrenceCount: number;

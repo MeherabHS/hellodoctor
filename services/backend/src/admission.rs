@@ -337,9 +337,11 @@ impl Admission {
         *last = Some(now);
         drop(last);
         // One dependency incident per 30 seconds, not one DB write per reject.
+        // ERROR: the rate-limit store is the abuse boundary and fails closed,
+        // so while it is down requests are refused; that needs an operator.
         crate::system_error::report(
             crate::system_error::ErrorEvent::new(
-                crate::domain::models::ErrorSeverity::Warning,
+                crate::domain::models::ErrorSeverity::Error,
                 "REDIS",
                 "Admission::RateLimitStore",
                 "RATE_LIMIT_SERVICE_UNAVAILABLE",
@@ -422,18 +424,39 @@ pub fn reject(status: StatusCode, cost: Cost, reason: &'static str) -> Response 
     response.extensions_mut().insert(EarlyRejection);
     // The client gets the generic sentence above; the Admin incident log gets
     // the actual cause, so an operator sees why a request was turned away.
+    let info = crate::error::ErrorResponseInfo::new(
+        code,
+        format!(
+            "{} [admission: {reason}, {} requests]",
+            rejection_cause(reason),
+            cost.label()
+        ),
+        rejection_disposition(status, reason),
+    );
+    // Every caller reports a limiter outage through `report_limiter_outage`
+    // (one incident per 30 s), so the per-request 503 adds no second row.
+    let info = if reason == "limiter_unavailable" {
+        info.reported()
+    } else {
+        info
+    };
+    response.extensions_mut().insert(info);
     response
-        .extensions_mut()
-        .insert(crate::error::ErrorResponseInfo {
-            code,
-            message: format!(
-                "{} [admission: {reason}, {} requests]",
-                rejection_cause(reason),
-                cost.label()
-            ),
-            already_reported: false,
-        });
-    response
+}
+
+/// Incident policy for an admission rejection: a rate limit is a normal
+/// answer, a failed web challenge may be probing, a limiter outage or a
+/// missing challenge configuration is a failure, and load shedding is the
+/// protection working.
+fn rejection_disposition(status: StatusCode, reason: &str) -> crate::error::IncidentDisposition {
+    use crate::error::IncidentDisposition::*;
+    match (status, reason) {
+        (StatusCode::TOO_MANY_REQUESTS, _) => Expected,
+        (_, "limiter_unavailable" | "web_challenge_unavailable") => Failure,
+        (StatusCode::FORBIDDEN, _) => Security,
+        (StatusCode::BAD_REQUEST, _) => Unclassified,
+        _ => Degradation,
+    }
 }
 
 /// Operator-facing explanation of an admission `reason` label.
@@ -821,6 +844,31 @@ mod tests {
             !body.contains("lane_rate_limit"),
             "cause must not reach the client"
         );
+    }
+
+    /// Routine rate limiting is not an incident; a limiter outage is
+    /// actionable but recorded once by `report_limiter_outage`, not per
+    /// rejected request; load shedding stays visible as degradation.
+    #[test]
+    fn rejections_carry_their_incident_policy() {
+        use crate::error::{ErrorResponseInfo, IncidentDisposition};
+        let info = |status: StatusCode, reason: &'static str| {
+            reject(status, Cost::Normal, reason)
+                .extensions()
+                .get::<ErrorResponseInfo>()
+                .cloned()
+                .unwrap()
+        };
+        let limited = info(StatusCode::TOO_MANY_REQUESTS, "ip_budget");
+        assert_eq!(limited.disposition, IncidentDisposition::Expected);
+        let outage = info(StatusCode::SERVICE_UNAVAILABLE, "limiter_unavailable");
+        assert_eq!(outage.disposition, IncidentDisposition::Failure);
+        assert!(outage.already_reported);
+        let shed = info(StatusCode::SERVICE_UNAVAILABLE, "ordinary_concurrency");
+        assert_eq!(shed.disposition, IncidentDisposition::Degradation);
+        assert!(!shed.already_reported);
+        let challenge = info(StatusCode::FORBIDDEN, "web_challenge");
+        assert_eq!(challenge.disposition, IncidentDisposition::Security);
     }
 
     #[test]

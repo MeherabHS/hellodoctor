@@ -1,6 +1,6 @@
 use crate::domain::ids::{DoctorProfileId, PatientProfileId, UserId};
 use crate::domain::models::UserRole;
-use crate::error::AppError;
+use crate::error::{AppError, Refusal};
 use crate::repository::AppState;
 use axum::extract::{FromRef, FromRequestParts};
 use axum::http::request::Parts;
@@ -42,7 +42,10 @@ impl AuthContext {
         let profile = crate::repository::patient_repo::find_by_user_id(&mut *tx, self.user_id)
             .await?
             .ok_or_else(|| {
-                AppError::NotFound("No patient profile is associated with this account.".into())
+                AppError::refused(
+                    Refusal::ProfileIncomplete,
+                    "No patient profile is associated with this account.",
+                )
             })?;
         tx.commit().await?;
         Ok(profile.id)
@@ -92,7 +95,10 @@ impl AuthContext {
         let profile = crate::repository::doctor_repo::find_by_user_id(&mut *tx, self.user_id)
             .await?
             .ok_or_else(|| {
-                AppError::NotFound("No doctor profile is associated with this account.".into())
+                AppError::refused(
+                    Refusal::ProfileIncomplete,
+                    "No doctor profile is associated with this account.",
+                )
             })?;
         tx.commit().await?;
         Ok(profile.id)
@@ -107,8 +113,9 @@ impl AuthContext {
             .await?
             .ok_or_else(|| AppError::NotFound("Doctor profile not found.".into()))?;
         if self.role != UserRole::Doctor || !profile.is_professionally_verified() {
-            return Err(AppError::Forbidden(
-                "Professional verification is required for clinical access.".into(),
+            return Err(AppError::refused(
+                Refusal::VerificationPending,
+                "Professional verification is required for clinical access.",
             ));
         }
         tx.commit().await?;
