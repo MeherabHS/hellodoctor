@@ -268,9 +268,11 @@ export interface AdminGrievance {
  * exception if a caller leaves it unhandled (client-incidents.ts `unexpected`).
  */
 export class ApiRequestError extends Error {
-  constructor(public readonly status: number, message: string) {
+  readonly status: number;
+  constructor(status: number, message: string) {
     super(message);
     this.name = 'ApiRequestError';
+    this.status = status;
   }
 }
 
