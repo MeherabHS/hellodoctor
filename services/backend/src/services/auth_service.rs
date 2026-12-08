@@ -282,11 +282,12 @@ impl AuthService {
             })?;
         let documents = if challenge.flow == "REGISTER" {
             let documents = legal_repo::list_current(&mut *tx).await?;
+            // PATIENT_DATA_RIGHTS stopped being offered in migration
+            // 20261222000025: its content is in the Privacy Policy.
             let types = [
                 "PATIENT_DATA_SHARING_CONSENT",
                 "PATIENT_TERMS",
                 "PATIENT_PRIVACY_NOTICE",
-                "PATIENT_DATA_RIGHTS",
             ];
             let required: Vec<_> = documents
                 .into_iter()
@@ -302,7 +303,7 @@ impl AuthService {
                     a.document_type == doc.document_type.as_str() && a.version == doc.version
                 })
             }) {
-                return Err(AppError::Validation("Read and acknowledge the current Patient terms, privacy policy, data rights and care-data consent before registration.".into()));
+                return Err(AppError::Validation("Read and accept the current Terms of Service, Privacy Policy and Patient Consent before registration.".into()));
             }
             required
         } else {

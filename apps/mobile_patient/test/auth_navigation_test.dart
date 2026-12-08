@@ -22,7 +22,6 @@ const documentTypes = [
   'PATIENT_DATA_SHARING_CONSENT',
   'PATIENT_TERMS',
   'PATIENT_PRIVACY_NOTICE',
-  'PATIENT_DATA_RIGHTS',
 ];
 
 Finder field(String label) => find.descendant(
@@ -143,6 +142,14 @@ void main() {
           await tester.enterText(field('Phone number'), '0712345678');
           await tester.ensureVisible(field('Address'));
           await tester.enterText(field('Address'), 'Kilimani, Nairobi');
+          // The documents are ticked on the Create account form.
+          for (final type in documentTypes) {
+            final tick = find.byKey(ValueKey('patient-legal-$type'));
+            await tester.ensureVisible(tick);
+            await tester.pumpAndSettle();
+            await tester.tap(tick);
+            await tester.pump();
+          }
         }
         await tester.enterText(field('Email address'), 'patient.y@example.com');
         await tester.enterText(
@@ -156,15 +163,8 @@ void main() {
         expect(find.byType(EmailOtpVerifyPage), findsOneWidget);
         expect(find.byType(PatientShell), findsNothing);
         expect(requests.where((r) => r.path.startsWith('/patients/')), isEmpty);
-        if (registration) {
-          expect(find.byType(Checkbox), findsNWidgets(4));
-          for (var index = 0; index < 4; index++) {
-            final checkbox = find.byType(Checkbox).at(index);
-            await tester.ensureVisible(checkbox);
-            await tester.tap(checkbox);
-            await tester.pump();
-          }
-        }
+        // Nothing to tick on the code screen.
+        expect(find.byType(Checkbox), findsNothing);
         await tester.enterText(field('Verification code'), '123456');
         final verify = find.widgetWithText(FilledButton, 'Verify and continue');
         await tester.ensureVisible(verify);

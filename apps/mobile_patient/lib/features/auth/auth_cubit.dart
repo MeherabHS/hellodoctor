@@ -33,11 +33,16 @@ class EmailChallengeSent extends AuthState {
       {required this.challengeToken,
       required this.expiresInSeconds,
       required this.registration,
-      this.debugOtpCode});
+      this.debugOtpCode,
+      this.acceptedDocuments = const []});
   final String challengeToken;
   final int expiresInSeconds;
   final bool registration;
   final String? debugOtpCode;
+
+  /// Registration only: the legal documents (type and version) ticked on
+  /// the Create account form, recorded when the code is verified.
+  final List<Map<String, String>> acceptedDocuments;
 }
 
 class SignedIn extends AuthState {
@@ -156,7 +161,8 @@ class AuthCubit extends Cubit<AuthState> {
       {required String fullName,
       required String dateOfBirth,
       required String gender,
-      required String residentialAddress}) async {
+      required String residentialAddress,
+      required List<Map<String, String>> acceptedDocuments}) async {
     if (_busy) return;
     final missing = registrationFieldError(
         fullName: fullName,
@@ -189,6 +195,7 @@ class AuthCubit extends Cubit<AuthState> {
           challengeToken: result.challengeToken,
           expiresInSeconds: result.expiresInSeconds,
           registration: true,
+          acceptedDocuments: List.unmodifiable(acceptedDocuments),
           debugOtpCode: developmentOtpEnabled(
                   environment: const String.fromEnvironment('ENVIRONMENT'),
                   flag: const bool.fromEnvironment('DEV_AUTH_OTP_ENABLED'))
