@@ -61,6 +61,7 @@ use std::collections::BTreeSet;
 // Re-expand for the additive 6E quiz-revision migration, 20261128000001.
 // Re-expand for 6F's restricted Patient quiz functions (20261129000001).
 // Re-expand for the website Patient legal documents (20261222000025).
+// Re-expand for the website Doctor legal documents (20261222000026).
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -140,7 +140,10 @@ async fn current_patient_documents_are_the_website_texts(pool: PgPool) {
         "Resend",
         "Firebase Cloud Messaging",
     ] {
-        assert!(privacy.contains(provider), "Privacy Policy names {provider}");
+        assert!(
+            privacy.contains(provider),
+            "Privacy Policy names {provider}"
+        );
     }
 }
 
