@@ -29,7 +29,7 @@ void main() {
     tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
     tester.view.padding = const FakeViewPadding(top: 24);
     addTearDown(tester.view.reset);
-    final auth = AuthCubit(ApiClient(dio: Dio()));
+    final auth = AuthCubit(ApiClient(dio: _legalOnlyDio()));
     addTearDown(auth.close);
     await tester.pumpWidget(MaterialApp(
         theme: PatientTokens.theme(),
@@ -103,3 +103,48 @@ void main() {
     await expectReachable(tester, 'Log in');
   });
 }
+
+/// The Create account form loads the sign-up documents; this answers that
+/// request (with realistic titles, so the rows are part of the layout check).
+/// Nothing else is requested, because no primary action is pressed.
+Dio _legalOnlyDio() {
+  final dio = Dio(BaseOptions(baseUrl: 'http://localhost/api/v1'));
+  dio.interceptors.add(
+    InterceptorsWrapper(
+      onRequest: (r, h) {
+        if (r.path != '/legal/documents') {
+          throw StateError('Unexpected request: ${r.path}');
+        }
+        h.resolve(
+          Response(
+            requestOptions: r,
+            statusCode: 200,
+            data: {'success': true, 'data': _documents},
+          ),
+        );
+      },
+    ),
+  );
+  return dio;
+}
+
+const _documents = [
+  {
+    'document_type': 'PATIENT_DATA_SHARING_CONSENT',
+    'version': '2.1',
+    'title': 'Patient Telemedicine and Health Data Consent',
+    'body': 'Consent',
+  },
+  {
+    'document_type': 'PATIENT_TERMS',
+    'version': '2.1',
+    'title': 'AfyaMkononi Terms of Service',
+    'body': 'Terms',
+  },
+  {
+    'document_type': 'PATIENT_PRIVACY_NOTICE',
+    'version': '2.1',
+    'title': 'AfyaMkononi Privacy Policy',
+    'body': 'Privacy',
+  },
+];

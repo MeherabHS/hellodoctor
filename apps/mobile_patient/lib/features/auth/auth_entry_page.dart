@@ -1,16 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/legal/legal_links.dart';
+import '../../core/network/api_client.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/patient_widgets.dart';
 import 'auth_cubit.dart';
 import 'auth_scene.dart';
 import 'email_otp_verify_page.dart';
 import 'forgot_password_page.dart';
+import 'registration_legal_section.dart';
 
 class AuthEntryPage extends StatefulWidget {
-  const AuthEntryPage({super.key, required this.auth});
+  const AuthEntryPage({super.key, required this.auth, this.onOpenPage});
   final AuthCubit auth;
+
+  /// Replaces the browser launch for a legal page (tests).
+  final void Function(LegalWebPage page)? onOpenPage;
   @override
   State<AuthEntryPage> createState() => _AuthEntryPageState();
 }
@@ -20,15 +25,94 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
   final email = TextEditingController();
   final phone = TextEditingController();
   final password = TextEditingController();
+  final confirmPassword = TextEditingController();
   final fullName = TextEditingController();
   final dateOfBirth = TextEditingController();
   final address = TextEditingController();
   String gender = 'OTHER';
+
+  /// Patient documents ticked on the Create account form (loaded when the
+  /// form opens). Null while loading or after a failed load.
+  List<PatientLegalDocument>? legalDocuments;
+  String? legalLoadError, formError;
+
+  /// [PatientLegalDocument.key]s (type and version) of the ticked documents.
+  final Set<String> accepted = {};
+
+  Future<void> _loadLegalDocuments() async {
+    const unavailable = 'Unable to load the terms and consent documents.';
+    setState(() => legalLoadError = null);
+    String? problem;
+    List<PatientLegalDocument>? docs;
+    try {
+      final response = await widget.auth.api.get('/legal/documents');
+      docs = patientLegalDocuments(response.data['data']);
+      if (docs.isEmpty) {
+        docs = null;
+        problem = unavailable;
+      }
+    } on ApiException catch (e) {
+      problem = e.userMessage;
+    } catch (_) {
+      problem = unavailable;
+    }
+    if (!mounted) return;
+    setState(() {
+      legalDocuments = docs;
+      legalLoadError = problem;
+    });
+  }
+
+  void _openRegister() {
+    setState(() {
+      register = true;
+      formError = null;
+    });
+    if (legalDocuments == null) _loadLegalDocuments();
+  }
+
+  /// Back from the code screen. The server refuses a document version that
+  /// is no longer current, so reload: a newer version shows unticked.
+  void _returnedFromCode() {
+    navigated = false;
+    if (mounted && register) _loadLegalDocuments();
+  }
+
+  void _openLogin() {
+    setState(() {
+      register = false;
+      formError = null;
+    });
+  }
+
+  /// The password typed a second time must match (the server only gets one).
+  String? _confirmProblem() {
+    if (confirmPassword.text.isEmpty) return 'Confirm your password.';
+    if (confirmPassword.text != password.text) {
+      return 'Passwords do not match.';
+    }
+    return null;
+  }
+
+  /// Why the ticks block sign-up, or null when every document is ticked.
+  String? _legalProblem() {
+    final docs = legalDocuments;
+    if (docs == null) {
+      return 'The terms and consent documents could not be loaded. '
+          'Check your connection and retry.';
+    }
+    if (docs.any((d) => !accepted.contains(d.key))) {
+      return 'Tick each document under Terms and consent to continue.';
+    }
+    return null;
+  }
+
   @override
   void dispose() {
     email.dispose();
     phone.dispose();
     password.dispose();
+    confirmPassword.dispose();
     fullName.dispose();
     dateOfBirth.dispose();
     address.dispose();
@@ -37,12 +121,27 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
 
   void submit() {
     if (register) {
+      // Field errors come first (the cubit reports them), then the password
+      // confirmation, then the ticks.
+      final fieldError = registrationFieldError(
+          fullName: fullName.text,
+          phone: phone.text,
+          email: email.text,
+          dateOfBirth: dateOfBirth.text,
+          residentialAddress: address.text,
+          password: password.text);
+      final problem =
+          fieldError == null ? _confirmProblem() ?? _legalProblem() : null;
+      setState(() => formError = problem);
+      if (problem != null) return;
+      final docs = legalDocuments ?? const <PatientLegalDocument>[];
       widget.auth.requestPatientRegistration(
           email.text, phone.text, password.text,
           fullName: fullName.text,
           dateOfBirth: dateOfBirth.text,
           gender: gender,
-          residentialAddress: address.text);
+          residentialAddress: address.text,
+          acceptedDocuments: [for (final d in docs) d.acceptance]);
     } else {
       widget.auth.requestPatientLogin(email.text, password.text);
     }
@@ -73,12 +172,13 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
                     .push(MaterialPageRoute(
                         builder: (_) => EmailOtpVerifyPage(
                             auth: widget.auth, challenge: state)))
-                    .then((_) => navigated = false);
+                    .then((_) => _returnedFromCode());
               }
             },
             builder: (context, state) {
               final busy = state is AuthBusy;
-              final error = state is AuthFailure ? state.message : null;
+              final error =
+                  formError ?? (state is AuthFailure ? state.message : null);
               return register
                   ? _registerScene(context, busy, error)
                   : _loginScene(context, busy, error);
@@ -200,9 +300,7 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
                               style: TextStyle(
                                   fontSize: 12.5, color: AuthColors.body)),
                           GestureDetector(
-                              onTap: busy
-                                  ? null
-                                  : () => setState(() => register = true),
+                              onTap: busy ? null : _openRegister,
                               child: const Text('Create an account',
                                   style: TextStyle(
                                       fontSize: 12.5,
@@ -220,7 +318,61 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
         ),
       );
 
+  static const _genders = [
+    ('FEMALE', 'Female'),
+    ('MALE', 'Male'),
+    ('OTHER', 'Other'),
+  ];
+
+  /// Female / Male / Other side by side: one tap instead of opening a list.
+  Widget _genderChoice(bool busy) {
+    return Row(
+      children: [
+        for (final (value, label) in _genders) ...[
+          if (value != _genders.first.$1) const SizedBox(width: 8),
+          Expanded(child: _genderOption(value, label, busy)),
+        ],
+      ],
+    );
+  }
+
+  Widget _genderOption(String value, String label, bool busy) {
+    final selected = gender == value;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        key: ValueKey('gender-$value'),
+        onTap: busy ? null : () => setState(() => gender = value),
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          height: 44,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected
+                ? AuthColors.link
+                : Colors.white.withValues(alpha: .55),
+            border: Border.all(
+              color: selected ? AuthColors.link : AuthColors.fieldBorder,
+            ),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: selected ? Colors.white : AuthColors.title,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// "Create your AfyaMkononi account": cream card over the countryside scene.
+  /// Labels sit inside the fields and the intro paragraph is left out, to keep
+  /// the form short (product owner, 2026-12-08).
   ///
   /// The supplied design shows four fields (name, phone, optional email,
   /// password). Registration here also needs a required email, date of birth,
@@ -249,10 +401,14 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
             labelColor: AuthColors.title,
             fillColor: Colors.white.withValues(alpha: .55),
             borderColor: AuthColors.fieldBorder,
-            borderRadius: 14);
+            borderRadius: 14,
+            floatingLabel: true);
     return AuthScene(
       name: 'register',
       headerRows: 474,
+      // Half-size artwork: the form below is long.
+      headerScale: .5,
+      overlap: 12,
       topColor: const Color(0xFFFEF6E6),
       sideMargin: 24,
       child: Container(
@@ -270,12 +426,6 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
                       fontWeight: FontWeight.w800,
                       letterSpacing: -.3,
                       color: AuthColors.title)),
-              const SizedBox(height: 6),
-              const Text(
-                  'Join AfyaMkononi to access healthcare services, testing, '
-                  'treatment, and support — all in one place.',
-                  style: TextStyle(
-                      fontSize: 13, height: 1.4, color: AuthColors.body)),
               const SizedBox(height: 16),
               f('Full name', fullName, 'Enter your full name',
                   Icons.person_outline_rounded),
@@ -313,25 +463,7 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
                         color: AuthColors.title)),
               ]),
               const SizedBox(height: 7),
-              DropdownButtonFormField<String>(
-                  initialValue: gender,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                      fillColor: Colors.white.withValues(alpha: .55),
-                      enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide:
-                              const BorderSide(color: AuthColors.fieldBorder))),
-                  items: const [
-                    DropdownMenuItem(value: 'FEMALE', child: Text('Female')),
-                    DropdownMenuItem(value: 'MALE', child: Text('Male')),
-                    DropdownMenuItem(value: 'OTHER', child: Text('Other'))
-                  ],
-                  onChanged: busy
-                      ? null
-                      : (v) {
-                          if (v != null) setState(() => gender = v);
-                        }),
+              _genderChoice(busy),
               const SizedBox(height: 12),
               f('Create password', password, 'Enter a strong password',
                   Icons.lock_outline_rounded,
@@ -342,6 +474,27 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
                   'letters, a number and a symbol.',
                   style: TextStyle(
                       fontSize: 11.5, height: 1.35, color: AuthColors.body)),
+              const SizedBox(height: 12),
+              f('Confirm password', confirmPassword, 'Re-enter your password',
+                  Icons.lock_outline_rounded,
+                  obscure: _obscure, suffix: _eye()),
+              const SizedBox(height: 16),
+              RegistrationLegalSection(
+                documents: legalDocuments,
+                loadError: legalLoadError,
+                accepted: accepted,
+                enabled: !busy,
+                onChanged: (key, value) => setState(() {
+                  if (value) {
+                    accepted.add(key);
+                  } else {
+                    accepted.remove(key);
+                  }
+                  formError = null;
+                }),
+                onRetry: _loadLegalDocuments,
+                onOpenPage: widget.onOpenPage,
+              ),
               _error(error),
               const SizedBox(height: 16),
               AuthPrimaryButton(
@@ -350,19 +503,12 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
                   busy: busy,
                   onPressed: busy ? null : submit),
               const SizedBox(height: 10),
-              const RegistrationLegalNotice(
-                  text: 'By creating an account you agree to the AfyaMkononi '
-                      'Terms of Service and Privacy Policy.',
-                  pages: patientRegistrationPages,
-                  textColor: AuthColors.body,
-                  linkColor: AuthColors.link),
-              const SizedBox(height: 10),
               Center(
                   child: Wrap(alignment: WrapAlignment.center, children: [
                 const Text('Already have an account? ',
                     style: TextStyle(fontSize: 13, color: AuthColors.body)),
                 GestureDetector(
-                    onTap: busy ? null : () => setState(() => register = false),
+                    onTap: busy ? null : _openLogin,
                     child: const Text('Log in',
                         style: TextStyle(
                             fontSize: 13,

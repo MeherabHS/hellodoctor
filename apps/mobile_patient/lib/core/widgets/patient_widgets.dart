@@ -302,7 +302,8 @@ class PatientField extends StatelessWidget {
       this.prefixIcon,
       this.fillColor,
       this.borderColor,
-      this.borderRadius});
+      this.borderRadius,
+      this.floatingLabel = false});
   final String label;
   final TextEditingController controller;
   final String? hint, errorText;
@@ -324,6 +325,10 @@ class PatientField extends StatelessWidget {
   final IconData? prefixIcon;
   final Color? fillColor, borderColor;
   final double? borderRadius;
+
+  /// The label sits inside the field and moves up while typing, instead of a
+  /// line above it (shorter forms); [labelIcon] then leads the field.
+  final bool floatingLabel;
   @override
   Widget build(BuildContext context) {
     OutlineInputBorder? border(Color? color, [double width = 1]) =>
@@ -334,52 +339,70 @@ class PatientField extends StatelessWidget {
                     BorderRadius.circular(borderRadius ?? PatientTokens.radius),
                 borderSide: BorderSide(
                     color: color ?? PatientTokens.border, width: width));
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        if (labelIcon != null) ...[
-          Icon(labelIcon, size: 19, color: labelColor),
-          const SizedBox(width: 8),
-        ],
-        Flexible(
-          child: Text.rich(
-              TextSpan(text: label, children: [
-                if (labelSuffix != null)
-                  TextSpan(
-                      text: ' $labelSuffix',
-                      style: const TextStyle(fontWeight: FontWeight.w400)),
-                if (requiredMark)
-                  const TextSpan(
-                      text: ' *',
-                      style: TextStyle(
-                          color: PatientTokens.danger,
-                          fontWeight: FontWeight.w800)),
-              ]),
+    final title = Text.rich(
+      TextSpan(
+        text: label,
+        children: [
+          if (labelSuffix != null)
+            TextSpan(
+              text: ' $labelSuffix',
+              style: const TextStyle(fontWeight: FontWeight.w400),
+            ),
+          if (requiredMark)
+            const TextSpan(
+              text: ' *',
               style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: labelColor)),
+                color: PatientTokens.danger,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+        ],
+      ),
+      style: TextStyle(
+        fontSize: floatingLabel ? 14 : 13,
+        fontWeight: FontWeight.w600,
+        color: labelColor,
+      ),
+    );
+    final icon = floatingLabel ? labelIcon : prefixIcon;
+    final iconColor = floatingLabel ? labelColor : PatientTokens.hint;
+    final prefix = icon == null ? null : Icon(icon, size: 20, color: iconColor);
+    final field = TextField(
+      controller: controller,
+      keyboardType: keyboardType,
+      obscureText: obscureText,
+      readOnly: readOnly,
+      onTap: onTap,
+      onChanged: onChanged,
+      decoration: InputDecoration(
+        label: floatingLabel ? title : null,
+        hintText: hint,
+        suffixIcon: suffixIcon,
+        errorText: errorText,
+        fillColor: fillColor,
+        prefixIcon: prefix,
+        border: border(borderColor),
+        enabledBorder: border(borderColor),
+        focusedBorder: border(PatientTokens.primary, 1.5),
+      ),
+    );
+    if (floatingLabel) return field;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            if (labelIcon != null) ...[
+              Icon(labelIcon, size: 19, color: labelColor),
+              const SizedBox(width: 8),
+            ],
+            Flexible(child: title),
+          ],
         ),
-      ]),
-      const SizedBox(height: 7),
-      TextField(
-          controller: controller,
-          keyboardType: keyboardType,
-          obscureText: obscureText,
-          readOnly: readOnly,
-          onTap: onTap,
-          onChanged: onChanged,
-          decoration: InputDecoration(
-              hintText: hint,
-              suffixIcon: suffixIcon,
-              errorText: errorText,
-              fillColor: fillColor,
-              prefixIcon: prefixIcon == null
-                  ? null
-                  : Icon(prefixIcon, size: 20, color: PatientTokens.hint),
-              border: border(borderColor),
-              enabledBorder: border(borderColor),
-              focusedBorder: border(PatientTokens.primary, 1.5)))
-    ]);
+        const SizedBox(height: 7),
+        field,
+      ],
+    );
   }
 }
 

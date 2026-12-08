@@ -281,10 +281,9 @@ async fn patient_happy_path_via_a_freshly_registered_email_account(pool: PgPool)
             "challenge_token": register_body["data"]["challenge_token"].as_str().unwrap(),
             "otp_code": register_body["data"]["debug_otp_code"].as_str().unwrap(),
             "accepted_documents": [
-                {"type": "PATIENT_DATA_SHARING_CONSENT", "version": "1.0-afyamkononi"},
-                {"type": "PATIENT_TERMS", "version": "1.0-afyamkononi"},
-                {"type": "PATIENT_PRIVACY_NOTICE", "version": "1.0-afyamkononi"},
-                {"type": "PATIENT_DATA_RIGHTS", "version": "1.0"},
+                {"type": "PATIENT_DATA_SHARING_CONSENT", "version": "2.1"},
+                {"type": "PATIENT_TERMS", "version": "2.1"},
+                {"type": "PATIENT_PRIVACY_NOTICE", "version": "2.1"},
             ],
         }),
     )

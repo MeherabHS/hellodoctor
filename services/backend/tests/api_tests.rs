@@ -96,6 +96,8 @@ mod one_email_one_role;
 mod password_reset;
 #[path = "cases/patient_address.rs"]
 mod patient_address;
+#[path = "cases/patient_legal_v2_1.rs"]
+mod patient_legal_v2_1;
 #[path = "cases/patient_quizzes.rs"]
 mod patient_quizzes;
 #[path = "cases/peer_navigators.rs"]
@@ -826,12 +828,16 @@ async fn current_patient_acceptances(pool: &PgPool) -> Value {
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT document_type::text, version FROM legal_documents \
          WHERE is_current AND document_type::text IN \
-         ('PATIENT_DATA_SHARING_CONSENT','PATIENT_TERMS','PATIENT_PRIVACY_NOTICE','PATIENT_DATA_RIGHTS')",
+         ('PATIENT_DATA_SHARING_CONSENT','PATIENT_TERMS','PATIENT_PRIVACY_NOTICE')",
     )
     .fetch_all(pool)
     .await
     .unwrap();
-    assert_eq!(rows.len(), 4, "all four Patient legal documents are seeded");
+    assert_eq!(
+        rows.len(),
+        3,
+        "all three Patient legal documents are seeded"
+    );
     Value::Array(
         rows.into_iter()
             .map(|(t, v)| serde_json::json!({"type": t, "version": v}))

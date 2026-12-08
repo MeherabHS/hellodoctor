@@ -33,9 +33,6 @@ const _peerTerms = LegalWebPage('Peer Navigator Terms', '/peer-terms');
 const _peerConduct =
     LegalWebPage('Peer Navigator Terms', '/peer-terms#conduct-safeguarding');
 
-/// Linked under the Create account form: afyamkononi.app/terms and /privacy.
-const patientRegistrationPages = [_terms, _privacy];
-
 /// The website pages matching a legal document from `GET /legal/documents`.
 /// The ticked document is still the versioned text the server records; these
 /// are its full public versions. Empty for documents that exist only in the
@@ -68,9 +65,16 @@ Future<bool> openLegalWebPage(LegalWebPage page) async {
 /// Tappable `afyamkononi.app/...` links under a consent checkbox.
 class LegalWebLinks extends StatelessWidget {
   const LegalWebLinks(
-      {super.key, required this.pages, required this.color, this.onOpen});
+      {super.key,
+      required this.pages,
+      required this.color,
+      this.onOpen,
+      this.dense = false});
   final List<LegalWebPage> pages;
   final Color color;
+
+  /// Less space above and below each link (inline in a sentence).
+  final bool dense;
 
   /// Replaces the browser launch (tests).
   final void Function(LegalWebPage page)? onOpen;
@@ -88,7 +92,7 @@ class LegalWebLinks extends StatelessWidget {
                 onOpen != null ? onOpen!(page) : openLegalWebPage(page),
             borderRadius: BorderRadius.circular(6),
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
+              padding: EdgeInsets.symmetric(vertical: dense ? 2 : 6),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.open_in_new_rounded, size: 14, color: color),
                 const SizedBox(width: 4),
@@ -107,33 +111,4 @@ class LegalWebLinks extends StatelessWidget {
         ),
     ]);
   }
-}
-
-/// "By registering you agree to ..." with the matching afyamkononi.app pages,
-/// shown under a registration form's submit button. The versioned documents
-/// are still accepted (ticked) later in sign-up; this makes the public
-/// versions visible before any details are entered.
-class RegistrationLegalNotice extends StatelessWidget {
-  const RegistrationLegalNotice(
-      {super.key,
-      required this.text,
-      required this.pages,
-      required this.textColor,
-      required this.linkColor,
-      this.onOpen});
-  final String text;
-  final List<LegalWebPage> pages;
-  final Color textColor;
-  final Color linkColor;
-  final void Function(LegalWebPage page)? onOpen;
-
-  @override
-  Widget build(BuildContext context) =>
-      Column(crossAxisAlignment: CrossAxisAlignment.center, children: [
-        Text(text,
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12, height: 1.35, color: textColor)),
-        const SizedBox(height: 2),
-        LegalWebLinks(pages: pages, color: linkColor, onOpen: onOpen),
-      ]);
 }
