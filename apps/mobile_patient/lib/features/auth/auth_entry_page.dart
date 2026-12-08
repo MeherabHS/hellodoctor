@@ -371,6 +371,8 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
   }
 
   /// "Create your AfyaMkononi account": cream card over the countryside scene.
+  /// Labels sit inside the fields and the intro paragraph is left out, to keep
+  /// the form short (product owner, 2026-12-08).
   ///
   /// The supplied design shows four fields (name, phone, optional email,
   /// password). Registration here also needs a required email, date of birth,
@@ -399,7 +401,8 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
             labelColor: AuthColors.title,
             fillColor: Colors.white.withValues(alpha: .55),
             borderColor: AuthColors.fieldBorder,
-            borderRadius: 14);
+            borderRadius: 14,
+            floatingLabel: true);
     return AuthScene(
       name: 'register',
       headerRows: 474,
@@ -423,12 +426,6 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
                       fontWeight: FontWeight.w800,
                       letterSpacing: -.3,
                       color: AuthColors.title)),
-              const SizedBox(height: 6),
-              const Text(
-                  'Join AfyaMkononi to access healthcare services, testing, '
-                  'treatment, and support — all in one place.',
-                  style: TextStyle(
-                      fontSize: 13, height: 1.4, color: AuthColors.body)),
               const SizedBox(height: 16),
               f('Full name', fullName, 'Enter your full name',
                   Icons.person_outline_rounded),
