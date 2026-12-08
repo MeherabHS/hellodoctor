@@ -155,6 +155,10 @@ void main() {
         await tester.enterText(
             field(registration ? 'Create password' : 'Password'),
             'PatientPassword!2026');
+        if (registration) {
+          await tester.enterText(
+              field('Confirm password'), 'PatientPassword!2026');
+        }
         final submit = find.widgetWithText(
             FilledButton, registration ? 'Create account' : 'Log in');
         await tester.ensureVisible(submit);

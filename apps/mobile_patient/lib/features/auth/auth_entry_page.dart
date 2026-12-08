@@ -25,6 +25,7 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
   final email = TextEditingController();
   final phone = TextEditingController();
   final password = TextEditingController();
+  final confirmPassword = TextEditingController();
   final fullName = TextEditingController();
   final dateOfBirth = TextEditingController();
   final address = TextEditingController();
@@ -84,6 +85,15 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
     });
   }
 
+  /// The password typed a second time must match (the server only gets one).
+  String? _confirmProblem() {
+    if (confirmPassword.text.isEmpty) return 'Confirm your password.';
+    if (confirmPassword.text != password.text) {
+      return 'Passwords do not match.';
+    }
+    return null;
+  }
+
   /// Why the ticks block sign-up, or null when every document is ticked.
   String? _legalProblem() {
     final docs = legalDocuments;
@@ -102,6 +112,7 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
     email.dispose();
     phone.dispose();
     password.dispose();
+    confirmPassword.dispose();
     fullName.dispose();
     dateOfBirth.dispose();
     address.dispose();
@@ -110,7 +121,8 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
 
   void submit() {
     if (register) {
-      // Field errors come first (the cubit reports them), then the ticks.
+      // Field errors come first (the cubit reports them), then the password
+      // confirmation, then the ticks.
       final fieldError = registrationFieldError(
           fullName: fullName.text,
           phone: phone.text,
@@ -118,9 +130,10 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
           dateOfBirth: dateOfBirth.text,
           residentialAddress: address.text,
           password: password.text);
-      final legal = fieldError == null ? _legalProblem() : null;
-      setState(() => formError = legal);
-      if (legal != null) return;
+      final problem =
+          fieldError == null ? _confirmProblem() ?? _legalProblem() : null;
+      setState(() => formError = problem);
+      if (problem != null) return;
       final docs = legalDocuments ?? const <PatientLegalDocument>[];
       widget.auth.requestPatientRegistration(
           email.text, phone.text, password.text,
@@ -427,6 +440,10 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
                   'letters, a number and a symbol.',
                   style: TextStyle(
                       fontSize: 11.5, height: 1.35, color: AuthColors.body)),
+              const SizedBox(height: 12),
+              f('Confirm password', confirmPassword, 'Re-enter your password',
+                  Icons.lock_outline_rounded,
+                  obscure: _obscure, suffix: _eye()),
               const SizedBox(height: 16),
               RegistrationLegalSection(
                 documents: legalDocuments,

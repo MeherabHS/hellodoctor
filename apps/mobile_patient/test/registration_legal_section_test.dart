@@ -168,6 +168,7 @@ void main() {
     await tester.ensureVisible(field('Address'));
     await tester.enterText(field('Address'), 'Kilimani, Nairobi');
     await tester.enterText(field('Create password'), 'PatientPassword!2026');
+    await tester.enterText(field('Confirm password'), 'PatientPassword!2026');
   }
 
   Future<void> tapCreateAccount(WidgetTester tester) async {
@@ -292,6 +293,27 @@ void main() {
     expect(challenge.acceptedDocuments, [
       for (final type in patientTypes) {'type': type, 'version': '2.1'},
     ]);
+  });
+
+  testWidgets('the password must be typed twice, the same both times',
+      (tester) async {
+    await openForm(tester);
+    await fillValidFields(tester);
+    await tickAll(tester);
+    const wrong = [
+      ('', 'Confirm your password.'),
+      ('PatientPassword!2025', 'Passwords do not match.'),
+    ];
+    for (final (typed, message) in wrong) {
+      await tester.enterText(field('Confirm password'), typed);
+      await tapCreateAccount(tester);
+      expect(find.text(message), findsOneWidget);
+      expect(find.byType(EmailOtpVerifyPage), findsNothing);
+    }
+    expect(requests.where((r) => r.path == '/auth/patient/register'), isEmpty);
+    await tester.enterText(field('Confirm password'), 'PatientPassword!2026');
+    await tapCreateAccount(tester);
+    expect(find.byType(EmailOtpVerifyPage), findsOneWidget);
   });
 
   testWidgets('a failed load can be retried and blocks sign-up meanwhile',
