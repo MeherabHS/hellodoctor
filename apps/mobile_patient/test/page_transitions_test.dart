@@ -34,7 +34,9 @@ void main() {
     );
     await tester.tap(find.text('Open'));
     await tester.pump();
-    final route = ModalRoute.of(tester.element(find.text('Next')))!;
+    // The first frame builds the new screen offstage (hero measuring).
+    final next = find.text('Next', skipOffstage: false);
+    final route = ModalRoute.of(tester.element(next))!;
     expect(route.transitionDuration, const Duration(milliseconds: 220));
     expect(
       route.reverseTransitionDuration,
@@ -42,6 +44,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 220));
     expect(route.animation!.status, AnimationStatus.completed);
+    expect(find.text('Next'), findsOneWidget);
 
     Navigator.of(tester.element(find.text('Next'))).pop();
     await tester.pump();

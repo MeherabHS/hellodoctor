@@ -158,6 +158,7 @@ void main() {
         final submit = find.widgetWithText(
             FilledButton, registration ? 'Create account' : 'Log in');
         await tester.ensureVisible(submit);
+        await tester.pumpAndSettle();
         await tester.tap(submit);
         await tester.pumpAndSettle();
         expect(find.byType(EmailOtpVerifyPage), findsOneWidget);
