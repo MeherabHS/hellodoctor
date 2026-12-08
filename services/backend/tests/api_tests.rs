@@ -833,7 +833,11 @@ async fn current_patient_acceptances(pool: &PgPool) -> Value {
     .fetch_all(pool)
     .await
     .unwrap();
-    assert_eq!(rows.len(), 3, "all three Patient legal documents are seeded");
+    assert_eq!(
+        rows.len(),
+        3,
+        "all three Patient legal documents are seeded"
+    );
     Value::Array(
         rows.into_iter()
             .map(|(t, v)| serde_json::json!({"type": t, "version": v}))

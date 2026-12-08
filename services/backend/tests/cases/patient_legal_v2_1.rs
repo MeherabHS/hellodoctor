@@ -103,7 +103,10 @@ async fn current_patient_documents_are_the_website_v2_1_texts(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert!(privacy_len > 20000, "the full Privacy Policy, not a summary");
+    assert!(
+        privacy_len > 20000,
+        "the full Privacy Policy, not a summary"
+    );
 }
 
 #[sqlx::test(migrations = "./migrations")]
