@@ -70,6 +70,8 @@ mod consultation_live_reservation;
 mod consultation_recovery;
 #[path = "cases/cross_account_sweep.rs"]
 mod cross_account_sweep;
+#[path = "cases/doctor_legal_website.rs"]
+mod doctor_legal_website;
 #[path = "cases/doctor_queue_nairobi_day.rs"]
 mod doctor_queue_nairobi_day;
 #[path = "cases/doctor_web_redesign.rs"]
@@ -10313,8 +10315,8 @@ async fn test_doctor_registration_is_pending_and_cannot_set_privileged_fields(po
         "qualifications": ["MBBS"],
         "residential_address": "Nairobi",
         "accepted_documents": [
-            {"type": "DOCTOR_TERMS", "version": "1.0-afyamkononi"},
-            {"type": "PRIVACY_NOTICE", "version": "1.0-afyamkononi"},
+            {"type": "DOCTOR_TERMS", "version": "2.2"},
+            {"type": "PRIVACY_NOTICE", "version": "1.1"},
             {"type": "PROFESSIONAL_VERIFICATION_DECLARATION", "version": "1.0-afyamkononi"},
             {"type": "TELEMEDICINE_PRACTITIONER_POLICY", "version": "1.0-afyamkononi"}
         ]
@@ -10672,8 +10674,8 @@ async fn test_doctor_registration_legal_consent_gate_enforces_current_required_s
         })
     };
     let required_only = serde_json::json!([
-        {"type": "DOCTOR_TERMS", "version": "1.0-afyamkononi"},
-        {"type": "PRIVACY_NOTICE", "version": "1.0-afyamkononi"},
+        {"type": "DOCTOR_TERMS", "version": "2.2"},
+        {"type": "PRIVACY_NOTICE", "version": "1.1"},
         {"type": "PROFESSIONAL_VERIFICATION_DECLARATION", "version": "1.0-afyamkononi"},
         {"type": "TELEMEDICINE_PRACTITIONER_POLICY", "version": "1.0-afyamkononi"}
     ]);
@@ -10692,8 +10694,8 @@ async fn test_doctor_registration_legal_consent_gate_enforces_current_required_s
         "9102",
         "102",
         serde_json::json!([
-            {"type": "DOCTOR_TERMS", "version": "1.0-afyamkononi"},
-            {"type": "PRIVACY_NOTICE", "version": "1.0-afyamkononi"},
+            {"type": "DOCTOR_TERMS", "version": "2.2"},
+            {"type": "PRIVACY_NOTICE", "version": "1.1"},
             {"type": "PROFESSIONAL_VERIFICATION_DECLARATION", "version": "1.0-afyamkononi"}
         ]),
     );
@@ -10718,7 +10720,7 @@ async fn test_doctor_registration_legal_consent_gate_enforces_current_required_s
         "103",
         serde_json::json!([
             {"type": "DOCTOR_TERMS", "version": "0.9"},
-            {"type": "PRIVACY_NOTICE", "version": "1.0-afyamkononi"},
+            {"type": "PRIVACY_NOTICE", "version": "1.1"},
             {"type": "PROFESSIONAL_VERIFICATION_DECLARATION", "version": "1.0-afyamkononi"},
             {"type": "TELEMEDICINE_PRACTITIONER_POLICY", "version": "1.0-afyamkononi"}
         ]),
@@ -10840,8 +10842,8 @@ async fn test_legal_document_version_bump_preserves_history_and_flags_stale(pool
         "qualifications": ["MBBS"],
         "residential_address": "Nairobi",
         "accepted_documents": [
-            {"type": "DOCTOR_TERMS", "version": "1.0-afyamkononi"},
-            {"type": "PRIVACY_NOTICE", "version": "1.0-afyamkononi"},
+            {"type": "DOCTOR_TERMS", "version": "2.2"},
+            {"type": "PRIVACY_NOTICE", "version": "1.1"},
             {"type": "PROFESSIONAL_VERIFICATION_DECLARATION", "version": "1.0-afyamkononi"},
             {"type": "TELEMEDICINE_PRACTITIONER_POLICY", "version": "1.0-afyamkononi"}
         ]
@@ -10866,14 +10868,14 @@ async fn test_legal_document_version_bump_preserves_history_and_flags_stale(pool
 
     // Bump DOCTOR_TERMS to a new current version.
     sqlx::query(
-        "UPDATE legal_documents SET is_current=false WHERE document_type='DOCTOR_TERMS' AND version='1.0-afyamkononi'",
+        "UPDATE legal_documents SET is_current=false WHERE document_type='DOCTOR_TERMS' AND version='2.2'",
     )
     .execute(&pool)
     .await
     .unwrap();
     sqlx::query(
         "INSERT INTO legal_documents (document_type, version, title, required, is_current, body) \
-         VALUES ('DOCTOR_TERMS','1.1','AfyaMkononi Doctor Terms of Service',true,true,'Updated terms text.')",
+         VALUES ('DOCTOR_TERMS','2.3','Doctor Terms and Professional Declaration',true,true,'Updated terms text.')",
     )
     .execute(&pool)
     .await
@@ -10895,7 +10897,7 @@ async fn test_legal_document_version_bump_preserves_history_and_flags_stale(pool
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(kept_version, "1.0-afyamkononi");
+    assert_eq!(kept_version, "2.2");
     assert_eq!(kept_hash, original_hash);
 
     // 9. a data-level staleness query shows this doctor is behind the new

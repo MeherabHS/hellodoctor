@@ -708,7 +708,20 @@ void main() {
     expect(find.text('I listen.'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('peer-profile-manage-slots')));
     expect(managed, isTrue);
-    expect(find.byKey(const ValueKey('peer-sign-out')), findsOneWidget);
+    // Google Play: privacy documents and account deletion inside the app.
+    final scroller = find.byType(Scrollable).first;
+    final legal = find.byKey(const ValueKey('peer-profile-legal'));
+    await tester.scrollUntilVisible(legal, 200, scrollable: scroller);
+    await tester.tap(legal);
+    await tester.pumpAndSettle();
+    expect(find.text('Legal & privacy'), findsOneWidget);
+    expect(find.text('Peer Navigator Privacy Notice'), findsOneWidget);
+    expect(find.byKey(const ValueKey('care-delete-account')), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final signOut = find.byKey(const ValueKey('peer-sign-out'));
+    await tester.scrollUntilVisible(signOut, 200, scrollable: scroller);
+    expect(signOut, findsOneWidget);
   });
 
   testWidgets('sign-up shows the three peer documents and requires agreement',

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../core/legal/care_legal_page.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/afya_auth_widgets.dart';
 import '../../core/widgets/pill_bottom_nav.dart';
@@ -672,6 +673,12 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
     }
   }
 
+  void _openLegal() {
+    final route =
+        MaterialPageRoute(builder: (_) => const CareLegalPage(peer: true));
+    Navigator.of(context).push(route);
+  }
+
   Widget _row(
           {required Key key,
           required IconData icon,
@@ -827,6 +834,14 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
                 Icons.event_note_outlined,
                 key: const ValueKey('peer-profile-manage-slots'),
                 widget.onManageSlots)),
+        _row(
+            key: const ValueKey('peer-profile-legal'),
+            icon: Icons.policy_outlined,
+            title: 'Legal, privacy & account',
+            value: 'Privacy policy, terms, delete account',
+            trailing:
+                const Icon(Icons.chevron_right_rounded, color: PeerTokens.navy),
+            onTap: _openLegal),
         Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             child: Material(

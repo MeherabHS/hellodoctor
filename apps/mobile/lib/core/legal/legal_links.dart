@@ -55,6 +55,18 @@ List<LegalWebPage> legalWebPagesFor(String documentType) =>
       _ => const [],
     };
 
+/// The public form for asking AfyaMkononi to delete an account (Google Play's
+/// account-deletion web resource; it works without the app).
+const accountDeletionPage = _deletion;
+
+/// The documents a signed-in doctor or Peer Navigator agreed to, for the
+/// "Legal & privacy" page (Google Play: reachable inside the app, not only
+/// at sign-up).
+List<LegalWebPage> careLegalPages({required bool peer}) {
+  if (peer) return const [_peerPrivacy, _privacy, _peerTerms, _retention];
+  return const [_doctorPrivacy, _privacy, _doctorTerms, _retention];
+}
+
 /// Opens [page] in the phone's browser. A failure leaves the form usable.
 Future<bool> openLegalWebPage(LegalWebPage page) async {
   try {

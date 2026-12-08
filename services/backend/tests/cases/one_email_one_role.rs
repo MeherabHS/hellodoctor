@@ -19,8 +19,8 @@ fn doctor_payload(email: &str, phone: &str, license: &str) -> Value {
         "qualifications": ["MBChB"],
         "residential_address": "Nairobi",
         "accepted_documents": [
-            {"type": "DOCTOR_TERMS", "version": "1.0-afyamkononi"},
-            {"type": "PRIVACY_NOTICE", "version": "1.0-afyamkononi"},
+            {"type": "DOCTOR_TERMS", "version": "2.2"},
+            {"type": "PRIVACY_NOTICE", "version": "1.1"},
             {"type": "PROFESSIONAL_VERIFICATION_DECLARATION", "version": "1.0-afyamkononi"},
             {"type": "TELEMEDICINE_PRACTITIONER_POLICY", "version": "1.0-afyamkononi"}
         ]

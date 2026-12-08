@@ -1093,6 +1093,10 @@
   "@profilePrivacySecurity": {
     "description": "Patient interface: profilePrivacySecurity"
   },
+  "profileDeleteAccount": "Delete Account",
+  "@profileDeleteAccount": {
+    "description": "Patient interface: profileDeleteAccount"
+  },
   "profileReportIssue": "Report Consultation Issue / Dispute",
   "@profileReportIssue": {
     "description": "Patient interface: profileReportIssue"

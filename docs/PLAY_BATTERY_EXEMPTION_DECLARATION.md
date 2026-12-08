@@ -28,7 +28,7 @@ review).
 
 ## Text to submit (Patient app)
 
-> AfyaMkononi lets young people book video and chat consultations with
+> AfyaMkononi lets young adults (18 and over) book video and chat consultations with
 > licensed doctors and set personal health reminders (for example, medication
 > times). Its core function depends on time-critical background delivery: a
 > reminder 15 minutes before each booked consultation, doctor messages during

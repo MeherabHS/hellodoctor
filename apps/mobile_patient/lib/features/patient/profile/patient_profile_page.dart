@@ -121,6 +121,17 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                     onTap: () => Navigator.of(context).push(MaterialPageRoute(
                         builder: (_) => const DataRightsPage())),
                   ),
+                  // Google Play: account deletion is easy to find in the app.
+                  _SettingsTile(
+                    key: const ValueKey('profile-delete-account'),
+                    icon: Icons.delete_outline_rounded,
+                    tint: PatientTokens.urgentIcon,
+                    tintBg: PatientTokens.urgentCard,
+                    title: l10n.profileDeleteAccount,
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) =>
+                            const DataRightsPage(initialType: 'DELETION'))),
+                  ),
                   const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,
@@ -277,6 +288,7 @@ class _FamilyProfilesSection extends StatelessWidget {
 
 class _SettingsTile extends StatelessWidget {
   const _SettingsTile({
+    super.key,
     required this.icon,
     required this.tint,
     required this.tintBg,

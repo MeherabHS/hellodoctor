@@ -1,13 +1,15 @@
 -- Patient sign-up documents brought in line with the public website
--- (afyamkononi.app, all three pages "Version 2.1, Updated: November 16,
--- 2026"). Each body is the page's text word for word (header and article;
--- navigation, table of contents and related-documents links left out),
--- so what a patient ticks at sign-up is exactly what is published:
---   PATIENT_TERMS                 <- /terms           (AM-KE-TERMS-v2.1)
---   PATIENT_PRIVACY_NOTICE        <- /privacy         (AM-KE-PRIVACY-v2.1)
---   PATIENT_DATA_SHARING_CONSENT  <- /patient-consent (AM-KE-PATIENT-CONSENT-v2.1)
+-- (afyamkononi.app). Each body is the page's text word for word (header and
+-- article; navigation, table of contents and related-documents links left
+-- out), so what a patient ticks at sign-up is exactly what is published:
+--   PATIENT_TERMS                 <- /terms           2.1, November 16, 2026
+--   PATIENT_PRIVACY_NOTICE        <- /privacy         2.2, December 8, 2026
+--   PATIENT_DATA_SHARING_CONSENT  <- /patient-consent 2.2, December 8, 2026
 -- The v1.0 texts still described payments, Azure email delivery and a
--- development pilot.
+-- development pilot. Privacy 2.2 names the current providers (DigitalOcean,
+-- Cloudflare, Resend, Firebase Cloud Messaging) instead of Microsoft Azure;
+-- Consent 2.2 lists only what registration records (user, document version,
+-- SHA-256 hash, UTC time), not an IP address or request identifier.
 --
 -- PATIENT_DATA_RIGHTS ("Data Access, Deletion & Claims") has no website
 -- page; the rights it described are in Privacy Policy sections 14-15. It
@@ -188,7 +190,7 @@ Document ID: AM-KE-TERMS-v2.1
 Jurisdiction: Republic of Kenya (ODPC, KMPDC) | Global Health Innovations (GHI) & Research and Management Consultants Ltd. (RMCL)
 Regulatory & Legal Notice
 AfyaMkononi is the Kenyan patient and doctor mobile application operated by Global Health Innovations (GHI) under the AfyaMkononi.app platform name. Research and Management Consultants Ltd. (RMCL) provides agreed technology and operational services under its partnership with GHI. This document sets out governance and operational principles for the AfyaMkononi mobile applications and AfyaMkononi.app digital platform services in Kenya. Medical practitioners operating on AfyaMkononi remain subject to professional codes of ethics and licensing obligations under the Kenya Medical Practitioners and Dentists Council (KMPDC).$doc$),
-('PATIENT_PRIVACY_NOTICE', '2.1', 'AfyaMkononi Privacy Policy', false, false, $doc$Official Public Document · Version 2.1 · Updated: November 16, 2026
+('PATIENT_PRIVACY_NOTICE', '2.2', 'AfyaMkononi Privacy Policy', false, false, $doc$Official Public Document · Version 2.2 · Updated: December 8, 2026
 
 AfyaMkononi Privacy Policy
 
@@ -356,8 +358,9 @@ Every administrative access event is attributable to an individually authenticat
 
 We partner with enterprise technology vendors to deliver platform infrastructure. Each vendor is subject to data processing agreements enforcing confidentiality and security safeguards:
 
-Microsoft Azure Cloud: Enterprise cloud hosting, encrypted storage, and virtual server infrastructure.
-Communication Services: Transactional email and push notification services for sign-in codes, password resets and service notifications.
+DigitalOcean (Cloud Hosting): Virtual servers that run the AfyaMkononi platform, its database and its encrypted file storage.
+Cloudflare (Network Security): Encrypted (HTTPS) connections to our websites and services pass through Cloudflare, which delivers them and protects them against attacks and abuse.
+Communication Services (Resend, Google Firebase Cloud Messaging): Transactional email (Resend) and push notifications (Firebase Cloud Messaging) for sign-in codes, password resets and service notifications.
 Real-Time Media Providers (e.g. Agora - Conditional): Where live video consultations are enabled in the mobile application, encrypted real-time audio/video communication sessions are routed through licensed media infrastructure. (Note: Audio/video calls are not recorded by AfyaMkononi).
 
 10. International Data Transfers & Safeguards
@@ -373,7 +376,7 @@ AfyaMkononi implements comprehensive administrative, physical, and technical con
 - Transport Security: All client-server communication is encrypted using modern TLS (HTTPS) with cryptographic cipher suites;
 - Authentication & Session Tokens: Secure token-based session handling with short-lived access credentials;
 - Granular Authorization: Application-level and database-level row access controls ensuring data isolation between practitioners and patients;
-- Secure Object Storage: Clinical attachments and images stored in private, access-controlled cloud repositories accessible only through signed, time-limited URLs;
+- Secure Object Storage: Clinical attachments and images encrypted (AES-256-GCM) before they are written and kept in private, access-controlled server storage, accessible only through signed, time-limited URLs;
 - Encryption at Rest: Database volumes and file storage protected with industry-standard AES-256 encryption;
 - Audit Logging & Anomaly Detection: Centralized security event monitoring, rate-limiting against automated abuse, and defense-in-depth perimeter filters.
 
@@ -464,11 +467,11 @@ For current complaints submission forms, statutory guidelines, and verified regu
 
 Official ODPC Portal (https://www.odpc.go.ke) →
 
-Document ID: AM-KE-PRIVACY-v2.1
+Document ID: AM-KE-PRIVACY-v2.2
 Jurisdiction: Republic of Kenya (ODPC, KMPDC) | Global Health Innovations (GHI) & Research and Management Consultants Ltd. (RMCL)
 Regulatory & Legal Notice
 AfyaMkononi is the Kenyan patient and doctor mobile application operated by Global Health Innovations (GHI) under the AfyaMkononi.app platform name. Research and Management Consultants Ltd. (RMCL) provides agreed technology and operational services under its partnership with GHI. This document sets out governance and operational principles for the AfyaMkononi mobile applications and AfyaMkononi.app digital platform services in Kenya. Medical practitioners operating on AfyaMkononi remain subject to professional codes of ethics and licensing obligations under the Kenya Medical Practitioners and Dentists Council (KMPDC).$doc$),
-('PATIENT_DATA_SHARING_CONSENT', '2.1', 'Patient Telemedicine and Health Data Consent', false, false, $doc$Official Public Document · Version 2.1 · Updated: November 16, 2026
+('PATIENT_DATA_SHARING_CONSENT', '2.2', 'Patient Telemedicine and Health Data Consent', false, false, $doc$Official Public Document · Version 2.2 · Updated: December 8, 2026
 
 Patient Telemedicine and Health Data Consent
 
@@ -594,7 +597,7 @@ Where this consent is accepted by a parent or legal guardian on behalf of a mino
 
 17. Patient Confirmation & Acceptance Record
 
-Prior to your first consultation, you will be prompted to provide an affirmative, un-coerced confirmation by checking the dedicated consent checkbox in the mobile application.
+When you create your account, you will be asked to provide an affirmative, un-coerced confirmation by ticking the dedicated consent checkbox in the mobile application. Your account is not created without it.
 
 Exact Patient Attestation Declaration
 
@@ -603,17 +606,16 @@ Exact Patient Attestation Declaration
 Technical Acceptance Audit Record:
 When accepted in the application, the backend securely records:
 
-- User ID & Profile Reference
-- Document Identifier: AM-KE-PATIENT-CONSENT-v2.1
+- User ID
+- Document Identifier: AM-KE-PATIENT-CONSENT-v2.2
 - Document Cryptographic SHA-256 Hash
-- UTC Server Timestamp & Client Device IP
-- Session Request Identifier
+- UTC Server Timestamp
 
-Document ID: AM-KE-PATIENT-CONSENT-v2.1
+Document ID: AM-KE-PATIENT-CONSENT-v2.2
 Jurisdiction: Republic of Kenya (ODPC, KMPDC) | Global Health Innovations (GHI) & Research and Management Consultants Ltd. (RMCL)
 Regulatory & Legal Notice
 AfyaMkononi is the Kenyan patient and doctor mobile application operated by Global Health Innovations (GHI) under the AfyaMkononi.app platform name. Research and Management Consultants Ltd. (RMCL) provides agreed technology and operational services under its partnership with GHI. This document sets out governance and operational principles for the AfyaMkononi mobile applications and AfyaMkononi.app digital platform services in Kenya. Medical practitioners operating on AfyaMkononi remain subject to professional codes of ethics and licensing obligations under the Kenya Medical Practitioners and Dentists Council (KMPDC).$doc$)
--- A 2.1 version kept by a rollback because someone accepted it is the same
+-- A version kept by a rollback because someone accepted it is the same
 -- text; it is made current again below.
 ON CONFLICT (document_type, version) DO NOTHING;
 
@@ -623,8 +625,10 @@ UPDATE legal_documents
    AND document_type IN ('PATIENT_TERMS', 'PATIENT_PRIVACY_NOTICE',
                          'PATIENT_DATA_SHARING_CONSENT', 'PATIENT_DATA_RIGHTS');
 
-UPDATE legal_documents
+UPDATE legal_documents d
    SET is_current = true
- WHERE version = '2.1'
-   AND document_type IN ('PATIENT_TERMS', 'PATIENT_PRIVACY_NOTICE',
-                         'PATIENT_DATA_SHARING_CONSENT');
+  FROM (VALUES ('PATIENT_TERMS', '2.1'),
+               ('PATIENT_PRIVACY_NOTICE', '2.2'),
+               ('PATIENT_DATA_SHARING_CONSENT', '2.2')) AS website(document_type, version)
+ WHERE d.document_type::text = website.document_type
+   AND d.version = website.version;

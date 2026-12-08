@@ -239,9 +239,9 @@ async fn patient_registration_enqueues_and_sends_welcome_email(pool: PgPool) {
             "challenge_token": register_body["data"]["challenge_token"].as_str().unwrap(),
             "otp_code": register_body["data"]["debug_otp_code"].as_str().unwrap(),
             "accepted_documents": [
-                {"type": "PATIENT_DATA_SHARING_CONSENT", "version": "2.1"},
+                {"type": "PATIENT_DATA_SHARING_CONSENT", "version": "2.2"},
                 {"type": "PATIENT_TERMS", "version": "2.1"},
-                {"type": "PATIENT_PRIVACY_NOTICE", "version": "2.1"},
+                {"type": "PATIENT_PRIVACY_NOTICE", "version": "2.2"},
             ],
         }),
     )

@@ -1,6 +1,6 @@
 //! Patient sign-up documents follow the public website (migration
-//! `20261222000025_patient_legal_v2_1`): Terms of Service, Privacy Policy and
-//! Patient Consent are the afyamkononi.app v2.1 texts, the Data Rights
+//! `20261222000025_patient_legal_v2_1`): Terms of Service (2.1), Privacy Policy
+//! (2.2) and Patient Consent (2.2) are the afyamkononi.app texts, the Data Rights
 //! document is no longer offered or required, earlier acceptances keep their
 //! own versions, and the migration rolls back and re-applies cleanly.
 
@@ -9,8 +9,13 @@ use super::*;
 const BEFORE: i64 = 20261222000024;
 
 /// Current Patient documents as `TYPE@version`, sorted by type.
-const CURRENT_V2_1: &str =
-    "PATIENT_DATA_SHARING_CONSENT@2.1,PATIENT_PRIVACY_NOTICE@2.1,PATIENT_TERMS@2.1";
+const CURRENT_WEBSITE: &str =
+    "PATIENT_DATA_SHARING_CONSENT@2.2,PATIENT_PRIVACY_NOTICE@2.2,PATIENT_TERMS@2.1";
+
+/// The website versions this migration inserts, as a SQL row filter on `d`.
+const WEBSITE_VERSIONS: &str = "(d.document_type::text, d.version) IN \
+    (('PATIENT_TERMS', '2.1'), ('PATIENT_PRIVACY_NOTICE', '2.2'), \
+     ('PATIENT_DATA_SHARING_CONSENT', '2.2'))";
 const CURRENT_V1_0: &str = "PATIENT_DATA_RIGHTS@1.0,\
     PATIENT_DATA_SHARING_CONSENT@1.0-afyamkononi,\
     PATIENT_PRIVACY_NOTICE@1.0-afyamkononi,\
@@ -52,28 +57,31 @@ async fn register(app: &axum::Router, email: &str, phone: &str, docs: Value) -> 
 const USERS_WITH_EMAIL: &str = "SELECT count(*) FROM users WHERE email=$1";
 
 #[sqlx::test(migrations = "./migrations")]
-async fn current_patient_documents_are_the_website_v2_1_texts(pool: PgPool) {
-    // Data Rights is no longer current; the other three are v2.1.
-    assert_eq!(current_patient_versions(&pool).await, CURRENT_V2_1);
+async fn current_patient_documents_are_the_website_texts(pool: PgPool) {
+    // Data Rights is no longer current; the other three are the website's.
+    assert_eq!(current_patient_versions(&pool).await, CURRENT_WEBSITE);
 
     let expected = [
         (
             "PATIENT_DATA_SHARING_CONSENT",
             "Patient Telemedicine and Health Data Consent",
-            "AM-KE-PATIENT-CONSENT-v2.1",
+            "AM-KE-PATIENT-CONSENT-v2.2",
+            "Version 2.2 · Updated: December 8, 2026",
         ),
         (
             "PATIENT_PRIVACY_NOTICE",
             "AfyaMkononi Privacy Policy",
-            "AM-KE-PRIVACY-v2.1",
+            "AM-KE-PRIVACY-v2.2",
+            "Version 2.2 · Updated: December 8, 2026",
         ),
         (
             "PATIENT_TERMS",
             "AfyaMkononi Terms of Service",
             "AM-KE-TERMS-v2.1",
+            "Version 2.1 · Updated: November 16, 2026",
         ),
     ];
-    for (doc_type, title, document_id) in expected {
+    for (doc_type, title, document_id, version_line) in expected {
         let (stored_title, body, hash_ok): (String, String, bool) = sqlx::query_as(
             "SELECT title, body, \
                     document_hash = encode(sha256(convert_to(body, 'UTF8')), 'hex') \
@@ -85,20 +93,30 @@ async fn current_patient_documents_are_the_website_v2_1_texts(pool: PgPool) {
         .await
         .unwrap();
         assert_eq!(stored_title, title, "{doc_type} title");
-        let header = "Official Public Document · Version 2.1 · Updated: November 16, 2026";
-        assert!(body.starts_with(header), "{doc_type} header");
+        let header = format!("Official Public Document · {version_line}");
+        assert!(body.starts_with(&header), "{doc_type} header");
         assert!(body.contains(&format!("\n{title}\n")), "{doc_type} heading");
         let id_line = format!("Document ID: {document_id}");
         assert!(body.contains(&id_line), "{doc_type} document id");
         assert!(hash_ok, "{doc_type} hash is computed by Postgres");
-        for stale in ["HelloDoctor", "payment", "Payment", "development/pilot"] {
+        // Old brand, removed payments, the Azure hosting the platform left,
+        // and audit fields registration does not record.
+        for stale in [
+            "HelloDoctor",
+            "payment",
+            "Payment",
+            "development/pilot",
+            "Azure",
+            "Client Device IP",
+            "Session Request Identifier",
+        ] {
             assert!(!body.contains(stale), "{doc_type} still says {stale:?}");
         }
     }
 
     let privacy_len: i32 = sqlx::query_scalar(
         "SELECT char_length(body) FROM legal_documents \
-         WHERE document_type = 'PATIENT_PRIVACY_NOTICE' AND version = '2.1'",
+         WHERE document_type = 'PATIENT_PRIVACY_NOTICE' AND version = '2.2'",
     )
     .fetch_one(&pool)
     .await
@@ -107,10 +125,30 @@ async fn current_patient_documents_are_the_website_v2_1_texts(pool: PgPool) {
         privacy_len > 20000,
         "the full Privacy Policy, not a summary"
     );
+
+    // The providers the platform runs on now are the ones named.
+    let privacy: String = sqlx::query_scalar(
+        "SELECT body FROM legal_documents \
+         WHERE document_type = 'PATIENT_PRIVACY_NOTICE' AND is_current",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for provider in [
+        "DigitalOcean",
+        "Cloudflare",
+        "Resend",
+        "Firebase Cloud Messaging",
+    ] {
+        assert!(
+            privacy.contains(provider),
+            "Privacy Policy names {provider}"
+        );
+    }
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn registration_requires_exactly_the_three_v2_1_documents(pool: PgPool) {
+async fn registration_requires_exactly_the_three_website_documents(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
 
     // The v1.0 texts an older screen may still hold are refused, and no
@@ -129,7 +167,7 @@ async fn registration_requires_exactly_the_three_v2_1_documents(pool: PgPool) {
     // Two of the three are not enough.
     let partial = serde_json::json!([
         {"type": "PATIENT_TERMS", "version": "2.1"},
-        {"type": "PATIENT_PRIVACY_NOTICE", "version": "2.1"},
+        {"type": "PATIENT_PRIVACY_NOTICE", "version": "2.2"},
     ]);
     let email = "partial.legal@example.test";
     let status = register(&app, email, "+254700009962", partial).await;
@@ -157,7 +195,7 @@ async fn registration_requires_exactly_the_three_v2_1_documents(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(ledger, CURRENT_V2_1);
+    assert_eq!(ledger, CURRENT_WEBSITE);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -172,19 +210,24 @@ async fn patient_legal_v2_1_rolls_back_keeping_acceptances_and_reapplies(pool: P
     migrator.undo(&pool, BEFORE).await.unwrap();
     assert_eq!(current_patient_versions(&pool).await, CURRENT_V1_0);
 
-    // Accepted 2.1 versions stay as evidence, no longer offered.
-    let kept = count(
-        &pool,
-        "SELECT count(*) FROM legal_documents \
-         WHERE version = $1 AND NOT is_current AND document_type::text LIKE 'PATIENT\\_%'",
-        "2.1",
-    )
-    .await;
+    // Accepted website versions stay as evidence, no longer offered.
+    let kept: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM legal_documents d \
+         WHERE NOT d.is_current AND {WEBSITE_VERSIONS}"
+    ))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(kept, 3);
     let accepted = count(
         &pool,
-        "SELECT count(*) FROM legal_acceptances la JOIN users u ON u.id = la.user_id \
-         WHERE u.email = $1 AND la.document_version = '2.1'",
+        &format!(
+            "SELECT count(*) FROM legal_acceptances la \
+             JOIN users u ON u.id = la.user_id \
+             JOIN legal_documents d \
+               ON d.document_type = la.document_type AND d.version = la.document_version \
+             WHERE u.email = $1 AND {WEBSITE_VERSIONS}"
+        ),
         email,
     )
     .await;
@@ -201,7 +244,7 @@ async fn patient_legal_v2_1_rolls_back_keeping_acceptances_and_reapplies(pool: P
     assert!(too_long.is_err(), "restored body limit applies to new rows");
 
     migrator.run(&pool).await.unwrap();
-    assert_eq!(current_patient_versions(&pool).await, CURRENT_V2_1);
+    assert_eq!(current_patient_versions(&pool).await, CURRENT_WEBSITE);
     let docs = current_patient_acceptances(&pool).await;
     let status = register(&app, "after.reapply@example.test", "+254700009965", docs).await;
     assert_eq!(status, StatusCode::OK);
@@ -212,13 +255,12 @@ async fn patient_legal_v2_1_rollback_removes_versions_nobody_accepted(pool: PgPo
     let migrator = &hellodoctor_backend::migration_status::MIGRATOR;
     migrator.undo(&pool, BEFORE).await.unwrap();
     assert_eq!(current_patient_versions(&pool).await, CURRENT_V1_0);
-    let left = count(
-        &pool,
-        "SELECT count(*) FROM legal_documents \
-         WHERE version = $1 AND document_type::text LIKE 'PATIENT\\_%'",
-        "2.1",
-    )
-    .await;
+    let left: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM legal_documents d WHERE {WEBSITE_VERSIONS}"
+    ))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(left, 0);
 
     // No over-long text is left, so the restored limit is fully validated.
@@ -231,5 +273,5 @@ async fn patient_legal_v2_1_rollback_removes_versions_nobody_accepted(pool: PgPo
     assert!(validated);
 
     migrator.run(&pool).await.unwrap();
-    assert_eq!(current_patient_versions(&pool).await, CURRENT_V2_1);
+    assert_eq!(current_patient_versions(&pool).await, CURRENT_WEBSITE);
 }

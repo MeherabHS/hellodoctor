@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../app.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/legal/care_legal_page.dart';
 import '../../core/time/kenya_time.dart';
 import '../../core/widgets/afya_auth_widgets.dart';
 import '../../core/widgets/doctor_widgets.dart';
@@ -779,6 +780,13 @@ class MorePage extends StatelessWidget {
                         title: 'Security',
                         subtitle: 'Session and sign-out',
                         onTap: () => _push(c, const SecuritySettingsPage())),
+                    BoardActionRow(
+                        key: const ValueKey('more-legal-privacy'),
+                        icon: Icons.policy_outlined,
+                        title: 'Legal, privacy & account',
+                        subtitle: 'Privacy policy, terms, delete account',
+                        onTap: () =>
+                            _push(c, const CareLegalPage(peer: false))),
                     const SizedBox(height: 4),
                     TextButton.icon(
                         onPressed: () => c.read<AuthCubit>().logout(),
