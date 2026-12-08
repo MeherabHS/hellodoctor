@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'page_transitions.dart';
 
 abstract final class DoctorTokens {
   static const bg = Color(0xFFF5F9F7);
@@ -35,6 +36,7 @@ abstract final class DoctorTokens {
   static const pad = 18.0;
   static ThemeData theme() => ThemeData(
         useMaterial3: true,
+        pageTransitionsTheme: fastPageTransitions,
         scaffoldBackgroundColor: screen,
         colorScheme: ColorScheme.fromSeed(seedColor: primary, surface: surface),
         fontFamily: 'Plus Jakarta Sans',

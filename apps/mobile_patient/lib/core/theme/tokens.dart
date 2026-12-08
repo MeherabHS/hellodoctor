@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'page_transitions.dart';
 
 /// Shared Patient visual system. Keep screen styling in these tokens.
 abstract final class PatientTokens {
@@ -80,6 +81,7 @@ abstract final class PatientTokens {
         seedColor: primary, brightness: Brightness.light, surface: surface);
     return ThemeData(
       useMaterial3: true,
+      pageTransitionsTheme: fastPageTransitions,
       scaffoldBackgroundColor: bg,
       colorScheme: scheme.copyWith(
           primary: primary,
