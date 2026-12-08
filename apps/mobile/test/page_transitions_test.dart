@@ -42,7 +42,11 @@ void main() {
       route.reverseTransitionDuration,
       const Duration(milliseconds: 180),
     );
-    await tester.pump(const Duration(milliseconds: 220));
+    // The animation's clock starts on the next frame.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 219));
+    expect(route.animation!.status, AnimationStatus.forward);
+    await tester.pump(const Duration(milliseconds: 1));
     expect(route.animation!.status, AnimationStatus.completed);
     expect(find.text('Next'), findsOneWidget);
 
