@@ -1,7 +1,7 @@
 # Play Console: battery-optimisation exemption declaration
 
-Both Android apps (the Care app `com.hellodoctor.doctor` and the Patient app
-`com.hellodoctor.patient`) declare
+Both Android apps (the Care app `app.afyamkononi.doctor` and the Patient app
+`app.afyamkononi.patient`) declare
 `android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` (product-owner
 decision, 2026-11-20). They use it to show Android's own one-tap dialog, "Let
 app always run in background?". The user must tap **Allow**; the app cannot

@@ -60,9 +60,12 @@ not be invented or committed.
 
 ## Android
 
-Create a Firebase Android app for each package (`com.hellodoctor.doctor`
-and `com.hellodoctor.patient` — these are each app's real, already-checked-in
-`applicationId`, confirmed in `android/app/build.gradle.kts`). Download each
+Create a Firebase Android app for each package (`app.afyamkononi.doctor`
+and `app.afyamkononi.patient` — these are each app's real, already-checked-in
+`applicationId`, confirmed in `android/app/build.gradle.kts`; they replaced
+`com.hellodoctor.doctor`/`com.hellodoctor.patient` on 2026-12-08 because the
+old patient id was unavailable in Play Console). Both stay in the
+`afyamkononi-ec314` project. Download each
 project's `google-services.json` into its matching `android/app/` directory
 through the deployment secret/artifact process. **Do not commit those files**
 — both apps' `.gitignore` already excludes them by exact path.

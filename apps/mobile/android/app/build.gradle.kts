@@ -41,7 +41,7 @@ if (uploadKeystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "com.hellodoctor.doctor"
+    namespace = "app.afyamkononi.doctor"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -55,7 +55,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.hellodoctor.doctor"
+        applicationId = "app.afyamkononi.doctor"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

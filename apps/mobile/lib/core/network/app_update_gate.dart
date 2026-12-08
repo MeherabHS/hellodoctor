@@ -37,9 +37,9 @@ bool appUpdateRequired(int build, int minBuild) =>
 class AppUpdateRequiredDialog extends StatelessWidget {
   const AppUpdateRequiredDialog({super.key});
 
-  static final _store = Uri.parse('market://details?id=com.hellodoctor.doctor');
+  static final _store = Uri.parse('market://details?id=app.afyamkononi.doctor');
   static final _web = Uri.parse(
-      'https://play.google.com/store/apps/details?id=com.hellodoctor.doctor');
+      'https://play.google.com/store/apps/details?id=app.afyamkononi.doctor');
 
   @override
   Widget build(BuildContext context) => PopScope(
