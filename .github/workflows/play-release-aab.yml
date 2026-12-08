@@ -236,6 +236,23 @@ jobs:
             echo "::error::The bundle is debuggable; Play rejects it."
             exit 1
           fi
+          # Play policy: target API 36 since 31 Aug 2026 for new apps and updates.
+          target=$(echo "$manifest" | grep -oE 'android:targetSdkVersion="[0-9]+"' | grep -oE '[0-9]+')
+          if [ -z "${target}" ] || [ "${target}" -lt 36 ]; then
+            echo "::error::targetSdkVersion ${target:-missing} is below 36; Play rejects new apps and updates."
+            exit 1
+          fi
+          # Permissions and components Play restricts or makes you justify that
+          # neither app uses. Plugins (Agora) add some of them; the app
+          # manifests remove them, and this keeps a plugin update from adding
+          # them back unnoticed (docs/PLAY_STORE_SUBMISSION.md).
+          restricted='FOREGROUND_SERVICE_MEDIA_PROJECTION|FOREGROUND_SERVICE_CAMERA|FOREGROUND_SERVICE_MICROPHONE|FOREGROUND_SERVICE_PHONE_CALL|FOREGROUND_SERVICE_SPECIAL_USE|READ_PHONE_STATE|READ_PHONE_NUMBERS|READ_CALL_LOG|READ_SMS|RECEIVE_SMS|SEND_SMS|READ_CONTACTS|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|ACCESS_BACKGROUND_LOCATION|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|READ_MEDIA_IMAGES|READ_MEDIA_VIDEO|QUERY_ALL_PACKAGES|USE_FULL_SCREEN_INTENT|USE_EXACT_ALARM|SYSTEM_ALERT_WINDOW|REQUEST_INSTALL_PACKAGES|ACCESSIBILITY_SERVICE|BIND_ACCESSIBILITY_SERVICE|android.permission.DUMP|mediaProjection'
+          found=$(echo "$manifest" | grep -oE "(${restricted})" | sort -u | tr '\n' ' ')
+          if [ -n "${found}" ]; then
+            echo "::error::Restricted permissions/components in the bundle: ${found}"
+            exit 1
+          fi
+          perms=$(echo "$manifest" | grep -oE 'uses-permission[^>]*android:name="[^"]+"' | grep -oE '"[^"]+"$' | tr -d '"' | sort -u)
 
           # Play requirements: 64-bit native code, and 16 KB memory pages
           # for apps targeting Android 15+ (every 64-bit native library's
@@ -264,6 +281,8 @@ jobs:
             echo "16 KB page alignment (64-bit libraries): verified"
             echo "$manifest" | grep -oE 'android:version(Code|Name)="[^"]*"'
             echo "$manifest" | grep -oE 'android:(minSdkVersion|targetSdkVersion)="[^"]*"'
+            echo "permissions:"
+            echo "${perms}" | sed 's/^/  /'
             echo "commit: ${{ steps.rev.outputs.sha }}"
             echo "upload certificate SHA-256: ${actual}"
           } | tee "$out/release-info.txt"

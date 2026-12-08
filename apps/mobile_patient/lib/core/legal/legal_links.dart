@@ -53,6 +53,17 @@ List<LegalWebPage> legalWebPagesFor(String documentType) =>
       _ => const [],
     };
 
+/// The documents a signed-in patient agreed to, and the public
+/// account-deletion form (Google Play: reachable inside the app, not only at
+/// sign-up).
+const patientAccountLegalPages = [
+  _privacy,
+  _terms,
+  _consent,
+  _retention,
+  _deletion,
+];
+
 /// Opens [page] in the phone's browser. A failure leaves the form usable.
 Future<bool> openLegalWebPage(LegalWebPage page) async {
   try {
