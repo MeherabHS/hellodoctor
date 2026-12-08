@@ -106,9 +106,8 @@ async fn current_doctor_documents_are_the_website_texts(pool: PgPool) {
         let (stored_title, body, required, hash_ok) = row;
         assert_eq!(stored_title, title, "{doc_type} title");
         assert!(required, "{doc_type} stays required at sign-up");
-        let header = format!(
-            "Official Public Document · Version {version} · Updated: December 8, 2026"
-        );
+        let header =
+            format!("Official Public Document · Version {version} · Updated: December 8, 2026");
         assert!(body.starts_with(&header), "{doc_type} header");
         assert!(body.contains(&format!("\n{title}\n")), "{doc_type} heading");
         assert!(hash_ok, "{doc_type} hash is computed by Postgres");
