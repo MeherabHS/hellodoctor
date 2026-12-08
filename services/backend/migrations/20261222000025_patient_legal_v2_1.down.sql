@@ -1,10 +1,12 @@
--- Acceptance evidence is immutable: a 2.1 version someone accepted is kept
--- and only stops being offered. Versions nobody accepted are removed, so the
--- up migration can insert them again.
+-- Acceptance evidence is immutable: a website version someone accepted is
+-- kept and only stops being offered. Versions nobody accepted are removed,
+-- so the up migration can insert them again.
 DELETE FROM legal_documents d
- WHERE d.version = '2.1'
-   AND d.document_type IN ('PATIENT_TERMS', 'PATIENT_PRIVACY_NOTICE',
-                           'PATIENT_DATA_SHARING_CONSENT')
+ USING (VALUES ('PATIENT_TERMS', '2.1'),
+               ('PATIENT_PRIVACY_NOTICE', '2.2'),
+               ('PATIENT_DATA_SHARING_CONSENT', '2.2')) AS website(document_type, version)
+ WHERE d.document_type::text = website.document_type
+   AND d.version = website.version
    AND NOT EXISTS (
        SELECT 1 FROM legal_acceptances a
         WHERE a.document_type = d.document_type AND a.document_version = d.version);
@@ -38,7 +40,7 @@ BEGIN
     END IF;
 END $$;
 
--- Back to the 20,000-character limit. A kept (accepted) 2.1 Privacy Policy is
+-- Back to the 20,000-character limit. A kept (accepted) 2.2 Privacy Policy is
 -- longer, so the restored check then applies to new rows only.
 ALTER TABLE legal_documents DROP CONSTRAINT legal_documents_body_check;
 DO $$

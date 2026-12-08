@@ -60,7 +60,7 @@ use std::collections::BTreeSet;
 // the cleanup-only row-lock permission and Doctor-ID collision guard.
 // Re-expand for the additive 6E quiz-revision migration, 20261128000001.
 // Re-expand for 6F's restricted Patient quiz functions (20261129000001).
-// Re-expand for the website v2.1 Patient legal documents (20261222000025).
+// Re-expand for the website Patient legal documents (20261222000025).
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
