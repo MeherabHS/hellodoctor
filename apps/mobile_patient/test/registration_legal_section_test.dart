@@ -172,6 +172,8 @@ void main() {
   }
 
   Future<void> tapCreateAccount(WidgetTester tester) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
     final submit = find.widgetWithText(FilledButton, 'Create account');
     await tester.ensureVisible(submit);
     await tester.pumpAndSettle();
@@ -204,7 +206,8 @@ void main() {
     }
     expect(find.text('Doctor Terms'), findsNothing);
     for (final title in titles) {
-      expect(find.text('I have read and agree to the $title.'), findsOneWidget);
+      final sentence = 'I have read and agree to the $title.';
+      expect(find.textContaining(sentence), findsOneWidget);
     }
     for (final url in rowLinks) {
       expect(find.text(url), findsOneWidget);
@@ -247,14 +250,18 @@ void main() {
   testWidgets('tapping the sentence ticks and unticks its document',
       (tester) async {
     await openForm(tester);
-    const sentence = 'I have read and agree to the AfyaMkononi Privacy Policy.';
-    await tester.ensureVisible(find.text(sentence));
+    final sentence = find.textContaining(
+      'I have read and agree to the AfyaMkononi Privacy Policy.',
+    );
+    await tester.ensureVisible(sentence);
     await tester.pumpAndSettle();
-    await tester.tap(find.text(sentence));
+    // The start of the sentence, away from the inline Read and links.
+    final start = tester.getTopLeft(sentence) + const Offset(12, 8);
+    await tester.tapAt(start);
     await tester.pump();
     final box = tick('PATIENT_PRIVACY_NOTICE');
     expect(tester.widget<Checkbox>(box).value, isTrue);
-    await tester.tap(find.text(sentence));
+    await tester.tapAt(start);
     await tester.pump();
     expect(tester.widget<Checkbox>(box).value, isFalse);
   });
@@ -282,11 +289,17 @@ void main() {
     await openForm(tester);
     await fillValidFields(tester);
     await tickAll(tester);
+    // Gender is one tap on its option.
+    final male = find.byKey(const ValueKey('gender-MALE'));
+    await tester.ensureVisible(male);
+    await tester.pumpAndSettle();
+    await tester.tap(male);
+    await tester.pump();
     await tapCreateAccount(tester);
-    expect(
-      requests.where((r) => r.path == '/auth/patient/register'),
-      hasLength(1),
-    );
+    final register =
+        requests.where((r) => r.path == '/auth/patient/register').toList();
+    expect(register, hasLength(1));
+    expect(register.single.data['gender'], 'MALE');
     expect(find.byType(EmailOtpVerifyPage), findsOneWidget);
     expect(find.byType(Checkbox), findsNothing);
     final challenge = auth.state as EmailChallengeSent;

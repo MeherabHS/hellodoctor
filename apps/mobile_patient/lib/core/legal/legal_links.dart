@@ -65,9 +65,16 @@ Future<bool> openLegalWebPage(LegalWebPage page) async {
 /// Tappable `afyamkononi.app/...` links under a consent checkbox.
 class LegalWebLinks extends StatelessWidget {
   const LegalWebLinks(
-      {super.key, required this.pages, required this.color, this.onOpen});
+      {super.key,
+      required this.pages,
+      required this.color,
+      this.onOpen,
+      this.dense = false});
   final List<LegalWebPage> pages;
   final Color color;
+
+  /// Less space above and below each link (inline in a sentence).
+  final bool dense;
 
   /// Replaces the browser launch (tests).
   final void Function(LegalWebPage page)? onOpen;
@@ -85,7 +92,7 @@ class LegalWebLinks extends StatelessWidget {
                 onOpen != null ? onOpen!(page) : openLegalWebPage(page),
             borderRadius: BorderRadius.circular(6),
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
+              padding: EdgeInsets.symmetric(vertical: dense ? 2 : 6),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.open_in_new_rounded, size: 14, color: color),
                 const SizedBox(width: 4),

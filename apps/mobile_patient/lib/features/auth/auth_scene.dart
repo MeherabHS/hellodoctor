@@ -23,7 +23,8 @@ class AuthScene extends StatelessWidget {
       required this.topColor,
       required this.child,
       this.sideMargin = 20,
-      this.overlap = 22});
+      this.overlap = 22,
+      this.headerScale = 1});
 
   /// Asset prefix: `assets/auth/<name>_header.webp` and `_bg.webp`.
   final String name;
@@ -36,6 +37,10 @@ class AuthScene extends StatelessWidget {
   final Widget child;
   final double sideMargin, overlap;
 
+  /// Below 1 the whole artwork is drawn that much smaller and centred,
+  /// never cropped, so a long form starts higher on the screen.
+  final double headerScale;
+
   /// Content never grows wider than a large phone.
   static const maxWidth = 480.0;
   static const maxHeaderFraction = .42;
@@ -46,7 +51,7 @@ class AuthScene extends StatelessWidget {
         final inset = MediaQuery.paddingOf(context).top;
         final width = viewport.maxWidth.clamp(0.0, maxWidth);
         // Natural header height at this width, capped for short screens.
-        final natural = width * headerRows / 1024;
+        final natural = width * headerRows / 1024 * headerScale;
         final headerHeight = natural
             .clamp(0.0, viewport.maxHeight * maxHeaderFraction)
             .toDouble();
@@ -89,20 +94,46 @@ class AuthScene extends StatelessWidget {
 
   /// The header fades out along its bottom edge so it blends into the
   /// ambience layer at the sides of the card instead of ending in a line.
-  Widget _header() => ShaderMask(
-        blendMode: BlendMode.dstIn,
-        shaderCallback: (rect) => const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Colors.white, Colors.white, Colors.transparent],
-            stops: [0, .86, 1]).createShader(rect),
-        child: Image.asset('assets/auth/${name}_header.webp',
-            width: double.infinity,
-            fit: BoxFit.cover,
-            alignment: Alignment.topCenter,
-            filterQuality: FilterQuality.medium,
-            excludeFromSemantics: true),
-      );
+  /// A smaller ([headerScale] below 1) header also fades out at its sides.
+  Widget _header() {
+    final art = Image.asset(
+      'assets/auth/${name}_header.webp',
+      width: double.infinity,
+      fit: BoxFit.cover,
+      alignment: Alignment.topCenter,
+      filterQuality: FilterQuality.medium,
+      excludeFromSemantics: true,
+    );
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (rect) => const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Colors.white, Colors.white, Colors.transparent],
+        stops: [0, .86, 1],
+      ).createShader(rect),
+      child: headerScale < 1
+          ? Center(
+              child: FractionallySizedBox(
+                widthFactor: headerScale,
+                child: ShaderMask(
+                  blendMode: BlendMode.dstIn,
+                  shaderCallback: (rect) => const LinearGradient(
+                    colors: [
+                      Colors.transparent,
+                      Colors.white,
+                      Colors.white,
+                      Colors.transparent,
+                    ],
+                    stops: [0, .1, .9, 1],
+                  ).createShader(rect),
+                  child: art,
+                ),
+              ),
+            )
+          : art,
+    );
+  }
 }
 
 /// Colours of the auth designs, sampled from the supplied artwork.

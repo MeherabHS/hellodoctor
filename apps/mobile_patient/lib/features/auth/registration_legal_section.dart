@@ -148,15 +148,6 @@ class RegistrationLegalSection extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 4),
-        const Text(
-          'Tick each document to confirm you have read and agree to it.',
-          style: TextStyle(
-            fontSize: 11.5,
-            height: 1.35,
-            color: AuthColors.body,
-          ),
-        ),
         const SizedBox(height: 8),
         if (docs == null && error == null)
           const Padding(
@@ -198,8 +189,9 @@ class RegistrationLegalSection extends StatelessWidget {
   }
 }
 
-/// One document: checkbox, "I have read and agree to the <title>.", then
-/// "Read" (the pop-up) and the afyamkononi.app link(s) inside the same box.
+/// One document in a compact box: checkbox, then one paragraph holding
+/// "I have read and agree to the <title>.", "Read" (the pop-up) and the
+/// afyamkononi.app link(s). Tapping the sentence ticks or unticks it.
 class _LegalTick extends StatelessWidget {
   const _LegalTick({
     required this.doc,
@@ -217,26 +209,6 @@ class _LegalTick extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = Text.rich(
-      TextSpan(
-        text: 'I have read and agree to the ',
-        children: [
-          TextSpan(
-            text: doc.title,
-            style: const TextStyle(
-              fontWeight: FontWeight.w800,
-              color: AuthColors.title,
-            ),
-          ),
-          const TextSpan(text: '.'),
-        ],
-      ),
-      style: const TextStyle(
-        fontSize: 13,
-        height: 1.35,
-        color: AuthColors.body,
-      ),
-    );
     final read = Semantics(
       button: true,
       label: 'Read ${doc.title}',
@@ -246,7 +218,7 @@ class _LegalTick extends StatelessWidget {
         onTap: onRead,
         borderRadius: BorderRadius.circular(6),
         child: const Padding(
-          padding: EdgeInsets.symmetric(vertical: 6),
+          padding: EdgeInsets.symmetric(vertical: 2),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -269,15 +241,52 @@ class _LegalTick extends StatelessWidget {
         ),
       ),
     );
+    final sentence = Text.rich(
+      TextSpan(
+        text: 'I have read and agree to the ',
+        children: [
+          TextSpan(
+            text: doc.title,
+            style: const TextStyle(
+              fontWeight: FontWeight.w800,
+              color: AuthColors.title,
+            ),
+          ),
+          const TextSpan(text: '.  '),
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: read,
+            ),
+          ),
+          // The full public version on afyamkononi.app.
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: LegalWebLinks(
+              pages: legalWebPagesFor(doc.type),
+              color: AuthColors.link,
+              onOpen: onOpenPage,
+              dense: true,
+            ),
+          ),
+        ],
+      ),
+      style: const TextStyle(
+        fontSize: 13,
+        height: 1.4,
+        color: AuthColors.body,
+      ),
+    );
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(2, 4, 12, 4),
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(0, 2, 10, 4),
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: .55),
         border: Border.all(
           color: checked ? AuthColors.link : AuthColors.fieldBorder,
         ),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -285,35 +294,17 @@ class _LegalTick extends StatelessWidget {
           Checkbox(
             key: ValueKey('patient-legal-${doc.type}'),
             value: checked,
+            visualDensity: VisualDensity.compact,
             activeColor: AuthColors.link,
             side: const BorderSide(color: AuthColors.body, width: 1.6),
             onChanged: enabled ? (v) => onChanged(v ?? false) : null,
           ),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.only(top: 13),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  GestureDetector(
-                    onTap: enabled ? () => onChanged(!checked) : null,
-                    child: label,
-                  ),
-                  const SizedBox(height: 2),
-                  Wrap(
-                    spacing: 12,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      read,
-                      // The full public version on afyamkononi.app.
-                      LegalWebLinks(
-                        pages: legalWebPagesFor(doc.type),
-                        color: AuthColors.link,
-                        onOpen: onOpenPage,
-                      ),
-                    ],
-                  ),
-                ],
+              padding: const EdgeInsets.only(top: 8),
+              child: GestureDetector(
+                onTap: enabled ? () => onChanged(!checked) : null,
+                child: sentence,
               ),
             ),
           ),

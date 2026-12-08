@@ -318,6 +318,58 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
         ),
       );
 
+  static const _genders = [
+    ('FEMALE', 'Female'),
+    ('MALE', 'Male'),
+    ('OTHER', 'Other'),
+  ];
+
+  /// Female / Male / Other side by side: one tap instead of opening a list.
+  Widget _genderChoice(bool busy) {
+    return Row(
+      children: [
+        for (final (value, label) in _genders) ...[
+          if (value != _genders.first.$1) const SizedBox(width: 8),
+          Expanded(child: _genderOption(value, label, busy)),
+        ],
+      ],
+    );
+  }
+
+  Widget _genderOption(String value, String label, bool busy) {
+    final selected = gender == value;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        key: ValueKey('gender-$value'),
+        onTap: busy ? null : () => setState(() => gender = value),
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          height: 44,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected
+                ? AuthColors.link
+                : Colors.white.withValues(alpha: .55),
+            border: Border.all(
+              color: selected ? AuthColors.link : AuthColors.fieldBorder,
+            ),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: selected ? Colors.white : AuthColors.title,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// "Create your AfyaMkononi account": cream card over the countryside scene.
   ///
   /// The supplied design shows four fields (name, phone, optional email,
@@ -351,6 +403,9 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
     return AuthScene(
       name: 'register',
       headerRows: 474,
+      // Half-size artwork: the form below is long.
+      headerScale: .5,
+      overlap: 12,
       topColor: const Color(0xFFFEF6E6),
       sideMargin: 24,
       child: Container(
@@ -411,25 +466,7 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
                         color: AuthColors.title)),
               ]),
               const SizedBox(height: 7),
-              DropdownButtonFormField<String>(
-                  initialValue: gender,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                      fillColor: Colors.white.withValues(alpha: .55),
-                      enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide:
-                              const BorderSide(color: AuthColors.fieldBorder))),
-                  items: const [
-                    DropdownMenuItem(value: 'FEMALE', child: Text('Female')),
-                    DropdownMenuItem(value: 'MALE', child: Text('Male')),
-                    DropdownMenuItem(value: 'OTHER', child: Text('Other'))
-                  ],
-                  onChanged: busy
-                      ? null
-                      : (v) {
-                          if (v != null) setState(() => gender = v);
-                        }),
+              _genderChoice(busy),
               const SizedBox(height: 12),
               f('Create password', password, 'Enter a strong password',
                   Icons.lock_outline_rounded,
