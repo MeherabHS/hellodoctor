@@ -159,6 +159,10 @@ void main() {
           await tester.enterText(
               field('Confirm password'), 'PatientPassword!2026');
         }
+        // Close the keyboard first: the focused field would otherwise scroll
+        // itself back into view after the button was scrolled to.
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
         final submit = find.widgetWithText(
             FilledButton, registration ? 'Create account' : 'Log in');
         await tester.ensureVisible(submit);
