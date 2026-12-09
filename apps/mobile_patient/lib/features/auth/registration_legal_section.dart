@@ -77,7 +77,7 @@ class PatientLegalDialog extends StatelessWidget {
 }
 
 /// "Terms and consent" on the Create account form: one tick per document,
-/// each with its afyamkononi.app page(s) and a pop-up of the server's text.
+/// each with a pop-up of the server's text and its afyamkononi.app page(s).
 class RegistrationLegalSection extends StatelessWidget {
   const RegistrationLegalSection({
     super.key,
@@ -182,7 +182,6 @@ class RegistrationLegalSection extends StatelessWidget {
             enabled: enabled,
             onChanged: (value) => onChanged(doc.key, value),
             onRead: () => _read(context, doc),
-            onOpenPage: onOpenPage,
           ),
       ],
     );
@@ -190,8 +189,8 @@ class RegistrationLegalSection extends StatelessWidget {
 }
 
 /// One document in a compact box: checkbox, then one paragraph holding
-/// "I have read and agree to the <title>.", "Read" (the pop-up) and the
-/// afyamkononi.app link(s). Tapping the sentence ticks or unticks it.
+/// "I have read and agree to the <title>." and "Read" (the pop-up, which
+/// holds the afyamkononi.app link(s)). Tapping the sentence ticks or unticks it.
 class _LegalTick extends StatelessWidget {
   const _LegalTick({
     required this.doc,
@@ -199,13 +198,11 @@ class _LegalTick extends StatelessWidget {
     required this.enabled,
     required this.onChanged,
     required this.onRead,
-    required this.onOpenPage,
   });
   final PatientLegalDocument doc;
   final bool checked, enabled;
   final ValueChanged<bool> onChanged;
   final VoidCallback onRead;
-  final void Function(LegalWebPage page)? onOpenPage;
 
   @override
   Widget build(BuildContext context) {
@@ -253,22 +250,10 @@ class _LegalTick extends StatelessWidget {
             ),
           ),
           const TextSpan(text: '.  '),
+          // The afyamkononi.app link(s) are inside the Read pop-up only.
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
-            child: Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: read,
-            ),
-          ),
-          // The full public version on afyamkononi.app.
-          WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: LegalWebLinks(
-              pages: legalWebPagesFor(doc.type),
-              color: AuthColors.link,
-              onOpen: onOpenPage,
-              dense: true,
-            ),
+            child: read,
           ),
         ],
       ),

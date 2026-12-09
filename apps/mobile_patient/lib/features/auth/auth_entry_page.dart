@@ -406,8 +406,8 @@ class _AuthEntryPageState extends State<AuthEntryPage> {
     return AuthScene(
       name: 'register',
       headerRows: 474,
-      // Half-size artwork: the form below is long.
-      headerScale: .5,
+      // Three-quarter-size artwork: the form below is long.
+      headerScale: .75,
       overlap: 12,
       topColor: const Color(0xFFFEF6E6),
       sideMargin: 24,
