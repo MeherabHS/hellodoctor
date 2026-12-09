@@ -242,17 +242,31 @@ jobs:
             echo "::error::targetSdkVersion ${target:-missing} is below 36; Play rejects new apps and updates."
             exit 1
           fi
-          # Permissions and components Play restricts or makes you justify that
-          # neither app uses. Plugins (Agora) add some of them; the app
-          # manifests remove them, and this keeps a plugin update from adding
-          # them back unnoticed (docs/PLAY_STORE_SUBMISSION.md).
-          restricted='FOREGROUND_SERVICE_MEDIA_PROJECTION|FOREGROUND_SERVICE_CAMERA|FOREGROUND_SERVICE_MICROPHONE|FOREGROUND_SERVICE_PHONE_CALL|FOREGROUND_SERVICE_SPECIAL_USE|READ_PHONE_STATE|READ_PHONE_NUMBERS|READ_CALL_LOG|READ_SMS|RECEIVE_SMS|SEND_SMS|READ_CONTACTS|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|ACCESS_BACKGROUND_LOCATION|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|READ_MEDIA_IMAGES|READ_MEDIA_VIDEO|QUERY_ALL_PACKAGES|USE_FULL_SCREEN_INTENT|USE_EXACT_ALARM|SYSTEM_ALERT_WINDOW|REQUEST_INSTALL_PACKAGES|ACCESSIBILITY_SERVICE|BIND_ACCESSIBILITY_SERVICE|android.permission.DUMP|mediaProjection'
-          found=$(echo "$manifest" | grep -oE "(${restricted})" | sort -u | tr '\n' ' ')
-          if [ -n "${found}" ]; then
-            echo "::error::Restricted permissions/components in the bundle: ${found}"
+          # Permissions Play restricts or makes you justify, and foreground
+          # service types, that neither app uses. Plugins (Agora) add some of
+          # them; the app manifests remove them, and this keeps a plugin update
+          # from adding them back unnoticed (docs/PLAY_STORE_SUBMISSION.md).
+          # Only requested permissions count: a component protected by a
+          # permission (androidx ProfileInstallReceiver uses DUMP) is fine.
+          printf '%s' "$manifest" > /tmp/manifest.xml
+          python3 - /tmp/manifest.xml > /tmp/manifest-facts.txt <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          A = "{http://schemas.android.com/apk/res/android}"
+          for el in ET.parse(sys.argv[1]).getroot().iter():
+              if el.tag.startswith("uses-permission"):
+                  print("perm", el.get(A + "name"))
+              if el.get(A + "foregroundServiceType"):
+                  print("fgs", el.get(A + "name"), el.get(A + "foregroundServiceType"))
+          PY
+          perms=$(awk '$1 == "perm" { print $2 }' /tmp/manifest-facts.txt | sort -u)
+          fgs=$(awk '$1 == "fgs" { print $2 " (" $3 ")" }' /tmp/manifest-facts.txt | tr '\n' ' ')
+          restricted='FOREGROUND_SERVICE_[A-Z_]+|READ_PHONE_STATE|READ_PHONE_NUMBERS|READ_CALL_LOG|WRITE_CALL_LOG|PROCESS_OUTGOING_CALLS|READ_SMS|RECEIVE_SMS|SEND_SMS|READ_CONTACTS|WRITE_CONTACTS|GET_ACCOUNTS|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|ACCESS_BACKGROUND_LOCATION|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|READ_MEDIA_IMAGES|READ_MEDIA_VIDEO|READ_MEDIA_AUDIO|QUERY_ALL_PACKAGES|USE_FULL_SCREEN_INTENT|USE_EXACT_ALARM|SYSTEM_ALERT_WINDOW|REQUEST_INSTALL_PACKAGES|BIND_ACCESSIBILITY_SERVICE'
+          found=$(echo "${perms}" | grep -E "^android\.permission\.(${restricted})$" | tr '\n' ' ')
+          if [ -n "${found}${fgs}" ]; then
+            echo "::error::Restricted permissions in the bundle: ${found:-none}; foreground service types: ${fgs:-none}"
             exit 1
           fi
-          perms=$(echo "$manifest" | grep -oE 'uses-permission[^>]*android:name="[^"]+"' | grep -oE '"[^"]+"$' | tr -d '"' | sort -u)
 
           # Play requirements: 64-bit native code, and 16 KB memory pages
           # for apps targeting Android 15+ (every 64-bit native library's
