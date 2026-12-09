@@ -10,8 +10,8 @@ import 'package:hellodoctor_mobile_patient/features/auth/auth_entry_page.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/email_otp_verify_page.dart';
 
 /// The Patient documents are ticked on the Create account form, one tick per
-/// document, each with its afyamkononi.app link(s) inside the row and a
-/// pop-up of the server's text with the same link(s) under it.
+/// document, each with a Read pop-up of the server's text. The
+/// afyamkononi.app link(s) appear only inside that pop-up, not in the row.
 const documents = [
   {
     'document_type': 'PATIENT_DATA_SHARING_CONSENT',
@@ -64,8 +64,8 @@ const titles = [
   'AfyaMkononi Privacy Policy',
 ];
 
-/// Website links shown inside the rows (Privacy also links retention).
-const rowLinks = [
+/// Website links of the Patient documents (Privacy also links retention).
+const webLinks = [
   'afyamkononi.app/patient-consent',
   'afyamkononi.app/terms',
   'afyamkononi.app/privacy',
@@ -196,7 +196,7 @@ void main() {
     legalFailures = 0;
   });
 
-  testWidgets('one tick per Patient document, with website links in the row',
+  testWidgets('one tick per Patient document, website links only in Read',
       (tester) async {
     await openForm(tester);
     expect(find.text('Terms and consent *'), findsOneWidget);
@@ -209,18 +209,34 @@ void main() {
       final sentence = 'I have read and agree to the $title.';
       expect(find.textContaining(sentence), findsOneWidget);
     }
-    for (final url in rowLinks) {
-      expect(find.text(url), findsOneWidget);
+    for (final url in webLinks) {
+      expect(find.text(url), findsNothing);
+    }
+    for (final type in patientTypes) {
+      expect(find.byKey(ValueKey('patient-legal-read-$type')), findsOneWidget);
     }
     // The old "By creating an account you agree..." line is gone.
     expect(find.textContaining('By creating an account'), findsNothing);
-
-    final privacy = find.text('afyamkononi.app/privacy');
-    await tester.ensureVisible(privacy);
-    await tester.pumpAndSettle();
-    await tester.tap(privacy);
-    expect(opened, ['/privacy']);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Read on the Privacy Policy holds both of its website links',
+      (tester) async {
+    await openForm(tester);
+    final read = find.byKey(
+      const ValueKey('patient-legal-read-PATIENT_PRIVACY_NOTICE'),
+    );
+    await tester.ensureVisible(read);
+    await tester.pumpAndSettle();
+    await tester.tap(read);
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    Finder inDialog(String text) =>
+        find.descendant(of: dialog, matching: find.text(text));
+    expect(inDialog('afyamkononi.app/privacy'), findsOneWidget);
+    expect(inDialog('afyamkononi.app/data-retention'), findsOneWidget);
+    await tester.tap(inDialog('afyamkononi.app/data-retention'));
+    expect(opened, ['/data-retention']);
   });
 
   testWidgets('Read opens the text with its website link under it',
@@ -255,7 +271,7 @@ void main() {
     );
     await tester.ensureVisible(sentence);
     await tester.pumpAndSettle();
-    // The start of the sentence, away from the inline Read and links.
+    // The start of the sentence, away from the inline Read.
     final start = tester.getTopLeft(sentence) + const Offset(12, 8);
     await tester.tapAt(start);
     await tester.pump();
