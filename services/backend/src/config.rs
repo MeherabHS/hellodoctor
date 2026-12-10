@@ -4,13 +4,12 @@ use std::env;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StorageProvider {
     Disabled,
-    Azure,
     LegacyS3,
-    /// Single-host disk (DigitalOcean droplet). Objects are the same
-    /// AES-256-GCM ciphertext the cloud providers stored; the host directory
+    /// Single-host disk (DigitalOcean droplet), the production provider.
+    /// Objects are AES-256-GCM ciphertext; the host directory
     /// `STORAGE_LOCAL_ROOT` holds two disjoint sub-roots, `clinical/` and
     /// `article-media/`, so article/facility media can never address a
-    /// clinical object (the same separation the two Azure containers gave).
+    /// clinical object.
     Local,
 }
 
@@ -18,10 +17,9 @@ impl StorageProvider {
     fn parse(value: &str) -> Result<Self, &'static str> {
         match value.trim().to_ascii_lowercase().as_str() {
             "" | "disabled" | "none" => Ok(Self::Disabled),
-            "azure" => Ok(Self::Azure),
             "s3" | "legacy_s3" => Ok(Self::LegacyS3),
             "local" => Ok(Self::Local),
-            _ => Err("STORAGE_PROVIDER must be disabled, azure, local, or legacy_s3."),
+            _ => Err("STORAGE_PROVIDER must be disabled, local, or legacy_s3."),
         }
     }
 }
@@ -128,29 +126,9 @@ pub struct AppConfig {
     pub storage_secret_key: String,
     pub storage_encryption_key_b64: String,
     pub storage_provider: StorageProvider,
-    pub azure_storage_account_name: Option<String>,
-    pub azure_storage_auth_mode: String,
-    pub azure_storage_clinical_container: Option<String>,
-    pub azure_storage_article_container: Option<String>,
-    pub azure_storage_account_key: Option<String>,
-    pub azure_storage_client_id: Option<String>,
-    pub azure_storage_endpoint: Option<String>,
-    pub azure_storage_use_emulator: bool,
     /// Absolute container path of the local storage root, required when
     /// `STORAGE_PROVIDER=local` and ignored otherwise.
     pub storage_local_root: Option<String>,
-    /// Remediation E3: explicit, production-specific override required
-    /// before `AZURE_STORAGE_AUTH_MODE=account_key` is accepted outside
-    /// development/test. Defaults to `false` (rejected) so a deployed
-    /// environment falls back to managed identity unless an operator has
-    /// deliberately opted into the account-key exception — see
-    /// docs/archive/AZURE_BLOB_SETUP.md "Account-key mode" for the operational
-    /// risk this acknowledges. This flag only widens the single
-    /// account-key gate below; it has no effect on any other Azure
-    /// validation (container names, encryption key, endpoint, emulator
-    /// restrictions all still apply) and grants no Azure RBAC permissions
-    /// of its own.
-    pub azure_storage_account_key_risk_acknowledged: bool,
     pub public_api_base_url: String,
     pub environment: String,
     pub seed_dev_data: bool,
@@ -336,33 +314,6 @@ impl std::fmt::Debug for AppConfig {
             )
             .field("storage_provider", &self.storage_provider)
             .field("storage_local_root", &self.storage_local_root)
-            .field(
-                "azure_storage_account_name",
-                &self.azure_storage_account_name,
-            )
-            .field("azure_storage_auth_mode", &self.azure_storage_auth_mode)
-            .field(
-                "azure_storage_clinical_container",
-                &self.azure_storage_clinical_container,
-            )
-            .field(
-                "azure_storage_article_container",
-                &self.azure_storage_article_container,
-            )
-            .field(
-                "azure_storage_account_key",
-                &secret_opt(&self.azure_storage_account_key),
-            )
-            .field("azure_storage_client_id", &self.azure_storage_client_id)
-            .field("azure_storage_endpoint", &self.azure_storage_endpoint)
-            .field(
-                "azure_storage_use_emulator",
-                &self.azure_storage_use_emulator,
-            )
-            .field(
-                "azure_storage_account_key_risk_acknowledged",
-                &self.azure_storage_account_key_risk_acknowledged,
-            )
             .field("public_api_base_url", &self.public_api_base_url)
             .field("environment", &self.environment)
             .field("seed_dev_data", &self.seed_dev_data)
@@ -593,44 +544,15 @@ impl AppConfig {
             })
             .unwrap_or(21_600),
             agora_webhook_hmac_secret: env::var("AGORA_WEBHOOK_HMAC_SECRET").unwrap_or_default(),
-            storage_bucket: if storage_provider == StorageProvider::Azure {
-                env::var("AZURE_STORAGE_CLINICAL_CONTAINER")
-                    .unwrap_or_else(|_| legacy_storage_bucket.clone())
-            } else {
-                legacy_storage_bucket
-            },
+            storage_bucket: legacy_storage_bucket,
             storage_endpoint: storage_setting("STORAGE_ENDPOINT"),
             storage_access_key: storage_setting("STORAGE_ACCESS_KEY"),
             storage_secret_key: storage_setting("STORAGE_SECRET_KEY"),
             storage_encryption_key_b64: env::var("STORAGE_ENCRYPTION_KEY_B64").unwrap_or_default(),
             storage_provider,
-            azure_storage_account_name: env::var("AZURE_STORAGE_ACCOUNT_NAME")
-                .ok()
-                .filter(|v| !v.trim().is_empty()),
-            azure_storage_auth_mode: env::var("AZURE_STORAGE_AUTH_MODE")
-                .unwrap_or_else(|_| "managed_identity".into()),
-            azure_storage_clinical_container: env::var("AZURE_STORAGE_CLINICAL_CONTAINER")
-                .ok()
-                .filter(|v| !v.trim().is_empty()),
-            azure_storage_article_container: env::var("AZURE_STORAGE_ARTICLE_CONTAINER")
-                .ok()
-                .filter(|v| !v.trim().is_empty()),
-            azure_storage_account_key: env::var("AZURE_STORAGE_ACCOUNT_KEY")
-                .ok()
-                .filter(|v| !v.trim().is_empty()),
-            azure_storage_client_id: env::var("AZURE_STORAGE_CLIENT_ID")
-                .ok()
-                .filter(|v| !v.trim().is_empty()),
-            azure_storage_endpoint: env::var("AZURE_STORAGE_ENDPOINT")
-                .ok()
-                .filter(|v| !v.trim().is_empty()),
-            azure_storage_use_emulator: boolean("AZURE_STORAGE_USE_EMULATOR"),
             storage_local_root: env::var("STORAGE_LOCAL_ROOT")
                 .ok()
                 .filter(|v| !v.trim().is_empty()),
-            azure_storage_account_key_risk_acknowledged: boolean(
-                "AZURE_STORAGE_ACCOUNT_KEY_RISK_ACKNOWLEDGED",
-            ),
             public_api_base_url: env::var("PUBLIC_API_BASE_URL").unwrap_or_else(|_| {
                 if environment == "development" {
                     "http://127.0.0.1:8080".into()
@@ -1114,16 +1036,6 @@ fn validate_password_reset_policy(
     Ok(())
 }
 
-fn valid_storage_name(value: &str, max_len: usize) -> bool {
-    (3..=max_len).contains(&value.len())
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        && !value.starts_with('-')
-        && !value.ends_with('-')
-        && !value.contains("--")
-}
-
 /// Old JWT verification keys must be real keys, and only a few are kept:
 /// each one is meant to live for one access-token lifetime after a rotation.
 fn validate_previous_jwt_keys(config: &AppConfig) -> Result<(), &'static str> {
@@ -1175,12 +1087,12 @@ fn validate_storage_configuration(config: &AppConfig) -> Result<(), &'static str
         }
         StorageProvider::Disabled => {
             if config.requires_https() {
-                return Err("STORAGE_PROVIDER must be azure or local outside development/test.");
+                return Err("STORAGE_PROVIDER must be local outside development/test.");
             }
         }
         StorageProvider::LegacyS3 => {
             if config.requires_https() {
-                return Err("STORAGE_PROVIDER must be azure or local outside development/test.");
+                return Err("STORAGE_PROVIDER must be local outside development/test.");
             }
             if config.storage_endpoint.is_empty()
                 || config.storage_access_key.is_empty()
@@ -1194,112 +1106,6 @@ fn validate_storage_configuration(config: &AppConfig) -> Result<(), &'static str
                 );
             }
         }
-        StorageProvider::Azure => {
-            let account = config
-                .azure_storage_account_name
-                .as_deref()
-                .ok_or("AZURE_STORAGE_ACCOUNT_NAME is required when STORAGE_PROVIDER=azure.")?;
-            let clinical = config.azure_storage_clinical_container.as_deref().ok_or(
-                "AZURE_STORAGE_CLINICAL_CONTAINER is required when STORAGE_PROVIDER=azure.",
-            )?;
-            let article = config.azure_storage_article_container.as_deref().ok_or(
-                "AZURE_STORAGE_ARTICLE_CONTAINER is required when STORAGE_PROVIDER=azure.",
-            )?;
-            if !valid_storage_name(account, 24) {
-                return Err("AZURE_STORAGE_ACCOUNT_NAME must be 3-24 lowercase letters or digits.");
-            }
-            if !valid_storage_name(clinical, 63) || !valid_storage_name(article, 63) {
-                return Err("Azure container names must be 3-63 lowercase letters, digits or single hyphens.");
-            }
-            if clinical == article {
-                return Err("Azure clinical and article containers must be distinct.");
-            }
-            if config.storage_encryption_key_b64.is_empty()
-                || STANDARD
-                    .decode(&config.storage_encryption_key_b64)
-                    .map_or(true, |key| key.len() != 32)
-            {
-                return Err(
-                    "STORAGE_ENCRYPTION_KEY_B64 must decode to 32 bytes when Azure storage is enabled.",
-                );
-            }
-            let auth_mode = config.azure_storage_auth_mode.trim().to_ascii_lowercase();
-            match auth_mode.as_str() {
-                "managed_identity" => {
-                    if config.azure_storage_account_key.is_some() {
-                        return Err(
-                            "AZURE_STORAGE_ACCOUNT_KEY must be empty in managed_identity mode.",
-                        );
-                    }
-                }
-                "account_key" => {
-                    if config.azure_storage_account_key.is_none() {
-                        return Err("AZURE_STORAGE_ACCOUNT_KEY is required in account_key mode.");
-                    }
-                    if config.azure_storage_client_id.is_some() {
-                        return Err("AZURE_STORAGE_CLIENT_ID must be empty in account_key mode.");
-                    }
-                    if config.requires_https()
-                        && !config.azure_storage_account_key_risk_acknowledged
-                    {
-                        return Err(
-                            "AZURE_STORAGE_AUTH_MODE=account_key is rejected in staging/production \
-                             unless AZURE_STORAGE_ACCOUNT_KEY_RISK_ACKNOWLEDGED=true is explicitly \
-                             set; use managed_identity instead (see docs/archive/AZURE_BLOB_SETUP.md).",
-                        );
-                    }
-                }
-                "azurite" => {
-                    if !config.azure_storage_use_emulator {
-                        return Err("azurite auth mode requires AZURE_STORAGE_USE_EMULATOR=true.");
-                    }
-                }
-                _ => {
-                    return Err(
-                        "AZURE_STORAGE_AUTH_MODE must be managed_identity, account_key or azurite.",
-                    )
-                }
-            }
-            if config.azure_storage_use_emulator {
-                if !config.is_development_or_test() {
-                    return Err(
-                        "AZURE_STORAGE_USE_EMULATOR is forbidden outside development/test.",
-                    );
-                }
-                if auth_mode != "azurite" {
-                    return Err(
-                        "AZURE_STORAGE_USE_EMULATOR requires AZURE_STORAGE_AUTH_MODE=azurite.",
-                    );
-                }
-            } else if auth_mode == "azurite" {
-                return Err(
-                    "AZURE_STORAGE_AUTH_MODE=azurite requires AZURE_STORAGE_USE_EMULATOR=true.",
-                );
-            }
-            if let Some(endpoint) = config.azure_storage_endpoint.as_deref() {
-                let valid = endpoint.parse::<axum::http::Uri>().is_ok_and(|url| {
-                    matches!(url.scheme_str(), Some("http" | "https"))
-                        && url.authority().is_some_and(|authority| {
-                            !authority.host().is_empty() && !authority.as_str().contains('@')
-                        })
-                        && url.path() == "/"
-                        && url.query().is_none()
-                        && !endpoint.contains('#')
-                });
-                if !valid {
-                    return Err("AZURE_STORAGE_ENDPOINT must be an absolute HTTP(S) origin.");
-                }
-                if !config.is_development_or_test() && !endpoint.starts_with("https://") {
-                    return Err("AZURE_STORAGE_ENDPOINT must use HTTPS outside development/test.");
-                }
-                if config.azure_storage_use_emulator
-                    && !endpoint.starts_with("http://127.0.0.1")
-                    && !endpoint.starts_with("http://localhost")
-                {
-                    return Err("Azurite endpoint must be loopback-only.");
-                }
-            }
-        }
     }
     Ok(())
 }
@@ -1307,8 +1113,8 @@ fn validate_storage_configuration(config: &AppConfig) -> Result<(), &'static str
 #[cfg(test)]
 mod startup_mode_tests {
     use super::{
-        valid_recovery_operator_digest, valid_storage_name, validate_password_reset_policy,
-        validate_startup_mode, StorageProvider,
+        valid_recovery_operator_digest, validate_password_reset_policy, validate_startup_mode,
+        StorageProvider,
     };
 
     #[test]
@@ -1385,21 +1191,13 @@ mod startup_mode_tests {
             StorageProvider::parse("disabled"),
             Ok(StorageProvider::Disabled)
         );
-        assert_eq!(StorageProvider::parse("azure"), Ok(StorageProvider::Azure));
+        // Azure Blob storage was removed with the move to the droplet.
+        assert!(StorageProvider::parse("azure").is_err());
         assert_eq!(
             StorageProvider::parse("legacy_s3"),
             Ok(StorageProvider::LegacyS3)
         );
         assert!(StorageProvider::parse("minio").is_err());
-    }
-
-    #[test]
-    fn azure_names_follow_storage_service_constraints() {
-        assert!(valid_storage_name("hellodoctor", 24));
-        assert!(valid_storage_name("article-media", 63));
-        assert!(!valid_storage_name("HelloDoctor", 24));
-        assert!(!valid_storage_name("article--media", 63));
-        assert!(!valid_storage_name("-clinical", 63));
     }
 
     #[test]
@@ -1410,8 +1208,8 @@ mod startup_mode_tests {
     }
 }
 
-/// Remediation E3 regression coverage: Azure account-key gating and the
-/// hand-written `Debug` redaction. `synthetic_config` fills in every field
+/// Remediation E3 regression coverage: the hand-written `Debug` redaction
+/// and storage/email startup validation. `synthetic_config` fills in every field
 /// with a recognizable, obviously-synthetic value (`SYNTH_*` for secrets) so
 /// a test can assert those exact strings never reach `{:?}` output without
 /// touching real credentials.
@@ -1464,17 +1262,8 @@ pub(crate) mod remediation_e3_tests {
             storage_access_key: "SYNTH_STORAGE_ACCESS_KEY_DDDDDD".into(),
             storage_secret_key: "SYNTH_STORAGE_SECRET_KEY_EEEEEE".into(),
             storage_encryption_key_b64: encryption_key,
-            storage_provider: StorageProvider::Azure,
-            azure_storage_account_name: Some("hellodoctor".into()),
-            azure_storage_auth_mode: "account_key".into(),
-            azure_storage_clinical_container: Some("clinical-private".into()),
-            azure_storage_article_container: Some("article-media".into()),
-            azure_storage_account_key: Some("SYNTH_AZURE_ACCOUNT_KEY_GGGGGG".into()),
-            azure_storage_client_id: None,
-            azure_storage_endpoint: Some("https://hellodoctor.blob.core.windows.net".into()),
-            azure_storage_use_emulator: false,
-            storage_local_root: None,
-            azure_storage_account_key_risk_acknowledged: true,
+            storage_provider: StorageProvider::Local,
+            storage_local_root: Some("/var/lib/hellodoctor/storage".into()),
             public_api_base_url: "https://api.example.invalid".into(),
             environment: "production".into(),
             seed_dev_data: false,
@@ -1523,7 +1312,6 @@ pub(crate) mod remediation_e3_tests {
             "SYNTH_AGORA_WEBHOOK_HMAC_CCCCCC",
             "SYNTH_STORAGE_ACCESS_KEY_DDDDDD",
             "SYNTH_STORAGE_SECRET_KEY_EEEEEE",
-            "SYNTH_AZURE_ACCOUNT_KEY_GGGGGG",
             "SYNTH_ERASURE_HMAC_KEY_HHHHHH",
             "SYNTH_ERASURE_ANCHOR_KEY_IIIIII",
             "SYNTH_METRICS_TOKEN_JJJJJJ",
@@ -1547,165 +1335,6 @@ pub(crate) mod remediation_e3_tests {
         assert!(formatted.contains("<redacted>"));
     }
 
-    #[test]
-    fn account_key_mode_is_rejected_in_production_without_acknowledgment() {
-        let cfg = AppConfig {
-            environment: "production".into(),
-            azure_storage_account_key_risk_acknowledged: false,
-            ..synthetic_config()
-        };
-        let error = validate_storage_configuration(&cfg)
-            .expect_err("unacknowledged account_key must be rejected in production");
-        assert!(error.contains("ACCOUNT_KEY_RISK_ACKNOWLEDGED"));
-    }
-
-    #[test]
-    fn account_key_mode_is_rejected_in_staging_without_acknowledgment() {
-        let cfg = AppConfig {
-            environment: "staging".into(),
-            azure_storage_account_key_risk_acknowledged: false,
-            ..synthetic_config()
-        };
-        assert!(validate_storage_configuration(&cfg).is_err());
-    }
-
-    #[test]
-    fn account_key_mode_is_allowed_in_production_with_explicit_acknowledgment() {
-        let cfg = AppConfig {
-            environment: "production".into(),
-            azure_storage_account_key_risk_acknowledged: true,
-            ..synthetic_config()
-        };
-        assert!(validate_storage_configuration(&cfg).is_ok());
-    }
-
-    #[test]
-    fn account_key_mode_in_development_is_unaffected_by_the_acknowledgment_flag() {
-        let cfg = AppConfig {
-            environment: "development".into(),
-            azure_storage_account_key_risk_acknowledged: false,
-            ..synthetic_config()
-        };
-        assert!(validate_storage_configuration(&cfg).is_ok());
-    }
-
-    #[test]
-    fn managed_identity_mode_is_never_gated_by_the_acknowledgment_flag() {
-        let cfg = AppConfig {
-            environment: "production".into(),
-            azure_storage_auth_mode: "managed_identity".into(),
-            azure_storage_account_key: None,
-            azure_storage_account_key_risk_acknowledged: false,
-            ..synthetic_config()
-        };
-        assert!(validate_storage_configuration(&cfg).is_ok());
-    }
-
-    #[test]
-    fn acknowledgment_flag_does_not_bypass_unrelated_azure_checks() {
-        // Even with the flag set, an invalid encryption key must still fail.
-        let cfg = AppConfig {
-            environment: "production".into(),
-            azure_storage_account_key_risk_acknowledged: true,
-            storage_encryption_key_b64: "not-valid-base64!!".into(),
-            ..synthetic_config()
-        };
-        assert!(validate_storage_configuration(&cfg).is_err());
-
-        // Nor does it allow the clinical and article containers to collide.
-        let cfg = AppConfig {
-            environment: "production".into(),
-            azure_storage_account_key_risk_acknowledged: true,
-            azure_storage_article_container: Some("clinical-private".into()),
-            ..synthetic_config()
-        };
-        assert!(validate_storage_configuration(&cfg).is_err());
-    }
-
-    /// AfyaMkononi/HelloDoctor.Asia production Azure Blob audit: confirms the
-    /// exact production account/container/auth shape (managed identity, a
-    /// `clinical-files`-style clinical container, a distinct article-media
-    /// container) satisfies `validate_storage_configuration` with no code
-    /// changes - the container name itself is operator-supplied configuration
-    /// (`AZURE_STORAGE_CLINICAL_CONTAINER`), never hardcoded.
-    #[test]
-    fn production_clinical_container_with_managed_identity_is_valid() {
-        let cfg = AppConfig {
-            environment: "production".into(),
-            azure_storage_account_name: Some("stafyamkononiprod01".into()),
-            azure_storage_auth_mode: "managed_identity".into(),
-            azure_storage_clinical_container: Some("clinical-files".into()),
-            azure_storage_article_container: Some("article-media".into()),
-            azure_storage_account_key: None,
-            azure_storage_account_key_risk_acknowledged: false,
-            azure_storage_endpoint: Some(
-                "https://stafyamkononiprod01.blob.core.windows.net".into(),
-            ),
-            ..synthetic_config()
-        };
-        assert!(validate_storage_configuration(&cfg).is_ok());
-
-        // The same account name is rejected if it ever exceeds the Storage
-        // service's 3-24 character limit or contains anything but lowercase
-        // letters/digits - "stafyamkononiprod01" (19 chars) is comfortably
-        // within that limit today, but this guards against a future rename
-        // drifting out of range unnoticed.
-        let too_long = AppConfig {
-            azure_storage_account_name: Some("a".repeat(25)),
-            ..cfg
-        };
-        assert!(validate_storage_configuration(&too_long).is_err());
-    }
-
-    /// Both production containers now exist in Azure
-    /// (clinical-files + article-media on stafyamkononiprod01); this closes
-    /// the one coverage gap `production_clinical_container_with_managed_identity_is_valid`
-    /// didn't exercise: a missing article container must still fail closed at
-    /// startup even when every other production value (account, clinical
-    /// container, managed identity) is otherwise correct - it is not enough
-    /// for the clinical container alone to validate.
-    #[test]
-    fn missing_article_container_fails_startup_validation() {
-        let cfg = AppConfig {
-            environment: "production".into(),
-            azure_storage_account_name: Some("stafyamkononiprod01".into()),
-            azure_storage_auth_mode: "managed_identity".into(),
-            azure_storage_clinical_container: Some("clinical-files".into()),
-            azure_storage_article_container: None,
-            azure_storage_account_key: None,
-            azure_storage_account_key_risk_acknowledged: false,
-            ..synthetic_config()
-        };
-        assert_eq!(
-            validate_storage_configuration(&cfg),
-            Err("AZURE_STORAGE_ARTICLE_CONTAINER is required when STORAGE_PROVIDER=azure.")
-        );
-    }
-
-    /// `azure_names_follow_storage_service_constraints` already unit-tests
-    /// `valid_storage_name` directly; this test instead proves an invalid
-    /// name is caught through the actual `validate_storage_configuration`
-    /// path a misconfigured production deployment would hit, using the
-    /// `clinical-files` container name with one character capitalized as the
-    /// realistic typo this guards against.
-    #[test]
-    fn invalid_container_name_is_rejected_through_full_validation() {
-        let cfg = AppConfig {
-            environment: "production".into(),
-            azure_storage_account_name: Some("stafyamkononiprod01".into()),
-            azure_storage_auth_mode: "managed_identity".into(),
-            azure_storage_clinical_container: Some("Clinical-Files".into()),
-            azure_storage_article_container: Some("article-media".into()),
-            azure_storage_account_key: None,
-            azure_storage_account_key_risk_acknowledged: false,
-            ..synthetic_config()
-        };
-        assert_eq!(
-            validate_storage_configuration(&cfg),
-            Err("Azure container names must be 3-63 lowercase letters, digits or single hyphens.")
-        );
-    }
-
     // ---------------------------------------------------------------
     // DigitalOcean: local disk storage + Resend email
     // ---------------------------------------------------------------
@@ -1714,11 +1343,6 @@ pub(crate) mod remediation_e3_tests {
         AppConfig {
             storage_provider: StorageProvider::Local,
             storage_local_root: Some("/var/lib/hellodoctor/storage".into()),
-            azure_storage_account_name: None,
-            azure_storage_clinical_container: None,
-            azure_storage_article_container: None,
-            azure_storage_account_key: None,
-            azure_storage_endpoint: None,
             ..synthetic_config()
         }
     }

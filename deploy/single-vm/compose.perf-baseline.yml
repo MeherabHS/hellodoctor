@@ -37,10 +37,9 @@ services:
     volumes: ["perf-baseline-redisdata:/data"]
   backend:
     <<: *amd64
-    # 51000 = Azurite (shares this network namespace), used only to create
-    # its two storage containers after each restore.
-    ports: ["127.0.0.1:58380:8080", "127.0.0.1:51000:10000"]
+    ports: ["127.0.0.1:58380:8080"]
     volumes: ["perf-baseline-journal:/var/lib/hellodoctor/erasure"]
+    tmpfs: ["/var/lib/hellodoctor/perf-storage:uid=10001,gid=10001,mode=0700"]
     environment:
       ENVIRONMENT: development
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
@@ -56,19 +55,14 @@ services:
       # Empty (nothing trusted) except in the distributed-login scenario,
       # which sets PERF_TRUSTED_PROXY_IPS=172.30.84.20 (the load generator).
       TRUSTED_PROXY_IPS: "${PERF_TRUSTED_PROXY_IPS:-}"
-      # Uploads go to the Azurite emulator (service below). The backend only
-      # accepts a loopback emulator endpoint, so Azurite shares this
-      # container's network namespace. Production uses real Azure Blob,
-      # which is outside the VM, so Azurite runs on the load-generator CPUs.
-      STORAGE_PROVIDER: azure
+      # Uploads go to local storage, as in production, on a tmpfs owned by
+      # the image's hellodoctor user. It is emptied whenever the backend
+      # restarts (the baseline restore restarts it), so every run starts
+      # with empty storage. compose.digitalocean.yml points
+      # STORAGE_LOCAL_ROOT at its own persistent volume instead.
+      STORAGE_PROVIDER: local
+      STORAGE_LOCAL_ROOT: /var/lib/hellodoctor/perf-storage
       STORAGE_ENCRYPTION_KEY_B64: ${PERF_STORAGE_ENCRYPTION_KEY_B64}
-      AZURE_STORAGE_ACCOUNT_NAME: devstoreaccount1
-      AZURE_STORAGE_AUTH_MODE: azurite
-      AZURE_STORAGE_USE_EMULATOR: "true"
-      AZURE_STORAGE_ENDPOINT: http://127.0.0.1:10000
-      AZURITE_BLOB_STORAGE_URL: http://127.0.0.1:10000
-      AZURE_STORAGE_CLINICAL_CONTAINER: clinical-private
-      AZURE_STORAGE_ARTICLE_CONTAINER: article-media
       RECOVERY_MODE: "false"
       EXTERNAL_ERASURE_JOURNAL_PATH: ""
       GLOBAL_IP_RATE_LIMIT_PER_MIN: "100000"
@@ -125,17 +119,6 @@ services:
       DOCTOR_HOST: doctor.localhost
       ACME_EMAIL: test@example.invalid
       WEB_PROXY_SECRET: ""
-
-  # Stand-in for Azure Blob Storage (external to the VM in production), so it
-  # runs on the load-generator CPUs and outside the 8 GB budget.
-  azurite:
-    <<: *amd64
-    image: mcr.microsoft.com/azure-storage/azurite:3.35.0
-    network_mode: "service:backend"
-    cpuset: "4-11"
-    mem_limit: 2g
-    command: ["azurite-blob", "--blobHost", "0.0.0.0", "--blobPort", "10000", "--inMemoryPersistence", "--loose", "--skipApiVersionCheck"]
-    restart: unless-stopped
 
   # Load generator: NOT part of the system under test. Pinned away from the
   # four server cores. Runs only on demand (`run --rm loadgen ...`).

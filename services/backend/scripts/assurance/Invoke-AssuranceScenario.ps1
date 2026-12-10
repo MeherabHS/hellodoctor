@@ -37,10 +37,7 @@ param(
     # Optional extra fixture applied after the verified restore (e.g. the
     # login scenario's email+password patients), with psql -v variables.
     [string]$SetupSql,
-    [hashtable]$SetupVars = @{},
-    # The DigitalOcean envelope run (compose.perf-do.yml) stores files on
-    # local disk and does not start Azurite.
-    [switch]$SkipAzurite
+    [hashtable]$SetupVars = @{}
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).ProviderPath
@@ -66,15 +63,6 @@ if (-not $SkipRestore) {
         -PostgresContainer $pg -RedisContainer $redis -BackendContainer $backend `
         -BackendHealthUrl "$backendUrl/healthz" *> (Join-Path $evidence 'restore.log')
     if ($LASTEXITCODE -ne 0) { throw "Baseline restore failed; see $evidence\restore.log" }
-    # Azurite shares the backend's network namespace, which the restore's
-    # backend restart replaces, and keeps blobs in memory: restart it and
-    # recreate its two containers so every run starts with empty storage.
-    if (-not $SkipAzurite) {
-        Step 'Resetting Azurite blob storage'
-        docker restart "$prefix-azurite-1" | Out-Null
-        python -I (Join-Path $PSScriptRoot 'azurite_create_containers.py') *>> (Join-Path $evidence 'restore.log')
-        if ($LASTEXITCODE -ne 0) { throw "Azurite container setup failed; see $evidence\restore.log" }
-    }
 }
 if ($SetupSql) {
     Step "Applying scenario fixture $(Split-Path $SetupSql -Leaf)"

@@ -61,8 +61,8 @@ pub struct AppState {
     /// Clinical/private storage handle. The selected container is fixed by
     /// server configuration and is never supplied by a client.
     pub object_storage: Option<Arc<dyn object_store::ObjectStore>>,
-    /// Separate article-media handle. Azure deployments use a distinct
-    /// private container so article media can never address clinical blobs.
+    /// Separate article-media handle. Local storage uses a distinct sub-root
+    /// (`article-media/`) so article media can never address clinical objects.
     pub article_media_storage: Option<Arc<dyn object_store::ObjectStore>>,
     pub admission: Arc<crate::admission::Admission>,
     pub web_auth: Arc<crate::api::middleware::web_auth::WebAuthGate>,
@@ -109,53 +109,6 @@ impl AppState {
                         panic!("Invalid private legacy object-storage configuration")
                     }),
             ) as Arc<dyn object_store::ObjectStore>),
-            StorageProvider::Azure => {
-                let account = config
-                    .azure_storage_account_name
-                    .as_deref()
-                    .expect("FATAL: Azure storage account configuration is missing");
-                let mut builder = object_store::azure::MicrosoftAzureBuilder::new()
-                    .with_account(account)
-                    .with_container_name(container)
-                    .with_allow_http(config.is_development_or_test())
-                    .with_client_options(client_options);
-                if let Some(endpoint) = config.azure_storage_endpoint.as_deref() {
-                    builder = builder.with_endpoint(endpoint.to_owned());
-                }
-                match config
-                    .azure_storage_auth_mode
-                    .trim()
-                    .to_ascii_lowercase()
-                    .as_str()
-                {
-                    "managed_identity" => {
-                        builder = builder.with_credential_type("managed_identity");
-                        if let Some(client_id) = config.azure_storage_client_id.as_deref() {
-                            builder = builder.with_client_id(client_id);
-                        }
-                    }
-                    "account_key" => {
-                        builder = builder.with_credential_type("access_key").with_access_key(
-                            config
-                                .azure_storage_account_key
-                                .as_deref()
-                                .expect("FATAL: Azure account key configuration is missing"),
-                        );
-                    }
-                    "azurite" => {
-                        builder = builder.with_use_emulator(true);
-                        if let Some(account_key) = config.azure_storage_account_key.as_deref() {
-                            builder = builder.with_access_key(account_key);
-                        }
-                    }
-                    _ => panic!("FATAL: invalid Azure storage authentication mode"),
-                }
-                Some(Arc::new(
-                    builder.build().unwrap_or_else(|_| {
-                        panic!("Invalid private Azure Blob Storage configuration")
-                    }),
-                ) as Arc<dyn object_store::ObjectStore>)
-            }
         }
     }
 
@@ -233,13 +186,6 @@ impl AppState {
     ) -> Self {
         let object_storage = Self::build_storage(config.as_ref(), &config.storage_bucket);
         let article_media_storage = match config.storage_provider {
-            StorageProvider::Azure => Self::build_storage(
-                config.as_ref(),
-                config
-                    .azure_storage_article_container
-                    .as_deref()
-                    .expect("FATAL: Azure article-media container configuration is missing"),
-            ),
             StorageProvider::LegacyS3 => object_storage.clone(),
             StorageProvider::Local => Self::build_local_storage(
                 config.as_ref(),
@@ -406,24 +352,6 @@ impl AppState {
 #[cfg(test)]
 mod storage_tests {
     use object_store::{path::Path, ObjectStore, PutMode, PutOptions};
-
-    #[test]
-    fn azure_builder_supports_explicit_account_key_and_managed_identity_modes() {
-        let account_key = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
-        object_store::azure::MicrosoftAzureBuilder::new()
-            .with_account("hellodoctor")
-            .with_container_name("clinical-private")
-            .with_credential_type("access_key")
-            .with_access_key(account_key)
-            .build()
-            .expect("account-key Azure builder should validate without network access");
-        object_store::azure::MicrosoftAzureBuilder::new()
-            .with_account("hellodoctor")
-            .with_container_name("article-media")
-            .with_credential_type("managed_identity")
-            .build()
-            .expect("managed-identity Azure builder should validate without network access");
-    }
 
     #[tokio::test]
     async fn create_only_contract_rejects_overwrite() {

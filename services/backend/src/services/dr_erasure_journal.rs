@@ -14,8 +14,8 @@
 //! restoring the same disk/volume as Postgres rolls it back too. Production
 //! MUST point `EXTERNAL_ERASURE_JOURNAL_PATH` at a location outside any
 //! Postgres backup domain (today, a separately-backed-up volume; the
-//! intended end state is Azure immutable Blob Storage with its own
-//! retention policy). This code does not implement Azure immutability and
+//! intended end state is immutable (WORM) object storage with its own
+//! retention policy). This code does not implement storage immutability and
 //! must never be treated as doing so.
 
 use crate::crypto::constant_time_eq;
