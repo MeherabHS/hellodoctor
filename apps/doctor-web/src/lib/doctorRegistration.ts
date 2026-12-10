@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Doctor Web sign-up, kept the same as the Care app's one-screen doctor
 // sign-up (apps/mobile/lib/features/auth/doctor_registration_page.dart):
 // same fields and order, confirm password, a county picker saved with the
