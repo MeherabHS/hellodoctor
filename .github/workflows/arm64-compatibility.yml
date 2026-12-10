@@ -1,14 +1,11 @@
 name: Native Ubuntu ARM64 image compatibility
 
+# Manual only since 2026-12-10: production runs on the DigitalOcean x86_64
+# droplet, so pull requests run amd64-compatibility.yml instead. Before an
+# ARM64 publish, dispatch this workflow on the exact source SHA; the publish
+# gate (verify_required_checks.py) reads its check runs from that commit.
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - "services/backend/**"
-      - "apps/admin-web/**"
-      - "apps/doctor-web/**"
-      - "deploy/single-vm/**"
-      - ".github/workflows/arm64-compatibility.yml"
 
 permissions:
   contents: read

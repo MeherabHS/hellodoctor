@@ -9,6 +9,11 @@ name: Backend migration integrity
 # "./migrations")]` (each test gets its own freshly-migrated throwaway
 # database) — this workflow is what makes that guarantee a CI gate instead of
 # something only visible when a developer happens to run the suite locally.
+#
+# Layout (2026-12-10): one `build` job lints, runs the unit tests and compiles
+# the api_tests binary once (dependency builds cached); four `api-tests`
+# shards run that binary, single-threaded, each against its own Postgres and
+# Redis; the final job keeps the check name the GHCR publish gate requires.
 
 on:
   push:
@@ -30,12 +35,95 @@ permissions:
   contents: read
 
 jobs:
-  migrate-and-test:
-    name: Apply migrations to a fresh Postgres and run the backend test suite
+  build:
+    name: Lint, unit tests and api_tests build
     runs-on: ubuntu-latest
-    # ~13 min to compile plus ~35 min of tests (640 tests, single-threaded);
-    # 50 minutes cancelled busy runs that would have passed.
-    timeout-minutes: 75
+    timeout-minutes: 40
+    env:
+      # The unit tests touch no database; these mirror the shard values so
+      # configuration parsing behaves exactly as it did before the split.
+      DATABASE_URL: postgres://hellodoctor:unused@127.0.0.1:5432/hellodoctor
+      TEST_REDIS_URL: redis://127.0.0.1:16380/14
+      TEST_REDIS_FIXTURE_ID: final-remediation-ci
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master @ 2026-10-17
+        with:
+          toolchain: 1.99.0
+          components: clippy,rustfmt
+
+      # Caches dependency builds only (workspace crates are rebuilt every
+      # run). Saved from main so pull requests start warm without filling
+      # the cache with per-branch entries.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: services/backend
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Generate ephemeral test capability-role passwords
+        shell: bash
+        run: |
+          for key in DB_API_ROLE_PASSWORD DB_AUTH_WORKER_PASSWORD DB_PAYMENT_WORKER_PASSWORD DB_SYSTEM_WORKER_PASSWORD DB_FINANCE_WORKER_PASSWORD; do
+            value="$(openssl rand -hex 24)"
+            echo "::add-mask::$value"
+            echo "$key=$value" >> "$GITHUB_ENV"
+          done
+          key="$(openssl rand -base64 32)"
+          echo "::add-mask::$key"
+          echo "TOTP_ENCRYPTION_KEY_B64=$key" >> "$GITHUB_ENV"
+
+      - name: cargo fmt --check
+        working-directory: services/backend
+        run: cargo fmt --all -- --check
+
+      - name: cargo clippy -- -D warnings
+        # docs/SYSTEM_POLICY.md documents this as the project's lint gate.
+        # Clippy type-checks every target, so it also covers what the former
+        # separate `cargo check --all-targets` step did.
+        working-directory: services/backend
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: cargo test --lib (unit tests, no database)
+        # --locked: fails closed if this resolves a dependency graph that
+        # differs from the committed Cargo.lock, instead of silently
+        # re-resolving — the same lockfile cargo-audit scans in
+        # security-scan.yml (fixes h18-cargo-audit-unaudited-drift).
+        working-directory: services/backend
+        run: cargo test --lib --locked
+
+      - name: Build the api_tests binary
+        working-directory: services/backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="$(cargo test --test api_tests --no-run --locked --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "api_tests" and .profile.test == true) | .executable')"
+          test -x "$exe"
+          mkdir -p "$RUNNER_TEMP/api-tests-bin"
+          cp "$exe" "$RUNNER_TEMP/api-tests-bin/api_tests"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: api-tests-bin
+          path: ${{ runner.temp }}/api-tests-bin/api_tests
+          retention-days: 1
+          if-no-files-found: error
+
+  # Every migration applied to a fresh PostgreSQL 16, real HTTP against it.
+  # Tests stay single-threaded inside a shard (the five capability roles are
+  # cluster-wide Postgres objects, see the warning at the top of
+  # tests/api_tests.rs), but each shard has its own Postgres and Redis service
+  # containers, so shards cannot race each other.
+  api-tests:
+    name: api_tests shard ${{ matrix.shard }}/4
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
 
     services:
       postgres:
@@ -87,14 +175,18 @@ jobs:
       # before any test runs.
       TEST_REDIS_URL: redis://127.0.0.1:16380/14
       TEST_REDIS_FIXTURE_ID: final-remediation-ci
+      SHARD: ${{ matrix.shard }}
+      SHARDS: 4
 
     steps:
+      # Same checkout path as the build job: the binary resolves its
+      # compiled-in CARGO_MANIFEST_DIR to this tree at runtime.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master @ 2026-10-17
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          toolchain: 1.99.0
-          components: clippy,rustfmt
+          name: api-tests-bin
+          path: ${{ runner.temp }}/api-tests-bin
 
       - name: Generate ephemeral test capability-role passwords
         shell: bash
@@ -108,45 +200,59 @@ jobs:
           echo "::add-mask::$key"
           echo "TOTP_ENCRYPTION_KEY_B64=$key" >> "$GITHUB_ENV"
 
-      - name: cargo fmt --check
-        working-directory: services/backend
-        run: cargo fmt --all -- --check
-
-      - name: cargo clippy -- -D warnings
-        # docs/SYSTEM_POLICY.md documents this as the project's lint gate, but nothing
-        # in CI actually ran it before this — a plain cargo build/test only
-        # ever treats lint-level issues (including the rust_2024_compatibility
-        # lints that would have caught this session's dropped-Result-value
-        # bugs) as non-fatal warnings, so a regression of that exact class
-        # could land without CI ever noticing.
-        working-directory: services/backend
-        run: cargo clippy --all-targets --locked -- -D warnings
-
-      - name: cargo check --all-targets
-        working-directory: services/backend
-        run: cargo check --all-targets --locked
-
-      - name: cargo test --lib (unit tests, no database)
-        # --locked: fails closed if this resolves a dependency graph that
-        # differs from the committed Cargo.lock, instead of silently
-        # re-resolving — the same lockfile cargo-audit scans in
-        # security-scan.yml (fixes h18-cargo-audit-unaudited-drift).
-        working-directory: services/backend
-        run: cargo test --lib --locked
-
       - name: Bootstrap the disposable test-Redis fixture ownership marker
         # One-time safety handshake `reset_owned_redis` requires before it
         # will ever FLUSHDB this fixture — see the comment on the Redis
-        # service above. Never touches the real dev Redis (there isn't one
-        # in this job).
+        # service above. Never touches a real Redis (there isn't one in this
+        # job).
         run: |
           sudo apt-get update -y && sudo apt-get install -y redis-tools
           redis-cli -h 127.0.0.1 -p 16380 -n 14 SET hd:test-fixture:owner "final-remediation-ci"
 
-      - name: cargo test --test api_tests (every migration applied fresh, real HTTP against it)
+      - name: Run this shard of api_tests (single-threaded, every test accounted for)
         working-directory: services/backend
-        # Single-threaded — see the warning comment at the top of
-        # tests/api_tests.rs: the five capability roles are cluster-wide
-        # Postgres objects, so parallel test threads race on shared
-        # pg_authid catalog rows across the one Postgres service container.
-        run: timeout 55m cargo test --test api_tests --locked -- --test-threads=1
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/api-tests-bin/api_tests"
+          chmod +x "$bin"
+          "$bin" --list --format terse | sed -n 's/: test$//p' | LC_ALL=C sort > "$RUNNER_TEMP/all-tests.txt"
+          total="$(wc -l < "$RUNNER_TEMP/all-tests.txt")"
+          if [ "$total" -lt 100 ]; then
+            echo "::error::api_tests lists only $total tests; refusing to pass a near-empty run"
+            exit 1
+          fi
+          # Round-robin over the sorted list: every test lands in exactly one shard.
+          awk -v s="$SHARD" -v n="$SHARDS" '(NR - 1) % n == s - 1' "$RUNNER_TEMP/all-tests.txt" > "$RUNNER_TEMP/shard-tests.txt"
+          mine="$(wc -l < "$RUNNER_TEMP/shard-tests.txt")"
+          echo "Shard $SHARD/$SHARDS runs $mine of $total tests"
+          mapfile -t names < "$RUNNER_TEMP/shard-tests.txt"
+          timeout 40m "$bin" --exact --test-threads=1 "${names[@]}" 2>&1 | tee "$RUNNER_TEMP/shard.log"
+          # libtest exits non-zero on any failure (pipefail keeps that). Also
+          # prove every selected test was accounted for in its summary.
+          summary="$(grep -E '^test result: ' "$RUNNER_TEMP/shard.log" | tail -1)"
+          passed="$(sed -E 's/.* ([0-9]+) passed.*/\1/' <<< "$summary")"
+          failed="$(sed -E 's/.* ([0-9]+) failed.*/\1/' <<< "$summary")"
+          ignored="$(sed -E 's/.* ([0-9]+) ignored.*/\1/' <<< "$summary")"
+          if [ $((passed + failed + ignored)) -ne "$mine" ]; then
+            echo "::error::shard selected $mine tests but libtest reported: $summary"
+            exit 1
+          fi
+
+  # Keeps the check name the GHCR publish gate
+  # (.github/scripts/verify_required_checks.py) requires on the source SHA.
+  migrate-and-test:
+    name: Apply migrations to a fresh Postgres and run the backend test suite
+    needs: [build, api-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the build and every shard to have succeeded
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          SHARDS_RESULT: ${{ needs.api-tests.result }}
+        run: |
+          echo "build=$BUILD_RESULT api-tests=$SHARDS_RESULT"
+          test "$BUILD_RESULT" = success
+          test "$SHARDS_RESULT" = success
