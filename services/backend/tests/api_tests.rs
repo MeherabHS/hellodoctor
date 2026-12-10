@@ -1649,7 +1649,10 @@ fn deployed_config() -> AppConfig {
     config.storage_provider = StorageProvider::Local;
     config.storage_local_root = Some(
         std::env::temp_dir()
-            .join(format!("hellodoctor-deployed-config-{}", std::process::id()))
+            .join(format!(
+                "hellodoctor-deployed-config-{}",
+                std::process::id()
+            ))
             .to_string_lossy()
             .into_owned(),
     );
