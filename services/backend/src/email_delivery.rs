@@ -350,7 +350,7 @@ const TRANSACTIONAL_EMAIL_TTL_HOURS: i64 = 24;
 /// for one recipient — defense-in-depth against a bug or malicious actor
 /// generating many *distinct* legitimate-looking events (each with its own
 /// `dedup_key`, so the outbox's own per-event uniqueness can't catch this)
-/// to spam one mailbox or burn Azure send quota. Not a per-category budget:
+/// to spam one mailbox or burn Resend send quota. Not a per-category budget:
 /// the invariant is "this mailbox doesn't get flooded by us," regardless of
 /// which of the 9 categories is doing the flooding.
 const TRANSACTIONAL_EMAIL_RECIPIENT_LIMIT: u32 = 20;

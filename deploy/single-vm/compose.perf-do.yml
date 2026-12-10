@@ -3,18 +3,15 @@
 #   STORAGE_HOST_DIR=perf-do-storage docker compose --env-file .env.perf-baseline \
 #     -f compose.yml -f compose.perf-baseline.yml -f compose.digitalocean.yml \
 #     -f compose.perf-do.yml up -d
-#   Invoke-AssuranceScenario.ps1 ... -SkipAzurite
+#   Invoke-AssuranceScenario.ps1 ...
 #
 # compose.digitalocean.yml supplies the real production caps (CPUs 0-1,
 # 1.5 vCPU / 2112 MiB in total, low-memory Postgres, local-disk storage).
 # This file only adapts the local run: a named volume for STORAGE_HOST_DIR
-# (chown it to 10001, mode 0700, before `up`), and no Azurite, since files go
-# to local disk as in production.
+# (chown it to 10001, mode 0700, before `up`).
 services:
   backend:
     ports: !override ["127.0.0.1:58380:8080"]
-  azurite:
-    profiles: [azure-storage]
 
 volumes:
   perf-do-storage: {name: perf-do-storage}

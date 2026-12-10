@@ -285,16 +285,7 @@ fn test_config() -> AppConfig {
         storage_secret_key: String::new(),
         storage_encryption_key_b64: totp_key_for_test(),
         storage_provider: hellodoctor_backend::config::StorageProvider::Disabled,
-        azure_storage_account_name: None,
-        azure_storage_auth_mode: "managed_identity".into(),
-        azure_storage_clinical_container: None,
-        azure_storage_article_container: None,
-        azure_storage_account_key: None,
-        azure_storage_client_id: None,
-        azure_storage_endpoint: None,
-        azure_storage_use_emulator: false,
         storage_local_root: None,
-        azure_storage_account_key_risk_acknowledged: false,
         public_api_base_url: "http://127.0.0.1:8080".into(),
         environment: "development".into(),
         seed_dev_data: false,
@@ -379,61 +370,6 @@ fn erasure_journal_configuration_required_in_recovery_mode_and_requires_https() 
     assert!(config
         .validate_public_exposure()
         .is_err_and(|e| e.contains("at least 32 bytes")));
-}
-
-#[test]
-fn azure_storage_configuration_requires_two_private_containers_and_one_auth_mode() {
-    let mut config = test_config();
-    config.storage_provider = StorageProvider::Azure;
-    config.azure_storage_account_name = Some("hellodoctor".into());
-    config.azure_storage_auth_mode = "managed_identity".into();
-    config.azure_storage_clinical_container = Some("clinical-private".into());
-    config.azure_storage_article_container = Some("article-media".into());
-    assert!(config.validate_public_exposure().is_ok());
-
-    config.azure_storage_article_container = config.azure_storage_clinical_container.clone();
-    assert!(config.validate_public_exposure().is_err());
-    config.azure_storage_article_container = Some("article-media".into());
-    config.azure_storage_account_key = Some("synthetic-key".into());
-    assert!(config.validate_public_exposure().is_err());
-}
-
-#[test]
-fn azure_account_key_mode_requires_explicit_production_acknowledgment() {
-    // `deployed_config()` already acknowledges the risk; clearing the flag
-    // must fail closed instead of silently tolerating a long-lived shared
-    // credential in production.
-    let mut rejected = deployed_config();
-    rejected.azure_storage_account_key_risk_acknowledged = false;
-    assert_eq!(
-        rejected.validate_public_exposure(),
-        Err(
-            "AZURE_STORAGE_AUTH_MODE=account_key is rejected in staging/production unless \
-             AZURE_STORAGE_ACCOUNT_KEY_RISK_ACKNOWLEDGED=true is explicitly set; use \
-             managed_identity instead (see docs/archive/AZURE_BLOB_SETUP.md)."
-        )
-    );
-
-    // managed_identity remains valid in production without any
-    // acknowledgment, and without an account key at all — the flag has no
-    // bearing on the default, recommended auth mode.
-    let mut managed = deployed_config();
-    managed.azure_storage_auth_mode = "managed_identity".into();
-    managed.azure_storage_account_key = None;
-    managed.azure_storage_account_key_risk_acknowledged = false;
-    assert!(managed.validate_public_exposure().is_ok());
-
-    // development/test is unaffected by the flag, preserving existing
-    // Azurite/account_key fixture behavior.
-    let mut dev = test_config();
-    dev.storage_provider = StorageProvider::Azure;
-    dev.azure_storage_account_name = Some("hellodoctor".into());
-    dev.azure_storage_clinical_container = Some("clinical-private".into());
-    dev.azure_storage_article_container = Some("article-media".into());
-    dev.azure_storage_auth_mode = "account_key".into();
-    dev.azure_storage_account_key = Some("synthetic-key".into());
-    dev.azure_storage_account_key_risk_acknowledged = false;
-    assert!(dev.validate_public_exposure().is_ok());
 }
 
 // ============================================================================
@@ -1707,22 +1643,16 @@ fn deployed_config() -> AppConfig {
     config.external_erasure_journal_path = Some("/var/lib/hellodoctor/erasure.journal".into());
     config.external_erasure_journal_hmac_key_b64 = Some(STANDARD.encode([6u8; 32]));
     config.external_erasure_journal_anchor_key_b64 = Some(STANDARD.encode([7u8; 32]));
-    config.storage_provider = hellodoctor_backend::config::StorageProvider::Azure;
-    config.storage_bucket = "clinical-private".into();
-    config.azure_storage_account_name = Some("hellodoctor".into());
-    config.azure_storage_auth_mode = "account_key".into();
-    config.azure_storage_clinical_container = Some("clinical-private".into());
-    config.azure_storage_article_container = Some("article-media".into());
-    config.azure_storage_account_key = Some(
-        "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
-            .into(),
+    // Production stores files on the droplet disk. `AppState::new` creates
+    // and write-probes the two sub-roots, so the fixture uses a per-process
+    // temporary directory rather than a system path.
+    config.storage_provider = StorageProvider::Local;
+    config.storage_local_root = Some(
+        std::env::temp_dir()
+            .join(format!("hellodoctor-deployed-config-{}", std::process::id()))
+            .to_string_lossy()
+            .into_owned(),
     );
-    // Remediation E3: this fixture models an operator who has deliberately
-    // reviewed and accepted the account_key exception (see
-    // docs/archive/AZURE_BLOB_SETUP.md "Account-key mode"); without it,
-    // validate_public_exposure() now correctly fails closed in production.
-    config.azure_storage_account_key_risk_acknowledged = true;
-    config.azure_storage_endpoint = Some("https://hellodoctor.blob.core.windows.net".into());
     config.trusted_proxy_ips = vec!["127.0.0.1".parse().unwrap()];
     config.metrics_scrape_token = "synthetic-monitoring-credential-for-tests-only".into();
     config.public_api_base_url = "https://api.example.test".into();
