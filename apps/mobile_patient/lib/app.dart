@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import 'core/notifications/local_notification_service.dart';
 import 'core/notifications/notification_taps.dart';
 import 'features/notifications/notification_navigation.dart';

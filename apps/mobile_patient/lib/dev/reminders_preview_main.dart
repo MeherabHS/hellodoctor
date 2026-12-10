@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Debug-only preview for the Patient Reminders module and its device alarms.
 //
 //   flutter run -t lib/dev/reminders_preview_main.dart

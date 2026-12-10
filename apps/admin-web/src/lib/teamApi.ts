@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import {request} from './api';
 
 /** Admin Team (backend admin_team_handlers.rs). */

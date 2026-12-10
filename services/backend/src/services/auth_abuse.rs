@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Cheap, shared auth target and delivery budgets. Origin admission runs first.
 use crate::{crypto, error::AppError, rate_limit, repository::AppState};
 

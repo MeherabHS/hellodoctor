@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import {tr, type MessageKey} from './i18n/core.ts';
 
 /** "ADMIN_ARTICLE_PUBLISHED" -> "Admin article published" (unit-tested). */

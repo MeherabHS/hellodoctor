@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Centralized System Error Service.
 //!
 //! `system_error_logs` existed in the schema with zero writers anywhere in the

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Fail-fast admission before Redis, session SQL, body decoding or handlers.
 //! Counters have fixed labels; dependency incidents are coalesced, never one
 //! database log row per rejected request.

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import '../../../core/l10n/kenya_time.dart';
 
 typedef Json = Map<String, dynamic>;

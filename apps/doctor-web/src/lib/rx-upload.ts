@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import type { RecordDto, RxPage } from './contracts';
 
 // Upload orchestration only; persistence, page cap, ownership and completion stay server-side.

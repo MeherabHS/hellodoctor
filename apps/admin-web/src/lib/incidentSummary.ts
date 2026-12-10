@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Incident counts for the App Errors & Incidents page, its tiles, tabs and
 // filter chips, and the sidebar badges.
 //

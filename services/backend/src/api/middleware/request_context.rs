@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::auth_context::AuthContext;
 use axum::{extract::Request, middleware::Next, response::Response};
 use std::sync::atomic::{AtomicBool, Ordering};

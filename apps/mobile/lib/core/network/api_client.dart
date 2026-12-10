@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import '../time/server_clock.dart';
 import 'dart:convert';
 

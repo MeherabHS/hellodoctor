@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Doctor Engagement extension: the one coherent notification domain.
 //! Every creation path (admin verify/reject, booking and completion, the
 //! daily-summary/T-15-reminder scheduler) goes through this

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Debug-only design preview for the patient's doctor consultation chat.
 //
 //   flutter run -t lib/dev/doctor_chat_preview_main.dart

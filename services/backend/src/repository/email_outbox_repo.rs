@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Delivery-tracking repository for outbound email.
 //!
 //! Two distinct lifecycles share this one table:

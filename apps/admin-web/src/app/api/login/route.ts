@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { NextRequest, NextResponse } from 'next/server';
 import { backendUrl, backendHeaders } from '@/lib/session';
 import { verifyChallenge, readAuthBody, AuthBodyError } from '@/lib/turnstile';

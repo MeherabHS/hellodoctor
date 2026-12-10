@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Server-side sanitization for free-text fields. Client-side validation (Flutter,
 //! admin-web) is a UX convenience, not a security boundary — every free-text field
 //! that ends up in the database goes through this first.

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Attribute-Based Access Control.
 //!
 //! Role-level gating uses the canonical human ADMIN product role. Historical

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import type {PublicationStatus} from '../../lib/facilityContent';
 import type {ChipTone} from '../ui/afya';
 

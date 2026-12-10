@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Article-only encrypted object namespace. No clinical keys or arbitrary paths enter this API.
 use crate::{
     abac::{self, Action},

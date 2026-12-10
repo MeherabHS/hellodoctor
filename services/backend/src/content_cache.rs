@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Soft cache for published, non-personal content (product owner, 2026-11-14):
 //! the Patient article feed/detail and the Facilities directory/counties/detail
 //! are identical for every reader, so repeated reads are answered from memory

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Email delivery orchestration (Phase 0).
 //!
 //! OTP delivery — Patient (email+password login/registration), Doctor and

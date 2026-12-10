@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import 'features/peer/peer_pages.dart';
 import 'features/peer/peer_repository.dart';
 import 'core/notifications/notification_taps.dart';

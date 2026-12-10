@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Activity Log (product owner, 2026-11-14): every Admin can see who did what
 //! and when, newest first, read live from `audit_events`.
 //!

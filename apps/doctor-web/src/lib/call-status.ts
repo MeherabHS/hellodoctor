@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import type { Appointment } from './contracts';
 import type { CallPhase } from './agora-client';
 

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { currentLocale, tr } from './i18n/core.ts';
 import { apiErrorMessage } from './i18n/apiErrors.ts';
 

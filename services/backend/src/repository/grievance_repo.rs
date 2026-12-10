@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::domain::models::{GrievanceAdjudication, GrievanceReport, GrievanceStatus};
 use sqlx::PgExecutor;
 use uuid::Uuid;

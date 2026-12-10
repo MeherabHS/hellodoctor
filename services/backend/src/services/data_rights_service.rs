@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Durable, capability-separated erasure. Completion means the login is disabled,
 //! sessions revoked, profile scrubbed, device registrations disabled and personal
 //! avatar deletion confirmed. Clinical/financial history is retained by its FKs.

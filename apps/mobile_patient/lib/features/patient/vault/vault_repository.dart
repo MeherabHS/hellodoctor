@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import '../../../core/cache/offline_documents.dart';
 import '../../../core/cache/patient_cache_store.dart';
 import '../../../core/network/api_client.dart';

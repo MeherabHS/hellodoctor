@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import {request} from './api';
 import type {QuizContent,QuizDocument,QuizRevision,ImportPreview} from './quizContent';
 const base=(article:string)=>`/admin/articles/${encodeURIComponent(article)}/quiz`;

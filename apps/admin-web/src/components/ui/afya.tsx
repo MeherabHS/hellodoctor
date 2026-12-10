@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 'use client';
 import { tr } from '@/lib/i18n';
 import {useEffect, useState, type CSSProperties, type ReactNode} from 'react';

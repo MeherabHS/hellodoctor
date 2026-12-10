@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::api::json::Json;
 use crate::auth_context::AuthContext;
 use crate::crypto;

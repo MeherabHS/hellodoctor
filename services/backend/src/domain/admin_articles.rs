@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::error::AppError;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

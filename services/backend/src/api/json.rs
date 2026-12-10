@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! A drop-in replacement for `axum::Json` whose extraction failures become our
 //! standard [`AppError`] envelope instead of axum's default plaintext
 //! rejection.

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Q&A answer audit (product owner, 2026-11-14; docs/admin-ui/ADMIN_REDESIGN_PLAN.md).
 //!
 //! An Admin lists doctors' answers to patient questions, marks an answer

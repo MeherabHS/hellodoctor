@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Remediation E1: Rust-native reader/writer for the externally-custodied,
 //! HMAC-chained erasure journal. This intentionally uses the exact wire
 //! format `ops/dr/erasure_journal.py` defines (append-only JSON Lines, a

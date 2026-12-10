@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 'use client';
 // Wires the privacy-boundary incident shaper (client-incidents.ts) to a real
 // delivery path, mirroring apps/doctor-web/src/lib/client.ts's `reportIncident`

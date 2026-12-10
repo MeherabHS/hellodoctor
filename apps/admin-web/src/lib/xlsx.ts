@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /**
  * Minimal, dependency-free .xlsx writer (product owner, 2026-12-04: data on
  * the GHI dashboard downloads as an Excel workbook alongside CSV and JSON).

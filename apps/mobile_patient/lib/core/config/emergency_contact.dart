@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /// Emergency contact configuration for the patient Home screen's
 /// "Emergency Contact" banner (`prototype/index.html`'s
 /// `#patientEmergencyHelplineStrip`).

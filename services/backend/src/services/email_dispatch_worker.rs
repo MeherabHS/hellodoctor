@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Phase 1B: background dispatch for transactional (non-OTP) email.
 //!
 //! A business handler enqueues a *thin* `email_outbox` row (see

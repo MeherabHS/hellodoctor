@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import type { Profile } from './contracts';
 
 export function isProfessionallyVerified(profile: Pick<Profile, 'professional_verification_status'> | null | undefined): boolean {

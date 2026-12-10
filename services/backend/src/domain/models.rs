@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use super::ids::{DoctorProfileId, PatientProfileId, UserId};
 use bigdecimal::BigDecimal;
 use chrono::{DateTime, NaiveDate, Utc};

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::domain::models::{Appointment, AppointmentClinicalIntake, AppointmentStatus};
 use chrono::Utc;
 use sqlx::PgExecutor;

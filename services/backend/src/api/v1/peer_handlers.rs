@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Peer Navigator endpoints, Phase 1 (docs/peer-navigator/PEER_NAVIGATOR_PLAN.md):
 //! sign-up and sign-in (Care app), the peer's own profile and support slots,
 //! the approved-peer list patients choose from, and Admin approval.

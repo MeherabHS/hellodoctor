@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 pub mod abac;
 pub mod admission;
 pub mod api;

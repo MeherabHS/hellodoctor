@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Patient and Doctor profile picture upload/replace/remove/retrieve.
 //!
 //! Mirrors `prescription_handlers.rs`'s conventions throughout: base64-JSON

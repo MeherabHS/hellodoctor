@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 'use client';
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { currentLocale, setCurrentLocale, tr, type MessageKey, type Params } from './core';

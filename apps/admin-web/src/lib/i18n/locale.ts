@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /**
  * Admin Web language (product owner, 2026-11-21): English or Swahili,
  * chosen with the EN | SW switch and remembered per browser in a cookie.

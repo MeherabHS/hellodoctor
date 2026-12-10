@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { DoctorApplication } from '../components/DoctorApplication';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';

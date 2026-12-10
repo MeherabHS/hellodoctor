@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::env;
 

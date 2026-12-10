@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Facilities & Services. Admins manage facilities (`/admin/facilities…`);
 //! any signed-in user reads published ones (`/facilities…`). Row-level
 //! security already hides unpublished rows from non-Admins; the patient

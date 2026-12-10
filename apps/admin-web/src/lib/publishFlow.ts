@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /** Admin publishes directly (product-owner instruction 2026-11-14): there is
  *  no Submit for review, Approve or Return in the Admin UI. The backend still
  *  records its internal review steps for the audit trail, so publishing runs

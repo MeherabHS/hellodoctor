@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /** Pure helpers for the Activity Log (no imports, unit-tested). */
 export type ActivityArea = 'all' | 'content' | 'people' | 'operations' | 'campaigns' | 'security' | 'team';
 export interface ActivityItem {

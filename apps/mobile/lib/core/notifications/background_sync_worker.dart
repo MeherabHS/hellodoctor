@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /// Layer 2 of the no-external-push notification architecture (see
 /// `docs/DOCTOR_NOTIFICATION_DELIVERY_ARCHITECTURE.md`): OS-supported
 /// background synchronization via the `workmanager` package.

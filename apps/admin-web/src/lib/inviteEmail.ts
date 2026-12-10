@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Dependency-free so Node's test runner can import it directly.
 /** Same plain-address rule as the backend's validate_invite_email. */
 export function isPlainEmail(value: string): boolean {

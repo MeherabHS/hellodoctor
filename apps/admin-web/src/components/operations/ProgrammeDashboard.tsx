@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 'use client';
 import {useEffect,useMemo,useState} from 'react';
 import {CalendarCheck,CalendarX,Download,HeartHandshake,Repeat,Send,Stethoscope,Users} from 'lucide-react';

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 'use client';
 import { tr, type MessageKey } from '@/lib/i18n';
 import {useEffect,useRef,useState,type ComponentType} from 'react';

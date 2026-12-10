@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Email transport boundary (Resend over HTTPS). Mirrors `notification_transport`'s shape (`is_configured`, an
 //! outcome enum distinguishing a retryable failure from a permanent one, a
 //! Noop implementation for development/test/recovery-mode) so the two

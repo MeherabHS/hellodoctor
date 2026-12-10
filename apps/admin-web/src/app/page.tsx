@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 'use client';
 import { tr, LanguageSwitch, useT } from '@/lib/i18n';
 import { apiErrorMessage } from '@/lib/i18n/apiErrors';

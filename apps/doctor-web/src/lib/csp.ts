@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Doctor Web's Content-Security-Policy and Permissions-Policy, kept in one
 // pure module so they can be tested. The Agora Web SDK needs outbound
 // HTTPS/WSS to Agora's signalling gateways and stats collectors

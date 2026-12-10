@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { tr } from './i18n/core.ts';
 // Facilities & Services: types and client-side validation mirroring the
 // backend (services/backend/src/domain/facilities.rs). The server remains the

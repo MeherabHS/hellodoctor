@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Password step-up for sensitive Admin actions.
 //!
 //! A stolen Admin session must not be enough to approve doctors, move or

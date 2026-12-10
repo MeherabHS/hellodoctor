@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Operator-only, offline First-Admin bootstrap CLI.
 //!
 //! Not reachable over HTTP — this is a separate binary with no network

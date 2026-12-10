@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 'use client';
 import { useRef, useState } from 'react';
 import { errorText, post, useResource } from '../lib/client';

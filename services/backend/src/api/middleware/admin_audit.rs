@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Every Admin action is audited (product owner, 2026-11-15).
 //!
 //! Most Admin handlers write their own, specific audit row

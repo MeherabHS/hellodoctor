@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /**
  * Dictionary lookup shared by server and client code (no 'use client', so
  * server components such as the root layout can call it).

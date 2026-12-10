@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // The server's clock (product owner, 2026-11-24: server time, Kenya,
 // decides). Learned from the `Date` header of every live response, so a PC
 // set to the wrong time still shows the right deadlines. Until the first

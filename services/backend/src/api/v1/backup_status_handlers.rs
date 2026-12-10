@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! `GET /api/v1/admin/system/backup-status`: the nightly database dump's
 //! status for the Admin Web App Errors & Incidents page.
 //!

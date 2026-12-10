@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import 'notification_taps.dart';
 import 'reminder_alarm.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';

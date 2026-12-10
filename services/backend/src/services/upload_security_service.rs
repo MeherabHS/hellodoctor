@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::error::AppError;
 use image::{DynamicImage, ImageFormat};
 use std::io::Cursor;

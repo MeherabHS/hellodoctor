@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::domain::ids::{DoctorProfileId, UserId};
 use crate::domain::models::{
     DoctorProfile, ProfessionalVerificationStatus, ScheduleSlot, SlotStatus,

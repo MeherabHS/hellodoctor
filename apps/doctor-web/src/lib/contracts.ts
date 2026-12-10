@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Current Rust DTO fields; no financial or authorization decisions are made here.
 import { joinGate, lockedMessage, type JoinInfo } from './join-window.ts';
 import { serverNow } from './server-clock.ts';

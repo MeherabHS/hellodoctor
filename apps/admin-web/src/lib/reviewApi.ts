@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import {request} from './api';
 
 /** Grievance appeals recorded by an Admin (docs/admin-ui/ADMIN_REDESIGN_PLAN.md). */

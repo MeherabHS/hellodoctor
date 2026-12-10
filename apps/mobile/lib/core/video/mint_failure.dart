@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import '../network/api_client.dart';
 import 'call_controller.dart';
 import 'join_eligibility.dart';

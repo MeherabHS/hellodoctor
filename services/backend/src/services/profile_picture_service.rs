@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Patient and Doctor profile pictures.
 //!
 //! Deliberately mirrors `PrescriptionService`'s two-phase shape: sanitization

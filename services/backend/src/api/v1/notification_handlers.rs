@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! In-app notification inbox — own-notifications-only (AuthContext identity,
 //! no client-supplied recipient id ever accepted), enforced by both the
 //! handler layer here and RLS (`notifications_owner_select`/

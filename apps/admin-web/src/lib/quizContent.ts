@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { tr } from './i18n/core.ts';
 export type QuizLanguage='en'|'sw';
 export interface QuizOption{id:string;text_en:string;text_sw:string}

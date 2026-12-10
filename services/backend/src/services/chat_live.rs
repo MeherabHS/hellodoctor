@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Live chat nudge (product owner, 2026-11-21).
 //!
 //! `GET /api/v1/chat/live` upgrades to a WebSocket that tells a signed-in app

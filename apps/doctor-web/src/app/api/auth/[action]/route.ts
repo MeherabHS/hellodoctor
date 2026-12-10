@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { NextRequest, NextResponse } from 'next/server';
 import { handleAuth, handleLegalDocuments } from '../../../../lib/server';
 export const dynamic = 'force-dynamic';

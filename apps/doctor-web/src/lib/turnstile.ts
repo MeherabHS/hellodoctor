@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Server-side only. Never import this module into a client component.
 export type ChallengeConfig = { environment?: string; origin?: string; secret?: string };
 export type ChallengeResult = { ok: true } | { ok: false; status: 403 | 503 };

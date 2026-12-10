@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Inline stroke icon set (24px grid, currentColor). No external icon fonts or hotlinks.
 import type { ReactNode } from 'react';
 

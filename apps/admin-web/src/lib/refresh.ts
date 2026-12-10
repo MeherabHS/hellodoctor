@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { createClient, type RedisClientType } from 'redis';
 import { createHash, randomUUID } from 'crypto';
 

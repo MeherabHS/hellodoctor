@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Type definitions shared between the live backend sync layer (useBackendSync.ts)
 // and the admin portal UI (page.tsx). This file intentionally holds no mock/seed
 // data — every admin-web record comes from the real backend at runtime.

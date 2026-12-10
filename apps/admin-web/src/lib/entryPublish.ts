@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { tr } from './i18n/core.ts';
 import type {AdminArticle,ArticleContent} from './blogContent';
 import {saveArticle,transitionArticle,uploadCover} from './blogApi';

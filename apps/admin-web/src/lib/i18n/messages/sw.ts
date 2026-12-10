@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import type { Messages } from '../core.ts';
 
 /** Kiswahili Admin Web text. Every English key must be present. */

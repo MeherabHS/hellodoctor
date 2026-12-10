@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /** Classifies an Agora Web SDK error code (`AgoraRTCError.code`) into an
  * actionable, patient-safe message. Returns `null` for a code this doesn't
  * recognize, so the caller can fall back to a backend/generic message

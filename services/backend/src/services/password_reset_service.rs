@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Phase 2: Secure Email OTP Password Recovery — self-service password reset
 //! for Patient, Doctor and (since 2026-11-14, product owner) Admin accounts.
 //! Every response is identical whether or not the email belongs to an

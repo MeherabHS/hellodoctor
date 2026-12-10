@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /// Avatar initials from a person's display name.
 ///
 /// Names reach avatars with titles ("Dr. Jane Mwangi"), notes in brackets

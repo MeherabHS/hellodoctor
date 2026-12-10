@@ -328,5 +328,9 @@ p95 23 ms**, a 65-minute soak with zero server errors, and controlled load shedd
 
 Repository owner and sole maintainer: **Meherab Hossain** ([@MeherabHS](https://github.com/MeherabHS)).
 AfyaMkononi is operated in Kenya by Global Health Innovations (GHI), with Research and Management
-Consultants Ltd. (RMCL) as technology partner. No open-source licence is granted; all rights are
-reserved.
+Consultants Ltd. (RMCL) as technology partner.
+
+Copyright © 2026 Meherab Hossain. All rights reserved. This is proprietary software: no open-source
+licence is granted, and no permission is given to use, copy, modify or distribute it without
+Meherab Hossain's written consent. See [LICENSE](LICENSE). Third-party components keep their own
+licences.

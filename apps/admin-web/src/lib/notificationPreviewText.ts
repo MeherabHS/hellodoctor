@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Realistic, platform-style truncation only — not an attempt to reproduce
 // FCM/APNs pixel-exact wrapping, which varies by device/OS version. These
 // thresholds are deliberately conservative (shorter than most real devices

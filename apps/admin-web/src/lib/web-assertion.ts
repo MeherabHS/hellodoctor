@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 
 // The Rust API requires this assertion for Admin password entry in deployed

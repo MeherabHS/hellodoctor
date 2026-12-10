@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { tr } from './i18n/core.ts';
 import {clearSoftReads,request} from './api';
 import {adminFetch} from './adminQueue.mjs';
