@@ -4,21 +4,12 @@ import { errorText, request } from '../lib/client';
 import { State } from './Common';
 import { Icon, type IconName } from './Icons';
 import { BotChallenge } from './BotChallenge';
-import { allRequiredDocumentsAccepted, filterDoctorApplicableDocuments } from '../lib/legalConsent';
+import { filterDoctorApplicableDocuments } from '../lib/legalConsent';
+import { KENYA_COUNTIES, REGISTRATION_FIELDS, STRONG_PASSWORD, documentLabel, legalWebPagesFor, readableList, registrationBody, registrationProblem } from '../lib/doctorRegistration';
 
-/** Doctor sign-up fields, all required. Professional details follow the
- *  product-owner order (2026-11-14): KMPDC registration number, years of
- *  experience, hospital name, specialty, then qualifications and address. */
-const fields: [string, string, string, string?][] = [
-  ['full_name', 'Full legal name', 'text'], ['email', 'Email address', 'email'],
-  ['phone_number', 'Phone number', 'tel', '+254…'], ['password', 'Password', 'password', '8+ characters: upper, lower, number, symbol'],
-  ['license_number', 'KMPDC registration number', 'text', 'e.g. A12345'], ['experience_years', 'Years of experience', 'number', '0 to 100'],
-  ['current_hospital', 'Hospital name', 'text', 'Where you currently practise'], ['primary_specialty', 'Specialty', 'text', 'e.g. General Practitioner'],
-  ['qualifications', 'Qualifications', 'text', 'Comma separated, e.g. MBChB, MMed'], ['residential_address', 'Residential address', 'text'],
-];
-/** Mirrors the backend's validate_password_strength. */
-const STRONG_PASSWORD = '(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,128}';
-const MAX_LENGTH: Record<string, number> = { full_name: 120, password: 128, license_number: 150, current_hospital: 200, primary_specialty: 80, qualifications: 1500, residential_address: 500, email: 255, phone_number: 20 };
+/** Doctor sign-up fields, all required, in the Care app's order
+ *  (src/lib/doctorRegistration.ts). */
+const MAX_LENGTH: Record<string, number> = { full_name: 120, password: 128, confirm_password: 128, license_number: 150, current_hospital: 200, primary_specialty: 80, qualifications: 1500, residential_address: 500, email: 255, phone_number: 20 };
 
 // Fetched from the backend's public registry (GET /legal/documents); the
 // document_type/version pairs echoed back on submit are exactly what it returned.
@@ -39,7 +30,7 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
   const [developmentCode, setDevelopmentCode] = useState<string | null>(null);
   const [challengeToken, setChallengeToken] = useState<string | null>(null); const [challengeReset, setChallengeReset] = useState(0);
   const [legalDocs, setLegalDocs] = useState<LegalDocument[] | null>(null); const [legalDocsError, setLegalDocsError] = useState('');
-  const [acceptedTypes, setAcceptedTypes] = useState<Record<string, boolean>>({}); const [openDocType, setOpenDocType] = useState<string | null>(null);
+  const [agreed, setAgreed] = useState(false); const [openDocType, setOpenDocType] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => { if (openDocType) dialogRef.current?.showModal(); else dialogRef.current?.close(); }, [openDocType]);
   const [legalDocsLoading, setLegalDocsLoading] = useState(false); const [legalDocsRetry, setLegalDocsRetry] = useState(0);
@@ -57,17 +48,17 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || ((mode === 'signin' || mode === 'register') && challengeToken === null)) return;
+    const values = Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
     if (mode === 'register') {
-      if (!legalDocs || legalDocs.length === 0) { setError('The required legal documents have not loaded yet. Please wait and try again.'); return; }
-      if (!allRequiredDocumentsAccepted(legalDocs, acceptedTypes)) { setError('You must accept every required document before submitting.'); return; }
+      if (requiredDocs.length === 0) { setError('The required legal documents have not loaded yet. Please wait and try again.'); return; }
+      const problem = registrationProblem(values, agreed);
+      if (problem) { setError(problem); return; }
     }
     setBusy(true); setError('');
-    const values = Object.fromEntries(new FormData(event.currentTarget));
     if (mode === 'signin' || mode === 'register') values.turnstile_token = challengeToken ?? '';
     try {
       if (mode === 'register') {
-        const accepted_documents = (legalDocs ?? []).filter(doc => acceptedTypes[doc.document_type]).map(doc => ({ type: doc.document_type, version: doc.version }));
-        await request('/api/auth/register', { method: 'POST', body: JSON.stringify({ ...values, email: String(values.email).trim().toLowerCase(), experience_years: Number(values.experience_years), qualifications: String(values.qualifications).split(',').map(value => value.trim()).filter(Boolean), accepted_documents }) });
+        await request('/api/auth/register', { method: 'POST', body: JSON.stringify(registrationBody(values, requiredDocs)) });
         setMode('pending');
       } else if (mode === 'mfa') {
         await request('/api/auth/verify', { method: 'POST', body: JSON.stringify(values) });
@@ -80,9 +71,11 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
     } catch (e) { setError(errorText(e)); }
     finally { setBusy(false); setChallengeToken(null); setChallengeReset(value => value + 1); }
   }
-  function change(next: 'signin' | 'register') { if (!busy) { setChallengeToken(null); setMode(next); setError(''); setDevelopmentCode(null); setAcceptedTypes({}); } }
+  function change(next: 'signin' | 'register') { if (!busy) { setChallengeToken(null); setMode(next); setError(''); setDevelopmentCode(null); setAgreed(false); } }
 
-  const openDoc = legalDocs?.find(doc => doc.document_type === openDocType);
+  // Like the Care app: only the required Doctor documents, accepted with one tick.
+  const requiredDocs = (legalDocs ?? []).filter(doc => doc.required);
+  const openDoc = requiredDocs.find(doc => doc.document_type === openDocType);
   return <main className="am-auth">
     <Art/>
     <div className="am-auth-panel">
@@ -116,18 +109,27 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
             <button className="am-btn primary lg block" type="submit" disabled={busy || challengeToken === null}>{busy ? 'Signing in…' : 'Sign in securely'}<Icon name="arrowRight" size={17}/></button>
           </form> : <form className="am-form" style={{ marginTop: 22 }} onSubmit={submit}>
             <p className="am-faint" style={{ margin: '0 0 6px' }}>All fields are required (<span className="am-required" aria-hidden>*</span>).</p>
-            <div className="am-form-grid">{fields.map(([name, label, type, hint]) => <label key={name} className="am-field" htmlFor={name}><span>{label} <span className="am-required" aria-hidden>*</span></span><input className="am-input" id={name} name={name} type={type} placeholder={hint} required aria-required="true" min={type === 'number' ? 0 : undefined} max={type === 'number' ? 100 : undefined} step={type === 'number' ? 1 : undefined} minLength={name === 'license_number' ? 3 : type === 'password' ? 8 : undefined} pattern={type === 'password' ? STRONG_PASSWORD : undefined} title={type === 'password' ? 'At least 8 characters with an uppercase letter, a lowercase letter, a number and a symbol.' : undefined} maxLength={MAX_LENGTH[name]} autoComplete={type === 'password' ? 'new-password' : undefined}/></label>)}</div>
+            <div className="am-form-grid">{REGISTRATION_FIELDS.map(({ name, label, type, hint }) => <label key={name} className="am-field" htmlFor={name}><span>{label} <span className="am-required" aria-hidden>*</span></span>
+              {type === 'county'
+                ? <select className="am-input" id={name} name={name} required aria-required="true" defaultValue=""><option value="" disabled>Select your county</option>{KENYA_COUNTIES.map(county => <option key={county} value={county}>{county}</option>)}</select>
+                : <input className="am-input" id={name} name={name} type={type} placeholder={hint} required aria-required="true" min={type === 'number' ? 0 : undefined} max={type === 'number' ? 100 : undefined} step={type === 'number' ? 1 : undefined} minLength={name === 'license_number' ? 3 : type === 'password' ? 8 : undefined} pattern={name === 'password' ? STRONG_PASSWORD : undefined} title={name === 'password' ? 'At least 8 characters with an uppercase letter, a lowercase letter, a number and a symbol.' : undefined} maxLength={MAX_LENGTH[name]} autoComplete={type === 'password' ? 'new-password' : undefined}/>}
+            </label>)}</div>
             <div className="am-stack" style={{ gap: 8 }}>
-              <div className="am-row between"><span className="am-label">Agreements</span>{!!legalDocs?.length && <span className="am-faint" role="status">{legalDocs.filter(doc => acceptedTypes[doc.document_type]).length}/{legalDocs.length} accepted</span>}</div>
+              <span className="am-label">Agreements</span>
               {legalDocsError && <p role="alert" className="am-error-text">{legalDocsError} <button type="button" className="am-link" onClick={() => setLegalDocsRetry(value => value + 1)}>Retry</button></p>}
               {!legalDocsError && legalDocsLoading && <p className="am-faint" role="status">Loading required documents…</p>}
-              {legalDocs?.map(doc => <div key={doc.document_type} className="am-legal-row">
-                <label className="am-check" htmlFor={`legal-${doc.document_type}`}><input type="checkbox" id={`legal-${doc.document_type}`} checked={!!acceptedTypes[doc.document_type]} onChange={event => setAcceptedTypes(previous => ({ ...previous, [doc.document_type]: event.target.checked }))}/><span>{doc.title}{doc.required ? '' : ' (optional)'}</span></label>
+              {requiredDocs.map(doc => <div key={doc.document_type} className="am-legal-row">
+                <span>{documentLabel(doc)}</span>
                 <button type="button" className="am-link" onClick={() => setOpenDocType(doc.document_type)}>Read</button>
               </div>)}
+              <label className="am-check" htmlFor="legal-agree"><input type="checkbox" id="legal-agree" checked={agreed} disabled={requiredDocs.length === 0} onChange={event => setAgreed(event.target.checked)}/><span>I have read and agree to the {requiredDocs.length ? readableList(requiredDocs.map(documentLabel)) : 'Doctor legal terms and notices'}.</span></label>
             </div>
             <dialog ref={dialogRef} className="am-legal-dialog" onClose={() => setOpenDocType(null)}>
-              {openDoc && <><div className="am-dialog-head"><h2>{openDoc.title}</h2><button type="button" className="am-close" aria-label="Close" onClick={() => setOpenDocType(null)}><Icon name="close"/></button></div><div className="am-dialog-body am-pre" style={{ maxHeight: '60vh', overflowY: 'auto' }}>{openDoc.body}</div></>}
+              {openDoc && <><div className="am-dialog-head"><h2>{documentLabel(openDoc)}</h2><button type="button" className="am-close" aria-label="Close" onClick={() => setOpenDocType(null)}><Icon name="close"/></button></div>
+                <div className="am-dialog-body" style={{ maxHeight: '60vh', overflowY: 'auto' }}>
+                  <div className="am-pre">{openDoc.body}</div>
+                  {legalWebPagesFor(openDoc.document_type).length > 0 && <p className="am-faint" style={{ marginTop: 16 }}>Full version: {legalWebPagesFor(openDoc.document_type).map((webPage, index) => <span key={webPage.url}>{index > 0 ? ' · ' : ''}<a className="am-link" href={webPage.url} target="_blank" rel="noopener noreferrer">{webPage.url.replace('https://', '')}</a></span>)}</p>}
+                </div></>}
             </dialog>
             <BotChallenge action="doctor_register" reset={challengeReset} onToken={setChallengeToken}/>
             <button className="am-btn primary lg block" type="submit" disabled={busy || challengeToken === null}>{busy ? 'Submitting…' : 'Submit application'}<Icon name="arrowRight" size={17}/></button>
