@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Patient Q&A and the no-prescription reason dialog. Part of doctor_pages.dart.
 part of 'doctor_pages.dart';
 

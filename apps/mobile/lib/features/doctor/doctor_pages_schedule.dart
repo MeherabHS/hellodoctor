@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Schedule: day slider, slot cards and slot actions. Part of doctor_pages.dart.
 part of 'doctor_pages.dart';
 

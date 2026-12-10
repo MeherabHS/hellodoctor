@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Chat list and chat thread. Part of doctor_pages.dart.
 part of 'doctor_pages.dart';
 
