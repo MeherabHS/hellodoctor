@@ -54,7 +54,7 @@ on:
   workflow_dispatch:
     inputs:
       source_revision:
-        description: Full 40-character lowercase git SHA already green on arm64-compatibility.yml
+        description: Full 40-character lowercase git SHA already green on arm64-compatibility.yml (dispatch it on that SHA first; it no longer runs on pull requests)
         required: true
         type: string
       publish_backend:
