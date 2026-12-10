@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Every HelloDoctor surface renders the fixed Africa/Nairobi wall-clock
 // (single-country deployment). This module only *labels* that fact: backend
 // storage stays UTC and booking boundaries are decided server-side.

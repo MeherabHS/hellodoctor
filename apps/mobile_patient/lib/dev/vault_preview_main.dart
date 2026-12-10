@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Debug-only design preview for Health Records (the Health Vault) with
 // documents saved on the phone for offline use.
 //

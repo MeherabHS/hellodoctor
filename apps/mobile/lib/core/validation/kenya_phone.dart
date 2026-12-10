@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /// Returns the canonical E.164 form (+254XXXXXXXXX, exactly 9 national
 /// digits) if [input] is a structurally valid Kenyan phone number, or null
 /// if not. Mirrors

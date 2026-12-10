@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Real Agora Web SDK call lifecycle, filling the adapter boundary that
 // call-telemetry.ts's own comment names ("no SDK is integrated yet"). Mirrors
 // apps/mobile's CallController/AgoraEngineAdapter one-to-one: same backend

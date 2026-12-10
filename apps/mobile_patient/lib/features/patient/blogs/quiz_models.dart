@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 typedef QuizJson = Map<String, dynamic>;
 bool quizId(dynamic value) =>
     value is String &&

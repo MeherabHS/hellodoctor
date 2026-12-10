@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Adapter boundary for real Agora SDK callbacks. Never infer a joined call from
 // opening the Telehealth page or token issuance; no SDK is integrated yet.
 export type CallEvent = 'CALL_INITIATED'|'DOCTOR_JOINED'|'DOCTOR_RECONNECTING'|'DOCTOR_RECONNECTED'|'DOCTOR_DISCONNECTED'|'NETWORK_DEGRADED'|'NETWORK_RESTORED'|'CALL_ENDED';

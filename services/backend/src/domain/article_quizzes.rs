@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use uuid::Uuid;

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 export type ArticleStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
 export type SwahiliContent = { title: string; summary: string; body: string };
 /** Optional topic and Swahili version (2026-11-14). Sending `extras` replaces both. */

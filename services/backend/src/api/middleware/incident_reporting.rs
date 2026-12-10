@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Records error responses on the Admin incident log, by policy.
 //!
 //! `system_error.rs` records genuine server failures (5xx, dependency

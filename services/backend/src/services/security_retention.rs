@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Security-data retention purge (product owner, 2026-11-21: "security data
 //! only"; `docs/DATA_RETENTION_POLICY_TEMPLATE.md`).
 //!

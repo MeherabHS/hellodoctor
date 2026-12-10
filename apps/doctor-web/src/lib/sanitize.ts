@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Pure, dependency-free so it can be unit-tested directly (see
 // tests/sanitize.test.ts) the same way client-incidents.ts is — server.ts
 // itself can't be imported outside a Next.js request context because of its

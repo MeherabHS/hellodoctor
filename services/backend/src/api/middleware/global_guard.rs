@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::repository::AppState;
 use crate::{ip_jail, rate_limit};
 use axum::{

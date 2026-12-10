@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // DESIGN PREVIEW ONLY — never used by the shipped app.
 //
 // Draws a plain silhouette "profile photo" as PNG bytes, so the design

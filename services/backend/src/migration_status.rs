@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Verifies the live database's applied migrations actually match what this
 //! compiled binary's embedded migrator expects to exist.
 //!

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::domain::ids::UserId;
 use crate::error::AppError;
 use base64::{engine::general_purpose::STANDARD, Engine as _};

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::auth_context::AuthContext;
 use crate::domain::models::{AppointmentStatus, UserRole};
 use crate::error::AppError;

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Shared between the BFF (src/lib/server.ts) and the registration UI
 // (src/components/Auth.tsx). Framework-agnostic on purpose, so both the
 // Node/Next.js API route and the client component can import it unchanged.

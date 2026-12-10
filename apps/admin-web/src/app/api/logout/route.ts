@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { NextResponse } from 'next/server';
 import { clearSessionCookies, getRefreshToken, backendUrl, backendHeaders } from '@/lib/session';
 

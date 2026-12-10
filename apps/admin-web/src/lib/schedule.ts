@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Match Doctor Web's scheduling clock regardless of the operator's device zone.
 export const SCHEDULE_TIME_ZONE = 'Africa/Nairobi';
 export function scheduleDay(value: string) {

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 'use client';
 import { consultationAction, consultationActionLabel } from '../lib/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';

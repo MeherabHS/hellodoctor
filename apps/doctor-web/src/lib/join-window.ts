@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Client view of the server's authoritative consultation join policy
 // (`services/backend/src/domain/join_window.rs`). This module carries NO
 // window rules of its own: it only re-evaluates the server-supplied absolute

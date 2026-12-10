@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import type {ArticleCategory,TopicKey} from './blogContent';
 import {educationTopics,TOPIC_SW,topicLabel} from './blogContent';
 import {tr} from './i18n/core.ts';

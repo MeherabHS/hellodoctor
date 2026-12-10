@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import 'package:flutter/widgets.dart';
 import 'connectivity_service.dart';
 import 'screen_refresh.dart';

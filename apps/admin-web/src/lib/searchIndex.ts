@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /**
  * Search index for the People & Care directories (patients, doctors, Peer
  * Navigators). Each row's searchable fields are normalised once into a

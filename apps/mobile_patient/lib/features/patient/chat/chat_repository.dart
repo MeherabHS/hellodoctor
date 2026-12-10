@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import 'package:dio/dio.dart' show CancelToken;
 import 'dart:convert';
 import 'dart:typed_data';

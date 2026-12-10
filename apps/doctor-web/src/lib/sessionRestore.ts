@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // The one decision behind the Doctor Web refresh-loop fix: which session
 // re-validation triggers are allowed to block the UI with the full-tree
 // loading replacement (DoctorApplication's `if (restoring) return <main>...

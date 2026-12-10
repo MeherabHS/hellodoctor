@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Server side consultation recovery driven only by provider-confirmed RTC
 //! presence. Client SDK callbacks remain telemetry and cannot change these
 //! fields.

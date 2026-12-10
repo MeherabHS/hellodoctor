@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { NextRequest, NextResponse } from 'next/server';
 import { exposureHeaders, ExposureError } from './lib/exposure';
 import { hasPrototypePollution, hasTunnelingHeader, isJsonStateChangingRequest, isPerimeterBlockedPath } from './lib/sideDoorGuard';

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::api::middleware::{auth_middleware, global_guard_middleware, idempotency_middleware};
 use crate::api::v1::*;
 use crate::domain::models::ErrorSeverity;

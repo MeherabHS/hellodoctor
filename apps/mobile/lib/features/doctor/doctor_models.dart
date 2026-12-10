@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import '../../core/video/join_eligibility.dart';
 
 typedef Json = Map<String, dynamic>;

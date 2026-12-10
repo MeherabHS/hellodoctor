@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Doctor Web redesign (2026-11-14, product-owner approved): professional
 //! verification resubmission. A PENDING or REJECTED Doctor uploads 1-5 supporting
 //! documents (JPEG/PNG/PDF); a REJECTED registration returns to PENDING for a new

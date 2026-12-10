@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! A signed, single-use assertion from the trusted Admin BFF. The BFF verifies
 //! Turnstile; accepting an unsigned client "passed" flag would bypass it.
 use crate::{

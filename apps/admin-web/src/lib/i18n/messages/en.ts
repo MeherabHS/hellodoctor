@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /**
  * English Admin Web text. Swahili (sw.ts) must provide every key; `tsc`
  * fails otherwise. `{name}` placeholders are filled by `t(key, {name})`.

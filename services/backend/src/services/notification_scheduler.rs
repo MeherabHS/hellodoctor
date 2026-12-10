@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! DB-backed due-notification worker for the Doctor Engagement extension.
 //! Deliberately not a new broker/queue (Redis or otherwise) — per the
 //! approved spec, "a simple DB-backed due-notification worker is acceptable

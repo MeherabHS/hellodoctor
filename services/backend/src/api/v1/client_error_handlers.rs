@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Authenticated doctor-only, best-effort ingestion into the existing error service.
 //! Never retain arbitrary exception prose: it can embed clinical data even after
 //! token/phone regex redaction. Source frames and bounded vocabulary carry diagnostics.

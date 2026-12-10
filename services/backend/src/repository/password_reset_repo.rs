@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Phase 2: Secure Email OTP Password Recovery — persistence for the
 //! Patient/Doctor self-service reset flow. Mirrors `session_repo`'s
 //! `pending_mfa_challenges` functions closely (row-locked read-modify-write

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::{
     abac::{self, Action},
     auth_context::AuthContext,

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'blogs_models.dart';

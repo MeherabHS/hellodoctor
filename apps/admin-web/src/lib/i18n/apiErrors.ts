@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { currentLocale, tr, type MessageKey } from './core.ts';
 
 /** A backend error as the API helper throws it: `API Error [409]: {json}`. */

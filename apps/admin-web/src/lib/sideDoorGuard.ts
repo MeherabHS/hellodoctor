@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Narrow, allowlist-adjacent rejections for request shapes that have no
 // legitimate use in this app and exist only as evasion value against the
 // real auth/CSRF/exposure boundaries already enforced elsewhere

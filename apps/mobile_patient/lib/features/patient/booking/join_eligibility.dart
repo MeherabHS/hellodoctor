@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import '../../../core/utils/time_format.dart';
 
 /// Client view of the server's authoritative consultation join policy

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /// Facilities & Services: published facilities from `GET /facilities`.
 /// The server computes open/closed status from its own clock in the facility's
 /// time zone; the app only formats it.

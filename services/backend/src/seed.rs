@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::crypto;
 use crate::domain::ids::{DoctorProfileId, PatientProfileId, UserId};
 use crate::domain::models::*;

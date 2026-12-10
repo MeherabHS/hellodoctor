@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Validation of the four values handed to Agora's client.join(appId, channel,
 // token, uid), mirroring the Web SDK v4.24.9's own local checks (token string
 // 1..2047 ASCII, appId string 1..2047, channel `^[A-Za-z0-9 !#$%&()+\-:;<=.>?@[\]^_{}|~,]{1,64}$`,

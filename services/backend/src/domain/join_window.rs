@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Authoritative consultation join-window policy: the ONE place that decides
 //! whether a participant may enter a video consultation room.
 //!

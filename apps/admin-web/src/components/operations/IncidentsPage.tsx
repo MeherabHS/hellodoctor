@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 'use client';
 import {useState} from 'react';
 import {AlertTriangle,CheckCircle2,Check,Download,Eye,Flame,Layers,RefreshCw} from 'lucide-react';

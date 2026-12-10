@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /// Deterministic identifiers for the no-external-push notification
 /// architecture (mirrors `apps/mobile`'s `core/notifications/notification_ids.dart`,
 /// see docs/DOCTOR_NOTIFICATION_DELIVERY_ARCHITECTURE.md for the shared design).

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 pub mod admin_audit;
 pub mod auth;
 pub mod global_guard;

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import 'package:intl/intl.dart';
 
 import '../../l10n/app_localizations.dart';

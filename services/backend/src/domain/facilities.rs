@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Facilities & Services: Admin-entered facility content, its validation, and
 //! the open/closed status patients see. Pure functions; no I/O.
 use crate::error::AppError;

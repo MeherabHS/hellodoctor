@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Admin notification campaign backend (Milestones 6B + 6C).
 //!
 //! 6B: draft authoring and the draft -> review -> approval lifecycle.

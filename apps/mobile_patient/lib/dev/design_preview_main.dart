@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // DESIGN PREVIEW ENTRY POINT — never the shipped app.
 //
 // Opens the signed-in patient shell (Home, Services, Messages, Profile)

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'booking_repository.dart';

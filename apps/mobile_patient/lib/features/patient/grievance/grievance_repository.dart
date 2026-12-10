@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import '../../../core/network/api_client.dart';
 import '../../../core/network/client_error_reporter.dart';
 

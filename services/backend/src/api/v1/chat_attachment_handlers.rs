@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Clinical images use the existing chat attachment columns, private encrypted
 //! DocumentStorageService and image security pipeline. No public object URLs.
 use crate::services::consultation_trace::{self, Event};

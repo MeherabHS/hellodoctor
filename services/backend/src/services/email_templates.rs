@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Phase 1A: branded HTML/plain-text email templates for every event defined
 //! in `docs/mail/AFYAMKONONI_EMAIL_CONTENT_V1.md` (the approved-copy source
 //! of truth) and `docs/mail/AFYAMKONONI_EMAIL_DESIGN_BRIEF.md` (the visual/

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::domain::ids::UserId;
 use crate::domain::models::{AuthSession, PendingMfaChallenge};
 use chrono::{DateTime, Utc};

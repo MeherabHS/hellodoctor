@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 'use client';
 import { tr } from '@/lib/i18n';
 /* eslint-disable @next/next/no-img-element -- authenticated media route or a local data URL */

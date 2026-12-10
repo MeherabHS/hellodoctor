@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Privacy boundary shared by browser diagnostics and its authenticated BFF.
 // Mirrors apps/doctor-web/src/lib/client-incidents.ts exactly, adapted only
 // for this app's client identifier and screen/operation vocabulary — both

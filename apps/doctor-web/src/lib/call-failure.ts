@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Stage-specific classification of a failed call attempt. Pure and
 // dependency-light so it is directly unit-testable; the Agora session feeds it
 // whatever was thrown at a known stage. A backend error is recognised by shape

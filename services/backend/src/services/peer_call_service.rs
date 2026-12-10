@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Peer Navigator voice/video calls (Phase 3b, migration
 //! `20261222000007_peer_calls`). The timing rules are the doctor
 //! consultation's, reused as-is: `join_window::evaluate` with the same

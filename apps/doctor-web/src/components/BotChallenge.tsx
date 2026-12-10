@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 'use client';
 import Script from 'next/script';
 import { useEffect, useRef, useState } from 'react';

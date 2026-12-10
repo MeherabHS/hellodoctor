@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Admin Team: list Admins, invite by email, resend and revoke invitations,
 //! plus the two public steps of accepting an invitation. See
 //! `services::admin_invitation_service`.

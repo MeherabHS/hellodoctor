@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 'use client';
 import { useEffect, useRef } from 'react';
 import { Icon, type IconName } from './Icons';

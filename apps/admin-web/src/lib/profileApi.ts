@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import {request} from './api';
 import {parseApiError} from './i18n/apiErrors';
 

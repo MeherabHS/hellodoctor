@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Redis-backed rate limiting, implementing the per-scope matrix from
 //! `docs/AUTH_SECURITY.md` §9 (global per-IP, OTP, login, booking, uploads, grievances).
 //!

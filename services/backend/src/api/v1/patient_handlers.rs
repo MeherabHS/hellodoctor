@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Patient-facing profile and appointment-list endpoints.
 //!
 //! Added for the Patient Flutter client build: confirmed by direct router

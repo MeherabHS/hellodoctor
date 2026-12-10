@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Debug-only stand-in for the Agora engine, used by the design previews so
 // the call screen can be shown without a device camera, a token or a
 // network. It "connects" at once and draws labelled placeholder video.

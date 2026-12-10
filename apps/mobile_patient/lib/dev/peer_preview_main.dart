@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Debug-only design preview for the Patient Peer Navigator screens.
 //
 //   flutter run -t lib/dev/peer_preview_main.dart

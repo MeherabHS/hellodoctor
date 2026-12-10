@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import 'dart:convert';
 
 /// The six reminder kinds in the product owner's reminder designs.

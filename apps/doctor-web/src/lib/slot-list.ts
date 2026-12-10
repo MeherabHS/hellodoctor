@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import type { Slot } from './contracts';
 
 // Counts need the complete authorized listing, not just 100 historical slots.

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { NextRequest, NextResponse } from 'next/server';
 import { readFileSync } from 'node:fs';
 import { withAdminSession, backendUrl, backendHeaders } from '@/lib/session';

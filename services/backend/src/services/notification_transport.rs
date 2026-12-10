@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Server-side push transport boundary. FCM HTTP v1 is optional in
 //! development/test, but production startup requires a complete service
 //! account configuration. Credentials never enter notification rows, payloads

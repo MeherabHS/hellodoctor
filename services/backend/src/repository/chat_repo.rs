@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::domain::models::{ChatConversation, ChatMessage};
 use sqlx::PgExecutor;
 use uuid::Uuid;

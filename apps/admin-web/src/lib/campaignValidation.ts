@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import type { CampaignContent } from './api';
 import { tr } from './i18n/core.ts';
 

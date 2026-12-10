@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import '../l10n/kenya_time.dart';
 
 /// Formats an already-local [DateTime] as a 12-hour clock time with an

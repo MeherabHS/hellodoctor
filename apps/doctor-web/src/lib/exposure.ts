@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Next middleware does not expose a trustworthy socket peer. A TLS ingress must
 // overwrite these headers and authenticate itself; never trust forwarded headers alone.
 export type ExposureConfig = {

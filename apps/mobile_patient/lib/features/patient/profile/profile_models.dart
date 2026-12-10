@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 typedef Json = Map<String, dynamic>;
 
 String _textOf(dynamic value, [String fallback = '']) =>

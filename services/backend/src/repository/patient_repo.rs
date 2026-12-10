@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 use crate::domain::ids::{PatientProfileId, UserId};
 use crate::domain::models::{Gender, PatientProfile};
 use bigdecimal::BigDecimal;

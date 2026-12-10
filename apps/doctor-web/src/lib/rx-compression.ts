@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Match the current server's single-page budget and resizing policy. The server
 // still validates/sanitizes the image; browser compression only reduces transfer.
 // Changed 2026-11-18 (product owner): 600 KB per image; 40 KB was unreadable.

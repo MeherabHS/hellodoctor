@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /// WhatsApp contact shown on the HIV Support Chat screen ("Need immediate
 /// assistance? Text us on WhatsApp"). Product-owner instruction 2026-11-14:
 /// the number is not supplied yet, so the screen shows a placeholder.

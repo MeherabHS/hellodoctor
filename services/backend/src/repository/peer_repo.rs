@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Peer Navigator profiles and support slots (migration
 //! `20261222000002_peer_navigators`). Peers are their own role and tables;
 //! see docs/peer-navigator/PEER_NAVIGATOR_PLAN.md.

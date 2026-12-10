@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Peer Navigator chat, Phase 3a (migration `20261222000006_peer_chat`).
 //! Same message rules as doctor chat — 2,000 characters, `Idempotency-Key`
 //! duplicate protection, the chat rate limit, image attachments compressed

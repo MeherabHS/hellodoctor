@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Validates the body of POST /api/login/verify (Admin step 2). Admin, Doctor
 // and Patient share one single-factor-OTP MFA shape — the emailed
 // verification code is the only factor checked here. There is no

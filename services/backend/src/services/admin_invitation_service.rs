@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Admin invitations (product owner, 2026-11-14; migrations/20261216000001).
 //!
 //! A signed-in Admin invites someone by email. The invitee opens the emailed

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 'use client';
 import { startScheduleSync } from '../lib/schedule-sync';
 import { restoresSilently, type RestoreTrigger } from '../lib/sessionRestore';

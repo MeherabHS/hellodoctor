@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Multi-dimensional abuse tracking for password-based logins (doctor/admin).
 //!
 //! A pure IP-keyed jail (the previous design here) is unsafe for Kenya mobile traffic: carrier-grade NAT means hundreds of unrelated real

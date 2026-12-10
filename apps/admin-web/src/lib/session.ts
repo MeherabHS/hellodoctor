@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Server-only session helpers. Tokens live exclusively in HttpOnly cookies —
 // they are set and read here, on the server, and never touch client-side
 // JavaScript or localStorage. This is the one place that defines the cookie

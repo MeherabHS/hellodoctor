@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { NextRequest, NextResponse } from 'next/server';
 import { readAuthBody, AuthBodyError, verifyChallenge } from '@/lib/turnstile';
 import { NO_STORE, fail, forward } from '../../_public/forward';

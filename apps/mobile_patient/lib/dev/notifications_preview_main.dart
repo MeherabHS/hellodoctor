@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Debug-only design preview for the patient's notification inbox.
 //
 //   flutter run -t lib/dev/notifications_preview_main.dart

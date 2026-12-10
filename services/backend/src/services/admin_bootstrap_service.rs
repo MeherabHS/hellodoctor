@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Offline, operator-only first-Admin bootstrap.
 //!
 //! This module holds the entire business logic for creating the very first

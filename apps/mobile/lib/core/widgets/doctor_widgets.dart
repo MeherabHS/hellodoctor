@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import '../l10n/doctor_locale.dart';
 import 'package:flutter/material.dart';
 import '../theme/tokens.dart';

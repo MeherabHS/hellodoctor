@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Refresh only a mounted, visible schedule. The backend remains authoritative;
 // cross-portal changes cannot be observed through local mutation callbacks.
 //

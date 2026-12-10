@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // Privacy boundary shared by browser diagnostics and its authenticated BFF.
 // Never serialize an Error object, exception prose, request data or full URLs.
 export type IncidentContext = { screen?: string; operation?: string; backendReference?: string; route?: string };

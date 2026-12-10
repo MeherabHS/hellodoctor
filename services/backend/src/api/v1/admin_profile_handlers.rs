@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! The signed-in Admin's own profile: who they are, and their profile photo.
 //! Password changes use the shared `POST /auth/change-password`.
 //!

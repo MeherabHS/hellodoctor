@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 'use client';
 import { observeServerDate } from './server-clock';
 import { createInflightReads } from './inflight.mjs';

@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import {NextRequest,NextResponse} from 'next/server';
 import {withAdminSession,backendUrl,backendHeaders} from '@/lib/session';
 import {MAX_ADMIN_IMAGE_UPLOAD} from '@/lib/imageLimits';

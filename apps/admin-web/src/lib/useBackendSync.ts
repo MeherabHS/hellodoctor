@@ -1,4 +1,6 @@
-﻿// useBackendSync.ts — Fetches live data from the Axum backend and converts
+﻿// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
+// useBackendSync.ts — Fetches live data from the Axum backend and converts
 // it into the exact same shapes that page.tsx already consumes, so we can
 // merge backend records into the stores WITHOUT touching any UI markup.
 

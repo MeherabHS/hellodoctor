@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! Newtype wrappers for the three ID spaces that have actually been confused
 //! with each other in this codebase's real history:
 //! `consultation_service.rs::mint_agora_token` once compared a

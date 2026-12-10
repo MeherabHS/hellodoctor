@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 pub mod admin_article_repo;
 pub mod article_quiz_repo;
 pub mod article_repo;

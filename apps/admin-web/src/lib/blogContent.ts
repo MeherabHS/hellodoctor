@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { currentLocale, tr } from './i18n/core.ts';
 export type ArticleStatus = 'DRAFT'|'PENDING_REVIEW'|'APPROVED'|'SCHEDULED'|'PUBLISHED'|'ARCHIVED';
 export interface ArticleContent {

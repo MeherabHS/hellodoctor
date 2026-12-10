@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /**
  * Builds the backend path for the same-origin proxy. Each segment must be a
  * plain URL-safe token: no "." or ".." (path traversal out of /api/v1), no

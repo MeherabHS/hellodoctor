@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import '../../../core/l10n/patient_display.dart';
 import '../booking/join_eligibility.dart';
 

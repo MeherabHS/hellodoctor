@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AgoraCallSession, CallPhase } from './agora-client';
 

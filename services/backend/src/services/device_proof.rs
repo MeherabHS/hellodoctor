@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 //! HelloDoctor path-bound proof of possession (DPoP-inspired, not RFC 9449).
 //! P-256 private keys stay in Android Keystore. No positive auth cache is added.
 use crate::{error::AppError, repository::AppState};

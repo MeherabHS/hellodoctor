@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 // A local preview has one canonical origin for cookies and CSRF checks.
 // Redirect only the equivalent loopback hostname, never an arbitrary Host.
 export function canonicalLoopbackRedirect(requestUrl: string, configured?: string, requestHost?: string | null): string | null {

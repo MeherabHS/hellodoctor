@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 import { tr } from '@/lib/i18n';
 /* eslint-disable @next/next/no-img-element -- Covers require authenticated uncached requests; local draft files use data URLs. */
 import type {ArticleContent,ArticleCategory,AdminArticle} from '../../lib/blogContent';

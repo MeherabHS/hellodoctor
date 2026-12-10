@@ -1,3 +1,5 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
 /// Formats an already-local [DateTime] as a 12-hour clock time with an
 /// uppercase AM/PM suffix (e.g. `21:20` → `9:20 PM`). Every appointment/slot
 /// screen must use this instead of hand-rolled 24-hour formatting so the
