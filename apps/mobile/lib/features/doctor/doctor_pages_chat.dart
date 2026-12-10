@@ -1,0 +1,1067 @@
+// Chat list and chat thread. Part of doctor_pages.dart.
+part of 'doctor_pages.dart';
+
+class ChatPage extends StatelessWidget {
+  const ChatPage({super.key});
+  @override
+  Widget build(BuildContext c) => const ChatListPage(focus: null);
+}
+
+class ChatListPage extends StatefulWidget {
+  const ChatListPage({super.key, this.focus});
+  final AppointmentDto? focus;
+  @override
+  State<ChatListPage> createState() => _ChatListState();
+}
+
+class _ChatListState extends State<ChatListPage> {
+  late final ScreenRefresh _refresh;
+  late final LiveChatHook _live;
+  @override
+  void initState() {
+    super.initState();
+    _refresh = ScreenRefresh(() => context.read<DoctorCubit>().refreshChats(),
+        interval: const Duration(seconds: 30),
+        enabled: () => filter != 'closed',
+        networkChanges: context.read<DoctorCubit>().connectivity?.changes);
+    // New messages update the list at once.
+    _live = LiveChatHook(
+        wants: (nudge) => nudge.isResync || nudge.kind == 'CHAT',
+        onNudge: () => unawaited(_refresh.run().catchError((Object _) {})));
+    unawaited(context.read<DoctorCubit>().refreshChats());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _refresh.attach(context);
+  }
+
+  @override
+  void dispose() {
+    _live.dispose();
+    _refresh.dispose();
+    super.dispose();
+  }
+
+  String query = '';
+  String filter = 'all';
+
+  List<ChatDto> _visible(List<dynamic> source) {
+    final base = widget.focus == null
+        ? source.cast<ChatDto>()
+        : source
+            .cast<ChatDto>()
+            .where((chat) => chat.appointmentId == widget.focus!.id);
+    return base.where((chat) {
+      final haystack = (chat.patientName ?? '').toLowerCase();
+      final matchesQuery =
+          query.trim().isEmpty || haystack.contains(query.toLowerCase());
+      final active = !chat.isClosed;
+      final matchesFilter = filter == 'all' ||
+          (filter == 'active' && active) ||
+          (filter == 'closed' && !active);
+      return matchesQuery && matchesFilter;
+    }).toList();
+  }
+
+  bool searching = false;
+
+  @override
+  Widget build(BuildContext c) {
+    final s = c.watch<DoctorCubit>().state;
+    final all = s.chats.cast<ChatDto>().toList();
+    final chats = _visible(s.chats);
+    final activeCount = all.where((x) => !x.isClosed).length;
+    final closedCount = all.length - activeCount;
+    final cubit = c.read<DoctorCubit>();
+    const filters = ['all', 'active', 'closed'];
+    // The Peer Navigator chat list's look (product owner, 2026-11-20).
+    // No AppBar here, so without SafeArea the header renders straight under
+    // the status bar (confirmed on-device).
+    return SafeArea(
+        bottom: false,
+        child: Scaffold(
+            backgroundColor: DoctorTokens.bg,
+            body: s.loading && s.chats.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : s.error != null && s.chats.isEmpty
+                    ? ErrorPanel(s.error!, onRetry: cubit.refreshChats)
+                    : RefreshIndicator(
+                        onRefresh: cubit.refreshChats,
+                        child: ListView(
+                            padding: const EdgeInsets.only(bottom: 24),
+                            children: [
+                              PeerHeader(
+                                  title: 'Consultation Chats',
+                                  subtitle: 'Your patient conversations',
+                                  actions: [
+                                    PeerCircleButton(
+                                        key: const ValueKey(
+                                            'doctor-chats-search'),
+                                        icon: Icons.search_rounded,
+                                        tooltip: 'Search',
+                                        active: searching,
+                                        onTap: () => setState(() {
+                                              searching = !searching;
+                                              if (!searching) query = '';
+                                            })),
+                                    ..._notificationBellActions(c),
+                                  ]),
+                              CacheStatusBar(
+                                  offline: s.offline,
+                                  refreshing: s.refreshing,
+                                  lastUpdated: s.lastUpdatedAt),
+                              if (s.error != null)
+                                InlineError(s.error!,
+                                    onRetry: cubit.refreshChats),
+                              if (searching)
+                                Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                        18, 0, 18, 12),
+                                    child: TextField(
+                                        key: const ValueKey(
+                                            'doctor-chats-query'),
+                                        autofocus: true,
+                                        onChanged: (v) =>
+                                            setState(() => query = v),
+                                        decoration: InputDecoration(
+                                            hintText:
+                                                'Search patient conversations…',
+                                            prefixIcon: const Icon(
+                                                Icons.search_rounded),
+                                            filled: true,
+                                            fillColor: Colors.white,
+                                            border: OutlineInputBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(24),
+                                                borderSide: const BorderSide(
+                                                    color: PeerTokens.line))))),
+                              PeerPillTabs(
+                                  labels: const [
+                                    'All Chats',
+                                    'Active',
+                                    'Expired'
+                                  ],
+                                  selected: filters.indexOf(filter),
+                                  counts: {
+                                    0: all.length,
+                                    1: activeCount,
+                                    2: closedCount
+                                  },
+                                  onSelected: (i) =>
+                                      setState(() => filter = filters[i])),
+                              const SizedBox(height: 14),
+                              if (chats.isEmpty)
+                                Padding(
+                                    padding: const EdgeInsets.all(36),
+                                    child: Text(
+                                        query.trim().isNotEmpty
+                                            ? 'No conversations match your search.'
+                                            : filter == 'closed'
+                                                ? 'Conversations move here when their consultation time is over. The history stays readable.'
+                                                : 'No conversations found',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                            color: PeerTokens.grey)))
+                              else
+                                for (final chat in chats)
+                                  Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                          14, 0, 14, 10),
+                                      child: _ConvCard(
+                                          chat: chat,
+                                          onTap: () => Navigator.push(
+                                              c,
+                                              MaterialPageRoute(
+                                                  builder: (_) =>
+                                                      ChatThreadPage(
+                                                          chat: chat))))),
+                              if (s.hasMoreChats)
+                                TextButton(
+                                    onPressed: s.loadingMoreChats
+                                        ? null
+                                        : () => cubit.refreshChats(older: true),
+                                    child: Text(s.loadingMoreChats
+                                        ? 'Loading…'
+                                        : 'Load more conversations'))
+                            ]))));
+  }
+}
+
+/// One conversation in the Peer Navigator chat list's look: photo, name,
+/// what to do next, last activity and an Active / Expired pill.
+class _ConvCard extends StatelessWidget {
+  const _ConvCard({required this.chat, required this.onTap});
+  final ChatDto chat;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext c) {
+    final active = !chat.isClosed;
+    final name = chat.patientName ?? 'Patient';
+    final last = DateTime.tryParse(chat.lastMessageAt ?? '')
+        ?.toUtc()
+        .add(const Duration(hours: 3));
+    final now = DateTime.now().toUtc().add(const Duration(hours: 3));
+    return PeerCard(
+        key: ValueKey('doctor-chat-${chat.id}'),
+        radius: 22,
+        onTap: onTap,
+        padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
+        child: Row(children: [
+          PeerAvatar(name,
+              size: 56,
+              api: c.read<DoctorCubit>().repo.api,
+              photoPath: chat.appointmentId == null
+                  ? null
+                  : appointmentCounterpartPhotoPath(chat.appointmentId!)),
+          const SizedBox(width: 16),
+          Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Text(name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: PeerTokens.navy)),
+                const SizedBox(height: 4),
+                Text(active ? chat.actionLabel : 'Consultation time is over',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 14.5, color: PeerTokens.grey)),
+              ])),
+          const SizedBox(width: 8),
+          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Text(last == null ? '' : peerListTime(last, now: now),
+                style: const TextStyle(fontSize: 13, color: PeerTokens.grey)),
+            const SizedBox(height: 8),
+            Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                    color: active ? PeerTokens.mint : PeerTokens.field,
+                    borderRadius: BorderRadius.circular(14)),
+                child: Text(active ? 'Active' : 'Expired',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: active ? PeerTokens.green : PeerTokens.grey))),
+          ]),
+        ]));
+  }
+}
+
+class ChatThreadPage extends StatefulWidget {
+  const ChatThreadPage({super.key, required this.chat, this.inCall = false});
+  final ChatDto chat;
+
+  /// Shown over a live call (in-call chat): no "Start Video Call" button.
+  final bool inCall;
+  @override
+  State<ChatThreadPage> createState() => _ChatThreadState();
+}
+
+class _ChatThreadState extends State<ChatThreadPage> {
+  final input = TextEditingController();
+  late final ScreenRefresh _screenRefresh;
+  late final LiveChatHook _live;
+  bool _polling = false;
+  DateTime? _refreshFailure;
+  bool hasOlder = true, loadingOlder = false;
+  final _acknowledged = <String>{};
+  final _displayed = <String>{};
+  bool _ackBusy = false;
+  List<MessageDto> messages = [];
+  bool loading = true, sending = false, uploadingAttachment = false;
+  Uint8List? pendingAttachment;
+  String? pendingMime, pendingUploadKey, attachmentError;
+  bool notSent = false;
+  bool serverClosed = false;
+  String? error;
+
+  /// Read receipts and adaptive polling (2026-11-17): how far the patient has
+  /// read, the text being sent (shown as "Sending…"), the last activity and
+  /// the newest incoming message already marked read.
+  DateTime? _peerReadUpTo;
+  String? _pendingText;
+  DateTime? _lastActivity;
+  String? _lastMarkedRead;
+
+  /// 3 s while active (a message in the last 2 minutes), 10 s for the next
+  /// 10 minutes, then 30 s — instead of a fixed 10 s for every open chat.
+  Duration _pollInterval(DateTime now) {
+    final last = _lastActivity;
+    if (last == null) return const Duration(seconds: 10);
+    final quiet = now.difference(last);
+    if (quiet < const Duration(minutes: 2)) return const Duration(seconds: 3);
+    if (quiet < const Duration(minutes: 12)) {
+      return const Duration(seconds: 10);
+    }
+    return const Duration(seconds: 30);
+  }
+
+  /// After every successful fetch: picks up the patient's read receipt, notes
+  /// activity, and marks the newest patient message read (once each).
+  void _afterRefresh(List<MessageDto> fetched) {
+    if (!mounted) return;
+    final cubit = context.read<DoctorCubit>();
+    final receipt = cubit.repo.peerReadUpTo(widget.chat.id);
+    if (receipt != null && receipt != _peerReadUpTo) {
+      setState(() => _peerReadUpTo = receipt);
+    }
+    if (fetched.isNotEmpty) _lastActivity = DateTime.now();
+    final me = cubit.state.profile?.userId;
+    if (me == null) return;
+    for (final m in messages.reversed) {
+      if (m.senderId == me) continue;
+      if (m.id != _lastMarkedRead) {
+        _lastMarkedRead = m.id;
+        unawaited(cubit.repo
+            .markChatRead(widget.chat.id, m.id)
+            .catchError((Object _) => _lastMarkedRead = null));
+      }
+      break;
+    }
+  }
+
+  /// Rebuilds the moment the chat window closes, so a screen left open turns
+  /// read-only and shows "Expired" without being reopened.
+  Timer? _expiryTimer;
+
+  @override
+  void dispose() {
+    _live.dispose();
+    _screenRefresh.dispose();
+    _expiryTimer?.cancel();
+    pendingAttachment = null;
+    input.dispose();
+    super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    input.addListener(() {
+      if (mounted) setState(() {});
+    });
+    load();
+    unawaited(ack('CHAT_OPENED'));
+    unawaited(ack('CONSULTATION_OPENED'));
+    // A live nudge for this conversation fetches it at once.
+    _live = LiveChatHook(
+        wants: (nudge) => nudge.concerns(widget.chat.id),
+        onNudge: () =>
+            unawaited(_screenRefresh.run().catchError((Object _) {})),
+        onConnectionChange: () => _screenRefresh.reschedule());
+    _screenRefresh = ScreenRefresh(() async {
+      if (_polling || !mounted) return;
+      _polling = true;
+      try {
+        final next = await refreshMessages();
+        final failedAt = _refreshFailure;
+        if (failedAt != null && mounted) {
+          try {
+            await context.read<DoctorCubit>().repo.acknowledgeChat(
+                widget.chat, 'CHAT_REFRESH_FAILED',
+                clientOccurredAt: failedAt);
+            await ack('CHAT_REFRESH_SUCCEEDED');
+            _refreshFailure = null;
+          } catch (_) {
+            /* Retry observational acknowledgement after recovery. */
+          }
+        }
+        if (mounted) {
+          setState(() {
+            messages = merge(messages, next);
+            error = null;
+          });
+          _afterRefresh(next);
+        }
+      } catch (_) {
+        _refreshFailure ??= DateTime.now().toUtc();
+        /* Keep visible history; manual refresh reports errors. */
+      } finally {
+        _polling = false;
+      }
+    },
+        interval: const Duration(seconds: 10),
+        // 30 s throughout while live nudges arrive.
+        intervalFor: () => _live.pollEvery(_pollInterval(DateTime.now())),
+        enabled: () => !widget.chat.isClosed && !serverClosed,
+        hasError: () => _refreshFailure != null,
+        networkChanges: context.read<DoctorCubit>().connectivity?.changes);
+    final expiresAt = DateTime.tryParse(widget.chat.expiresAt ?? '');
+    final untilExpiry = expiresAt?.difference(DateTime.now().toUtc());
+    if (untilExpiry != null && !untilExpiry.isNegative) {
+      _expiryTimer = Timer(untilExpiry + const Duration(seconds: 1), () {
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _screenRefresh.attach(context);
+  }
+
+  Future<List<MessageDto>> refreshMessages() async {
+    final source = context.read<DoctorCubit>().repo;
+    if (messages.isEmpty) return source.messages(widget.chat.id);
+    final result = <MessageDto>[];
+    var after = messages.last;
+    // Catch up incrementally; older pages stay in memory and are never redownloaded by a tick.
+    for (var pageNumber = 0; pageNumber < 4; pageNumber++) {
+      final page = await source.newerMessages(widget.chat.id, after);
+      result.addAll(page);
+      if (page.length < 50) break;
+      after = page.last;
+    }
+    return result;
+  }
+
+  List<MessageDto> merge(List<MessageDto> old, List<MessageDto> next) {
+    final all = {for (final m in old) m.id: m, for (final m in next) m.id: m}
+        .values
+        .toList();
+    all.sort((a, b) {
+      final time = compareMessageInstants(a.sentAt, b.sentAt);
+      return time == 0 ? a.id.compareTo(b.id) : time;
+    });
+    return all;
+  }
+
+  Future<void> ack(String event, {List<String> ids = const []}) async {
+    try {
+      await context
+          .read<DoctorCubit>()
+          .repo
+          .acknowledgeChat(widget.chat, event, messages: ids);
+    } catch (_) {
+      /* Observational acknowledgement; sending remains server-authorized. */
+    }
+  }
+
+  Future<void> acknowledgeDisplayed() async {
+    if (_ackBusy || !mounted) return;
+    final ids = _displayed.difference(_acknowledged).take(50).toList();
+    if (ids.isEmpty) return;
+    _ackBusy = true;
+    try {
+      await context.read<DoctorCubit>().repo.acknowledgeChat(
+          widget.chat, 'CHAT_READ_ACKNOWLEDGED',
+          messages: ids);
+      _acknowledged.addAll(ids);
+    } catch (_) {/* Retry after another displayed refresh. */} finally {
+      _ackBusy = false;
+    }
+  }
+
+  Future<void> loadOlder() async {
+    if (loadingOlder || !hasOlder || messages.isEmpty) return;
+    setState(() => loadingOlder = true);
+    try {
+      final old = await context
+          .read<DoctorCubit>()
+          .repo
+          .olderMessages(widget.chat.id, messages.first);
+      if (mounted) {
+        setState(() {
+          messages = merge(messages, old);
+          hasOlder = old.length == 50;
+        });
+      }
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => loadingOlder = false);
+    }
+  }
+
+  Future<void> load() async {
+    if (mounted) setState(() => loading = true);
+    try {
+      final next = await refreshMessages();
+      if (messages.isEmpty) hasOlder = next.length == 50;
+      messages = merge(messages, next);
+      error = null;
+      _afterRefresh(next);
+    } catch (_) {
+      error = 'Unable to load this conversation.';
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Future<void> send() async {
+    final text = input.text.trim();
+    if (text.isEmpty || sending || widget.chat.isClosed || serverClosed) return;
+    await _sendText(text);
+    if (!notSent) input.clear();
+  }
+
+  /// Shared by the text-field send button and the canned-reply pills below —
+  /// mirrors the prototype's `sendDoctorCanned(text)`, which dispatches the
+  /// preset clinical text immediately rather than merely prefilling the box
+  /// (`docs/design/prototype/index.html` ~14763).
+  Future<void> _sendText(String text) async {
+    if (text.isEmpty || sending || widget.chat.isClosed || serverClosed) return;
+    setState(() {
+      sending = true;
+      _pendingText = text;
+    });
+    _lastActivity = DateTime.now();
+    try {
+      final sent = await context
+          .read<DoctorCubit>()
+          .repo
+          .sendMessage(widget.chat.id, text);
+      if (mounted) {
+        // The stored message replaces the "Sending…" bubble in one frame.
+        setState(() {
+          notSent = false;
+          _pendingText = null;
+          messages = merge(messages, [MessageDto.fromJson(sent)]);
+        });
+      }
+      _screenRefresh.reschedule();
+      await load();
+      // Refresh the bounded conversation-list cache after a confirmed send.
+      if (mounted) await context.read<DoctorCubit>().loadAll();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          notSent = true;
+          if (e is ApiException && (e.status == 403 || e.status == 409)) {
+            serverClosed = true;
+          }
+        });
+      }
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) {
+        setState(() {
+          sending = false;
+          _pendingText = null;
+        });
+      }
+    }
+  }
+
+  Future<void> pickAttachment() async {
+    if (uploadingAttachment || widget.chat.isClosed || serverClosed) return;
+    final select = await showModalBottomSheet<String>(
+        context: context,
+        builder: (context) => SafeArea(
+            child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Attach to consultation',
+                          style: TextStyle(
+                              fontSize: 20, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 4),
+                      const Text('A JPEG or PNG clinical image',
+                          style: TextStyle(color: DoctorTokens.textSub)),
+                      const SizedBox(height: 8),
+                      ListTile(
+                          leading: const Icon(Icons.photo_camera_outlined),
+                          title: const Text('Take a photo'),
+                          onTap: () => Navigator.pop(context, 'camera')),
+                      ListTile(
+                          leading: const Icon(Icons.photo_library_outlined),
+                          title: const Text('Choose from gallery'),
+                          onTap: () => Navigator.pop(context, 'gallery')),
+                      ListTile(
+                          leading: const Icon(Icons.description_outlined),
+                          title: const Text('Choose a file'),
+                          onTap: () => Navigator.pop(context, 'file')),
+                    ]))));
+    if (select == null || !mounted) return;
+    if (select != 'file') {
+      await _attachPhoto(
+          select == 'camera' ? ImageSource.camera : ImageSource.gallery);
+      return;
+    }
+    try {
+      final result = await FilePicker.platform.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: const ['jpg', 'jpeg', 'png'],
+          withData: true);
+      if (result == null) return;
+      final file = result.files.single;
+      Uint8List bytes;
+      try {
+        if (!mounted) return;
+        if (file.size > 10 * 1024 * 1024) {
+          throw const ApiException(413, 'Select an image smaller than 10 MB.');
+        }
+        bytes = file.bytes ?? await File(file.path!).readAsBytes();
+      } finally {
+        await FilePicker.platform.clearTemporaryFiles();
+      }
+      if (!mounted) return;
+      pendingAttachment = bytes;
+      pendingMime =
+          file.extension?.toLowerCase() == 'png' ? 'image/png' : 'image/jpeg';
+      pendingUploadKey = List.generate(
+          16,
+          (_) => Random.secure()
+              .nextInt(256)
+              .toRadixString(16)
+              .padLeft(2, '0')).join();
+      await uploadAttachment();
+    } catch (e) {
+      if (mounted) {
+        setState(() => attachmentError = e is ApiException
+            ? e.userMessage
+            : 'Unable to select this image. Please retry.');
+      }
+    }
+  }
+
+  /// Camera or gallery. The picker's own copy is deleted once read, so the
+  /// clinical photo is not left in a generic disk cache.
+  Future<void> _attachPhoto(ImageSource source) async {
+    try {
+      final file = await ImagePicker().pickImage(
+          source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
+      if (file == null || !mounted) return;
+      final name = file.name.toLowerCase();
+      final png = name.endsWith('.png');
+      final jpeg = name.endsWith('.jpg') || name.endsWith('.jpeg');
+      Uint8List? bytes;
+      try {
+        if (!png && !jpeg) {
+          throw const ApiException(422, 'Select a JPEG or PNG image.');
+        }
+        if (await file.length() > 10 * 1024 * 1024) {
+          throw const ApiException(413, 'Select an image smaller than 10 MB.');
+        }
+        bytes = await file.readAsBytes();
+      } finally {
+        try {
+          final copy = File(file.path);
+          if (await copy.exists()) await copy.delete();
+        } catch (_) {/* best-effort cleanup */}
+      }
+      if (!mounted) return;
+      pendingAttachment = bytes;
+      pendingMime = png ? 'image/png' : 'image/jpeg';
+      pendingUploadKey = List.generate(
+          16,
+          (_) => Random.secure()
+              .nextInt(256)
+              .toRadixString(16)
+              .padLeft(2, '0')).join();
+      await uploadAttachment();
+    } catch (e) {
+      if (mounted) {
+        setState(() => attachmentError = e is ApiException
+            ? e.userMessage
+            : 'Unable to use this image. Please retry.');
+      }
+    }
+  }
+
+  Future<void> uploadAttachment() async {
+    if (uploadingAttachment || pendingAttachment == null) return;
+    setState(() {
+      uploadingAttachment = true;
+      attachmentError = null;
+    });
+    try {
+      final message = await context
+          .read<DoctorCubit>()
+          .repo
+          .uploadClinicalImage(widget.chat.id, pendingAttachment!, pendingMime!,
+              pendingUploadKey!);
+      if (!mounted) return;
+      setState(() {
+        messages = [...messages.where((m) => m.id != message.id), message];
+        pendingAttachment = null;
+        pendingMime = null;
+        pendingUploadKey = null;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => attachmentError = e is ApiException && e.status == 409
+            ? 'Document upload is currently unavailable. Your image was not sent.'
+            : e is ApiException
+                ? e.userMessage
+                : 'Upload was not confirmed. Please retry.');
+      }
+    } finally {
+      if (mounted) setState(() => uploadingAttachment = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final chat = widget.chat;
+    final name = chat.patientName ?? 'Patient';
+    final myUserId = c.watch<DoctorCubit>().state.profile?.userId;
+    return Scaffold(
+        backgroundColor: DoctorTokens.bg,
+        body: SafeArea(
+            child: Column(children: [
+          _ChatTopBar(
+              name: name,
+              chat: chat,
+              closed: chat.isClosed || serverClosed,
+              inCall: widget.inCall),
+          if (chat.expiresAt != null || chat.isClosed)
+            _ChatExpiryBar(chat: chat),
+          Expanded(
+              child: loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : error != null
+                      ? ErrorPanel(error!, onRetry: load)
+                      : messages.isEmpty
+                          ? const Center(
+                              child: Text('No messages yet',
+                                  style:
+                                      TextStyle(color: DoctorTokens.textSub)))
+                          : ListView.builder(
+                              reverse: true,
+                              scrollCacheExtent:
+                                  const ScrollCacheExtent.pixels(0),
+                              padding: const EdgeInsets.all(16),
+                              itemCount: messages.length +
+                                  1 +
+                                  (_pendingText != null ? 1 : 0),
+                              itemBuilder: (_, index) {
+                                final pending = _pendingText;
+                                if (pending != null && index == 0) {
+                                  return _PendingDoctorBubble(text: pending);
+                                }
+                                final i = pending != null ? index - 1 : index;
+                                if (i == messages.length) {
+                                  return hasOlder
+                                      ? TextButton(
+                                          onPressed:
+                                              loadingOlder ? null : loadOlder,
+                                          child: Text(loadingOlder
+                                              ? 'Loading history...'
+                                              : 'Load earlier messages'))
+                                      : const SizedBox.shrink();
+                                }
+                                final m = messages[messages.length - 1 - i];
+                                if (m.senderId != myUserId) {
+                                  _displayed.add(m.id);
+                                  WidgetsBinding.instance.addPostFrameCallback(
+                                      (_) => acknowledgeDisplayed());
+                                }
+                                return ClinicalMessageBubble(
+                                    message: m,
+                                    myUserId: myUserId,
+                                    receipt:
+                                        receiptFor(m.sentAt, _peerReadUpTo),
+                                    onViewAttachment: () => Navigator.push(
+                                        c,
+                                        MaterialPageRoute(
+                                            builder: (_) => ClinicalImageViewer(
+                                                load: () => c
+                                                    .read<DoctorCubit>()
+                                                    .repo
+                                                    .clinicalImage(
+                                                        chat.id, m.id)))));
+                              })),
+          if (chat.isClosed || serverClosed)
+            const Padding(
+                padding: EdgeInsets.all(14),
+                child: Text('Consultation ended. This history is read-only.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: DoctorTokens.danger, fontSize: 12)))
+          else ...[
+            Container(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                decoration: const BoxDecoration(
+                    color: DoctorTokens.surface,
+                    border:
+                        Border(top: BorderSide(color: DoctorTokens.border))),
+                child: Column(children: [
+                  if (notSent)
+                    const Padding(
+                        padding: EdgeInsets.only(bottom: 6),
+                        child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                                'NOT SENT — reconnect and tap send again.',
+                                style: TextStyle(
+                                    color: DoctorTokens.danger,
+                                    fontSize: 11)))),
+                  if (attachmentError != null)
+                    Text(attachmentError!,
+                        style: const TextStyle(color: DoctorTokens.danger)),
+                  if (pendingAttachment != null && !uploadingAttachment)
+                    TextButton(
+                        onPressed: uploadAttachment,
+                        child: const Text('Retry image upload')),
+                  Row(children: [
+                    IconButton(
+                        tooltip: 'Attach clinical image',
+                        onPressed: uploadingAttachment ? null : pickAttachment,
+                        icon: uploadingAttachment
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.attach_file,
+                                color: DoctorTokens.primary),
+                        constraints:
+                            const BoxConstraints(minWidth: 48, minHeight: 48)),
+                    Expanded(
+                        child: Container(
+                            decoration: BoxDecoration(
+                                color: DoctorTokens.surfaceSubtle,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: DoctorTokens.border)),
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            child: TextField(
+                                controller: input,
+                                textInputAction: TextInputAction.send,
+                                onSubmitted: (_) => send(),
+                                minLines: 1,
+                                maxLines: 4,
+                                maxLength: 2000,
+                                style: const TextStyle(fontSize: 12.5),
+                                decoration: const InputDecoration(
+                                    filled: false,
+                                    border: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    disabledBorder: InputBorder.none,
+                                    hintText: 'Type your message',
+                                    isDense: true,
+                                    counterText: '',
+                                    contentPadding:
+                                        EdgeInsets.symmetric(vertical: 10))))),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                        tooltip: 'Send message',
+                        onPressed:
+                            sending || input.text.trim().isEmpty ? null : send,
+                        style: IconButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            backgroundColor: DoctorTokens.primary,
+                            foregroundColor: Colors.white,
+                            disabledBackgroundColor:
+                                DoctorTokens.surfaceSubtle),
+                        icon: sending
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white))
+                            : const Icon(Icons.send, size: 20)),
+                  ])
+                ]))
+          ]
+        ])));
+  }
+}
+
+class _ChatTopBar extends StatelessWidget {
+  const _ChatTopBar(
+      {required this.name,
+      required this.chat,
+      required this.closed,
+      this.inCall = false});
+
+  /// The chat can no longer be messaged (its time is over or it was closed).
+  final bool closed;
+  final bool inCall;
+  final String name;
+  final ChatDto chat;
+  @override
+  Widget build(BuildContext c) {
+    final colors = _avatarColors(chat.patientId ?? chat.id);
+    return Container(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+        decoration: const BoxDecoration(
+            color: DoctorTokens.surface,
+            border: Border(bottom: BorderSide(color: DoctorTokens.border))),
+        child: Row(children: [
+          InkWell(
+              onTap: () => Navigator.pop(c),
+              borderRadius: BorderRadius.circular(11),
+              child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                      color: DoctorTokens.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(color: DoctorTokens.border)),
+                  alignment: Alignment.center,
+                  child: const Icon(Icons.arrow_back, size: 18))),
+          const SizedBox(width: 8),
+          PersonPhoto(
+              api: c.read<DoctorCubit>().repo.api,
+              path: chat.appointmentId == null
+                  ? null
+                  : appointmentCounterpartPhotoPath(chat.appointmentId!),
+              size: 36,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: DoctorTokens.primary, width: 1.5),
+              fallback: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                      color: colors.$1,
+                      borderRadius: BorderRadius.circular(12),
+                      border:
+                          Border.all(color: DoctorTokens.primary, width: 1.5)),
+                  alignment: Alignment.center,
+                  child: Text(_personInitials(name),
+                      style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                          color: colors.$2)))),
+          const SizedBox(width: 10),
+          Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Text(name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 3),
+                StatusChip(closed ? 'Expired' : 'Active',
+                    key: ValueKey(
+                        closed ? 'chat-status-expired' : 'chat-status-active'),
+                    color: closed
+                        ? DoctorTokens.surfaceSubtle
+                        : DoctorTokens.primaryLight,
+                    textColor: closed
+                        ? DoctorTokens.textSub
+                        : DoctorTokens.primaryDark)
+              ])),
+          InkWell(
+              onTap: chat.appointmentId == null
+                  ? null
+                  : () => Navigator.push(
+                      c,
+                      MaterialPageRoute(
+                          builder: (_) =>
+                              HistoryPage(appointmentId: chat.appointmentId!))),
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                      color: DoctorTokens.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: DoctorTokens.border)),
+                  alignment: Alignment.center,
+                  child: const Icon(Icons.history, size: 17))),
+          const SizedBox(width: 6),
+          if (chat.modality == 'VIDEO' && !closed && !inCall)
+            _ChatIconBtn(
+                icon: Icons.videocam_outlined,
+                tooltip: 'Start Video Call',
+                onTap: chat.modality != 'VIDEO' ||
+                        chat.appointmentId == null ||
+                        chat.isClosed
+                    ? null
+                    : () => _callScreenGuard.push(c,
+                        (_) => AgoraPage(appointmentId: chat.appointmentId!))),
+          const SizedBox(width: 6),
+          if (!chat.isClosed)
+            _ChatIconBtn(
+                icon: Icons.medical_services_outlined,
+                tooltip: 'Snap & Send Rx',
+                // Opens with this chat's own consultation selected.
+                onTap: () => Navigator.push(
+                    c,
+                    MaterialPageRoute(
+                        builder: (_) => ScannerPage(
+                            initialAppointment: c
+                                .read<DoctorCubit>()
+                                .state
+                                .queue
+                                .whereType<AppointmentDto>()
+                                .where((a) => a.id == chat.appointmentId)
+                                .firstOrNull))))
+        ]));
+  }
+}
+
+/// Small square icon-button used in the chat thread's top bar for quick
+/// actions (prototype `.chat-icon-btn`, `docs/design/prototype/index.html` ~7470-7486).
+class _ChatIconBtn extends StatelessWidget {
+  const _ChatIconBtn(
+      {required this.icon, required this.tooltip, required this.onTap});
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+        message: tooltip,
+        child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                    color: DoctorTokens.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: DoctorTokens.border)),
+                alignment: Alignment.center,
+                child: Icon(icon,
+                    size: 17,
+                    color: onTap == null
+                        ? DoctorTokens.textSub.withValues(alpha: 0.5)
+                        : null))));
+  }
+}
+
+class _ChatExpiryBar extends StatelessWidget {
+  const _ChatExpiryBar({required this.chat});
+  final ChatDto chat;
+  @override
+  Widget build(BuildContext c) {
+    final locked = chat.isClosed;
+    final expiresAt = DateTime.tryParse(chat.expiresAt ?? '');
+    final remaining = expiresAt?.difference(DateTime.now().toUtc());
+    final label = locked
+        ? 'Consultation time is over.'
+        : (remaining == null || remaining.isNegative)
+            ? 'Consultation chat active'
+            : remaining.inHours > 0
+                ? 'Chat open (${remaining.inHours}h ${remaining.inMinutes % 60}m left)'
+                : 'Chat open (${remaining.inMinutes + 1} min left)';
+    return Container(
+        margin: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+            color: locked ? const Color(0xFFFEF2F2) : const Color(0xFFECFDF5),
+            border: Border.all(
+                color:
+                    locked ? const Color(0xFFFECACA) : const Color(0xFFA7F3D0)),
+            borderRadius: BorderRadius.circular(10)),
+        child: Row(children: [
+          Icon(locked ? Icons.lock_outline : Icons.hourglass_bottom,
+              size: 14,
+              color: locked ? DoctorTokens.danger : const Color(0xFF065F46)),
+          const SizedBox(width: 6),
+          Expanded(
+              child: Text(label,
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: locked
+                          ? DoctorTokens.danger
+                          : const Color(0xFF065F46))))
+        ]));
+  }
+}
