@@ -4,9 +4,9 @@
 **Status of this document:** Synthesis of four independent read-only audits. No application code, migrations, Docker configuration, or environment variables were modified to produce any of the four source audits or this matrix.
 **Source documents:**
 - `docs/deployment/DEV_DEBUG_AND_SEED_AUDIT.md` (Audit A)
-- `docs/deployment/ARM64_CONTAINER_ADAPTER_AUDIT.md` (Audit B)
+- `docs/archive/deployment/ARM64_CONTAINER_ADAPTER_AUDIT.md` (Audit B)
 - `docs/deployment/POSTGRES_BACKUP_DR_AUDIT.md` (Audit C)
-- `docs/deployment/AZURE_ACS_EMAIL_AUDIT.md` (Audit D)
+- `docs/archive/deployment/AZURE_ACS_EMAIL_AUDIT.md` (Audit D)
 
 Every classification below was independently spot-checked against the live source tree while synthesizing this matrix (not merely copied from the sub-audits) — see "Independent verification performed" at the end.
 
@@ -23,7 +23,7 @@ Every classification below was independently spot-checked against the live sourc
 
 ### Blocker 2 — The repository documents two different, unreconciled database topologies
 - **Evidence:** `docs/DISASTER_RECOVERY_ARCHITECTURE.md:3-9` (confirmed verbatim by direct read) states the production **Decision** as Azure Database for PostgreSQL Flexible Server, with self-hosted PostgreSQL + pgBackRest framed as a fallback "to review." But the actual, ARM64-validated, concretely-built deployment artifact (`deploy/single-vm/`) **is** the self-hosted PostgreSQL + pgBackRest topology. `docs/CHECKPOINT.md:2349-2355` already flagged this exact contradiction as a real production blocker in an earlier session; it was never reconciled.
-- **What this means:** Anyone reading only the "Decision" section will wrongly conclude production uses a managed Azure PaaS database with Microsoft-operated PITR/HA, and that none of the self-hosted backup readiness gaps below apply. `docs/MILESTONE_7C_DR_REPORT.md` and `docs/DISASTER_RECOVERY_PLAN.md`'s RPO/RTO targets are written for the managed-service topology and have never been re-derived for the single-VM topology actually being shipped.
+- **What this means:** Anyone reading only the "Decision" section will wrongly conclude production uses a managed Azure PaaS database with Microsoft-operated PITR/HA, and that none of the self-hosted backup readiness gaps below apply. `docs/archive/MILESTONE_7C_DR_REPORT.md` and `docs/DISASTER_RECOVERY_PLAN.md`'s RPO/RTO targets are written for the managed-service topology and have never been re-derived for the single-VM topology actually being shipped.
 - **Decision required:** Before any disaster-recovery sign-off, the architecture documents must be reconciled to state unambiguously which topology is production. This is a documentation task, not a technical one, but it is a genuine prerequisite — no one should sign off on "DR is production-ready" while the canonical architecture doc contradicts the shipped artifact.
 
 ### Blocker 3 — No backup/restore/Key Vault operation has ever touched real Azure infrastructure

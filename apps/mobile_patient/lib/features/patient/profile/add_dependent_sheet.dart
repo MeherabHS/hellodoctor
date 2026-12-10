@@ -7,7 +7,7 @@ import '../../../core/theme/tokens.dart';
 import '../../../core/validation/kenya_phone.dart';
 import 'family_profiles_cubit.dart';
 
-/// `prototype/index.html` view-7's "+ Add Dependent" link, made real. Fields
+/// `docs/design/prototype/index.html` view-7's "+ Add Dependent" link, made real. Fields
 /// mirror `ProfileCompletionPage` (full name / DOB / gender) plus the
 /// dependent-only `relationship` field required by
 /// `POST /patients/me/profiles` (`DependentProfileCreate`,

@@ -11,7 +11,7 @@
 //! gets 401/403 from the backend's own correct authorization logic -- this
 //! was never a backend bug, and this scenario does NOT bypass, relax, or
 //! shortcut that logic, the G-30/G-31 live-reservation model
-//! (docs/MILESTONE_8_G30_G31_IMPLEMENTATION.md), or consultation-state
+//! (docs/archive/MILESTONE_8_G30_G31_IMPLEMENTATION.md), or consultation-state
 //! checks in any way. It exercises the exact same real APIs a real doctor
 //! and patient would use, timed so the real window is genuinely open:
 //!   1. Mint a DOCTOR + PATIENT bearer token for two real synthetic
@@ -38,7 +38,7 @@
 //! Deliberately NOT run as part of the main capacity_test/web_workload
 //! comparisons -- this is its own small, separately-reported scenario (see
 //! module doc rationale above and the "Phase 2" section of
-//! docs/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md).
+//! docs/archive/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md).
 
 use chrono::{Duration as ChronoDuration, Utc};
 use hellodoctor_backend::crypto::create_access_token;

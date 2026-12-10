@@ -58,7 +58,7 @@ fn redis_unavailable(e: impl std::fmt::Display) -> AppError {
     // A distinct variant (503, "SERVICE_UNAVAILABLE"), not `AppError::Internal`
     // (500, "INTERNAL_SERVER_ERROR") — the fail-closed design above is
     // deliberate, and must be operator-distinguishable from a genuine
-    // unhandled bug (see B-05 in docs/audit/DOCTOR_SECURITY_BUG_AUDIT.md).
+    // unhandled bug (see B-05 in docs/archive/audit/DOCTOR_SECURITY_BUG_AUDIT.md).
     AppError::service_unavailable(format!("Abuse-control store unavailable: {e}"))
 }
 

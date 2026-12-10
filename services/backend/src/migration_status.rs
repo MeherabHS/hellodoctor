@@ -2,7 +2,7 @@
 //! compiled binary's embedded migrator expects to exist.
 //!
 //! Closes a real incident (audit finding B-01,
-//! docs/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md §3): a long-running backend
+//! docs/archive/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md §3): a long-running backend
 //! process kept serving traffic for hours while the database was several
 //! migrations behind the code it was executing, silently 500ing on every
 //! `POST /auth/doctor/register` call. `sqlx::migrate!` only ever runs at

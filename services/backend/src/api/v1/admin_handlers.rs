@@ -610,7 +610,7 @@ pub async fn list_admin_doctors(
     // just to deserialize 10,000 appointment rows before any counting began.
     // A single `GROUP BY doctor_id` aggregate (one row per doctor) measured
     // ~2.6ms for the identical result. See
-    // docs/MILESTONE_8_G20_ADMIN_QUERY_VERIFICATION.md.
+    // docs/archive/MILESTONE_8_G20_ADMIN_QUERY_VERIFICATION.md.
     let appt_counts_by_doctor = doctor_repo::count_appointments_by_doctor(&mut *tx).await?;
     let mut list = Vec::new();
     for doc in docs {
@@ -880,7 +880,7 @@ pub async fn get_command_telemetry(
     // this is an "active now" dashboard, and its cost must scale with how
     // much is active, not with total appointment history. A whole-table
     // version of this was measured adding seconds of latency per call under
-    // a production-scale seeded dataset (docs/CONSTRAINED_CAPACITY_TEST.md);
+    // a production-scale seeded dataset (docs/archive/CONSTRAINED_CAPACITY_TEST.md);
     // it was "fine" only because the dev dataset it was written against was
     // tiny enough to hide the problem.
     let session_appointment_ids: Vec<Uuid> = sessions.iter().map(|s| s.appointment_id).collect();
@@ -1867,7 +1867,7 @@ pub struct SimulateSystemErrorRequest {
     pub impacted_user_id: Option<Uuid>,
 }
 
-/// Fixed, named failure presets mirroring `prototype/index.html`'s
+/// Fixed, named failure presets mirroring `docs/design/prototype/index.html`'s
 /// "Simulate App Failure" scenario dropdown — kept as `&'static str` tuples
 /// (not admin-supplied free text) because `system_error::ErrorEvent`'s
 /// `subsystem`/`component`/`error_code` fields are deliberately `&'static
@@ -2237,7 +2237,7 @@ pub struct ReleaseLiveReservationRequest {
 /// `consultation_live_reservations` row (e.g. after a lost Agora Left
 /// webhook left it CONFIRMED with no further event before the emergency
 /// backstop). This never touches appointment, consultation session, or
-/// financial state — see docs/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md
+/// financial state — see docs/archive/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md
 /// §7.3. Releasing a reservation is not, and must never be read as, proof
 /// that the user actually disconnected from Agora.
 pub async fn release_live_reservation(

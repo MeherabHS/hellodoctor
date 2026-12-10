@@ -1,7 +1,7 @@
 # Phase 2 — Complete Screen & Modal Inventory
 
 > **Document Version:** 1.0.0  
-> **Source Baseline:** `index.html` (and `prototype/index.html`)  
+> **Source Baseline:** `index.html` (and `docs/design/prototype/index.html`)  
 > **Target Audience:** Claude Code Autonomous Implementation Agent
 
 ---
@@ -180,7 +180,7 @@ Labels used:
       source**, retained here as historical/original reference. **Production correction:** the
       actual backend/Doctor-Web cap is now 20 images per consultation at 600 KB each
       (`PATIENT_MAX_IMAGES_PER_CONSULTATION = 20`, `MAX_PRESCRIPTION_IMAGE_BYTES = 600 * 1024`) —
-      see docs/PRESCRIPTION_UPLOAD_40KB_20_IMAGE_VERIFICATION.md. The prototype file itself was not
+      see docs/archive/PRESCRIPTION_UPLOAD_40KB_20_IMAGE_VERIFICATION.md. The prototype file itself was not
       changed by that update.
     - Triggers warning toast if user selects > the cap.
     - Appends valid files to `patientPrescriptionImages` array and updates preview gallery.

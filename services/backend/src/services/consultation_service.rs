@@ -242,7 +242,7 @@ impl ConsultationService {
         // across all roles. This only prevents a NEW token from being
         // minted — it is a prospective, mint-time-only control. It does not
         // and cannot prove or disprove actual RTC participation; see
-        // docs/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md for the full,
+        // docs/archive/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md for the full,
         // explicitly scoped set of guarantees (and non-guarantees) this
         // provides on its own, before the Agora provider webhook is
         // configured.

@@ -4,7 +4,7 @@ name: ARM64 GHCR digest publish (manual, approval-gated)
 # `pull_request_target` triggers to this workflow: it is the only workflow in
 # the repository that holds `packages: write`, and PR-triggered runs must
 # never carry a credential that can push to the registry (see
-# docs/ARM64_GHCR_PUBLICATION_HANDOFF.md).
+# docs/archive/ARM64_GHCR_PUBLICATION_HANDOFF.md).
 #
 # PREREQUISITES - this workflow cannot be dispatched until these exist. Do
 # not treat "the workflow file is present" as "the workflow is runnable":

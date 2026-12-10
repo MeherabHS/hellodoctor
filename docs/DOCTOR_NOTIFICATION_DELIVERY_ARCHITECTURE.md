@@ -5,7 +5,7 @@ notification truth onto the device as an in-app list and/or a native Android not
 without Firebase Cloud Messaging, OneSignal, or any other external push provider. For the
 **backend** notification system (schema, scheduler, event triggers, `PAYOUT_PAID` wiring, dedup
 keys, and the full backend test matrix), see
-[`docs/DOCTOR_MOBILE_PROFILE_NOTIFICATIONS_VERIFICATION.md`](DOCTOR_MOBILE_PROFILE_NOTIFICATIONS_VERIFICATION.md) —
+[`docs/archive/DOCTOR_MOBILE_PROFILE_NOTIFICATIONS_VERIFICATION.md`](archive/DOCTOR_MOBILE_PROFILE_NOTIFICATIONS_VERIFICATION.md) —
 this document assumes that backend system as a given and does not restate it.
 
 ## Product decision

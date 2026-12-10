@@ -128,7 +128,7 @@ checked the backup repository's own disk usage, not PostgreSQL's `pg_wal`
 directory or the data volume itself (a full data volume halts PostgreSQL
 regardless of backup health). See `deploy/single-vm/backup/README.md`'s
 "Alerting" section for the exact env vars and delivery contract, and
-`docs/MILESTONE_8_BACKUP_OPERATIONS_CLOSURE.md` for the disposable-receiver
+`docs/archive/MILESTONE_8_BACKUP_OPERATIONS_CLOSURE.md` for the disposable-receiver
 test evidence, including the new checks. Alerting is opt-in and local-only
 until `BACKUP_ALERT_WEBHOOK_URL` is pointed at a real, tested production
 receiver — do not treat this closure as proof that a real on-call channel has
@@ -287,7 +287,7 @@ enacted).** When the Azure subscription becomes available:
 No Azure resource is provisioned by this document. This section is the
 written policy requested for engineering sign-off; enactment remains BLOCKED
 on Azure subscription access, per
-`docs/MILESTONE_8_REMAINING_GAP_ASSESSMENT.md` (M8-G-04).
+`docs/archive/MILESTONE_8_REMAINING_GAP_ASSESSMENT.md` (M8-G-04).
 
 ## Read-only inventory
 

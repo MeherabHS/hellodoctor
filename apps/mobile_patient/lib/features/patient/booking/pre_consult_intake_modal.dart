@@ -14,7 +14,7 @@ import '../../../l10n/app_localizations.dart';
 import 'booking_models.dart';
 import 'booking_repository.dart';
 
-/// `prototype/index.html`'s `#preConsultIntakeModal`. Copy is corrected from
+/// `docs/design/prototype/index.html`'s `#preConsultIntakeModal`. Copy is corrected from
 /// the prototype's stale "Up to 5 Max" to the real, current
 /// 1–20-photos-per-consultation business rule (`CLAUDE.md` §2.3,
 /// `kPatientMaxImagesPerConsultation`) — plan §4's view-4/intake-modal row

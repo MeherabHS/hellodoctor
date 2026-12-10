@@ -10,7 +10,7 @@
   called "docker stats CONTAINER --no-stream" once per container per tick
   and returned implausible near-zero CPU percent for all three
   Configuration-A containers throughout an actively-served ~250 RPS sweep
-  (see docs/MILESTONE_8_0R_ADMISSION_CONTROL_REMEDIATION.md, section 7's
+  (see docs/archive/MILESTONE_8_0R_ADMISSION_CONTROL_REMEDIATION.md, section 7's
   disclosed limitation). Root cause: each --no-stream invocation is a fresh
   one-shot call to the Docker Engine's stats API; under load (frequent
   invocations, host contention) the engine's own internal "current" and

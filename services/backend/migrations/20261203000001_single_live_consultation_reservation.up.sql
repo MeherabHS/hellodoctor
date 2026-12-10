@@ -1,6 +1,6 @@
 -- M8-G-30: single live-consultation reservation per authenticated user_id,
 -- regardless of role (Doctor/Patient/guardian) — see
--- docs/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md (Revision 2, approved)
+-- docs/archive/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md (Revision 2, approved)
 -- for the full design, limitations and what is and is not guaranteed by
 -- this table alone. `user_id` as the PRIMARY KEY makes "at most one live
 -- reservation per user" database-enforced, not an application convention.

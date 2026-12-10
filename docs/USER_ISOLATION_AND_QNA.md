@@ -87,7 +87,7 @@ The table-by-table ownership and retention inventory is in
 
 ## Doctor Flutter Q&A
 
-The canonical structure is prototype/index.html `doc-view-5`: its dedicated
+The canonical structure is docs/design/prototype/index.html `doc-view-5`: its dedicated
 flow header, filter strip and scrollable question containers are preserved.
 The prototype's obsolete regulator label is not restored. The active app keeps
 KMPDC terminology.
@@ -152,7 +152,7 @@ Exactly one unused legacy bootstrap profile was removed as described above; zero
 No Android device is connected. The installed phone APK was not replaced; actual phone rendering remains pending.
 Goldens are widget captures, including [unanswered](../apps/mobile/test/goldens/qna-unanswered.png) and [keyboard editor](../apps/mobile/test/goldens/qna-editor-keyboard.png).
 
-[Machine-readable verification evidence](audit_evidence/user-isolation-qna.json). These are defined regression checks, not a penetration test.
+[Machine-readable verification evidence](https://github.com/MeherabHS/hellodoctor/tree/evidence-archive-2026-12-10/docs/audit_evidence/user-isolation-qna.json). These are defined regression checks, not a penetration test.
 
 ```text
 CANONICAL_USER_IDENTITY = users.id

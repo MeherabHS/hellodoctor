@@ -131,7 +131,7 @@ point), [assurance/SECURITY_STATUS.md](assurance/SECURITY_STATUS.md) (security p
 
 ## 6. Workflow
 
-Work feature by feature following [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md);
+Work feature by feature following [IMPLEMENTATION_ROADMAP.md](archive/IMPLEMENTATION_ROADMAP.md);
 record progress in [PROGRESS.md](PROGRESS.md). Read the relevant documents in `docs/` before
 architectural or structural decisions.
 

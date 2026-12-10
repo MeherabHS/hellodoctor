@@ -352,7 +352,7 @@ pub async fn list_own_appointments(
     // themselves), measured at 838ms in an isolated clone database -- a 3.8x
     // reduction -- with row-set equality confirmed identical to the original
     // query for every tested doctor, patient, ADMIN, and unauthenticated
-    // scenario. See docs/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md
+    // scenario. See docs/archive/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md
     // Phase 3 for the full evidence; neither fn_doctor_treats_patient nor
     // doctor_history_context_allowed's own internal logic was touched.
     // "Now" is a bound parameter (as_of) so the Nairobi-day logic can be exercised at any
@@ -416,7 +416,7 @@ pub async fn list_own_chats(
     // chat_conversations(doctor_id) index: measured 1,849ms -> 369ms (5.0x)
     // in an isolated clone database; row-set equality and cross-doctor
     // isolation confirmed identical to the original query. See
-    // docs/MILESTONE_8_PHASE5_EFFICIENCY_INVESTIGATION.md for full evidence.
+    // docs/archive/MILESTONE_8_PHASE5_EFFICIENCY_INVESTIGATION.md for full evidence.
     let rows = sqlx::query("
       WITH base AS (
         SELECT c.id, c.appointment_id, c.patient_id, c.doctor_id, c.expires_at, c.is_locked, c.created_at,

@@ -183,7 +183,7 @@ $capacityEnv = @{
     # booking -> webhook-confirm chain while most GET traffic still looks
     # fine, producing a misleadingly-normal-looking run with a real,
     # confirmed-by-hand 0% end-to-end booking success. See "Phase 2" in
-    # docs/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md for the
+    # docs/archive/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md for the
     # concrete incident this comment exists to prevent recurring.
     CAPACITY_HOST_HEADER       = 'api.localhost'
 }

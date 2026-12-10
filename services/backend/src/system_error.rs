@@ -2,7 +2,7 @@
 //!
 //! `system_error_logs` existed in the schema with zero writers anywhere in the
 //! application until this module (confirmed via a live audit — see
-//! `docs/CAPACITY_EVIDENCE_REPORT.md` §8.7: 0 rows, 0 call sites). This is the
+//! `docs/archive/CAPACITY_EVIDENCE_REPORT.md` §8.7: 0 rows, 0 call sites). This is the
 //! one place genuine backend failures get reported from, deliberately kept
 //! separate from `grievance_reports` (clinical/service complaints) and
 //! `audit_events` (administrator accountability) — see `docs/CHECKPOINT.md` §8.

@@ -15,7 +15,7 @@ import 'booking_repository.dart';
 import '../chat/consultation_status_page.dart';
 import '../home/home_models.dart';
 
-/// `prototype/index.html` view-4 — "Booking Flow & Slots". Real date/slot
+/// `docs/design/prototype/index.html` view-4 — "Booking Flow & Slots". Real date/slot
 /// selection replaces the prototype's six hardcoded placeholder days and
 /// pre-selected slot (plan §4's view-4 row: "add real date/slot-required
 /// validation the prototype lacks") — [BookingState.canProceed] only turns

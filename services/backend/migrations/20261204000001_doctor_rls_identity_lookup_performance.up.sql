@@ -17,7 +17,7 @@
 -- handlers in doctor_handlers.rs), this measured 3,074 separate subplan
 -- executions in one request and a 23.3x slowdown versus the same query with
 -- RLS bypassed (148ms vs 3,452ms for doctor/chats; 3,196ms for
--- doctor/appointments). See docs/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md
+-- doctor/appointments). See docs/archive/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md
 -- Phase 3 for the full before/after evidence, including confirmation this
 -- was the dominant cause of active-web-load degradation observed in the
 -- six-service benchmark (not Next.js CPU, not primarily DB pool size).

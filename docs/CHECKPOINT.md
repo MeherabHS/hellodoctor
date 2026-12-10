@@ -1,6 +1,31 @@
 # HelloDoctor - Current Project Checkpoint
 
-**Checkpoint — 2026-11-25 (resume from here):** Running in production on the ARM64 VM for
+**Checkpoint — 2026-12-10 (resume from here):** Internal use only (no Google Play submission
+yet, no pilot, no outside users). The stack runs on the shared **DigitalOcean x86_64 droplet**
+and the owner reports it working correctly there. Full status:
+[PROGRESS.md](PROGRESS.md#current-status--2026-12-10).
+
+- **Code:** `main` at `04998ec` (PR #75). PRs #67–#76 merged since 2026-11-25, including the
+  payments removal (#68), incident noise reduction (#70), the `app.afyamkononi.*` Android
+  package ids (#71), patient sign-up legal ticks (#72, #75), legal texts matching the website plus
+  Google Play compliance (#73, #74) and the serde 1.0.230 bump (#76).
+- **Repository:** GitHub Pages turned off on 2026-12-10 (it was publishing the whole public repo,
+  docs included). Only `main` plus `feat/clinical-image-600kb` remain as branches; that one holds
+  an unmerged Care app commit (shrink images picked through Files before upload). Raw evidence
+  removed from the tree is kept at tag `evidence-archive-2026-12-10`; historical reports live in
+  [archive/](archive/).
+- **Next:** (1) Google Play internal testing from the Circle Technology Ltd account, then a pilot;
+  (2) legal review of the `/doctor-privacy` wording; (3) decide whether the repository stays public.
+- **Workstation:** no local toolchains (Flutter, Rust, Android SDK, Docker data removed
+  2026-12-05). Verify through GitHub CI only.
+- **Decisions in force:** no payments anywhere (fees hidden, bookings confirmed at once); peers
+  serve Kisumu or Siaya and name a facility; doctors name their own specialty; registration
+  agreements open as pop-ups with the website link under the text; in-app legal text copies the
+  afyamkononi.app pages word for word; production backups off by the owner's decision.
+
+---
+
+**Checkpoint — 2026-11-25 (history):** Running in production on the ARM64 VM for
 **internal use only**: not submitted to Google Play, no pilot users yet. Full status:
 [PROGRESS.md](PROGRESS.md#current-status--2026-11-25).
 
@@ -63,7 +88,7 @@ lines describe the state on their own dates.
 ---
 
 
-**Milestone 8 six-service performance remediation — RLS root-cause found and fixed, full-system bottleneck now identified as host CPU, not yet acceptance-ready (2026-11-02):** Continuation of the six-service (backend/Postgres/Redis/Caddy/Admin-Web/Doctor-Web) benchmark work against the `hellodoctor-m8-final-local` Docker stack (a disposable, dedicated benchmark project — never the shared dev `hellodoctor-postgres`/`hellodoctor-redis` or any other running stack, all of which were deliberately left untouched throughout). Full detail, evidence, and raw data: `docs/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md` (Phases 1-4). **No git add/commit/push was performed anywhere in this session; everything below is uncommitted working-tree state.**
+**Milestone 8 six-service performance remediation — RLS root-cause found and fixed, full-system bottleneck now identified as host CPU, not yet acceptance-ready (2026-11-02):** Continuation of the six-service (backend/Postgres/Redis/Caddy/Admin-Web/Doctor-Web) benchmark work against the `hellodoctor-m8-final-local` Docker stack (a disposable, dedicated benchmark project — never the shared dev `hellodoctor-postgres`/`hellodoctor-redis` or any other running stack, all of which were deliberately left untouched throughout). Full detail, evidence, and raw data: `docs/archive/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md` (Phases 1-4). **No git add/commit/push was performed anywhere in this session; everything below is uncommitted working-tree state.**
 
 Root cause of the six-service active-web-load degradation (first flagged in an earlier session's contaminated 60-minute run) was isolated precisely: `GET /api/v1/doctor/chats` and `GET /api/v1/doctor/appointments` (used by both Doctor-Web and the Flutter Doctor app's `doctor_repository.dart` — same backend endpoints) were measured at 3,452ms/3,196ms under real RLS enforcement vs 148ms with RLS bypassed as superuser — a 23x slowdown from `appointments_access`/`chat_conversations_access`/`chat_messages_access`/`consultation_sessions_access`'s RLS policies resolving "is the caller the doctor who owns this row" via a correlated subquery into `doctor_profiles`, re-executed per scanned row (confirmed via `EXPLAIN (ANALYZE, BUFFERS)` against the real `hellodoctor_api` role, not a missing index — every join already used one).
 
@@ -89,20 +114,20 @@ Redesigned admin login end to end: the old single-screen email+password+authenti
 
 Rust: `cargo fmt`/`clippy -- -D warnings` clean throughout. Full backend suite: 254/261 passed at this session's final run; the other 7 are pre-existing flakes (a Postgres role-grant race under heavy `#[sqlx::test]` parallelism, and Redis-backed rate-limit state shared across tests in one binary) - each confirmed passing cleanly in isolation, not claimed fixed. Patient Flutter (`apps/mobile_patient`): 226/226 pass, `flutter analyze` clean. Doctor Flutter (`apps/mobile`): 226/226 pass, `flutter analyze` clean. Admin-web: `tsc --noEmit` and lint clean on every touched file; its own Jest/unit suite was not rerun this session. Doctor-web was not touched and not rerun. Note: the Patient-facing Flutter app (`apps/mobile_patient` - booking, home, directory, chat, Swahili localization) already existed in full going into this session; an earlier assumption in this project's own tracking that it did not exist was a mistake, corrected here.
 
-**Pre-E2E corrections (2026-10-16):** PostgreSQL queue eligibility/current-first ordering, default Upcoming on Doctor Flutter/Web, completed history, expired-slot filtering/transactional rejection and availability resume/reconnect refresh implemented. Patient payment now uses one owned Proceed to payment action with no fake success; Doctor own chat messages are green/right, Patient messages white/left; secure shared clinical-image attachment routes/composers added. Doctor 197, Patient 195, Doctor Web 50 and Admin 13 tests pass; Rust 53 library tests and the full serialized backend suite pass: 221 passed, 0 failed, 0 ignored, 0 filtered. Signed development APKs Doctor 1.0.1+6 and Patient 1.0.1+5 are built. Physical verification is DEFERRED_BY_USER; live checkout/private storage remain unavailable, and full ecosystem simulation has not begun. [Queue report](PRE_E2E_QUEUE_AVAILABILITY_CORRECTION.md), [payment/testing audit](PATIENT_PAYMENT_UX_VERIFICATION.md), [attachment verification and limits](DOCTOR_CHAT_ATTACHMENT_VERIFICATION.md).
+**Pre-E2E corrections (2026-10-16):** PostgreSQL queue eligibility/current-first ordering, default Upcoming on Doctor Flutter/Web, completed history, expired-slot filtering/transactional rejection and availability resume/reconnect refresh implemented. Patient payment now uses one owned Proceed to payment action with no fake success; Doctor own chat messages are green/right, Patient messages white/left; secure shared clinical-image attachment routes/composers added. Doctor 197, Patient 195, Doctor Web 50 and Admin 13 tests pass; Rust 53 library tests and the full serialized backend suite pass: 221 passed, 0 failed, 0 ignored, 0 filtered. Signed development APKs Doctor 1.0.1+6 and Patient 1.0.1+5 are built. Physical verification is DEFERRED_BY_USER; live checkout/private storage remain unavailable, and full ecosystem simulation has not begun. [Queue report](archive/PRE_E2E_QUEUE_AVAILABILITY_CORRECTION.md), [payment/testing audit](archive/PATIENT_PAYMENT_UX_VERIFICATION.md), [attachment verification and limits](archive/DOCTOR_CHAT_ATTACHMENT_VERIFICATION.md).
 
 
-**Doctor reminder pop-up follow-up (2026-10-15):** missing Android scheduled-notification receivers and release reflection rules corrected; Doctor 1.0.1+5 built, analysis clean, 190/190 tests pass. Compiled APK manifest and Room constructor checked. Installation and actual pop-up capture remain pending because the reconnected phone has no working ADB debugging connection. [Fix and exact verification boundary](DOCTOR_NOTIFICATION_POPUP_VERIFICATION.md). Video/Agora remains deferred.
+**Doctor reminder pop-up follow-up (2026-10-15):** missing Android scheduled-notification receivers and release reflection rules corrected; Doctor 1.0.1+5 built, analysis clean, 190/190 tests pass. Compiled APK manifest and Room constructor checked. Installation and actual pop-up capture remain pending because the reconnected phone has no working ADB debugging connection. [Fix and exact verification boundary](archive/DOCTOR_NOTIFICATION_POPUP_VERIFICATION.md). Video/Agora remains deferred.
 
-**Doctor system-navigation overlap (2026-10-15):** DoctorShell now reserves the Android bottom inset with SafeArea for all six tabs. Nine added layout/tap tests cover 320/360/412dp widths and 0/24/48dp insets; full Doctor suite 189/189, analysis clean. [Fix and physical evidence](DOCTOR_NAVIGATION_SAFE_AREA_FIX.md).
+**Doctor system-navigation overlap (2026-10-15):** DoctorShell now reserves the Android bottom inset with SafeArea for all six tabs. Nine added layout/tap tests cover 320/360/412dp widths and 0/24/48dp insets; full Doctor suite 189/189, analysis clean. [Fix and physical evidence](archive/DOCTOR_NAVIGATION_SAFE_AREA_FIX.md).
 
-**Patient OTP redirect/local backend recovery (2026-10-15):** successful OTP verification now replaces the signed-out Navigator, immediately showing profile completion or the Patient main menu; logout also removes protected routes. Four added real-app regression cases pass; full Patient suite 185/185, analysis clean. Restored the stopped local backend and verified LAN/local readiness plus Doctor password/MFA authentication. [Details and evidence](PATIENT_AUTH_NAVIGATION_FIX.md).
+**Patient OTP redirect/local backend recovery (2026-10-15):** successful OTP verification now replaces the signed-out Navigator, immediately showing profile completion or the Patient main menu; logout also removes protected routes. Four added real-app regression cases pass; full Patient suite 185/185, analysis clean. Restored the stopped local backend and verified LAN/local readiness plus Doctor password/MFA authentication. [Details and evidence](archive/PATIENT_AUTH_NAVIGATION_FIX.md).
 
-**Doctor launch crash fixed (2026-10-15):** reproduced the native WorkManager/Room initialization crash on the connected Moto g96 5G (Android 16). R8 removed a reflectively used database constructor. Targeted release rules restore it; the APK constructor check passes and three physical-device cold launches render the login screen without crashing. Installed 1.0.1+3 in place, preserving app data. See [crash fix and evidence](DOCTOR_STARTUP_CRASH_FIX.md). This is launch verification, not full device acceptance of all features.
+**Doctor launch crash fixed (2026-10-15):** reproduced the native WorkManager/Room initialization crash on the connected Moto g96 5G (Android 16). R8 removed a reflectively used database constructor. Targeted release rules restore it; the APK constructor check passes and three physical-device cold launches render the login screen without crashing. Installed 1.0.1+3 in place, preserving app data. See [crash fix and evidence](archive/DOCTOR_STARTUP_CRASH_FIX.md). This is launch verification, not full device acceptance of all features.
 
-**Patient consultation completion (2026-10-14):** real paid Chat booking/status/reopen UI and modality-specific Patient visibility/actions implemented across Doctor Flutter and Web. Shared Patient/Web/Flutter message history verified against the live local backend. Patient Flutter 181/181 passed; Doctor Flutter 180/180 passed; Doctor Web 47/47 and Admin Web 13/13 passed. The corrected full serialized backend rerun completed with 214 passed, 0 failed, 0 ignored and 0 filtered; its final output was recovered on 2026-10-15. No existing tests/assertions deleted or weakened; four exact UI-label expectations intentionally updated and documented. See [consultation verification](PATIENT_CHAT_CONSULTATION_VERIFICATION.md) and [device test guide](../releases/PATIENT_CONSULTATION_TESTING_20261014.md). Live M-Pesa, Agora media and physical-device acceptance remain pending; local development payment activation is verified.
+**Patient consultation completion (2026-10-14):** real paid Chat booking/status/reopen UI and modality-specific Patient visibility/actions implemented across Doctor Flutter and Web. Shared Patient/Web/Flutter message history verified against the live local backend. Patient Flutter 181/181 passed; Doctor Flutter 180/180 passed; Doctor Web 47/47 and Admin Web 13/13 passed. The corrected full serialized backend rerun completed with 214 passed, 0 failed, 0 ignored and 0 filtered; its final output was recovered on 2026-10-15. No existing tests/assertions deleted or weakened; four exact UI-label expectations intentionally updated and documented. See [consultation verification](archive/PATIENT_CHAT_CONSULTATION_VERIFICATION.md) and [device test guide](archive/PATIENT_CONSULTATION_TESTING_20261014.md). Live M-Pesa, Agora media and physical-device acceptance remain pending; local development payment activation is verified.
 
-**Latest focused Patient correction (2026-10-14):** discovery filters/actions, long-text contracts and editorial Q&A submission/OPEN persistence corrected. Patient analyze: 0 issues; Flutter: 171/171 passed; 9 relevant backend tests passed; live POST 201/OPEN and owner feed reload verified. Migration `20261105000001` adds a context-bound owner-read helper; anonymous author grants remain unchanged. Current LAN: 192.168.0.105. Physical device acceptance remains PENDING_NO_DEVICE. See [Patient correction report](PATIENT_UI_VISUAL_REDESIGN.md). Historical suite counts below are not a new full-backend run.
+**Latest focused Patient correction (2026-10-14):** discovery filters/actions, long-text contracts and editorial Q&A submission/OPEN persistence corrected. Patient analyze: 0 issues; Flutter: 171/171 passed; 9 relevant backend tests passed; live POST 201/OPEN and owner feed reload verified. Migration `20261105000001` adds a context-bound owner-read helper; anonymous author grants remain unchanged. Current LAN: 192.168.0.105. Physical device acceptance remains PENDING_NO_DEVICE. See [Patient correction report](archive/PATIENT_UI_VISUAL_REDESIGN.md). Historical suite counts below are not a new full-backend run.
 
 
 **Status reconciled:** 2026-10-17 (security remediation, payment-methods architecture, Data Protection Act data-rights, Patient/Doctor payment pickers, admin MFA redesign). Resume from this snapshot, not an old agent roster or interrupted test count. Latest implementation is complete within its approved scope; the open items below remain explicitly open.
@@ -129,7 +154,7 @@ Rust: `cargo fmt`/`clippy -- -D warnings` clean throughout. Full backend suite: 
 
 These are the latest recorded checks, not a new test run for this documentation update except where explicitly marked "reverified 2026-10-23" or "PASS" in the backend rows above, which are a real run from this session. Counts from earlier dated sections are historical. Automated regression and widget goldens do not constitute a penetration test or physical-device acceptance.
 
-Primary evidence: [ownership/Q&A results](audit_evidence/user-isolation-qna.json), [security/Articles results](audit_evidence/public-exposure-security.json), [ownership/Q&A report](USER_ISOLATION_AND_QNA.md).
+Primary evidence: [ownership/Q&A results](https://github.com/MeherabHS/hellodoctor/tree/evidence-archive-2026-12-10/docs/audit_evidence/user-isolation-qna.json), [security/Articles results](https://github.com/MeherabHS/hellodoctor/tree/evidence-archive-2026-12-10/docs/audit_evidence/public-exposure-security.json), [ownership/Q&A report](USER_ISOLATION_AND_QNA.md).
 
 ## Current implementation status
 
@@ -161,7 +186,7 @@ Primary evidence: [ownership/Q&A results](audit_evidence/user-isolation-qna.json
 ## Remaining work and release gates
 
 1. **Sensitive Admin step-up authentication remains open** for financial/security operations. Existing authorization is not recent reauthentication.
-2. **Latest Q&A real-device render/acceptance remains pending.** Connect an existing Android device and verify the corrected build against `prototype/index.html` before claiming the fix visually accepted. Widget goldens are separate evidence.
+2. **Latest Q&A real-device render/acceptance remains pending.** Connect an existing Android device and verify the corrected build against `docs/design/prototype/index.html` before claiming the fix visually accepted. Widget goldens are separate evidence.
 3. **Patient client and complete patient journey remain unfinished.** Patient APIs and synthetic backend tests do not replace patient UI/device/provider acceptance.
 4. **External deployment/provider acceptance remains open:** approved TLS termination and production configuration, production OTP/SMS delivery, private clinical-document storage, real push delivery, live Agora/media acceptance, and payment/refund/payout provider validation. Purchasing Azure services does not integrate them automatically.
 5. **Operational release evidence remains open:** off-host backups and restore drill, deployed monitoring/alerts, production secrets/key management, retention and the payment-production readiness checklist. Current Azure load/soak testing has not been performed; earlier local capacity results predate the latest session/RLS changes.
@@ -169,7 +194,7 @@ Primary evidence: [ownership/Q&A results](audit_evidence/user-isolation-qna.json
 
 Overall release status: **PUBLIC_EXPOSURE_SECURITY_GATES_PARTIAL**. Controlled synthetic-data development/testing is supported; unrestricted clinical production, real-money operation and an unsupervised 1,200-user pilot are not declared ready. No evidence-based overall completion percentage is assigned.
 
-See [public-exposure controls](PUBLIC_EXPOSURE_HARDENING.md), [deployment checklist](PRODUCTION_DEPLOYMENT.md), [Articles policy](DOCTOR_ARTICLES.md), [ownership inventory](USER_OWNERSHIP_INVENTORY.md), and [scheduling evidence](SCHEDULE_SYNC_FOLLOWUP.md).
+See [public-exposure controls](PUBLIC_EXPOSURE_HARDENING.md), [deployment checklist](PRODUCTION_DEPLOYMENT.md), [Articles policy](DOCTOR_ARTICLES.md), [ownership inventory](USER_OWNERSHIP_INVENTORY.md), and [scheduling evidence](archive/SCHEDULE_SYNC_FOLLOWUP.md).
 
 ## Current scope and resume rules
 
@@ -196,7 +221,7 @@ No backend gap: `GET /appointments/:id` (`appointment_handlers::get_appointment`
 
 **Reachability**: `WaitingRoomPage`'s terminal-state branch now distinguishes `COMPLETED` from `CANCELLED`/`EXPIRED` — `COMPLETED` shows a "View Consultation Summary" button pushing the new `PostConsultationPage`, instead of the old generic "can no longer be joined" message for every terminal status alike. `WaitingRoomPage` gained a new required `familyProfilesCubit` param (threaded from `patient_home_page.dart`'s `_openWaitingRoom`, its only call site) so the summary screen's "View in Vault" button can open `HealthVaultPage` correctly.
 
-**New `features/patient/consultation/post_consultation_page.dart`** (`prototype/index.html` view-11 — "Consultation Completed"): branches honestly on the real clinical outcome (CLAUDE.md §6 — completion never requires a prescription) rather than assuming an e-Prescription was always issued the way the prototype's static demo content does — `COMPLETED_WITH_RX` shows an "Official e-Prescription Issued" card linking to Health Vault (real doctor name + real `completed_at` time, no fabricated BMDC number or fixed timestamp), `COMPLETED_NO_RX`/`REFERRED`/`ESCALATED` each show their own real, honest message instead. Deliberately drops the prototype's `#v11TelemetryCard` ("Session Telemetry Record": fixed "2m 14s" duration, "100% Quality", a fake escrow amount, a fake `#CONS-9481` ref) — that panel is `style="display:none"` in the prototype's own markup, confirming it was never meant to render; no backing endpoint exists for a patient to call anyway. "Return to Home" pops back to the tab root (`popUntil((route) => route.isFirst)`); "Report an Issue" reuses the same `showGrievanceModal`/`GrievanceRepository` flow already built for M8's Chat and Waiting Room.
+**New `features/patient/consultation/post_consultation_page.dart`** (`docs/design/prototype/index.html` view-11 — "Consultation Completed"): branches honestly on the real clinical outcome (CLAUDE.md §6 — completion never requires a prescription) rather than assuming an e-Prescription was always issued the way the prototype's static demo content does — `COMPLETED_WITH_RX` shows an "Official e-Prescription Issued" card linking to Health Vault (real doctor name + real `completed_at` time, no fabricated BMDC number or fixed timestamp), `COMPLETED_NO_RX`/`REFERRED`/`ESCALATED` each show their own real, honest message instead. Deliberately drops the prototype's `#v11TelemetryCard` ("Session Telemetry Record": fixed "2m 14s" duration, "100% Quality", a fake escrow amount, a fake `#CONS-9481` ref) — that panel is `style="display:none"` in the prototype's own markup, confirming it was never meant to render; no backing endpoint exists for a patient to call anyway. "Return to Home" pops back to the tab root (`popUntil((route) => route.isFirst)`); "Report an Issue" reuses the same `showGrievanceModal`/`GrievanceRepository` flow already built for M8's Chat and Waiting Room.
 
 **Verification**: Flutter Patient `flutter analyze --no-pub` 0 issues, `dart format` clean, **117/117 tests PASS** (116 prior + 1 new `WaitingRoomCubit` test covering `clinicalOutcome`/`completedAt` propagation on a `COMPLETED` response). Backend untouched this pass (no gap existed) — the 206/206 integration count from the M8 entry stands unchanged. **Not yet done, named rather than silently skipped**: physical-device verification and a live click-through against a running dev backend.
 
@@ -375,7 +400,7 @@ mirroring `apps/mobile`'s existing `_RxPage`/`ImagePicker`/`FilePicker` pattern
 `booking_cubit_test.dart` covering slot grouping, the canProceed validation gate, submit
 success/failure, and upload-gated-on-a-booking-result). No regressions in the 61 pre-existing
 tests. **Not yet done, named rather than silently skipped**: physical-device / rendered-screen
-comparison against `prototype/index.html` (no Android device connected this session — same
+comparison against `docs/design/prototype/index.html` (no Android device connected this session — same
 `PENDING_NO_DEVICE` gate as the rest of this app), and a live manual run against the real dev
 backend (the backend side of this contract was already live-verified during M3.5's resume pass
 and is unchanged here, but the new Flutter screens themselves have not been clicked through
@@ -442,7 +467,7 @@ Profiles chip row (confirmed purely cosmetic there — zero click handlers) is n
 - Not yet done, named rather than silently skipped: M4's booking screen "Booking for: [Self
   ▾]" selector (next milestone per the plan — carries the active profile from the start,
   per §5b), and physical-device visual confirmation of this new UI against
-  `prototype/index.html` view-7 (no Android device connected this session — same
+  `docs/design/prototype/index.html` view-7 (no Android device connected this session — same
   `PENDING_NO_DEVICE` gate as the rest of this app).
 
 **Original pause entry, preserved for history below — the "What is NOT yet verified"
@@ -680,11 +705,11 @@ That correction is complete. Its original stop instruction applied to that pass;
 
 ## HARD VISUAL REPLICATION RULE - 2026-10-06
 
-The canonical Doctor visual source is exclusively `prototype/index.html`.
+The canonical Doctor visual source is exclusively `docs/design/prototype/index.html`.
 
 The Flutter Doctor application is not considered visually complete unless it is checked back and forth against that file every time a screen or component is changed. For each screen, the mandatory loop is:
 
-1. Inspect the corresponding HTML/CSS/JS in `prototype/index.html`.
+1. Inspect the corresponding HTML/CSS/JS in `docs/design/prototype/index.html`.
 2. Render the Flutter screen.
 3. Compare the rendered Flutter result against the prototype.
 4. Record and correct every discrepancy.
@@ -930,7 +955,7 @@ session (not started) — see "Deferred, not started" at the end of this entry.*
   functions already accepted an optional `month` param and `getPayoutRouting` already used it
   correctly. Now both pass `statementMonth` the same way.
 - **New "Refund Request Resolution" screen** (net-new, no prototype precedent — confirmed by
-  checking `prototype/index.html` first): `apps/admin-web/src/lib/api.ts` gained
+  checking `docs/design/prototype/index.html` first): `apps/admin-web/src/lib/api.ts` gained
   `FinancialRefundRequest`/`getRefundRequests()`/`transitionRefundRequest()` bound to the
   already-frozen, already-tested backend contract (`GET/POST /admin/finance/refund-requests[...]`,
   `grievance_handlers.rs`/`grievance_service.rs` — not touched, pre-existing). New card in
@@ -947,7 +972,7 @@ session (not started) — see "Deferred, not started" at the end of this entry.*
 ### 2. Doctor Flutter prototype-parity pass (second parity pass this project, see also the
 2026-10-06 entries below) — done, verified
 
-Five gaps closed against `prototype/index.html`, in `apps/mobile/lib/features/doctor/doctor_pages.dart`
+Five gaps closed against `docs/design/prototype/index.html`, in `apps/mobile/lib/features/doctor/doctor_pages.dart`
 and `core/widgets/doctor_widgets.dart`:
 1. Chat canned-reply strip (5 pills: take-after-meals/check-fever send canned text, Patient
    History, Snap/Send Rx — prototype's "View Lab Report" pill deliberately omitted, see item 3).
@@ -956,7 +981,7 @@ and `core/widgets/doctor_widgets.dart`:
 3. **Smart Rx "Attached Lab Reports" — BLOCKED, correctly left unimplemented.** The agent searched
    backend source and docs and confirmed there is no lab-report data model, endpoint, or storage
    anywhere in this codebase — this is the pre-existing `GENUINE_BACKEND_GAP` already named in
-   `docs/DOCTOR_FLUTTER_REPLICATION_REPORT.md`. Adding a button with nothing behind it would be a
+   `docs/archive/DOCTOR_FLUTTER_REPLICATION_REPORT.md`. Adding a button with nothing behind it would be a
    phantom feature per CLAUDE.md's rule against unilateral feature invention; correctly flagged
    instead of faked. **Needs a product/backend decision before Flutter can close this — not
    forgotten, genuinely blocked.**
@@ -1242,7 +1267,7 @@ gated by the same `Action::SimulateLog` ABAC rule as the pre-existing `/admin/lo
 Writes a **real** row into `system_error_logs` via a new `system_error::report_sync` (a
 synchronous sibling of the existing fire-and-forget `report()`, needed so the admin sees the
 resulting row in the same request rather than racing the background channel), through six fixed
-named scenario presets mirroring `prototype/index.html`'s simulate-failure dropdown (M-Pesa
+named scenario presets mirroring `docs/design/prototype/index.html`'s simulate-failure dropdown (M-Pesa
 timeout, Agora ICE failure, clinical Rx triage violation, offline sync conflict, professional
 registry outage, SMS OTP carrier throttling) — fixed presets, not admin-supplied free text,
 because `ErrorEvent`'s `subsystem`/`component`/`error_code` fields are deliberately `&'static
@@ -1279,7 +1304,7 @@ below: B-01 (a long-running backend silently serving a schema several migrations
 repository, 500ing every Doctor registration for hours, fixed in the original pass only by a
 restart that happened to occur â€” the original report called this "self-healed, no further code
 fix possible," which undersold what was actually buildable). Full technical detail is in
-`docs/PROGRESS.md`'s matching entry and `docs/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md` Â§3a
+`docs/PROGRESS.md`'s matching entry and `docs/archive/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md` Â§3a
 (which supersedes Â§3's original verdict without deleting it) â€” this entry is the resume-point
 pointer, not a duplicate.
 
@@ -1328,7 +1353,7 @@ Security/Bug/Concurrency, Business-Logic/Financial-Gap, Flutter Quality/UX) were
 concurrently, each against its own slice of the system, with an explicit independence rule (no
 agent read another's conclusions). Full reports are in `docs/audit/`; the synthesis role
 (merge findings, fix confirmed defects only, re-run regression, write the final report) is
-`docs/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md` â€” this entry is a pointer, not a duplicate.
+`docs/archive/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md` â€” this entry is a pointer, not a duplicate.
 
 Headline fixes (each with reproduce â†’ root-cause â†’ minimum-fix â†’ new regression test, per the
 mission's own guardrails): the Admin "Unpaid Doctor Earnings" KPI was reading a wallet column
@@ -1364,7 +1389,7 @@ fixes above.
 
 ## Doctor Flutter field-test hardening + payout method + email login checkpoint â€” 2026-10-06
 
-Resumed after the prototype-replication pass (Chat/Smart Rx/Schedule/Wallet/Q&A, see `docs/PROGRESS.md` pass 2 and `docs/DOCTOR_FLUTTER_REPLICATION_REPORT.md`) once real on-device IRL testing surfaced a visual bug, a data-integrity scare, and two explicit product-design fixes requested by the user.
+Resumed after the prototype-replication pass (Chat/Smart Rx/Schedule/Wallet/Q&A, see `docs/PROGRESS.md` pass 2 and `docs/archive/DOCTOR_FLUTTER_REPLICATION_REPORT.md`) once real on-device IRL testing surfaced a visual bug, a data-integrity scare, and two explicit product-design fixes requested by the user.
 
 ### Status-bar SafeArea bug (visual, not backend)
 
@@ -1372,7 +1397,7 @@ Five Doctor screens â€” Q&A, Consultation Chats (list), Smart Rx Scanner, C
 
 ### Root cause of "a lot of mock patient data"
 
-Not a Flutter bug. The live dev Postgres database (used by the real field-test backend, not a throwaway test DB) had **271 separate `patient_profiles` rows, all literally named "Patient User"**, plus a third, non-seeded doctor ("Dr. Live Specialist"), 753 appointments, 753 transactions, 686 chats, and 3,275 slots â€” leftover fixture data from the constrained-capacity load-testing work (`docs/CONSTRAINED_CAPACITY_TEST.md`) that was never cleaned out of the shared dev database. Confirmed by direct query before touching anything. With explicit user confirmation, the user ran a `TRUNCATE` (rows only, no schema/table changes) across all 30 content tables except `_sqlx_migrations`. `SEED_DEV_DATA` (an explicit opt-in env flag â€” seeding is deliberately never automatic, see `main.rs`) was flipped to `true` for one restart to let the backend's own existing `seed_dev_data()` rebuild exactly the canonical baseline, then flipped back to `false` immediately after, restoring the original "a plain restart behaves like production" safety property. Verified clean state by direct query: 2 real doctors (now with real emails, see below), 1 real test patient, 5 open slots, zero appointments/transactions/chats.
+Not a Flutter bug. The live dev Postgres database (used by the real field-test backend, not a throwaway test DB) had **271 separate `patient_profiles` rows, all literally named "Patient User"**, plus a third, non-seeded doctor ("Dr. Live Specialist"), 753 appointments, 753 transactions, 686 chats, and 3,275 slots â€” leftover fixture data from the constrained-capacity load-testing work (`docs/archive/CONSTRAINED_CAPACITY_TEST.md`) that was never cleaned out of the shared dev database. Confirmed by direct query before touching anything. With explicit user confirmation, the user ran a `TRUNCATE` (rows only, no schema/table changes) across all 30 content tables except `_sqlx_migrations`. `SEED_DEV_DATA` (an explicit opt-in env flag â€” seeding is deliberately never automatic, see `main.rs`) was flipped to `true` for one restart to let the backend's own existing `seed_dev_data()` rebuild exactly the canonical baseline, then flipped back to `false` immediately after, restoring the original "a plain restart behaves like production" safety property. Verified clean state by direct query: 2 real doctors (now with real emails, see below), 1 real test patient, 5 open slots, zero appointments/transactions/chats.
 
 ### Email-based doctor login (explicit design fix, user's own words: "this part was my fault of design")
 
@@ -1456,7 +1481,7 @@ under Finance Admin control. Patient booking-document behavior was not changed.
   `20261005000001_doctor_contract_qna.{up,down}.sql`.
 - Tests: `services/backend/tests/api_tests.rs`, including endpoint/Q&A
   authorization and current-treatment history tests.
-- Mapping: `docs/DOCTOR_FLUTTER_BACKEND_MAPPING.md`.
+- Mapping: `docs/archive/DOCTOR_FLUTTER_BACKEND_MAPPING.md`.
 - `cargo fmt --check`, clippy, and library tests pass; serialized API
   integration is **37/37 passed**.
 - Capacity/load experiments were intentionally not repeated for read/list
@@ -1502,9 +1527,9 @@ requirement.
 > **Purpose:** Mid-task handoff doc so work can resume without re-deriving context. Read this first before continuing.
 > **Last updated:** 2026-10-04 (ninth pass â€” resumed Â§8.2 (consultation telemetry event timeline + admin audit before/after snapshots + Super-Admin-only restriction), the two items left unstarted after the eighth pass's capacity-test detour. Both are now done â€” see Â§8.2 below, which replaces its own "not started" status. 27/27 integration tests passing (up from 25), 7/7 new unit tests, `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` clean, and the two new migrations (`20261004000002`, `20261004000003`) live-verified against the real persistent dev Postgres container, not just ephemeral test databases â€” a genuine bug was caught this way (a missing `GRANT USAGE, SELECT ON SEQUENCE` for the new table's `BIGSERIAL` column; table `INSERT` alone does not cover it).)
 > **Scope:** Still entirely the security-hardening/observability task, per the user's explicit sequencing: *"introduce all of these before we touch flutter."* Flutter work has **not** started.
-> **Current priority order** (user-specified, work top to bottom): 1. test suite âœ…, 2. carrier-NAT-safe multi-dimensional rate limiting âœ…, 3. webhook provider-event dedup âœ…, 4. admin-portal browser hardening âœ…, 5. N+1 admin query cleanup âœ… (**partially revisited â€” see Â§9**, one more N+1-at-scale instance found under production-scale data and fixed), 6. realistic load testing + 1,200-user cap âœ… **done â€” see `docs/CAPACITY_EVIDENCE_REPORT.md`**, 7. pilot-readiness decision âœ… **done â€” see `docs/PILOT_READINESS_DECISION.md`: `NOT_READY_FOR_UNSUPERVISED_1200_USER_PILOT`**, 8. load-test validation deep-dive âœ… **done, `LOCAL_BACKEND_VALIDATION_PASSED` â€” see `docs/CAPACITY_EVIDENCE_REPORT.md` Â§8**, 9. System Error Service + consultation telemetry + admin audit trail âœ… **done, all three parts â€” see Â§8 below**, 10. constrained-VPS capacity test âœ… **done and rebalanced â€” `LOCAL_CONSTRAINED_CAPACITY_TARGET_PASSED` up to ~200 RPS on a genuine 2-vCPU budget â€” see Â§9 below and `docs/CONSTRAINED_CAPACITY_TEST.md` Â§12. Frozen here per explicit instruction, not pursued further.**
+> **Current priority order** (user-specified, work top to bottom): 1. test suite âœ…, 2. carrier-NAT-safe multi-dimensional rate limiting âœ…, 3. webhook provider-event dedup âœ…, 4. admin-portal browser hardening âœ…, 5. N+1 admin query cleanup âœ… (**partially revisited â€” see Â§9**, one more N+1-at-scale instance found under production-scale data and fixed), 6. realistic load testing + 1,200-user cap âœ… **done â€” see `docs/archive/CAPACITY_EVIDENCE_REPORT.md`**, 7. pilot-readiness decision âœ… **done â€” see `docs/archive/PILOT_READINESS_DECISION.md`: `NOT_READY_FOR_UNSUPERVISED_1200_USER_PILOT`**, 8. load-test validation deep-dive âœ… **done, `LOCAL_BACKEND_VALIDATION_PASSED` â€” see `docs/archive/CAPACITY_EVIDENCE_REPORT.md` Â§8**, 9. System Error Service + consultation telemetry + admin audit trail âœ… **done, all three parts â€” see Â§8 below**, 10. constrained-VPS capacity test âœ… **done and rebalanced â€” `LOCAL_CONSTRAINED_CAPACITY_TARGET_PASSED` up to ~200 RPS on a genuine 2-vCPU budget â€” see Â§9 below and `docs/archive/CONSTRAINED_CAPACITY_TEST.md` Â§12. Frozen here per explicit instruction, not pursued further.**
 >
-> **What's left overall** (not blocking, but not yet done): the two deferrals from Â§3 item 5 below (admin step-up re-auth, real logout token revocation), optionally a further capacity rebalance past 200 RPS if ever needed (`docs/CONSTRAINED_CAPACITY_TEST.md` Â§12.6 â€” explicitly not pursued now), and the deployment-time punch list discussed but deliberately deferred until an actual deploy is imminent (reverse proxy/TLS, firewall, secrets management, automated backups â€” not built yet, on purpose). cargo-audit/secret-scanning CI (Â§3 item 10) is now **done** â€” see Â§8.3. With the full Â§3/Â§8 backend punch list clear, **Flutter mobile work is next**, per the user's own stated sequencing. See `docs/PROGRESS.md` Â§3 for current sequencing.
+> **What's left overall** (not blocking, but not yet done): the two deferrals from Â§3 item 5 below (admin step-up re-auth, real logout token revocation), optionally a further capacity rebalance past 200 RPS if ever needed (`docs/archive/CONSTRAINED_CAPACITY_TEST.md` Â§12.6 â€” explicitly not pursued now), and the deployment-time punch list discussed but deliberately deferred until an actual deploy is imminent (reverse proxy/TLS, firewall, secrets management, automated backups â€” not built yet, on purpose). cargo-audit/secret-scanning CI (Â§3 item 10) is now **done** â€” see Â§8.3. With the full Â§3/Â§8 backend punch list clear, **Flutter mobile work is next**, per the user's own stated sequencing. See `docs/PROGRESS.md` Â§3 for current sequencing.
 
 ---
 
@@ -1651,9 +1676,9 @@ Not forgotten, just intentionally ordered after 6â€“8: the two explicit def
 
 ---
 
-## 7. Item 6 (load testing) â€” RESOLVED 2026-10-04. The section below is historical (the interrupted state as it was found on resume); current results live in `docs/CAPACITY_EVIDENCE_REPORT.md`.
+## 7. Item 6 (load testing) â€” RESOLVED 2026-10-04. The section below is historical (the interrupted state as it was found on resume); current results live in `docs/archive/CAPACITY_EVIDENCE_REPORT.md`.
 
-**Resolution summary:** On resume, Â§7.4's checks were run first as instructed â€” no stale process was found, Docker auto-restarted its containers, and `cargo test`/`cargo clippy` were confirmed clean with the Â§7.2 change before rebuilding release. The release rebuild, server restart, and real-scale run then surfaced five real bugs the interrupted session hadn't yet reached (four in the load-test harness itself, one a genuine production bug in `appointment_service.rs`'s appointment-number generator â€” see `docs/CAPACITY_EVIDENCE_REPORT.md` Â§3 for the full list and fixes). The final clean run: 46,095 requests, 0.64% error rate, zero `500`s, zero unexpected `429`s. Resource sampling (Postgres/Redis/process) is in Â§5 of that report. The pilot-readiness decision this fed into is `docs/PILOT_READINESS_DECISION.md`: **NOT_READY_FOR_UNSUPERVISED_1200_USER_PILOT** (a scale/environment evidence gap, not a security or correctness finding â€” see that doc for what would close the gap).
+**Resolution summary:** On resume, Â§7.4's checks were run first as instructed â€” no stale process was found, Docker auto-restarted its containers, and `cargo test`/`cargo clippy` were confirmed clean with the Â§7.2 change before rebuilding release. The release rebuild, server restart, and real-scale run then surfaced five real bugs the interrupted session hadn't yet reached (four in the load-test harness itself, one a genuine production bug in `appointment_service.rs`'s appointment-number generator â€” see `docs/archive/CAPACITY_EVIDENCE_REPORT.md` Â§3 for the full list and fixes). The final clean run: 46,095 requests, 0.64% error rate, zero `500`s, zero unexpected `429`s. Resource sampling (Postgres/Redis/process) is in Â§5 of that report. The pilot-readiness decision this fed into is `docs/archive/PILOT_READINESS_DECISION.md`: **NOT_READY_FOR_UNSUPERVISED_1200_USER_PILOT** (a scale/environment evidence gap, not a security or correctness finding â€” see that doc for what would close the gap).
 
 <details>
 <summary>Historical record of the interrupted state (click to expand) â€” kept for reference, no longer actionable</summary>
@@ -1693,7 +1718,7 @@ Made the global per-IP limit configurable rather than hardcoded, so a load-testi
    - Postgres: `docker exec hellodoctor-postgres psql -U hellodoctor -d hellodoctor -c "SELECT count(*) FROM pg_stat_activity WHERE datname='hellodoctor';"` (connection count) and `-c "SELECT xact_commit, xact_rollback, blks_hit, blks_read FROM pg_stat_database WHERE datname='hellodoctor';"` (commit rate, cache hit ratio â€” diff two snapshots for a rate).
    - Redis: `docker exec hellodoctor-redis redis-cli INFO stats` (look at `instantaneous_ops_per_sec`) and `docker exec hellodoctor-redis redis-cli --latency` for a few seconds.
    - Windows process: `Get-Process hellodoctor-backend | Select-Object Id,CPU,WorkingSet64,PrivateMemorySize64` â€” note `.CPU` is **cumulative CPU-seconds**, not instantaneous percent; take two timestamped snapshots and compute `Î”cpu_seconds / Î”wall_seconds / core_count` to approximate a CPU% figure, and say so explicitly in the report rather than presenting a raw number as if it were already a percentage.
-5. Write `docs/CAPACITY_EVIDENCE_REPORT.md` with: the actual measured numbers from the run (per-endpoint p50/p95/p99/error-rate, overall RPS, the resource samples above), an explicit, unambiguous caveat that this is a local development machine and not representative production infrastructure (so the numbers show "does the architecture hold up and where does it bend first", not "this is our production capacity"), and a recommendation.
+5. Write `docs/archive/CAPACITY_EVIDENCE_REPORT.md` with: the actual measured numbers from the run (per-endpoint p50/p95/p99/error-rate, overall RPS, the resource samples above), an explicit, unambiguous caveat that this is a local development machine and not representative production infrastructure (so the numbers show "does the architecture hold up and where does it bend first", not "this is our production capacity"), and a recommendation.
 6. Then, and only then, item 7 (the final `READY_FOR_CONTROLLED_1200_USER_PILOT` / `NOT_READY_...` decision) â€” which, given the hardware caveat in the previous bullet, will very plausibly have to be `NOT_READY_...` or a heavily-qualified `CONDITIONALLY_SAFE_...` purely on the "no production-representative evidence exists yet" grounds, independent of whatever the numbers themselves show. Say that plainly if it's the honest conclusion â€” don't stretch dev-laptop numbers into a production claim.
 
 ### 7.4 â€” Exact process/environment state at the moment of interruption â€” VERIFY, DON'T ASSUME
@@ -1719,7 +1744,7 @@ The user interrupted a Bash call that was going to (a) stop a running `hellodoct
 
 ## 8. System Error Service + consultation telemetry + admin audit trail â€” DONE, started 2026-10-04, completed 2026-10-04 (ninth pass)
 
-**Why this exists:** the load-test validation deep-dive (`docs/CAPACITY_EVIDENCE_REPORT.md` Â§8) came back `LOCAL_BACKEND_VALIDATION_PASSED`, and per the user's explicit instruction ("then only if green and delta forward doing these"), this triggered three large follow-on feature requests, all building on existing-but-unused or partially-used schema rather than new tables:
+**Why this exists:** the load-test validation deep-dive (`docs/archive/CAPACITY_EVIDENCE_REPORT.md` Â§8) came back `LOCAL_BACKEND_VALIDATION_PASSED`, and per the user's explicit instruction ("then only if green and delta forward doing these"), this triggered three large follow-on feature requests, all building on existing-but-unused or partially-used schema rather than new tables:
 
 1. **System Error / bug reporting + admin log view** â€” domain separation between `system_error_logs` (technical failures) and `grievance_reports` (clinical/service complaints), never merged. Ground truth from Â§8.7 of the capacity report: `system_error_logs` exists in schema but has **zero writers anywhere in the codebase today** â€” nothing currently populates it. This is the actual starting point, not an assumption.
 2. **Consultation telemetry event timeline + technical-complaint correlation** â€” detailed second-by-second call event history (patient/doctor/server perspectives, reconnect/disconnect duration reconstruction), correlated with grievances and system errors into one admin incident-reconstruction view. Ground truth from Â§8.9: today there is only one aggregate `consultation_telemetry` row per session (duration, connection_state, packet_loss, RTT) â€” no event-level table, no reconnect counting, no event vocabulary. The aggregate-level grievanceâ†”telemetry correlation **does** already work end-to-end (live-verified in Â§8.9) â€” this is additive, not a fix.
@@ -1758,7 +1783,7 @@ The user interrupted a Bash call that was going to (a) stop a running `hellodoct
 - **Migration** `20261004000003_admin_audit_snapshots.{up,down}.sql`: adds `before_data JSONB`, `after_data JSONB`, `changed_fields TEXT[]` to `audit_events`. Narrows `audit_events_select`'s RLS policy from six admin roles down to one: `current_setting('app.current_role', true) = 'SECURITY_ADMIN'` (plus the pre-existing `current_user <> 'hellodoctor_api'` worker/superuser bypass, unchanged). `abac::Action::ViewLogs` narrowed the same way (`SecurityAdmin` only, was `SecurityAdmin | PlatformAdmin`); `SimulateLog` (a write-only test/demo utility, never a read of the trail) deliberately keeps its wider `PlatformAdmin` access.
 - **Judgment call, made explicit and reversible**: no prior doc defined which role "Super Admin" means. `SECURITY_ADMIN` was chosen in this pass because it's the one role whose entire purpose is independent security/compliance oversight, and because keeping `PLATFORM_ADMIN` (the general operational admin role) from being the sole judge of its own audit trail is a standard separation-of-duty control. This is a one-line change (in the migration's policy and in `abac.rs`) to revisit if the user wants a different designated authority. **This narrows an existing PLATFORM_ADMIN capability** â€” flagging it here rather than burying it in a diff: `PLATFORM_ADMIN` tokens can no longer call `GET /admin/logs` after this pass.
 - **`AuditService::log` reworked** from an 8-positional-argument function into a small `AuditLogEntry` builder (`AuditLogEntry::new(...).with_reason(...).with_before(...).with_after(...)`) specifically to make the before/after snapshot calls at 8 call sites readable. `changed_fields` is computed once at write time (`audit_service.rs::diff_changed_fields`, unit-tested) â€” the sorted set of top-level keys whose value differs between `before`/`after`, or `None` when either snapshot is absent (e.g. a pure creation) rather than a meaningless empty diff.
-- **Audit coverage widened from 2 admin mutations to 8** (the explicit gap `docs/CAPACITY_EVIDENCE_REPORT.md` Â§8.8 found: "the rest ... do not yet audit themselves"): `BMDC_VERIFY`/`BMDC_REJECT` (upgraded to carry real `is_verified` before/after), `DOCTOR_PROFILE_CREATED` (after-only â€” **never** includes the generated `temporary_password`, which is a secret, not an audit fact), `SLOT_CREATED`/`SLOT_STATUS_TOGGLED`, `DISBURSEMENT_INITIATED`, `SYSTEM_ERROR_ACKNOWLEDGED`/`SYSTEM_ERROR_RESOLVED`, and all three grievance adjudications (`GRIEVANCE_REFUND`/`GRIEVANCE_WARN`/`GRIEVANCE_DISMISS` â€” `GrievanceService::adjudicate_{refund,warning,dismiss}` now return `(old_status, report)` instead of just `report`, specifically so the handler can build an accurate before/after snapshot without a redundant extra read). Doctor suspension (named as a possible gap in the capacity report) does not exist anywhere in the codebase â€” confirmed by search, not assumed â€” so there was nothing to wire up there.
+- **Audit coverage widened from 2 admin mutations to 8** (the explicit gap `docs/archive/CAPACITY_EVIDENCE_REPORT.md` Â§8.8 found: "the rest ... do not yet audit themselves"): `BMDC_VERIFY`/`BMDC_REJECT` (upgraded to carry real `is_verified` before/after), `DOCTOR_PROFILE_CREATED` (after-only â€” **never** includes the generated `temporary_password`, which is a secret, not an audit fact), `SLOT_CREATED`/`SLOT_STATUS_TOGGLED`, `DISBURSEMENT_INITIATED`, `SYSTEM_ERROR_ACKNOWLEDGED`/`SYSTEM_ERROR_RESOLVED`, and all three grievance adjudications (`GRIEVANCE_REFUND`/`GRIEVANCE_WARN`/`GRIEVANCE_DISMISS` â€” `GrievanceService::adjudicate_{refund,warning,dismiss}` now return `(old_status, report)` instead of just `report`, specifically so the handler can build an accurate before/after snapshot without a redundant extra read). Doctor suspension (named as a possible gap in the capacity report) does not exist anywhere in the codebase â€” confirmed by search, not assumed â€” so there was nothing to wire up there.
 - No redaction pass is applied to `before_data`/`after_data` (unlike `system_error.rs`'s free-text redaction) â€” deliberate, because every snapshot here is built from structured operational/professional/financial fields the call sites construct explicitly, never arbitrary free text, and never patient clinical content.
 
 **Tests** (2 new integration tests, all passing against real Postgres, plus 4 new unit tests â€” `cargo test --lib`):
@@ -1788,9 +1813,9 @@ The user interrupted a Bash call that was going to (a) stop a running `hellodoct
 
 ## 9. Constrained-VPS capacity test â€” done, 2026-10-04 (seventh pass). `LOCAL_CONSTRAINED_CAPACITY_TARGET_FAILED`
 
-**Full detail, numbers, and every caveat: `docs/CONSTRAINED_CAPACITY_TEST.md`.** This section is a pointer, not a duplicate.
+**Full detail, numbers, and every caveat: `docs/archive/CONSTRAINED_CAPACITY_TEST.md`.** This section is a pointer, not a duplicate.
 
-**Why this ran now, ahead of finishing Â§8.2**: the user asked for it explicitly, as a check on whether the backend can sustain the planned 1,200-user pilot under resources that actually resemble a small VPS â€” everything up to this point (including Â§Â§1â€“8 of `docs/CAPACITY_EVIDENCE_REPORT.md`) ran on the full, unconstrained 12-core developer laptop.
+**Why this ran now, ahead of finishing Â§8.2**: the user asked for it explicitly, as a check on whether the backend can sustain the planned 1,200-user pilot under resources that actually resemble a small VPS â€” everything up to this point (including Â§Â§1â€“8 of `docs/archive/CAPACITY_EVIDENCE_REPORT.md`) ran on the full, unconstrained 12-core developer laptop.
 
 **What had to be built first** (none of it existed): `Dockerfile` (the backend had only ever run as a bare `.exe` directly on the host â€” nothing could cgroup-limit it); `docker-compose.capacity.yml` (a deliberately **standalone** compose project, not merged with the dev stack â€” merging would have concatenated the `volumes:` list across files and tried to mount two volumes onto the same Postgres data directory, caught before it caused damage); `scripts/seed_capacity_dataset.sql` (deterministic ~1,200-user/13,440-appointment synthetic dataset, documented simplifications, no real PHI); `examples/capacity_test.rs` (a new **open-loop** load generator â€” fires at a target arrival rate regardless of response latency, unlike the existing closed-loop `load_test.rs`, which would have quietly throttled itself in sympathy with a struggling backend).
 
@@ -1806,7 +1831,7 @@ The user interrupted a Bash call that was going to (a) stop a running `hellodoct
 
 ### 9.1 â€” Rebalanced rerun (eighth pass, same day): `LOCAL_CONSTRAINED_CAPACITY_TARGET_PASSED` up to ~200 RPS
 
-Full detail: `docs/CONSTRAINED_CAPACITY_TEST.md` Â§12 (pointer only here, not duplicated).
+Full detail: `docs/archive/CONSTRAINED_CAPACITY_TEST.md` Â§12 (pointer only here, not duplicated).
 
 - **New profile**: backend 0.60 vCPU/1.25GB, Postgres 1.25 vCPU/2.25GB, Redis 0.15 vCPU/0.25GB â€” a genuine 2.0 vCPU total this time (Profile A summed to 2.5), with all three pinned to the same two physical cores (`cpuset: "0,1"`) so they share real core contention the way processes on an actual 2-core VPS would, not just independent CFS quotas that could otherwise burst onto different idle cores on this 12-core host.
 - **A second real bug found and fixed before the rerun**: PostgreSQL JIT compilation overhead. `consultation_sessions`'s `list_active()` query showed mean 265.74ms in `pg_stat_statements`; `EXPLAIN ANALYZE` run as the real `hellodoctor_api` role under a real RLS session (not as superuser, which would have hidden it) showed ~273ms of that was pure JIT compilation, triggered because the RLS policy's `OR`'d correlated ownership subquery inflates the planner's cost estimate past `jit_above_cost` even though that subplan is never actually executed (short-circuited by the cheap admin-role check). Confirmed with a before/after `EXPLAIN ANALYZE`: `SET jit = off` dropped it to 3.15ms, identical plan/rows/RLS enforcement. Applied via `-c jit=off` in the capacity-test Postgres container's startup command â€” a pure execution-strategy setting, no security or behavior change. **Likely generalizes** to other RLS-protected tables with the same OR'd-correlated-subquery policy shape (e.g. `appointments`) â€” not exhaustively audited across all of them in this pass.
@@ -1845,7 +1870,7 @@ New migration `20261004000004_security_correctness_fixes.{up,down}.sql` bundles 
 the current tree where tests exist. This pass added provider-to-transaction
 webhook binding and server-side refresh-family logout revocation. Remaining
 external/deployment items are classified explicitly in
-`docs/FINAL_SECURITY_GAP_REVIEW.md` and `docs/PAYMENT_PRODUCTION_READINESS.md`;
+`docs/archive/FINAL_SECURITY_GAP_REVIEW.md` and `docs/archive/PAYMENT_PRODUCTION_READINESS.md`;
 they are not silently marked complete.
 ## Full regression baseline (2026-10-05)
 
@@ -1965,7 +1990,7 @@ warnings`, `cargo test --lib` (14/14), and `cargo test --test api_tests
 
 ### Resume order
 
-1. Capture and compare Queue against `prototype/index.html`; fix until matched.
+1. Capture and compare Queue against `docs/design/prototype/index.html`; fix until matched.
 2. Capture and compare Chat.
 3. Capture and compare Smart Rx, including five-page flow.
 4. Capture and compare Schedule.
@@ -1976,7 +2001,7 @@ warnings`, `cargo test --lib` (14/14), and `cargo test --test api_tests
 ## Queue port continuation — 2026-10-06
 
 The Queue page was advanced from generic Material presentation to the canonical
-Doctor Mobile structure in `prototype/index.html`. It now includes the exact
+Doctor Mobile structure in `docs/design/prototype/index.html`. It now includes the exact
 profile/duty treatment, Open Patient Q&A banner, scheduled section refresh,
 search, filter strip, rich complaint cards, and three clinical actions. Server
 appointments still supply all patient and timing values, and duty remains
@@ -1992,7 +2017,7 @@ Chat implementation proceeds only after that comparison.
 
 Queue responsive action sizing remains frozen: the primary Call Patient action uses the prototype flex ratio and non-breaking label treatment; Chat and Write Rx share the same toolbar height, radius, icon sizing, and baseline. Existing widget coverage exercises 360, 390, and 412 logical-pixel widths.
 
-The Flutter wallet no longer offers a raw wallet/card-number entry form. It shows provider authorization as the required payout setup and never labels a manually supplied destination verified. The existing legacy backend setter is recorded as `GENUINE_BACKEND_GAP_PROVIDER_PAYOUT_BINDING`; monthly statements are recorded as `GENUINE_BACKEND_GAP_MONTHLY_PAYOUT_STATEMENT` because the current backend has no server-calculated currency-separated statement or locked payout-method snapshot. See `docs/DOCTOR_PAYOUT_ARCHITECTURE.md`.
+The Flutter wallet no longer offers a raw wallet/card-number entry form. It shows provider authorization as the required payout setup and never labels a manually supplied destination verified. The existing legacy backend setter is recorded as `GENUINE_BACKEND_GAP_PROVIDER_PAYOUT_BINDING`; monthly statements are recorded as `GENUINE_BACKEND_GAP_MONTHLY_PAYOUT_STATEMENT` because the current backend has no server-calculated currency-separated statement or locked payout-method snapshot. See `docs/archive/DOCTOR_PAYOUT_ARCHITECTURE.md`.
 
 ## Kenya payout routing backend continuation - 2026-10-06
 
@@ -2023,7 +2048,7 @@ User approved development-only MFA bypass for now; no real SMS delivery is claim
 ## 2026-10-07 — Doctor Web implementation checkpoint
 
 Created one Doctor Web project at `apps/doctor-web`, using the canonical
-`prototype/index.html` and current Rust contracts. Flutter application source
+`docs/design/prototype/index.html` and current Rust contracts. Flutter application source
 is unchanged; Flutter analyze and all 50 tests pass. No host software, browser,
 global package, Windows service or infrastructure was installed; MinIO remains
 absent. The user approved only the loopback preview on 127.0.0.1:3001.
@@ -2083,7 +2108,7 @@ browser, service or Docker infrastructure installed. Stop correction scope here.
 
 ## User-approved functional follow-up - 2026-10-07
 
-Latest result: [DOCTOR_WEB_FUNCTIONAL_FOLLOWUP.md](DOCTOR_WEB_FUNCTIONAL_FOLLOWUP.md).
+Latest result: [DOCTOR_WEB_FUNCTIONAL_FOLLOWUP.md](archive/DOCTOR_WEB_FUNCTIONAL_FOLLOWUP.md).
 Slot-dialog field clicks no longer dismiss it; real single/batch slot publishing,
 UTC+3 conversion, overlap handling and reload persistence are verified. Publishing
 opens the schedule on the chosen date. Dashboard Resume Call, unsupported lab
@@ -2125,24 +2150,24 @@ Patient Chats: primary sidebar destination `/doctor/chats`; fluid two-pane deskt
 
 Prescription camera removed. Local file picker/previews/retry/remove work; real POST returns 409 RESOURCE_CONFLICT because document storage is not configured. `STORAGE_CONFIGURATION_REQUIRED`; successful persistence remains unverified. No MinIO/provider/storage replacement configured.
 
-Mobile/backend source hashes unchanged; no installation/system/Docker/browser change. Complete scoped matrices, endpoint mapping, screenshots, reversible fixture-testing scope and host/asset integrity: [DOCTOR_WEB_UX_CORRECTION_REPORT.md](DOCTOR_WEB_UX_CORRECTION_REPORT.md). Whole-app acceptance remains DOCTOR_WEB_PARTIAL, not a whole-prototype parity claim. Stop this correction scope.
+Mobile/backend source hashes unchanged; no installation/system/Docker/browser change. Complete scoped matrices, endpoint mapping, screenshots, reversible fixture-testing scope and host/asset integrity: [DOCTOR_WEB_UX_CORRECTION_REPORT.md](archive/DOCTOR_WEB_UX_CORRECTION_REPORT.md). Whole-app acceptance remains DOCTOR_WEB_PARTIAL, not a whole-prototype parity claim. Stop this correction scope.
 
 
 ## 2026-10-07 ? Prescription compression and progress
 
 User-requested Doctor Web compression/progress complete. Final preview build `6MUCqdkhsIXrtOLwiipGX`: native photo compression enforces 409,600 image bytes per page; byte progress, server-confirmation distinction, retry preservation and session abort verified in installed Edge. Typecheck/lint/format, 18 units, production build and 15 targeted browser checks pass; supplemental narrow capture passes. Existing unconfigured private storage still prevents persistence (409), and repeated tests correctly encounter upload rate limiting (429). No rate-limit bypass, mobile/backend modification or installation.
 
-Detailed contract, evidence and host integrity: [DOCTOR_WEB_RX_UPLOAD_REPORT.md](DOCTOR_WEB_RX_UPLOAD_REPORT.md).
+Detailed contract, evidence and host integrity: [DOCTOR_WEB_RX_UPLOAD_REPORT.md](archive/DOCTOR_WEB_RX_UPLOAD_REPORT.md).
 
 
 ## 2026-10-07 ? Schedule correction verified
 
-User-approved Schedule correction VERIFIED on build `vROyHPJLjR3IY3OKge4Ib`: real own-slot PATCH AVAILABLE?BLOCKED, separate cancellation, atomic booking race protection, correct counts/filter/semantic icons and EAT dates. Source=binary=database migration `20261021000001`. Rust format/Clippy PASS, 43 library + 75 API tests PASS (13 new blocking cases); Web 21 units + 12 real browser checks PASS; Flutter analysis and 51 tests PASS. Minimal mobile compatibility exception omits BLOCKED from the legacy booked-patient view. No installation or new infrastructure. Web client diagnostics still log locally rather than feed Admin; this question was answered, not broadened into a telemetry implementation. Full matrix/evidence: [DOCTOR_WEB_SCHEDULE_CORRECTION.md](DOCTOR_WEB_SCHEDULE_CORRECTION.md).
+User-approved Schedule correction VERIFIED on build `vROyHPJLjR3IY3OKge4Ib`: real own-slot PATCH AVAILABLE?BLOCKED, separate cancellation, atomic booking race protection, correct counts/filter/semantic icons and EAT dates. Source=binary=database migration `20261021000001`. Rust format/Clippy PASS, 43 library + 75 API tests PASS (13 new blocking cases); Web 21 units + 12 real browser checks PASS; Flutter analysis and 51 tests PASS. Minimal mobile compatibility exception omits BLOCKED from the legacy booked-patient view. No installation or new infrastructure. Web client diagnostics still log locally rather than feed Admin; this question was answered, not broadened into a telemetry implementation. Full matrix/evidence: [DOCTOR_WEB_SCHEDULE_CORRECTION.md](archive/DOCTOR_WEB_SCHEDULE_CORRECTION.md).
 
 
 ## 2026-10-07 - System telemetry verification
 
-FULL_SYSTEM_TELEMETRY_REQUIREMENT = NOT_MET. Real PostgreSQL incident service and Admin APIs verified; 11 unique focused Rust tests pass. Live Admin MFA/login/error feed/command telemetry and Prometheus metrics pass. Web browser diagnostics only log locally and create no Admin database incident; Flutter global handlers do not ingest crashes. Notification scheduler failures bypass the central incident sink. Missing measurements are replaced by Connected/24 ms defaults; Admin export is a toast, and the feed stops at 200 records. Running Admin login page returns HTTP 500 with missing compiled-module markers, so browser acceptance is blocked. No production code/mobile/backend changes or installations in this verification pass. Evidence and exact gaps: [SYSTEM_TELEMETRY_VERIFICATION.md](SYSTEM_TELEMETRY_VERIFICATION.md).
+FULL_SYSTEM_TELEMETRY_REQUIREMENT = NOT_MET. Real PostgreSQL incident service and Admin APIs verified; 11 unique focused Rust tests pass. Live Admin MFA/login/error feed/command telemetry and Prometheus metrics pass. Web browser diagnostics only log locally and create no Admin database incident; Flutter global handlers do not ingest crashes. Notification scheduler failures bypass the central incident sink. Missing measurements are replaced by Connected/24 ms defaults; Admin export is a toast, and the feed stops at 200 records. Running Admin login page returns HTTP 500 with missing compiled-module markers, so browser acceptance is blocked. No production code/mobile/backend changes or installations in this verification pass. Evidence and exact gaps: [SYSTEM_TELEMETRY_VERIFICATION.md](archive/SYSTEM_TELEMETRY_VERIFICATION.md).
 ## Backend regression gate — 2026-10-24
 
 Milestones 4–5 regression remediation is complete. The five registration failures were
@@ -2172,7 +2197,7 @@ implementation from this checkpoint.
 ## Milestone 6D checkpoint — 2026-10-25
 
 Admin Blog/CMS implementation and automated verification completed after a fresh
-read-only inspection. See [the complete 6D report](MILESTONE_6D_REPORT.md) for exact
+read-only inspection. See [the complete 6D report](archive/MILESTONE_6D_REPORT.md) for exact
 files, schema/RLS, APIs, workflow, preview, media, Patient compatibility and limits.
 Separate `admin_articles` integrates into the existing Patient feed/tab; Doctor
 publishing/RLS and Campaign Management remain preserved. No MCQs were implemented.
@@ -2223,8 +2248,8 @@ BLOB INTEGRATION**; missing legacy S3 settings are expected. No provider setup,
 storage rewrite or credential request. Existing seeded Admin sign-in returned 401
 on one attempt; no reset/extra account. Only one live Admin and no usable Patient
 runtime are available. Full live cross-app acceptance is not claimed. See
-[stabilization report](MILESTONE_6D_STABILIZATION_REPORT.md) and
-[Azure planning document](AZURE_BLOB_INTEGRATION_PLAN.md). Stop after stabilization;
+[stabilization report](archive/MILESTONE_6D_STABILIZATION_REPORT.md) and
+[Azure planning document](archive/AZURE_BLOB_INTEGRATION_PLAN.md). Stop after stabilization;
 Azure implementation and 6E remain separately authorized work.
 
 ### Milestone 6E — optional article MCQs — 2026-10-25
@@ -2244,7 +2269,7 @@ draft-write/published-immutability guards and transactional audit. Existing Doct
 articles, campaign delivery, notification logic and Azure adapter are preserved.
 Verified: Rust format/Clippy/compile, **91 library**, **9 MCQ**, **14 CMS**,
 **93 Admin** tests; Admin typecheck/lint/build; **3** responsive layout checks.
-Final evidence and exact files: [6E report](MILESTONE_6E_REPORT.md).
+Final evidence and exact files: [6E report](archive/MILESTONE_6E_REPORT.md).
 
 The full-backend gate remains the historical **378 passed, 1 DB-acquisition timeout,
 4 ignored**, with the stopped repeat retained. No new full-suite run was started.
@@ -2274,7 +2299,7 @@ admission benchmarks remain ignored. No overlap or automatic repeat. The histori
 378/1/4 result is preserved; its 250 ms acquisition timeout did not recur. No
 production deadlines, fixture pool settings or assertions were weakened. Automated
 6F gate GREEN; real cross-app/device acceptance remains unverified.
-Use `scratch/milestone6f-*` and [6F report](MILESTONE_6F_REPORT.md) for current evidence.
+Use `scratch/milestone6f-*` and [6F report](archive/MILESTONE_6F_REPORT.md) for current evidence.
 No connected Android/iOS device or emulator source; only Windows/Edge, with no app
 runner for those targets. No application servers were started.
 Stop after 6F. GitHub preparation and Azure infrastructure require separate work;
@@ -2301,8 +2326,8 @@ No provider transfer/refund execution, Azure connectivity, cloud backup/version
 deletion or physical-device acceptance is claimed. No Git staging/commits/push,
 production changes or historical reconciliation. Stop after Remediation A; Admin
 session/unsaved-content, notification reliability and Azure remain separate work.
-See [completion report](REMEDIATION_A_REPORT.md) and
-[review-only historical reconciliation/rollout](REMEDIATION_A_RECONCILIATION.md).
+See [completion report](archive/REMEDIATION_A_REPORT.md) and
+[review-only historical reconciliation/rollout](archive/REMEDIATION_A_RECONCILIATION.md).
 
 ### Remediation B - Admin session and editor correctness - 2026-10-26
 
@@ -2321,15 +2346,15 @@ unchanged-code baselines. Remediation A changes are preserved; the future paymen
 adapter's durable STARTED-before-provider requirement remains intact.
 
 No Git staging/commits/push, production data changes, Azure or Remediation C.
-See [completion report](REMEDIATION_B_REPORT.md). Stop after Remediation B.
+See [completion report](archive/REMEDIATION_B_REPORT.md). Stop after Remediation B.
 
 ### Milestone 8 — Performance, memory, sustained reliability and functional dependency verification — 2026-10-31/2026-11-01
 
 Three workstreams, run against Configuration A (`services/backend/docker-compose.configA.yml`)
 under real, isolated benchmark load (load generator pinned to cores 6-11 via Windows
 process affinity, disjoint from the measured app/db cores) — not mocked. Full detail
-in `docs/MILESTONE_8_MEMORY_PROFILE.md`, `docs/MILESTONE_8_SUSTAINED_RELIABILITY.md`,
-`docs/MILESTONE_8_FUNCTIONAL_DEPENDENCY_VERIFICATION.md`; this entry is the
+in `docs/archive/MILESTONE_8_MEMORY_PROFILE.md`, `docs/archive/MILESTONE_8_SUSTAINED_RELIABILITY.md`,
+`docs/archive/MILESTONE_8_FUNCTIONAL_DEPENDENCY_VERIFICATION.md`; this entry is the
 checkpoint-level summary of what actually happened and why, including two real
 mistakes made and corrected in-session — recorded because the correction is itself
 load-bearing context for anyone continuing this work.
@@ -2532,15 +2557,15 @@ Web/Doctor Web containerization under the single-VM budget.
 
 ### 2026-11-02/03 — Milestone 8 Phases 5-6: Admin Telemetry index, chat denormalization, notification-scheduler efficiency audit and fixes
 
-Continuation of the Phase 4 six-service investigation (docs/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md), per explicit product-owner direction: do not conclude the 4-vCPU/8-GB topology is insufficient until avoidable application/database work has been systematically investigated and fixed. Nothing in this entire pass touched `DB_POOL_MAX_CONNECTIONS_PER_ROLE=10`, the Consultation admission lane `n.min(6)`, RLS policies, Agora, or payment/webhook logic.
+Continuation of the Phase 4 six-service investigation (docs/archive/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md), per explicit product-owner direction: do not conclude the 4-vCPU/8-GB topology is insufficient until avoidable application/database work has been systematically investigated and fixed. Nothing in this entire pass touched `DB_POOL_MAX_CONNECTIONS_PER_ROLE=10`, the Consultation admission lane `n.min(6)`, RLS policies, Agora, or payment/webhook logic.
 
 #### Phase 5 — chat_conversations index + last_message_at denormalization (deployed, six-service-validated)
 
 `chat_conversations.doctor_id`/`.patient_id` had no supporting index (80,377-row table in the benchmark dataset); `GET /api/v1/doctor/chats`'s `list_own_chats` recomputed `last_message_at` via `MAX(chat_messages.sent_at)` on every call, which — because `chat_messages` carries `FORCE ROW LEVEL SECURITY` — re-triggered `chat_messages_access`'s correlated `EXISTS` back into `chat_conversations` once per raw message row: measured live at 3,591 executions for a single doctor's 2,026 conversations. Fixed with `migrations/20261204000002_chat_conversations_doctor_index.up/down.sql` (plain index, same precedent as `20261202000005_t15_reminder_scan_indexes`) and `migrations/20261204000003_chat_conversation_last_message_denorm.up/down.sql` (adds `chat_conversations.last_message_at`, backfilled once under the migrator's own connection, then kept current by a plain `SECURITY INVOKER` `AFTER INSERT` trigger on `chat_messages` — deliberately not `SECURITY DEFINER`, so `FORCE RLS` still gates the UPDATE to exactly the one conversation the inserting party was already proven to own; `hellodoctor_api` is granted exactly `UPDATE(last_message_at)`, nothing broader). `doctor_handlers.rs::list_own_chats` restructured to read the column directly and defer the `appointments` join to the already-paginated rows (same pattern Phase 3 already used for `patient_profiles`).
 
-Measured: 1,849ms → 369ms in an isolated clone (5.0x); live production database + a real end-to-end chat send both confirmed the trigger fires correctly (message sent `15:49:23.483160180Z`, `last_message_at` read back as `15:49:23.483160Z`). Full report: `docs/MILESTONE_8_PHASE5_EFFICIENCY_INVESTIGATION.md`.
+Measured: 1,849ms → 369ms in an isolated clone (5.0x); live production database + a real end-to-end chat send both confirmed the trigger fires correctly (message sent `15:49:23.483160180Z`, `last_message_at` read back as `15:49:23.483160Z`). Full report: `docs/archive/MILESTONE_8_PHASE5_EFFICIENCY_INVESTIGATION.md`.
 
-Deployed to `hellodoctor-m8-final-local` and re-benchmarked with Scenario B (API + realistic 3-Admin/5-Doctor web load): Doctor Chats p50 under real concurrent load measured at 400ms (vs. the original 2,026ms baseline — 5.06x). System-wide: true error rate 8.66% vs. Phase 4's 12.27-13.39% baseline, booking success 81.6% vs. 73.7-76.4% — real improvement, but Postgres peak CPU *rose* to 368% (from 233-314%), explained and not contradictory: faster queries let more legitimate work actually reach Postgres per unit time at the same offered load, exposing (not causing) the next bottleneck. Full report: `docs/MILESTONE_8_PHASE5_SIX_SERVICE_COMPARISON.md`.
+Deployed to `hellodoctor-m8-final-local` and re-benchmarked with Scenario B (API + realistic 3-Admin/5-Doctor web load): Doctor Chats p50 under real concurrent load measured at 400ms (vs. the original 2,026ms baseline — 5.06x). System-wide: true error rate 8.66% vs. Phase 4's 12.27-13.39% baseline, booking success 81.6% vs. 73.7-76.4% — real improvement, but Postgres peak CPU *rose* to 368% (from 233-314%), explained and not contradictory: faster queries let more legitimate work actually reach Postgres per unit time at the same offered load, exposing (not causing) the next bottleneck. Full report: `docs/archive/MILESTONE_8_PHASE5_SIX_SERVICE_COMPARISON.md`.
 
 #### Phase 6, Stage A — Admin Telemetry index (deployed, controlled-A/B-validated)
 

@@ -1,6 +1,6 @@
 # HelloDoctor Doctor Web
 
-This is the single Doctor Web project. It ports `prototype/index.html` and uses
+This is the single Doctor Web project. It ports `docs/design/prototype/index.html` and uses
 the current Rust APIs through an HttpOnly cookie BFF. The Flutter app is the
 functional reference; its source is not modified by this Web implementation.
 
@@ -16,7 +16,7 @@ service or object-storage infrastructure is installed by this project.
 Checks: `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`,
 and `npm run build`. The safety/format check is the project's local source
 checker; it is not an ESLint or Prettier installation. Browser evidence scripts
-under `docs/audit_evidence/doctor_web` use the already-installed Python
+(archived at tag `evidence-archive-2026-12-10`, `docs/audit_evidence/doctor_web`) use the already-installed Python
 Playwright package and Microsoft Edge. They never download a browser binary.
 
 Sensitive responses remain in runtime memory and use no-store policies.

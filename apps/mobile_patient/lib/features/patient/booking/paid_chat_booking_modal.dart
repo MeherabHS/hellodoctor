@@ -7,7 +7,7 @@ import '../profile/family_profiles_cubit.dart';
 import 'booking_repository.dart';
 import 'patient_booking_page.dart';
 
-/// `prototype/index.html`'s `#paidChatBookingModal`. The prototype's version
+/// `docs/design/prototype/index.html`'s `#paidChatBookingModal`. The prototype's version
 /// is a self-contained, final booking screen with no slot picker — but the
 /// real backend requires a `slot_id` for CHAT bookings exactly as it does
 /// for VIDEO (`AppointmentService::book_appointment` locks a schedule slot

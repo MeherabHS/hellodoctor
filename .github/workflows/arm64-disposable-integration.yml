@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     # Review fix applied: the three input images are private GHCR packages
-    # (docs/ARM64_GHCR_PUBLICATION_HANDOFF.md requires Private visibility).
+    # (docs/archive/ARM64_GHCR_PUBLICATION_HANDOFF.md requires Private visibility).
     # `contents: read` alone does not authenticate `docker compose up`'s
     # image pulls - without `packages: read` plus an explicit `docker login`
     # below, every pull would fail with `unauthorized`/`denied` even though

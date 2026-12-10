@@ -5,7 +5,7 @@ import '../../../l10n/app_localizations.dart';
 import '../../../core/l10n/locale_controller.dart';
 import '../../../core/theme/tokens.dart';
 
-/// `prototype/index.html`'s `#languageModal`, reached from the Profile
+/// `docs/design/prototype/index.html`'s `#languageModal`, reached from the Profile
 /// screen's Settings menu (`#patientLangMenuItem`). Unlike the prototype
 /// (which only updates a cosmetic badge), selecting a language here calls
 /// [LocaleController.setLocale] and really retranslates the app via

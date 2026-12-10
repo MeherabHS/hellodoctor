@@ -21,7 +21,7 @@ import 'directory_models.dart';
 import 'directory_repository.dart';
 import 'doctor_photo_avatar.dart';
 
-/// `prototype/index.html` view-9 — Doctor Profile. The "Availability" tab
+/// `docs/design/prototype/index.html` view-9 — Doctor Profile. The "Availability" tab
 /// deliberately does NOT reproduce the prototype's static
 /// "Saturday–Thursday 09:00–20:00" weekly-schedule copy: no backend contract
 /// exposes a doctor's recurring weekly template (only ad-hoc

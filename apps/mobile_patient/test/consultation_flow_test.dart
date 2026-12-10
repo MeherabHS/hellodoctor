@@ -24,8 +24,9 @@ Future<void> capture(WidgetTester tester, String name) async {
   await tester.runAsync(() async {
     final image = await boundary.toImage(pixelRatio: 2);
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    await File('../../docs/audit_evidence/patient_consultation/$name.png')
-        .writeAsBytes(bytes!.buffer.asUint8List());
+    final file = File('build/test_captures/patient_consultation/$name.png');
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(bytes!.buffer.asUint8List());
     image.dispose();
   });
 }

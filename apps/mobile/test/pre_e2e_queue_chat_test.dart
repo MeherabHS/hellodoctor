@@ -77,9 +77,10 @@ Future<void> capture(WidgetTester tester, String name) async {
   await tester.runAsync(() async {
     final image = await boundary.toImage(pixelRatio: 2);
     final bytes = await image.toByteData(format: ImageByteFormat.png);
-    await File(
-            '../../docs/audit_evidence/existing_features_device_e2e/$name.png')
-        .writeAsBytes(bytes!.buffer.asUint8List());
+    final file =
+        File('build/test_captures/existing_features_device_e2e/$name.png');
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(bytes!.buffer.asUint8List());
     image.dispose();
   });
 }

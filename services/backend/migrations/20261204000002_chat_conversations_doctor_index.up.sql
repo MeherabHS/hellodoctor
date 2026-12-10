@@ -14,7 +14,7 @@
 -- doctor_history_context_allowed, which the live EXPLAIN plan confirmed are
 -- NOT the bottleneck here (already correctly deferred to only the
 -- already-paginated ~20 result rows by the Phase 3 doctor_handlers.rs
--- restructuring). See docs/MILESTONE_8_PHASE5_EFFICIENCY_INVESTIGATION.md for
+-- restructuring). See docs/archive/MILESTONE_8_PHASE5_EFFICIENCY_INVESTIGATION.md for
 -- the full before/after plan evidence.
 --
 -- This is a pure read-path accelerant with no WHERE clause narrowing which

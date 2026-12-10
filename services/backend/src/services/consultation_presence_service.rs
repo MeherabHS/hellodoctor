@@ -236,7 +236,7 @@ pub async fn apply_provider_event(
     // claim for the real human behind this accepted event, using exactly
     // the identity already authenticated above — never client-supplied,
     // never derived from telemetry. See
-    // docs/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md §6-§8: a genuine
+    // docs/archive/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md §6-§8: a genuine
     // conflict here (this user already provider-confirmed live in a
     // different, still-live session) is recorded for admin review rather
     // than silently resolved either way, and this session's own presence

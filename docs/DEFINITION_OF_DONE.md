@@ -15,7 +15,7 @@ Every feature implemented by Claude Code must satisfy all criteria before being 
   - No domain logic embedded directly in UI widgets.
   - No raw SQL queries outside the repository layer.
 - [ ] **2. UI & Visual Fidelity:**
-  - Matches prototype geometry, colors, spacing, and micro-interactions per `docs/VISUAL_FIDELITY.md`.
+  - Matches prototype geometry, colors, spacing, and micro-interactions per `docs/archive/VISUAL_FIDELITY.md`.
   - Zero star rating characters (`⭐`, `★`) on patient screens.
   - Emergency Contact strip labeled "Emergency Contact" (no "24/7") and positioned above Upcoming Appointments.
   - Doctor earnings cards display the mandatory 20% calculation basis note.

@@ -25,7 +25,7 @@
 #                       new shared-CPU topology, see Workstream 2 report)
 #   postgres  4.0 GiB  (unchanged absolute figure from the old "db pool" —
 #                       self-hosted now, no managed-service backup/HA to
-#                       lean on, see docs/MILESTONE_8_SUSTAINED_RELIABILITY.md
+#                       lean on, see docs/archive/MILESTONE_8_SUSTAINED_RELIABILITY.md
 #                       §durability for what that implies)
 #   redis     0.4 GiB  (measured peak this session ~26 MB)
 #   ---------------------------------------------------------------
@@ -35,7 +35,7 @@
 #                       below) — this is money set aside in the budget math,
 #                       not a cgroup limit on a running container. Real
 #                       measured idle cost of both Next.js apps together is
-#                       ~172 MB (docs/MILESTONE_8_MEMORY_PROFILE.md §9);
+#                       ~172 MB (docs/archive/MILESTONE_8_MEMORY_PROFILE.md §9);
 #                       0.9 GiB leaves headroom for loaded behavior and a
 #                       reverse proxy, which remain unmeasured.
 #   OS/Docker reserve  0.7 GiB — Ubuntu + Docker daemon overhead. A

@@ -7,7 +7,7 @@
 #   docker compose -f docker-compose.capacity.yml -p hellodoctor-capacity up -d --build
 #   docker compose -f docker-compose.capacity.yml -p hellodoctor-capacity down -v   # teardown + wipe its volume
 #
-# PROFILE B (rebalanced, 2-vCPU) — docs/CONSTRAINED_CAPACITY_TEST.md §12. The
+# PROFILE B (rebalanced, 2-vCPU) — docs/archive/CONSTRAINED_CAPACITY_TEST.md §12. The
 # original Profile A here gave the backend 1.25 cores / Postgres 1.0 core /
 # Redis 0.25 cores (2.5 cores total — already over its own "2 vCPU" headline)
 # and found Postgres pinned at ~100% CPU while the backend (10-40%) and Redis
@@ -16,8 +16,8 @@
 #   backend  0.60 vCPU / 1.25 GiB
 #   postgres 1.25 vCPU / 2.25 GiB
 #   redis    0.15 vCPU / 0.25 GiB
-# That 2-vCPU result is preserved as historical evidence (docs/CAPACITY_EVIDENCE_REPORT.md,
-# docs/CONSTRAINED_CAPACITY_TEST.md) and never overwritten by a later run.
+# That 2-vCPU result is preserved as historical evidence (docs/archive/CAPACITY_EVIDENCE_REPORT.md,
+# docs/archive/CONSTRAINED_CAPACITY_TEST.md) and never overwritten by a later run.
 #
 # PRE_PATIENT_AZURE_4X8_BENCHMARK — this file's values below model a STABLE
 # (non-burstable) 4-vCPU/8GiB VM — an Azure D-series-shaped box, deliberately
@@ -127,7 +127,7 @@ services:
       REDIS_URL: redis://redis:6379
       HOST: 0.0.0.0
       PORT: 8080
-      # The ONE documented exception (docs/CONSTRAINED_CAPACITY_TEST.md §19):
+      # The ONE documented exception (docs/archive/CONSTRAINED_CAPACITY_TEST.md §19):
       # every synthetic request in this test originates from the one real IP
       # of the machine running capacity_test.rs, unlike real distributed
       # traffic where each client IP gets its own 120/min budget — confirmed

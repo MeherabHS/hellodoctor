@@ -27,7 +27,7 @@ import 'join_eligibility.dart';
 import 'pre_consult_intake_modal.dart';
 import 'waiting_room_cubit.dart';
 
-/// `prototype/index.html` view-10 — "Scheduled Consultation" / Waiting Room.
+/// `docs/design/prototype/index.html` view-10 — "Scheduled Consultation" / Waiting Room.
 ///
 /// Deliberately does NOT reproduce the prototype's "Attached Prescriptions &
 /// Records" gallery card: no backend endpoint lists the documents already

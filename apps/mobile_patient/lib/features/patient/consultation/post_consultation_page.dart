@@ -17,7 +17,7 @@ import '../profile/family_profiles_cubit.dart';
 import '../vault/health_vault_page.dart';
 import '../vault/vault_repository.dart';
 
-/// `prototype/index.html` view-11 — "Consultation Completed" / Post
+/// `docs/design/prototype/index.html` view-11 — "Consultation Completed" / Post
 /// Consultation. Reached from the Waiting Room once polling detects the
 /// appointment has moved to `COMPLETED` (`WaitingRoomCubit`).
 ///

@@ -8,7 +8,7 @@ use uuid::Uuid;
 /// reservation claim lives before it self-expires and becomes reclaimable.
 /// Deliberately short and independent of the Agora token's own (up to
 /// one-hour) cryptographic expiry — see
-/// docs/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md §5 for why reusing
+/// docs/archive/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md §5 for why reusing
 /// the token's own TTL here was considered and rejected. This only deters
 /// an accidental near-simultaneous double-mint; it is not, and must never be
 /// treated as, proof that a participant has actually left Agora.
@@ -262,7 +262,7 @@ pub async fn list_telemetry_events_for_session<'e, E: PgExecutor<'e>>(
 /// CONFLICT ... WHERE ... RETURNING` that can never raise a unique-violation
 /// error for the "someone else already holds it" case — the `WHERE` clause
 /// makes that outcome a deterministic zero-row result instead of a database
-/// error (docs/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md §4). A
+/// error (docs/archive/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md §4). A
 /// same-appointment re-mint against an existing `CONFIRMED` row is always
 /// admitted as a no-op that never downgrades its state or shrinks its
 /// `expires_at` (§4 issue 2 fix) — only a same-appointment `PENDING` row is

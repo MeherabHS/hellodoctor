@@ -1,6 +1,6 @@
 //! M8-G-30 / M8-G-31 regression coverage for
 //! `consultation_live_reservations` — see
-//! docs/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md (Revision 2) for the
+//! docs/archive/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md (Revision 2) for the
 //! full design, limitations, and exactly what each of these tests is meant
 //! to prove. Local fixtures mirror `schedule_exclusivity.rs`'s own
 //! `raw_slot`/`insert_confirmed` style (direct-insert, precise-timing

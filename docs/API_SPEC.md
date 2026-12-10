@@ -629,7 +629,7 @@ No new booking, payment or messaging endpoint is introduced. Existing response p
 - `GET /doctor/chats`: `modality` and `appointment_status` for modality-specific entry and read-only rendering.
 - `GET /appointments/:id/conversation`: closed appointment states present `is_locked=true` without deleting authorized history. Resolution remains read-only and never creates a paid consultation.
 
-`POST /chat/:id/messages` rejects unactivated/cancelled/refunded/no-show appointments as well as existing locked/expired conversations. RTC authorization rejects CHAT modality before minting. Opening the same paid booking repeatedly, or concurrent VIDEO authorization when the session was initially absent, resolves the one stored appointment-scoped conversation/session. Nonpositive configured modality fees return 409 from booking. Existing successful payment transitions and VIDEO follow-up messaging are preserved. See [verification contract and evidence](PATIENT_CHAT_CONSULTATION_VERIFICATION.md).
+`POST /chat/:id/messages` rejects unactivated/cancelled/refunded/no-show appointments as well as existing locked/expired conversations. RTC authorization rejects CHAT modality before minting. Opening the same paid booking repeatedly, or concurrent VIDEO authorization when the session was initially absent, resolves the one stored appointment-scoped conversation/session. Nonpositive configured modality fees return 409 from booking. Existing successful payment transitions and VIDEO follow-up messaging are preserved. See [verification contract and evidence](archive/PATIENT_CHAT_CONSULTATION_VERIFICATION.md).
 
 
 ## 2026-10-16 pre-E2E additive contracts
