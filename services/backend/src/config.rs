@@ -115,7 +115,7 @@ pub struct AppConfig {
     /// stuck by a permanently lost Left webhook, refreshed on every further
     /// accepted presence event for that user so a normally-reconnecting call
     /// never approaches it. `PENDING_PRODUCT_DECISION` default per
-    /// docs/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md §7 — approved at
+    /// docs/archive/MILESTONE_8_SINGLE_LIVE_CONSULTATION_DESIGN.md §7 — approved at
     /// 6 hours (21600s) for this implementation.
     pub consultation_live_reservation_max_secs: i64,
     /// Dedicated HMAC key for provider-confirmed Agora presence callbacks.
@@ -144,7 +144,7 @@ pub struct AppConfig {
     /// development/test. Defaults to `false` (rejected) so a deployed
     /// environment falls back to managed identity unless an operator has
     /// deliberately opted into the account-key exception — see
-    /// docs/AZURE_BLOB_SETUP.md "Account-key mode" for the operational
+    /// docs/archive/AZURE_BLOB_SETUP.md "Account-key mode" for the operational
     /// risk this acknowledges. This flag only widens the single
     /// account-key gate below; it has no effect on any other Azure
     /// validation (container names, encryption key, endpoint, emulator
@@ -1245,7 +1245,7 @@ fn validate_storage_configuration(config: &AppConfig) -> Result<(), &'static str
                         return Err(
                             "AZURE_STORAGE_AUTH_MODE=account_key is rejected in staging/production \
                              unless AZURE_STORAGE_ACCOUNT_KEY_RISK_ACKNOWLEDGED=true is explicitly \
-                             set; use managed_identity instead (see docs/AZURE_BLOB_SETUP.md).",
+                             set; use managed_identity instead (see docs/archive/AZURE_BLOB_SETUP.md).",
                         );
                     }
                 }

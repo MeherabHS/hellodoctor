@@ -1,5 +1,5 @@
 -- Deterministic synthetic dataset for the constrained-VPS capacity test
--- (docs/CONSTRAINED_CAPACITY_TEST.md). Approximates a mature ~1,200-user
+-- (docs/archive/CONSTRAINED_CAPACITY_TEST.md). Approximates a mature ~1,200-user
 -- pilot: multiple months of appointment/chat/transaction/telemetry history,
 -- not just one row per user. No real PHI — all names/content are placeholder
 -- strings, generated deterministically (not random()) so re-running this

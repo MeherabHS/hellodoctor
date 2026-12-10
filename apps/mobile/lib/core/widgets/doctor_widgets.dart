@@ -36,7 +36,7 @@ class StatusChip extends StatelessWidget {
               fontSize: 11, fontWeight: FontWeight.w700, color: textColor)));
 }
 
-/// Header shared by the Doctor Mobile screens — ports prototype/index.html's
+/// Header shared by the Doctor Mobile screens — ports docs/design/prototype/index.html's
 /// `.dir-header`/`.dir-title`/`.dir-sub` (line ~796) exactly, rather than a
 /// platform AppBar.
 class DoctorPageHeader extends StatelessWidget {

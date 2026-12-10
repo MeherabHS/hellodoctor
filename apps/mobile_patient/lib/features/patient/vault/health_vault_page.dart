@@ -16,7 +16,7 @@ import 'vault_cubit.dart';
 import 'vault_models.dart';
 import 'vault_repository.dart';
 
-/// `prototype/index.html` view-5 — "Health Vault". Tabs are relabeled from
+/// `docs/design/prototype/index.html` view-5 — "Health Vault". Tabs are relabeled from
 /// the prototype's "All Records / e-Prescriptions / Lab Reports / Doctor
 /// Notes" to "All / e-Prescriptions / My Uploads": the backend has exactly
 /// two document kinds (`PRESCRIPTION`, doctor-issued; `INTAKE`,

@@ -112,7 +112,7 @@ pub enum AppError {
     /// control. Distinguished from `Internal` so an operator (and monitoring)
     /// can tell "a dependency is down, by design we refuse to proceed" apart
     /// from "the server has a genuine unhandled bug" — see B-05 in
-    /// docs/audit/DOCTOR_SECURITY_BUG_AUDIT.md.
+    /// docs/archive/audit/DOCTOR_SECURITY_BUG_AUDIT.md.
     #[error("Service unavailable: {0}")]
     ServiceUnavailable(String),
 

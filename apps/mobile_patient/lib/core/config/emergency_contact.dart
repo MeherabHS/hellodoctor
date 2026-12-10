@@ -1,5 +1,5 @@
 /// Emergency contact configuration for the patient Home screen's
-/// "Emergency Contact" banner (`prototype/index.html`'s
+/// "Emergency Contact" banner (`docs/design/prototype/index.html`'s
 /// `#patientEmergencyHelplineStrip`).
 ///
 /// The backend has no configuration endpoint for this (confirmed by direct

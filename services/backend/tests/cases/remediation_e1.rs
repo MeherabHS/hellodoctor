@@ -14,7 +14,7 @@
 //! together (see `data_rights_service::finish_step`), and by the
 //! outbox-sync loop treating every non-success outcome identically as
 //! "retry later" regardless of the specific failure shape — this is
-//! disclosed, not silently assumed, in `docs/REMEDIATION_E1_DR_ERASURE_REPORT.md`.
+//! disclosed, not silently assumed, in `docs/archive/REMEDIATION_E1_DR_ERASURE_REPORT.md`.
 
 use super::*;
 use hellodoctor_backend::services::dr_erasure_journal::{pseudonymous_subject_ref, read_verified};

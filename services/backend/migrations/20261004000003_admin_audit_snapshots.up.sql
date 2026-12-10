@@ -1,6 +1,6 @@
 -- Admin change audit trail: before/after snapshots + narrowing global
 -- admin-audit-history visibility to a single designated "Super Admin"
--- authority. Closes the two real gaps `docs/CAPACITY_EVIDENCE_REPORT.md`
+-- authority. Closes the two real gaps `docs/archive/CAPACITY_EVIDENCE_REPORT.md`
 -- §8.8 found and documented honestly rather than claimed as already passing:
 --   1. `audit_events` had no before/after-snapshot capability at all.
 --   2. The RLS SELECT policy allowed six roles to read the global trail

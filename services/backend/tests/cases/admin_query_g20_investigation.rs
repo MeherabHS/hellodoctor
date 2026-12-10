@@ -7,7 +7,7 @@
 //! Run explicitly:
 //!   cargo test --test api_tests admin_query_g20_investigation:: -- --ignored --exact --test-threads=1 --nocapture
 //!
-//! See docs/MILESTONE_8_G20_ADMIN_QUERY_VERIFICATION.md for the conclusions
+//! See docs/archive/MILESTONE_8_G20_ADMIN_QUERY_VERIFICATION.md for the conclusions
 //! drawn from this evidence.
 use super::*;
 use std::time::Instant;

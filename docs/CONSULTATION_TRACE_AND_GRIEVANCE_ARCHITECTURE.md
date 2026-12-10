@@ -1,6 +1,6 @@
 # Consultation trace and grievance investigation
 
-Implementation milestone, 2026-10-16. Automated and live Web/API acceptance passed; Android physical acceptance remains pending. See the current gate and device record in [PHYSICAL_DEVICE_EXISTING_FEATURES_E2E.md](PHYSICAL_DEVICE_EXISTING_FEATURES_E2E.md).
+Implementation milestone, 2026-10-16. Automated and live Web/API acceptance passed; Android physical acceptance remains pending. See the current gate and device record in [PHYSICAL_DEVICE_EXISTING_FEATURES_E2E.md](archive/PHYSICAL_DEVICE_EXISTING_FEATURES_E2E.md).
 
 ## Data separation and retention
 
@@ -68,4 +68,4 @@ The investigation joins permanent attachment reads through message IDs as well a
 
 ## Subsequent API traffic correction (2026-10-16)
 
-See [API_TRAFFIC_CACHE_AND_POLLING_VERIFICATION.md](API_TRAFFIC_CACHE_AND_POLLING_VERIFICATION.md) for route/background polling, in-flight coalescing, bounded pagination, selected-day Schedule reads and the separate post-milestone test/device evidence. Earlier counts and screenshots above remain historical evidence for their recorded revision. No new physical-device claim is implied.
+See [API_TRAFFIC_CACHE_AND_POLLING_VERIFICATION.md](archive/API_TRAFFIC_CACHE_AND_POLLING_VERIFICATION.md) for route/background polling, in-flight coalescing, bounded pagination, selected-day Schedule reads and the separate post-milestone test/device evidence. Earlier counts and screenshots above remain historical evidence for their recorded revision. No new physical-device claim is implied.

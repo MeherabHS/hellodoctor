@@ -2,7 +2,7 @@
 //! appointment views (`GET /doctor/appointments`), evaluated at FIXED instants so
 //! they are deterministic whatever the wall clock is when the suite runs.
 //!
-//! Contract under test (docs/DOCTOR_QUEUE_AND_HISTORY_VERIFICATION.md):
+//! Contract under test (docs/archive/DOCTOR_QUEUE_AND_HISTORY_VERIFICATION.md):
 //! * `view=upcoming` — IN_CONSULTATION work, then *today's* (Nairobi calendar day)
 //!   remaining actionable consultations. Tomorrow's are intentionally absent: the
 //!   Doctor Web Queue is labelled "Current and remaining today".

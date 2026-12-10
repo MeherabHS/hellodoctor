@@ -1149,7 +1149,7 @@ async fn test_schedule_exclusivity_columns_respect_existing_patient_rls(pool: Pg
 // pending hold (or an already-historically-expired one) that already has its
 // notification row — see that function's own comment for the live-traced
 // root cause (4.6M cumulative wasted template-lookup calls,
-// docs/MILESTONE_8_PHASE5_EFFICIENCY_INVESTIGATION.md) and the exact fix
+// docs/archive/MILESTONE_8_PHASE5_EFFICIENCY_INVESTIGATION.md) and the exact fix
 // (index-backed NOT EXISTS flags computed in the same SELECT). These tests
 // cover correctness, not raw query counts — the SQL mechanism itself (the
 // two boolean columns) is simple enough that correctness of its end state

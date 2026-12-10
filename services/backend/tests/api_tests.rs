@@ -410,7 +410,7 @@ fn azure_account_key_mode_requires_explicit_production_acknowledgment() {
         Err(
             "AZURE_STORAGE_AUTH_MODE=account_key is rejected in staging/production unless \
              AZURE_STORAGE_ACCOUNT_KEY_RISK_ACKNOWLEDGED=true is explicitly set; use \
-             managed_identity instead (see docs/AZURE_BLOB_SETUP.md)."
+             managed_identity instead (see docs/archive/AZURE_BLOB_SETUP.md)."
         )
     );
 
@@ -1719,7 +1719,7 @@ fn deployed_config() -> AppConfig {
     );
     // Remediation E3: this fixture models an operator who has deliberately
     // reviewed and accepted the account_key exception (see
-    // docs/AZURE_BLOB_SETUP.md "Account-key mode"); without it,
+    // docs/archive/AZURE_BLOB_SETUP.md "Account-key mode"); without it,
     // validate_public_exposure() now correctly fails closed in production.
     config.azure_storage_account_key_risk_acknowledged = true;
     config.azure_storage_endpoint = Some("https://hellodoctor.blob.core.windows.net".into());
@@ -3296,7 +3296,7 @@ async fn test_production_without_providers_fails_closed_without_false_success(po
     assert_eq!(bookings, 1);
 }
 
-/// Regression test for B-01 (docs/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md §3):
+/// Regression test for B-01 (docs/archive/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md §3):
 /// `GET /healthz` must actually verify the live database's applied
 /// migrations match this binary's embedded migrator, not just return a
 /// static "OK" regardless of schema state.

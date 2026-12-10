@@ -32,7 +32,7 @@
 #   spec total: 4.00 vCPU
 #
 # jit=off and pg_stat_statements: reused from the prior constrained-capacity
-# pass (docs/CONSTRAINED_CAPACITY_TEST.md §12.2) — a proven, already-verified
+# pass (docs/archive/CONSTRAINED_CAPACITY_TEST.md §12.2) — a proven, already-verified
 # query-execution-strategy fix (RLS-policy JIT false positive), not a new
 # change for this pass. Not a security change: RLS/ABAC/results unaffected.
 name: hellodoctor-bench-a

@@ -16,7 +16,7 @@ use uuid::Uuid;
 /// Each image independently fits `MAX_PRESCRIPTION_IMAGE_BYTES` (600 KB), so
 /// this cap also bounds aggregate per-consultation storage at
 /// 20 * 600 KB = 12 MB. See
-/// docs/PRESCRIPTION_UPLOAD_40KB_20_IMAGE_VERIFICATION.md.
+/// docs/archive/PRESCRIPTION_UPLOAD_40KB_20_IMAGE_VERIFICATION.md.
 pub const PATIENT_MAX_IMAGES_PER_CONSULTATION: usize = 20;
 
 fn patient_intake_status_allowed(status: AppointmentStatus) -> bool {

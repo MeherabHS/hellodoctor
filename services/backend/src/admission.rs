@@ -216,7 +216,7 @@ impl Admission {
         // Milestone 8.0 booking-fairness remediation (2026-10-31): a live,
         // clean-metrics 1,200-active-session run (5-20s think time, the
         // documented `capacity_test.rs` "sessions" mode default — see
-        // docs/MILESTONE_8_0_BOOKING_FAIRNESS_REMEDIATION.md) measured
+        // docs/archive/MILESTONE_8_0_BOOKING_FAIRNESS_REMEDIATION.md) measured
         // `POST /appointments/book` arriving at ~8.2-8.7 req/s aggregate
         // from over a thousand *independent* Patient accounts, none anywhere
         // near their own separate, untouched `check_booking_limit`
@@ -236,7 +236,7 @@ impl Admission {
         // headroom for bursts) comfortably fits under 8 without approaching
         // Expensive/Auth/Upload's still-untouched, still-protective n.min(4)
         // ceilings.
-        // Milestone 8 Step 3 (docs/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md):
+        // Milestone 8 Step 3 (docs/archive/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md):
         // Consultation (chat/rtc-token/telemetry) was the single largest
         // `lane_concurrency` rejection source in the Phase A six-service
         // evidence (31,687 of 117,310 total admission rejections), capped at
@@ -773,7 +773,7 @@ pub async fn middleware(
             // sequential steps of the one flow, so the earlier step having a
             // *lower* account-agnostic ceiling than the step after it was
             // never a deliberate design choice. A clean, 1,200-active-session
-            // live run (docs/MILESTONE_8_0_BOOKING_FAIRNESS_REMEDIATION.md)
+            // live run (docs/archive/MILESTONE_8_0_BOOKING_FAIRNESS_REMEDIATION.md)
             // measured real, independent, legitimate booking demand at
             // ~8.2-8.7 req/s aggregate under the project's own documented
             // active-session target, exceeding the old 5/s ceiling by

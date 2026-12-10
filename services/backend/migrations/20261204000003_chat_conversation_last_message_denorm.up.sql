@@ -14,7 +14,7 @@
 -- ~930ms of the endpoint's ~1,672ms (post-index-fix) execution time: removing
 -- the chat_messages touch entirely (substituting c.created_at to measure the
 -- floor) dropped execution to 744ms. See
--- docs/MILESTONE_8_PHASE5_EFFICIENCY_INVESTIGATION.md for the full
+-- docs/archive/MILESTONE_8_PHASE5_EFFICIENCY_INVESTIGATION.md for the full
 -- before/after plan evidence. fn_doctor_treats_patient and
 -- doctor_history_context_allowed were independently measured in the same
 -- investigation and confirmed NOT to be the bottleneck here (already correctly

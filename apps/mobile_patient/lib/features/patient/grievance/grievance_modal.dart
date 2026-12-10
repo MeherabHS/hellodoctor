@@ -6,7 +6,7 @@ import '../../../core/widgets/patient_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import 'grievance_repository.dart';
 
-/// `prototype/index.html`'s `#patientGrievanceModal` — "Report Consultation
+/// `docs/design/prototype/index.html`'s `#patientGrievanceModal` — "Report Consultation
 /// Issue", made real against `POST /grievances`. Deliberately omits the
 /// prototype's "System Auto-Collected Telemetry" inspector panel: that
 /// section is entirely hardcoded demo numbers (a fixed "2m 14s" duration, a

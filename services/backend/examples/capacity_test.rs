@@ -8,7 +8,7 @@
 //! which is what's needed to see real queueing/saturation instead of the
 //! load generator accidentally self-throttling in sympathy with the backend.
 //!
-//! Usage (capacity stack already up — see docs/CONSTRAINED_CAPACITY_TEST.md):
+//! Usage (capacity stack already up — see docs/archive/CONSTRAINED_CAPACITY_TEST.md):
 //!     CAPACITY_TARGET_RPS=300 CAPACITY_DURATION_SECS=600 \
 //!         cargo run --release --example capacity_test
 //!

@@ -267,7 +267,7 @@ async fn send_otp_email_tracked_inner(
                 // delivery dependency itself rejected/could not complete the
                 // request — a caller must retry later, this is not "the
                 // server has a genuine unhandled bug" (see `AppError::ServiceUnavailable`'s
-                // own doc comment, B-05 in docs/audit/DOCTOR_SECURITY_BUG_AUDIT.md).
+                // own doc comment, B-05 in docs/archive/audit/DOCTOR_SECURITY_BUG_AUDIT.md).
                 // Login must still fail closed either way — this only fixes
                 // the status code a caller observes, never whether the
                 // request succeeds.

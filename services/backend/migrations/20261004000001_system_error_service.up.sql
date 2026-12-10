@@ -1,6 +1,6 @@
 -- System Error Service: `system_error_logs` existed in schema since the initial
 -- migration but had zero writers anywhere in the application (confirmed via
--- docs/CAPACITY_EVIDENCE_REPORT.md §8.7's live audit: 0 rows, 0 call sites).
+-- docs/archive/CAPACITY_EVIDENCE_REPORT.md §8.7's live audit: 0 rows, 0 call sites).
 -- This migration extends it with the minimum fields a real centralized error
 -- service needs (dedup fingerprinting, occurrence counting, a proper
 -- OPEN/ACKNOWLEDGED/RESOLVED/IGNORED lifecycle) and grants the write path that

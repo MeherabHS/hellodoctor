@@ -25,7 +25,7 @@ import 'chat_models.dart';
 import 'chat_repository.dart';
 import '../../../core/utils/initials.dart';
 
-/// `prototype/index.html` view-6 — "Consultation Chat & Digital Rx". Scoped
+/// `docs/design/prototype/index.html` view-6 — "Consultation Chat & Digital Rx". Scoped
 /// to plain-text messaging plus a real "Report Issue" grievance shortcut
 /// (M8): the prototype's digital-Rx and patient-history shortcuts in the
 /// chat header remain out of scope — those are Doctor-authored actions

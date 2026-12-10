@@ -84,7 +84,7 @@ flowchart LR
     DW[Doctor Web<br/>Next.js BFF]
     AW[Admin Web<br/>Next.js BFF]
   end
-  subgraph VM["Single VM (Docker Compose, ARM64)"]
+  subgraph VM["Single droplet (Docker Compose, x86_64)"]
     X[Caddy<br/>TLS, routing]
     B[Backend API<br/>Rust / Axum]
     PG[(PostgreSQL 16<br/>forced RLS)]
@@ -97,8 +97,8 @@ flowchart LR
   B --> R
   B -->|tokens| AG[Agora RTC]
   B -->|push| FCM[Firebase Cloud Messaging]
-  B -->|email| ACS[Azure Communication Services]
-  B -->|documents| BLOB[Azure Blob Storage]
+  B -->|email| RS[Resend]
+  B -->|documents| DISK[(Encrypted files<br/>on droplet disk)]
 ```
 
 | Layer | Choice | Notes |
@@ -110,7 +110,7 @@ flowchart LR
 | Mobile | Flutter 3.47, flutter_bloc | Feature-first modules; secure storage per purpose; offline-aware screens |
 | Web | Next.js, TypeScript | Backend-for-frontend proxies with route allow-lists |
 | Notifications | FCM + local alarms | Forced sounds, alarm-channel reminders, in-app inbox as the source of truth |
-| Hosting | Docker Compose on an Azure ARM64 VM (Cobalt 100) | Images published to GHCR by digest |
+| Hosting | Docker Compose on a shared DigitalOcean x86_64 droplet (2 vCPU / 4 GiB) | AMD64 images published to GHCR by digest; hard CPU/RAM caps per container |
 
 Design decisions are recorded in [`docs/ADR`](docs/ADR).
 
@@ -135,7 +135,7 @@ Design decisions are recorded in [`docs/ADR`](docs/ADR).
 │   └── single-vm/             Compose files, Caddyfiles, backup overlay, nightly error digest
 ├── ops/                       Disaster-recovery drills, local measurement
 ├── docs/                      Specifications, runbooks, ADRs, design references, assurance pack
-└── .github/workflows/         CI: checks, migrations, security scan, ARM64 image publishing, APK builds
+└── .github/workflows/         CI: checks, migrations, security scan, image publishing, APK/AAB builds
 ```
 
 ## Getting started
@@ -208,15 +208,16 @@ Run the backend suite serially: parallel runs share Redis state and produce fals
 
 ## Deployment
 
-Production is a single Ubuntu 24.04 ARM64 VM running the six-service Compose topology
-(`postgres`, `redis`, `backend`, `admin-web`, `doctor-web`, `proxy`).
+Production is a shared DigitalOcean x86_64 droplet running the six-service Compose topology
+(`postgres`, `redis`, `backend`, `admin-web`, `doctor-web`, `proxy`) with
+`deploy/single-vm/compose.digitalocean.yml` on top.
 
 1. Merge to `main`.
-2. Run the **ARM64 GHCR publish** workflow (`.github/workflows/arm64-ghcr-publish.yml`, manual, `main` only). It builds and publishes digest-pinned images.
-3. On the VM, update the image digests, `docker compose pull` and `docker compose up -d`. The backend applies pending migrations on start.
+2. Run the **AMD64 GHCR digest publish** workflow (`.github/workflows/amd64-ghcr-publish.yml`, manual, `main` only). It builds and publishes digest-pinned images.
+3. On the droplet, update the image digests, `docker compose pull` and `docker compose up -d`. The backend applies pending migrations on start.
 4. Verify `/healthz`, sign-in and one consultation path.
 
-Step-by-step procedures: [Azure VM operator runbook](docs/deployment/AZURE_VM_OPERATOR_RUNBOOK.md),
+Step-by-step procedures: [DigitalOcean droplet runbook](docs/deployment/DIGITALOCEAN_DROPLET_RUNBOOK.md),
 [production deployment](docs/PRODUCTION_DEPLOYMENT.md), [backup and restore](docs/BACKUP_RESTORE_RUNBOOK.md),
 [key rotation](docs/KEY_ROTATION_RUNBOOK.md), [disaster recovery](docs/DISASTER_RECOVERY_PLAN.md).
 
@@ -320,7 +321,7 @@ p95 23 ms**, a 65-minute soak with zero server errors, and controlled load shedd
 | API and data | [API spec](docs/API_SPEC.md), [database schema](docs/DATABASE_SCHEMA.md), [data flow](docs/DATA_FLOW.md) |
 | Security | [Auth and security](docs/AUTH_SECURITY.md), [security status](docs/assurance/SECURITY_STATUS.md) |
 | Apps | [Flutter architecture](docs/FLUTTER_ARCHITECTURE.md), [patient UI](docs/patient-ui), [doctor UI](docs/doctor-ui), [Doctor Web UI](docs/doctor-web-ui), [Admin UI](docs/admin-ui) |
-| Operations | [Operator runbook](docs/deployment/AZURE_VM_OPERATOR_RUNBOOK.md), [incident response](docs/INCIDENT_RESPONSE_RUNBOOK.md), [FCM](docs/FCM_SETUP.md), [Azure Blob](docs/AZURE_BLOB_SETUP.md) |
+| Operations | [Droplet runbook](docs/deployment/DIGITALOCEAN_DROPLET_RUNBOOK.md), [incident response](docs/INCIDENT_RESPONSE_RUNBOOK.md), [FCM](docs/FCM_SETUP.md), [historical reports](docs/archive/) |
 | Quality | [Testing strategy](docs/TESTING_STRATEGY.md), [acceptance criteria](docs/ACCEPTANCE_CRITERIA.md), [assurance pack](docs/assurance/README.md) |
 | Decisions | [Architecture decision records](docs/ADR), [open questions](docs/OPEN_QUESTIONS.md) |
 

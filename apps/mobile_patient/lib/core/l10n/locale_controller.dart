@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../network/api_client.dart';
 
 /// Persists and broadcasts the patient's chosen app language (English /
-/// Swahili — `prototype/index.html`'s `#languageModal`, surfaced in
+/// Swahili — `docs/design/prototype/index.html`'s `#languageModal`, surfaced in
 /// `features/patient/profile/language_modal.dart`).
 ///
 /// Deliberately a plain [ChangeNotifier], not a cubit: this is pure UI-chrome

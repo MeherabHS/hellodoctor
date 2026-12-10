@@ -1,8 +1,64 @@
 # AfyaMkononi (HelloDoctor) — Progress
 
+## Current status — 2026-12-10
+
+This section replaces the 2026-11-25 status below, which is kept as history.
+
+**How the product is used today.** Internal use only: neither app has been submitted to Google
+Play (Circle Technology Ltd developer account), there has been no pilot and no outside patients,
+doctors or peers use it. Hosting moved from the Azure ARM64 VM to a **shared DigitalOcean x86_64
+droplet** (2 vCPU / 4 GiB; fresh install, no Azure data carried over), with files on the droplet
+disk and Resend as the only email provider
+([deployment/DIGITALOCEAN_DROPLET_RUNBOOK.md](deployment/DIGITALOCEAN_DROPLET_RUNBOOK.md)). The
+owner reports the system working correctly on the droplet. Production database backups stay off
+by the owner's decision.
+
+**Code.** `main` is at `04998ec` (PR #75).
+
+### Merged since 2026-11-25
+
+- **PR #61** — Smart Rx redesign; cross-account security sweep; Semgrep, Trivy and the GitHub
+  pentest workflow.
+- **PR #62–#66** — disposable ARM64 integration and recovery runs fixed; Caddy keeps only
+  `NET_BIND_SERVICE`.
+- **PR #67** — DigitalOcean x86_64 droplet: local-disk file storage, Resend email, hard CPU/RAM
+  caps (`compose.digitalocean.yml`), AMD64 image publishing and compatibility CI.
+- **PR #68** — **payments removed** across backend, Admin Web, Doctor Web, Care app and Patient
+  app ([PAYMENTS_REMOVED.md](PAYMENTS_REMOVED.md)); Admin programme dashboard with XLSX export;
+  missed-session labels; peer referral cards; approval-gated Google Play AAB workflow; Care app
+  doctor sign-up as one screen; peers limited to Kisumu/Siaya with a required facility; website
+  `/doctor-privacy`.
+- **PR #69** — website: leftover payment screenshots and wording removed.
+- **PR #70** — the incident log no longer records normal refusals (wrong password, validation,
+  not-found) as incidents; CRITICAL incidents are never dropped silently.
+- **PR #71** — Android package ids moved to `app.afyamkononi.patient` / `app.afyamkononi.doctor`.
+- **PR #72, #75** — the Patient Create account form carries the legal ticks (website v2.1 texts,
+  Read pop-ups with the website link under the text), confirm-password, faster transitions.
+- **PR #73, #74** — in-app legal texts match afyamkononi.app word for word (doctor
+  `PRIVACY_NOTICE` 1.1 no longer mentions payments or Azure, migration `20261222000026`);
+  Google Play compliance: unused Agora permissions stripped and guarded in the bundle build,
+  in-app legal links and account deletion in the Care app.
+- **PR #76** — serde 1.0.230 (1.0.229 was yanked).
+
+### Repository clean-up (2026-12-10)
+
+- GitHub Pages turned off: it was publishing the entire public repository, docs included, at
+  `meherabhs.github.io/hellodoctor`. The website is served through Cloudflare and is unaffected.
+- Merged and abandoned branches and stale worktrees removed. `feat/clinical-image-600kb` is kept
+  because its last commit (Care app: shrink images picked through Files) never reached `main`.
+- Raw audit, performance and recovery evidence (about 1,740 files) removed from the tree and kept
+  at tag `evidence-archive-2026-12-10`; historical reports moved to [archive/](archive/); the
+  unrelated Android Studio template project, duplicate prototype copies and tracked scratch files
+  removed. The design prototype now lives at `docs/design/prototype/index.html`.
+
+### Open items
+
+- `/doctor-privacy` is new legal wording and needs review.
+- Decide whether the repository should stay public.
+
 ## Current status — 2026-11-25
 
-This section replaces the 2026-11-22 status below, which is kept as history.
+This section replaced the 2026-11-22 status below, which is kept as history.
 
 **How the product is used today.** Internal use only. The system runs in production on the
 ARM64 VM, but neither app has been submitted to Google Play and no outside patients, doctors
@@ -302,7 +358,7 @@ process: `{"success":true,"data":{"status":"PENDING_VERIFICATION",...}}` — the
 500'd for ~14 hours during the original incident now succeeds cleanly.
 
 **B-01 reclassified from `SELF_HEALED_ONLY` to `PREVENTION_CONTROL_VERIFIED`** in
-`docs/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md` §3a. This does not make an already-running
+`docs/archive/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md` §3a. This does not make an already-running
 process clairvoyant about migration files written after it started — nothing can — but both
 drift cases (database behind binary; binary behind source) are now detectable within seconds
 via a script any developer or agent can run before trusting a live result, and the build fails
@@ -318,7 +374,7 @@ read-only audits (Backend/Contract, Security/Bug/Concurrency, Business-Logic/Fin
 Flutter Quality/UX) ran concurrently against the live backend, Postgres, Redis, and Flutter
 source, each writing its own report to `docs/audit/`. Full synthesis, deduplicated findings,
 every fix's reproduce/root-cause/minimum-fix/regression-test, and the mandatory capability
-status table are in `docs/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md` — summary only below.
+status table are in `docs/archive/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md` — summary only below.
 
 **Confirmed and fixed, all with new automated regression tests against the real HTTP/DB
 stack:** (1) Admin's "Unpaid Doctor Earnings" KPI/doctor-list/dossier were reading a dead
@@ -373,7 +429,7 @@ Triggered by real on-device IRL testing of pass 2's build, which surfaced a visu
 
 **Status-bar SafeArea bug (visual only, not backend):** Q&A, Consultation Chats (list), Smart Rx Scanner, Consultation Schedule, and Doctor Earnings & Wallet all build a custom header instead of a platform `AppBar`, and none of their `Scaffold`s had a `SafeArea` — their header text rendered directly under the Android status bar, confirmed from the user's own screenshots. Queue avoided this by accident (a zero-height `AppBar` already reserves the inset); `ChatThreadPage` already had `SafeArea` from pass 2. Fixed by wrapping each affected screen's `Scaffold` in `SafeArea(bottom: false, ...)`.
 
-**Root cause of "a lot of mock patient data":** not a Flutter bug. The live dev Postgres database had 271 separate `patient_profiles` rows all literally named "Patient User," a third non-seeded doctor ("Dr. Live Specialist"), 753 appointments, 753 transactions, 686 chats, and 3,275 slots — leftover fixture data from the constrained-capacity load-testing work (`docs/CONSTRAINED_CAPACITY_TEST.md`) never cleaned out of the shared dev database. Confirmed by direct query before touching anything. With explicit user confirmation, the user ran a `TRUNCATE` (rows only — no table/schema change) across all 30 content tables except `_sqlx_migrations`. `SEED_DEV_DATA` (an explicit opt-in flag; seeding is deliberately never automatic — see `main.rs`) was flipped to `true` for one restart so the backend's own existing seeding logic rebuilt exactly the canonical baseline, then flipped back to `false` immediately, restoring the original "a plain restart behaves like production" property. Verified clean by direct query: 2 real doctors, 1 real test patient, 5 open slots, zero appointments/transactions/chats.
+**Root cause of "a lot of mock patient data":** not a Flutter bug. The live dev Postgres database had 271 separate `patient_profiles` rows all literally named "Patient User," a third non-seeded doctor ("Dr. Live Specialist"), 753 appointments, 753 transactions, 686 chats, and 3,275 slots — leftover fixture data from the constrained-capacity load-testing work (`docs/archive/CONSTRAINED_CAPACITY_TEST.md`) never cleaned out of the shared dev database. Confirmed by direct query before touching anything. With explicit user confirmation, the user ran a `TRUNCATE` (rows only — no table/schema change) across all 30 content tables except `_sqlx_migrations`. `SEED_DEV_DATA` (an explicit opt-in flag; seeding is deliberately never automatic — see `main.rs`) was flipped to `true` for one restart so the backend's own existing seeding logic rebuilt exactly the canonical baseline, then flipped back to `false` immediately, restoring the original "a plain restart behaves like production" property. Verified clean by direct query: 2 real doctors, 1 real test patient, 5 open slots, zero appointments/transactions/chats.
 
 **Email-based doctor login** (the user's own words: *"this part was my fault of design"*): doctor login moved from BMDC license number to email address, end to end — `DoctorLoginRequest`/`DoctorRegistrationRequest` (email now required, validated by a new `validate_email`), `AuthService::doctor_login_step1` now looks up by email, seed doctors given real emails, Flutter `LoginPage`/`RegistrationPage`/`AuthCubit` updated to match. **A real, independent bug was caught along the way**: `doctor_verify_otp`'s brute-force account jail still keyed on `license_number` after the login handler moved to email, so repeated MFA failures and a fresh login check were jailing two different keys that never matched — silently defeating the lockout. Caught by the existing `test_doctor_mfa_brute_force_is_blocked` test failing, fixed by keying both on the same `user.email`.
 
@@ -383,20 +439,20 @@ Evidence: backend `cargo check`/clippy clean, `cargo test --test api_tests -- --
 
 ## Doctor visual replication checkpoint - 2026-10-06 (pass 2: Chat/Smart Rx/Schedule/Wallet/Q&A)
 
-Queue was accepted from a real-device screenshot this session (minor typography/overflow fixes applied and now frozen per instruction). The remaining five primary Doctor screens — Consultation Chats, Smart Rx Scanner, Consultation Schedule, Doctor Earnings & Wallet, and Open Health Q&A — were fully rebuilt this pass by reading the actual `prototype/index.html` markup/CSS for each (not from memory), cross-checked against the real Rust backend contracts, and verified with `flutter analyze` (clean), `dart format --set-exit-if-changed` (clean), and `flutter test` (40/40, including new responsive tests at 360/390/412px and business-rule-wording tests). Full detail, per-screen discrepancy notes, and the three backend-data gaps intentionally left unfilled (chat preview/category, Rx lab-reports/vitals, Q&A answered-list) are in `docs/DOCTOR_FLUTTER_REPLICATION_REPORT.md`.
+Queue was accepted from a real-device screenshot this session (minor typography/overflow fixes applied and now frozen per instruction). The remaining five primary Doctor screens — Consultation Chats, Smart Rx Scanner, Consultation Schedule, Doctor Earnings & Wallet, and Open Health Q&A — were fully rebuilt this pass by reading the actual `docs/design/prototype/index.html` markup/CSS for each (not from memory), cross-checked against the real Rust backend contracts, and verified with `flutter analyze` (clean), `dart format --set-exit-if-changed` (clean), and `flutter test` (40/40, including new responsive tests at 360/390/412px and business-rule-wording tests). Full detail, per-screen discrepancy notes, and the three backend-data gaps intentionally left unfilled (chat preview/category, Rx lab-reports/vitals, Q&A answered-list) are in `docs/archive/DOCTOR_FLUTTER_REPLICATION_REPORT.md`.
 
 A genuine, minimal, additive backend defect was found and fixed in this pass: `list_own_appointments`, `list_own_chats`, `list_own_slots`, and `wallet_ledger` only ever returned `patient_id` (a UUID), never a patient name — every screen needs this to show a doctor who a row belongs to. Fixed via a `patient_profiles` join (RLS-safety verified first), with a new regression test; full backend suite re-run clean at 42/42 after each change, live dev server restarted to serve the fix.
 
 **The rendered-screenshot-comparison gate below is still not satisfied for these five screens** — this environment has no Android SDK/emulator (confirmed: no adb devices), so only code-level/structural verification was possible. The app remains `DOCTOR_FLUTTER_NOT_VERIFIED` until a human (or an environment with device access) actually compares each screen's rendered output against the prototype, the same way Queue was confirmed.
 
-The Doctor Flutter app must replicate the canonical source file `prototype/index.html` in every visual and interaction detail. This is a hard rule for all future work: every screen or component change must be checked back and forth between the prototype and the rendered Flutter screen. The required loop is inspect HTML/CSS/JS, render Flutter, compare, correct discrepancies, and compare again. Code inspection, analyzer success, and widget tests do not replace rendered comparison evidence. The app remains `DOCTOR_FLUTTER_NOT_VERIFIED` until every required screen passes this gate.
+The Doctor Flutter app must replicate the canonical source file `docs/design/prototype/index.html` in every visual and interaction detail. This is a hard rule for all future work: every screen or component change must be checked back and forth between the prototype and the rendered Flutter screen. The required loop is inspect HTML/CSS/JS, render Flutter, compare, correct discrepancies, and compare again. Code inspection, analyzer success, and widget tests do not replace rendered comparison evidence. The app remains `DOCTOR_FLUTTER_NOT_VERIFIED` until every required screen passes this gate.
 # HelloDoctor â€” Engineering Progress & Milestone Tracker
 
 > **History.** The tracker below is dated 2026-10-04 and is superseded by "Current status — 2026-11-22" at the top of this file. Its milestone table is kept as a record and is not current.
 
 
 > **Document Version:** 1.2.0
-> **Status:** M2 (Database v2) and M3 (Auth v2) implemented and verified against a real PostgreSQL instance. M-SECURITY (backend hardening: default-deny auth, ABAC, five-role RLS, rate limiting/IP jail, webhook signatures, N+1 cleanup, load testing) is implemented and verified end-to-end against a live Postgres 16 + Redis instance. Two load-testing passes exist: an unconstrained-hardware pass (`docs/CAPACITY_EVIDENCE_REPORT.md`, `LOCAL_BACKEND_VALIDATION_PASSED`) and a resource-constrained pass (`docs/CONSTRAINED_CAPACITY_TEST.md`) that first found Postgres CPU-saturated at a 2.5-core profile (`LOCAL_CONSTRAINED_CAPACITY_TARGET_FAILED`, ~20â€“30 RPS healthy ceiling), then â€” per explicit instruction â€” reran once with CPU rebalanced toward Postgres within a genuine 2.0-vCPU budget, found and fixed a PostgreSQL JIT-compilation overhead bug along the way, and reached **`LOCAL_CONSTRAINED_CAPACITY_TARGET_PASSED` up to ~200 RPS** (a 7â€“10x improvement), confirming the original failure was substantially a resource-allocation/configuration problem, not an application-design flaw. Zero data corruption and no security control weakened at any stage of either pass. See `docs/PILOT_READINESS_DECISION.md` for the still-standing `NOT_READY_FOR_UNSUPERVISED_1200_USER_PILOT` decision (unchanged â€” the constrained-capacity result is encouraging but still a local-laptop simulation, not a real production VPS run). M4+ (Flutter mobile, Agora client UI, localization, offline guards) remain pending and explicitly not started per user sequencing ("introduce all of these before we touch flutter").
+> **Status:** M2 (Database v2) and M3 (Auth v2) implemented and verified against a real PostgreSQL instance. M-SECURITY (backend hardening: default-deny auth, ABAC, five-role RLS, rate limiting/IP jail, webhook signatures, N+1 cleanup, load testing) is implemented and verified end-to-end against a live Postgres 16 + Redis instance. Two load-testing passes exist: an unconstrained-hardware pass (`docs/archive/CAPACITY_EVIDENCE_REPORT.md`, `LOCAL_BACKEND_VALIDATION_PASSED`) and a resource-constrained pass (`docs/archive/CONSTRAINED_CAPACITY_TEST.md`) that first found Postgres CPU-saturated at a 2.5-core profile (`LOCAL_CONSTRAINED_CAPACITY_TARGET_FAILED`, ~20â€“30 RPS healthy ceiling), then â€” per explicit instruction â€” reran once with CPU rebalanced toward Postgres within a genuine 2.0-vCPU budget, found and fixed a PostgreSQL JIT-compilation overhead bug along the way, and reached **`LOCAL_CONSTRAINED_CAPACITY_TARGET_PASSED` up to ~200 RPS** (a 7â€“10x improvement), confirming the original failure was substantially a resource-allocation/configuration problem, not an application-design flaw. Zero data corruption and no security control weakened at any stage of either pass. See `docs/archive/PILOT_READINESS_DECISION.md` for the still-standing `NOT_READY_FOR_UNSUPERVISED_1200_USER_PILOT` decision (unchanged â€” the constrained-capacity result is encouraging but still a local-laptop simulation, not a real production VPS run). M4+ (Flutter mobile, Agora client UI, localization, offline guards) remain pending and explicitly not started per user sequencing ("introduce all of these before we touch flutter").
 > **Target Execution Agent:** Claude Code Autonomous Engineer
 > **Last Updated:** 2026-10-04
 
@@ -407,10 +463,10 @@ The Doctor Flutter app must replicate the canonical source file `prototype/index
 - **Current Milestone:** M-SECURITY â€” Backend hardening core work and load testing complete; two financial-control deferrals and CI scanning remain before M4 (see Â§3)
 - **Overall Completion:** `~37%`
 - **Last Completed Task:** Implemented the full backend security architecture requested by the user, frozen as: (1) five least-privilege PostgreSQL capability roles (`hellodoctor_api`, `_auth_worker`, `_payment_worker`, `_system_worker`, `_finance_worker`) instead of one generic app role, with no passwords ever committed to a migration; (2) a default-deny-by-construction Axum auth path (every protected handler takes `AuthContext`, which now gets its claims from a pre-verified source rather than re-parsing the JWT per call site â€” see CHECKPOINT.md for the exact mechanism); (3) ABAC (`abac.rs`) on every protected route; (4) Row-Level Security across all PHI/financial tables, keyed on transaction-local `app.current_user_id`/`app.current_role`; (5) Redis-backed rate limiting + fail2ban-style IP jail; (6) real HMAC-SHA256 payment webhook signature verification plus an event-timestamp freshness check. All of this was run against a real local Postgres+Redis (not just `cargo check`) â€” full patient OTP login, doctor-directory read, and cross-role 403 enforcement were exercised live. That live run caught and fixed two bugs static review could not have found: an RLS circular-policy infinite-recursion bug between `patient_profiles`/`appointments`, and a critical pre-existing JWT verification bug (`jsonwebtoken`'s `from_ed_der` does no DER parsing â€” it needs the raw 32-byte Ed25519 key, not the 44-byte SPKI-DER key `openssl pkey -pubout` produces â€” so every bearer token would have failed verification in production).
-- **Current Task:** Constrained-VPS capacity test complete, including the rebalanced rerun (`docs/CONSTRAINED_CAPACITY_TEST.md` Â§12) â€” built from scratch this pass: a real Docker image of the backend (it had only ever run as a bare `.exe`), a resource-capped container stack with limits verified via `docker inspect`, a deterministic ~1,200-user/13,440-appointment synthetic dataset (`scripts/seed_capacity_dataset.sql`), and a new open-loop load generator (`examples/capacity_test.rs`). First pass (Profile A, 2.5 cores): `LOCAL_CONSTRAINED_CAPACITY_TARGET_FAILED`, Postgres CPU-pinned, ~20â€“30 RPS ceiling. Per explicit instruction, reran once with CPU moved from the idle backend/Redis to the saturated Postgres, within a genuine 2.0-vCPU budget this time (all three containers pinned to the same 2 physical cores for real shared-core contention, not just independent quotas) â€” result: **`LOCAL_CONSTRAINED_CAPACITY_TARGET_PASSED` up to ~200 RPS**, a 7â€“10x improvement, with the bottleneck confirmed to have genuinely moved (to the now-smaller backend CPU share at 250 RPS, not Postgres). Two real bugs found and fixed along the way: `get_command_telemetry`'s N+1-at-scale (whole-table fetches that didn't scale past the tiny original dev dataset â€” p50 1,406ms â†’ 317ms) and a PostgreSQL JIT-compilation overhead bug on RLS-protected queries (an `OR`'d correlated-subquery policy inflates the planner's cost estimate past Postgres's JIT threshold even though the expensive branch is never executed â€” p50 265ms â†’ 4ms with `jit=off`, zero change to RLS enforcement or results). Zero data corruption at any stage, no security control weakened. Capacity-tuning work is now frozen, as instructed.
+- **Current Task:** Constrained-VPS capacity test complete, including the rebalanced rerun (`docs/archive/CONSTRAINED_CAPACITY_TEST.md` Â§12) â€” built from scratch this pass: a real Docker image of the backend (it had only ever run as a bare `.exe`), a resource-capped container stack with limits verified via `docker inspect`, a deterministic ~1,200-user/13,440-appointment synthetic dataset (`scripts/seed_capacity_dataset.sql`), and a new open-loop load generator (`examples/capacity_test.rs`). First pass (Profile A, 2.5 cores): `LOCAL_CONSTRAINED_CAPACITY_TARGET_FAILED`, Postgres CPU-pinned, ~20â€“30 RPS ceiling. Per explicit instruction, reran once with CPU moved from the idle backend/Redis to the saturated Postgres, within a genuine 2.0-vCPU budget this time (all three containers pinned to the same 2 physical cores for real shared-core contention, not just independent quotas) â€” result: **`LOCAL_CONSTRAINED_CAPACITY_TARGET_PASSED` up to ~200 RPS**, a 7â€“10x improvement, with the bottleneck confirmed to have genuinely moved (to the now-smaller backend CPU share at 250 RPS, not Postgres). Two real bugs found and fixed along the way: `get_command_telemetry`'s N+1-at-scale (whole-table fetches that didn't scale past the tiny original dev dataset â€” p50 1,406ms â†’ 317ms) and a PostgreSQL JIT-compilation overhead bug on RLS-protected queries (an `OR`'d correlated-subquery policy inflates the planner's cost estimate past Postgres's JIT threshold even though the expensive branch is never executed â€” p50 265ms â†’ 4ms with `jit=off`, zero change to RLS enforcement or results). Zero data corruption at any stage, no security control weakened. Capacity-tuning work is now frozen, as instructed.
 - **Last Completed Task (this pass):** Â§8.2's remaining two-thirds of the observability/accountability follow-on â€” consultation telemetry event timeline (`consultation_telemetry_events`, ordered per-perspective PATIENT/DOCTOR/SERVER events, reconnect-window reconstruction, admin incident-reconstruction endpoint correlating grievances and â€” best-effort â€” system errors) and the admin audit trail (`before_data`/`after_data`/`changed_fields` snapshots on `audit_events`, wired into 8 admin mutations, up from 2; global audit-history read access narrowed from six admin roles to one designated "Super Admin" authority, SECURITY_ADMIN). Full detail: `docs/CHECKPOINT.md` Â§8.2. A real bug was found and fixed live (not just in tests): the new table's `BIGSERIAL` column needed an explicit `GRANT USAGE, SELECT ON SEQUENCE ...` â€” table `INSERT` alone does not cover it, confirmed via a genuine `permission denied for sequence` error on first run.
 - **Blocked Tasks:** None.
-- **Known Issues:** see `docs/CHECKPOINT.md`, `docs/CAPACITY_EVIDENCE_REPORT.md`, `docs/CONSTRAINED_CAPACITY_TEST.md`, and `docs/PILOT_READINESS_DECISION.md` for the full, current list â€” this section is intentionally not duplicated here to avoid the docs drifting out of sync.
+- **Known Issues:** see `docs/CHECKPOINT.md`, `docs/archive/CAPACITY_EVIDENCE_REPORT.md`, `docs/archive/CONSTRAINED_CAPACITY_TEST.md`, and `docs/archive/PILOT_READINESS_DECISION.md` for the full, current list â€” this section is intentionally not duplicated here to avoid the docs drifting out of sync.
 - **Tests Passing:** the latest full baseline is clean: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (**14/14**), and `cargo test --test api_tests -- --test-threads=1` (**35/35**). The two new migrations (`20261004000002`, `20261004000003`) were also live-verified against the real persistent dev Postgres container, not just ephemeral test databases. `.github/workflows/security-scan.yml` (cargo-audit + TruffleHog secret scanning) is done. Remaining before production hardening sign-off are the explicitly listed payment, step-up, provider, deployment, and operational controls; logout refresh-token revocation is no longer deferred.
 - **Active Architecture Decisions:** ADR-001 through ADR-010 approved. The five-role DB capability split and router-level default-deny auth (this session's work) are a direct, explicit user decision overriding an earlier single-role simplification that was never executed â€” see CHECKPOINT.md Â§0 for the full decision record.
 
@@ -466,8 +522,8 @@ Once that's done (or the user explicitly decides to proceed without it):
   them complete: payment UNKNOWN reconciliation, expiry worker, currency
   separation, provider refunds/payouts, step-up auth, Argon2 isolation, AV,
   key rotation, retention, backup/restore, and operational alerting.
-- Evidence is tracked in `docs/FINAL_SECURITY_GAP_REVIEW.md` and
-  `docs/PAYMENT_PRODUCTION_READINESS.md`.
+- Evidence is tracked in `docs/archive/FINAL_SECURITY_GAP_REVIEW.md` and
+  `docs/archive/PAYMENT_PRODUCTION_READINESS.md`.
 
 ## Final regression and security-control changes (2026-10-05)
 
@@ -577,7 +633,7 @@ grievance, and disbursement architecture was preserved.
   `PROTOTYPE_BUSINESS_RULE_CONFLICT`; no withdrawal/cash-out/payout-request
   endpoint was added because Finance Admin owns scheduled disbursement.
 - The frozen route/DTO/auth/RLS contract is recorded in
-  `docs/DOCTOR_FLUTTER_BACKEND_MAPPING.md`.
+  `docs/archive/DOCTOR_FLUTTER_BACKEND_MAPPING.md`.
 
 ### Verification
 
@@ -716,7 +772,7 @@ screen through Chat, Smart Rx, Schedule, Wallet, and Q&A.
 ## Queue exact-port pass — 2026-10-06
 
 Reworked `apps/mobile/lib/features/doctor/doctor_pages.dart::QueuePage` to
-follow the canonical `prototype/index.html` Queue hierarchy: Doctor profile and
+follow the canonical `docs/design/prototype/index.html` Queue hierarchy: Doctor profile and
 duty bar, dark Open Patient Q&A banner, scheduled-consultations heading and
 refresh control, search field, All/Upcoming/Completed/Free Q&A filter chips,
 and rich queue cards with complaint panels plus Call Patient, Chat, and Write
@@ -731,7 +787,7 @@ is still open. Queue status is `IMPLEMENTED_SOURCE_PORT_PENDING_VISUAL_GATE`.
 
 ## Wallet payout safety continuation � 2026-10-06
 
-Removed the Flutter raw payout destination form. The wallet now explains that provider authorization is required and does not treat a typed wallet/card identifier as verified. The legacy backend setter remains explicitly classified as `GENUINE_BACKEND_GAP_PROVIDER_PAYOUT_BINDING`; the current backend also lacks a currency-separated server-calculated monthly statement contract, classified as `GENUINE_BACKEND_GAP_MONTHLY_PAYOUT_STATEMENT`. Details are in `docs/DOCTOR_PAYOUT_ARCHITECTURE.md`.
+Removed the Flutter raw payout destination form. The wallet now explains that provider authorization is required and does not treat a typed wallet/card identifier as verified. The legacy backend setter remains explicitly classified as `GENUINE_BACKEND_GAP_PROVIDER_PAYOUT_BINDING`; the current backend also lacks a currency-separated server-calculated monthly statement contract, classified as `GENUINE_BACKEND_GAP_MONTHLY_PAYOUT_STATEMENT`. Details are in `docs/archive/DOCTOR_PAYOUT_ARCHITECTURE.md`.
 
 Flutter validation after this pass: `flutter analyze` PASS; `flutter test` PASS (41/41).
 
@@ -769,8 +825,8 @@ recovery jitter. The isolated PostgreSQL fixture passed six 100-operation phases
 down/up. Full Rust/Next/Flutter/Android regression and 30,000-client HTTP evidence remain
 unverified because suitable isolated application toolchains are unavailable. Real
 payment-provider integration and production edge/origin configuration remain required.
-Do not mark launch-ready. See [detailed report](SECURITY_MILESTONE_IMPLEMENTATION_REPORT.md)
-and [assertions/evidence](ADVERSARIAL_RESILIENCE_RESULTS.md).
+Do not mark launch-ready. See [detailed report](archive/SECURITY_MILESTONE_IMPLEMENTATION_REPORT.md)
+and [assertions/evidence](archive/ADVERSARIAL_RESILIENCE_RESULTS.md).
 
 ### 2026-10-20 — Backend regression gate closed; admission-capacity defect found, fixed and measured
 
@@ -800,10 +856,10 @@ consecutive runs). `cargo clippy --all-targets -- -D warnings`: 0 diagnostics.
 assertions weakened, zero tests deleted/skipped, one production source file corrected.
 Web/Flutter/Android/distributed-load evidence not touched this round; overall verdict
 remains `NOT_ACCEPTED` per
-[`FINAL_AUTOMATED_ACCEPTANCE_MATRIX.md`](FINAL_AUTOMATED_ACCEPTANCE_MATRIX.md). Full
-per-defect detail: [`FINAL_DEFECT_REMEDIATION_LOG.md`](FINAL_DEFECT_REMEDIATION_LOG.md).
+[`FINAL_AUTOMATED_ACCEPTANCE_MATRIX.md`](archive/FINAL_AUTOMATED_ACCEPTANCE_MATRIX.md). Full
+per-defect detail: [`FINAL_DEFECT_REMEDIATION_LOG.md`](archive/FINAL_DEFECT_REMEDIATION_LOG.md).
 Admission-capacity architecture trace and measurement:
-[`FINAL_RESILIENCE_ROOT_CAUSE.md`](FINAL_RESILIENCE_ROOT_CAUSE.md).
+[`FINAL_RESILIENCE_ROOT_CAUSE.md`](archive/FINAL_RESILIENCE_ROOT_CAUSE.md).
 
 ### 2026-10-23 — FCM push-notification milestone verified; backend regression gate genuinely closed
 
@@ -952,7 +1008,7 @@ object-store round trip remain unverified. Existing Next.js security advisories 
 remain; the first build stopped on its advisory, and the retry passed. Shared databases
 were not reset/migrated and no deployment or Git history action occurred. Full exact
 file list, endpoints, migrations, security details and evidence:
-[Milestone 6D report](MILESTONE_6D_REPORT.md).
+[Milestone 6D report](archive/MILESTONE_6D_REPORT.md).
 
 ### Milestone 6D stabilization — 2026-10-25
 
@@ -972,8 +1028,8 @@ intentionally empty. No S3 workaround, Azure implementation or new infrastructur
 Live seeded Admin sign-in returned 401; one live Admin and unavailable Patient
 runtime also prevent full same-record cross-app acceptance. No account reset or
 extra live Admin was created. Details and exact evidence:
-[stabilization report](MILESTONE_6D_STABILIZATION_REPORT.md),
-[planning-only Azure integration](AZURE_BLOB_INTEGRATION_PLAN.md).
+[stabilization report](archive/MILESTONE_6D_STABILIZATION_REPORT.md),
+[planning-only Azure integration](archive/AZURE_BLOB_INTEGRATION_PLAN.md).
 
 ### Milestone 6E — optional Admin article MCQs — 2026-10-25
 
@@ -991,7 +1047,7 @@ existing CMS **14**, Admin **93** tests pass; Admin typecheck/lint/build pass
 No full backend rerun: preserve **378 passed, 1 timeout, 4 ignored** and the prior
 interrupted repeat. Full regression remains a coordinated future gate.
 Azure stays intentionally deferred; no dependencies, cloud configuration, production
-deployment or Git history operations. See [6E report](MILESTONE_6E_REPORT.md).
+deployment or Git history operations. See [6E report](archive/MILESTONE_6E_REPORT.md).
 
 ### Milestone 6F — Patient interactive quizzes — 2026-10-25
 
@@ -1006,7 +1062,7 @@ ignored**, native exit 0, **1143.61 seconds**, within its 35-minute cap. The pri
 timeout did not recur; its evidence and unchanged deadline/pool settings remain.
 No overlap or full-suite retry. Automated gate GREEN; real device/live cross-app
 verification remains unavailable. Azure and GitHub migration were not started.
-Stop at 6F. Details: [6F report](MILESTONE_6F_REPORT.md).
+Stop at 6F. Details: [6F report](archive/MILESTONE_6F_REPORT.md).
 
 ### Remediation A ? financial integrity and account erasure ? 2026-10-26
 
@@ -1029,8 +1085,8 @@ No provider transfer/refund execution, Azure connectivity, cloud backup/version
 deletion or physical-device acceptance is claimed. No Git staging/commits/push,
 production changes or historical reconciliation. Stop after Remediation A; Admin
 session/unsaved-content, notification reliability and Azure remain separate work.
-See [completion report](REMEDIATION_A_REPORT.md) and
-[review-only historical reconciliation/rollout](REMEDIATION_A_RECONCILIATION.md).
+See [completion report](archive/REMEDIATION_A_REPORT.md) and
+[review-only historical reconciliation/rollout](archive/REMEDIATION_A_RECONCILIATION.md).
 
 ### Remediation B - Admin session and editor correctness - 2026-10-26
 
@@ -1049,7 +1105,7 @@ unchanged-code baselines. Remediation A changes are preserved; the future paymen
 adapter's durable STARTED-before-provider requirement remains intact.
 
 No Git staging/commits/push, production data changes, Azure or Remediation C.
-See [completion report](REMEDIATION_B_REPORT.md). Stop after Remediation B.
+See [completion report](archive/REMEDIATION_B_REPORT.md). Stop after Remediation B.
 ## Milestone 7A — Unified environment configuration (2026-10-27)
 
 Implemented the private VM configuration preparation: root `.env.example`, explicit backend `HELLODOCTOR_ENV_FILE` loading, fail-closed `PASSWORD_RESET_ENABLED=false`, secret-scoped VM Compose mapping, configuration preflight example, deployment-context exclusions and operator guides. Azure Blob, live providers and deployment remain deferred. Verification: backend 445/445 integration, Rust library 92/92, Admin Web 126/126, Doctor Web 85/85, static gates and cargo audit passed.
@@ -1059,7 +1115,7 @@ Implemented the private VM configuration preparation: root `.env.example`, expli
 
 Implemented explicit Azure Blob provider selection using the pinned object_store 0.14.2 backend. Clinical and article-media handles use separate configured private containers; managed identity, account-key and Azurite modes are validated without fallback. Existing encryption, integrity, authorization and cleanup paths remain authoritative. Verification: Rust library 96/96, backend 446/446 integration with 4 ignored, Azurite contract 1/1, static gates and cargo audit passed. Actual Azure cloud/RBAC acceptance remains pending authorized resources.
 
-See [completion report](MILESTONE_7B_AZURE_BLOB_REPORT.md). No Azure provisioning, deployment, migration, staging, commit or push was performed.
+See [completion report](archive/MILESTONE_7B_AZURE_BLOB_REPORT.md). No Azure provisioning, deployment, migration, staging, commit or push was performed.
 
 ## Milestone 8, Workstream 1 � Memory profiling (2026-10-31)
 
@@ -1075,7 +1131,7 @@ unset in this environment, failing closed with a clean 409.
 
 Verdict: PARTIAL, not GREEN � real, usable evidence gathered, but cold-start and a
 true multi-hour sustained window were explicitly deferred to Workstream 2.
-See [memory profile report](MILESTONE_8_MEMORY_PROFILE.md).
+See [memory profile report](archive/MILESTONE_8_MEMORY_PROFILE.md).
 
 ## Milestone 8, Workstream 2 � Sustained reliability (2026-10-31)
 
@@ -1102,7 +1158,7 @@ project's current split of responsibilities).
 
 Verdict: PARTIAL � backend performance/stability GREEN at the 2,000-session
 objective; PostgreSQL backup/DR and Admin/Doctor Web containerization remain open.
-See [sustained reliability report](MILESTONE_8_SUSTAINED_RELIABILITY.md).
+See [sustained reliability report](archive/MILESTONE_8_SUSTAINED_RELIABILITY.md).
 
 ## Milestone 8, Workstream 3 � Functional dependency verification (2026-10-31)
 
@@ -1140,7 +1196,7 @@ Verdict: GREEN for everything verifiable in this environment; does not constitut
 overall Milestone 8 acceptance � PostgreSQL backup/DR, Admin/Doctor Web
 containerization, and live-provider verification (Agora join, FCM delivery, real
 payment gateway, real Azure Blob) remain separate, open gates.
-See [functional dependency verification report](MILESTONE_8_FUNCTIONAL_DEPENDENCY_VERIFICATION.md).
+See [functional dependency verification report](archive/MILESTONE_8_FUNCTIONAL_DEPENDENCY_VERIFICATION.md).
 
 No Git staging/commits/push was performed. Config A was stopped after this
 workstream (user confirmed no further testing needed); its images/volumes were not
@@ -1153,7 +1209,7 @@ Continuation of the six-service (backend/Postgres/Redis/Caddy/Admin-Web/Doctor-W
 benchmark investigation against the hellodoctor-m8-final-local Docker stack (a
 dedicated disposable benchmark project, never the shared dev database/Redis or any
 other running stack). Full evidence in
-docs/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md (Phases 1-4). No Git
+docs/archive/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md (Phases 1-4). No Git
 staging/commits/push performed; everything below is uncommitted working-tree state.
 
 Root cause of the active-web-load degradation flagged in an earlier session's

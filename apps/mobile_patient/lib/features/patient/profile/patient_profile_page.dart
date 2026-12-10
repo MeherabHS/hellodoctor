@@ -21,7 +21,7 @@ import 'profile_models.dart';
 import 'profile_photo_avatar.dart';
 import 'data_rights_page.dart';
 
-/// `prototype/index.html` view-7 — "PROFILE & FAMILY HEALTH HUB".
+/// `docs/design/prototype/index.html` view-7 — "PROFILE & FAMILY HEALTH HUB".
 ///
 /// "Family Profiles" is now real (§5b multi-profile/family support,
 /// `FamilyProfilesCubit`) — the prototype's own chips were confirmed purely

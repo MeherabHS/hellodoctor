@@ -1,5 +1,5 @@
 -- Corrections from the 2026-10-07 four-agent Doctor system audit
--- (docs/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md).
+-- (docs/archive/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md).
 
 -- GAP-C03: an approved refund had no resolution path at all — `status`
 -- could never move past 'APPROVED' because INSERT was the only privilege

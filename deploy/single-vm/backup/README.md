@@ -131,6 +131,6 @@ logged and the script's exit code still reflects it.
 
 **Do not claim production alert delivery until a real receiver is configured
 and a forced-failure test against it has actually been run** — see
-`docs/MILESTONE_8_BACKUP_OPERATIONS_CLOSURE.md` for the disposable-receiver
+`docs/archive/MILESTONE_8_BACKUP_OPERATIONS_CLOSURE.md` for the disposable-receiver
 test evidence from this environment, which is not a substitute for testing
 against the real production receiver.

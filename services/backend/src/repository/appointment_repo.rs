@@ -124,7 +124,7 @@ pub async fn list_all<'e, E: PgExecutor<'e>>(executor: E) -> Result<Vec<Appointm
 /// total appointment history, not with the small amount of data actually
 /// used, which is exactly backwards for an "active now" admin dashboard.
 /// Confirmed as a real latency problem under a production-scale seeded
-/// dataset (docs/CONSTRAINED_CAPACITY_TEST.md), not a hypothetical one.
+/// dataset (docs/archive/CONSTRAINED_CAPACITY_TEST.md), not a hypothetical one.
 pub async fn find_by_ids<'e, E: PgExecutor<'e>>(
     executor: E,
     ids: &[Uuid],

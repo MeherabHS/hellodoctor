@@ -419,7 +419,7 @@ pub async fn insert_slot<'e, E: PgExecutor<'e>>(
 /// * `view=history`   — terminal/elapsed encounters.
 /// * `view=all`       — everything (the master Schedule data source).
 ///
-/// See docs/DOCTOR_QUEUE_AND_HISTORY_VERIFICATION.md.
+/// See docs/archive/DOCTOR_QUEUE_AND_HISTORY_VERIFICATION.md.
 #[allow(clippy::too_many_arguments)]
 pub async fn list_appointments_as_of<'e, E: PgExecutor<'e>>(
     executor: E,

@@ -1,1 +1,0 @@
-admission_accepted_total{class="health"} 2

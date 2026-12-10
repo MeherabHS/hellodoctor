@@ -42,7 +42,7 @@ services:
       # host; same override already used by docker-compose.configA.yml /
       # docker-compose.capacity.yml for the accepted 3-service baseline.
       GLOBAL_IP_RATE_LIMIT_PER_MIN: "100000"
-      # Milestone 8 Step 3 (docs/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md):
+      # Milestone 8 Step 3 (docs/archive/MILESTONE_8_SIX_SERVICE_PERFORMANCE_REMEDIATION.md):
       # diagnostic override for THIS stack only. An explicit `environment:`
       # value here wins over services/backend/.env's env_file default (10)
       # without touching that shared secrets file, which other unrelated

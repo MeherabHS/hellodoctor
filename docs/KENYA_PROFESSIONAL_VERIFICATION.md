@@ -142,7 +142,7 @@ uses a synthetic Kenyan M-Pesa identifier; the new regression uses the existing
 clean sequential run above. No financial implementation was changed for those
 test corrections.
 
-Portable results: [verification evidence](audit_evidence/kenya-professional-verification-results.json).
+Portable results: [verification evidence](https://github.com/MeherabHS/hellodoctor/tree/evidence-archive-2026-12-10/docs/audit_evidence/kenya-professional-verification-results.json).
 Raw command logs remain in `services/backend/target/kenya-professional-verification/`.
 
 ## Coverage mapping
@@ -228,7 +228,7 @@ No migration ledger was manually changed. No new database role was introduced.
 
 ## Remaining source occurrences
 
-[Every remaining legacy search occurrence, grouped by file and exact line](audit_evidence/kenya-professional-verification-residue.json)
+[Every remaining legacy search occurrence, grouped by file and exact line](https://github.com/MeherabHS/hellodoctor/tree/evidence-archive-2026-12-10/docs/audit_evidence/kenya-professional-verification-residue.json)
 is classified as HISTORICAL, TEST_LEGACY or DEAD_CODE. The original full inventory
 also records the requested active-code/API/UI/test/seed/document/migration classes.
 

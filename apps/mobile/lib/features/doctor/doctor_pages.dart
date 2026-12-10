@@ -2520,7 +2520,7 @@ class _ChatThreadState extends State<ChatThreadPage> {
   /// Shared by the text-field send button and the canned-reply pills below —
   /// mirrors the prototype's `sendDoctorCanned(text)`, which dispatches the
   /// preset clinical text immediately rather than merely prefilling the box
-  /// (`prototype/index.html` ~14763).
+  /// (`docs/design/prototype/index.html` ~14763).
   Future<void> _sendText(String text) async {
     if (text.isEmpty || sending || widget.chat.isClosed || serverClosed) return;
     setState(() {
@@ -3010,7 +3010,7 @@ class _ChatTopBar extends StatelessWidget {
 }
 
 /// Small square icon-button used in the chat thread's top bar for quick
-/// actions (prototype `.chat-icon-btn`, `prototype/index.html` ~7470-7486).
+/// actions (prototype `.chat-icon-btn`, `docs/design/prototype/index.html` ~7470-7486).
 class _ChatIconBtn extends StatelessWidget {
   const _ChatIconBtn(
       {required this.icon, required this.tooltip, required this.onTap});
@@ -4949,7 +4949,7 @@ String _relativeAge(String? iso) {
 
 /// Q&A deliberately does not reuse `.dir-header`/`DoctorPageHeader` — the
 /// prototype gives it its own `.flow-top`/`.flow-back-btn` structure
-/// (prototype/index.html line ~7533), which this ports directly rather than
+/// (docs/design/prototype/index.html line ~7533), which this ports directly rather than
 /// forcing component reuse.
 class _QnaFlowTop extends StatelessWidget {
   const _QnaFlowTop({this.license});

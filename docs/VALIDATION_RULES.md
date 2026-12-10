@@ -132,7 +132,7 @@ at/under 600 KB, for a resulting maximum aggregate of 20 × 600 KB = 12 MB per c
 divided, e.g. a 20-image submission does NOT get a shared 12 MB pool split 20 ways — each image
 gets the full 600 KB). The doctor's Smart Rx upload submits one photo per API call and is held to
 the same 600 KB per-image ceiling; the doctor's own page-count cap (5 pages per appointment) is a
-separate, unrelated limit. See docs/PRESCRIPTION_UPLOAD_40KB_20_IMAGE_VERIFICATION.md for the
+separate, unrelated limit. See docs/archive/PRESCRIPTION_UPLOAD_40KB_20_IMAGE_VERIFICATION.md for the
 earlier 40 KB contract (superseded) and its test evidence.
 
 **The per-image budget is a guarantee, not a best-effort target.** The system auto-compresses
@@ -158,7 +158,7 @@ uploads before compression even starts, not about how compressible the content t
   are essentially never reached: JPEG's quantization crushes even genuinely incompressible
   per-pixel noise down to well under the budget once quality drops low enough, and PNG's downscale
   loop converges well before 8px for the same reason. See
-  docs/PRESCRIPTION_UPLOAD_40KB_20_IMAGE_VERIFICATION.md for measured sizes under the earlier 40 KB
+  docs/archive/PRESCRIPTION_UPLOAD_40KB_20_IMAGE_VERIFICATION.md for measured sizes under the earlier 40 KB
   contract, including the deliberately worst-case synthetic-noise fixture.
 - The original format is never converted (PNG stays PNG, JPEG stays JPEG) — only re-compressed —
   so the stored MIME type always matches the originally declared one.

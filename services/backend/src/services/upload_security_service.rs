@@ -25,7 +25,7 @@ const MAX_IMAGE_DIMENSION: u32 = 2000;
 /// 40 KB a phone photo of a prescription page was often unreadable. 600 KiB
 /// keeps a 2000px page sharp at JPEG quality ~75-85 while bounding a full
 /// 20-image consultation at 12 MB. The earlier 40 KB rule is recorded in
-/// docs/PRESCRIPTION_UPLOAD_40KB_20_IMAGE_VERIFICATION.md (superseded).
+/// docs/archive/PRESCRIPTION_UPLOAD_40KB_20_IMAGE_VERIFICATION.md (superseded).
 pub const MAX_PRESCRIPTION_IMAGE_BYTES: usize = 600 * 1024;
 
 /// Profile pictures are shown as small avatars, so they keep the original

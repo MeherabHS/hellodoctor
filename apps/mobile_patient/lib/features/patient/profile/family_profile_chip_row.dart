@@ -6,7 +6,7 @@ import '../../../core/widgets/afya_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import 'profile_models.dart';
 
-/// `prototype/index.html` view-7's "Family Profiles" chip row
+/// `docs/design/prototype/index.html` view-7's "Family Profiles" chip row
 /// (`Rafiq (Self)` / `Amina (Spouse)` / `Zayd (Child)`), made real — the
 /// prototype's own chips are confirmed purely cosmetic (no click handlers),
 /// so this widget is the first real implementation, not a port.

@@ -1,6 +1,6 @@
 name: Backend migration integrity
 
-# Proves the one invariant B-01 (docs/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md
+# Proves the one invariant B-01 (docs/archive/DOCTOR_SYSTEM_FINAL_MULTI_AGENT_AUDIT.md
 # §3) showed was never actually checked anywhere: that every migration in
 # services/backend/migrations applies cleanly, in order, against a genuinely
 # fresh PostgreSQL 16 instance, and that the resulting schema is one the
