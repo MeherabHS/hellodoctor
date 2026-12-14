@@ -44,7 +44,7 @@ pub async fn fixed_code(
         return Ok(None);
     }
     let email = crate::domain::validation::normalize_email(email);
-    if !review.emails.iter().any(|listed| *listed == email) {
+    if !review.emails.contains(&email) {
         return Ok(None);
     }
     if !is_review_user(state, user_id).await? {
