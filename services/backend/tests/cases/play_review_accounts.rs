@@ -122,7 +122,7 @@ async fn review_patient_signs_in_with_the_fixed_code_without_an_email(pool: PgPo
     let email = unique_email("review.patient");
     let (app, pool, transport) = app_with(
         pool,
-        review_config(&[&email], Utc::now() + Duration::days(30)),
+        review_config(&[email.as_str()], Utc::now() + Duration::days(30)),
     )
     .await;
     set_credentials(&pool, PATIENT_USER_ID, &email).await;
@@ -164,7 +164,7 @@ async fn review_challenge_keeps_the_attempt_limit(pool: PgPool) {
     let email = unique_email("review.limit");
     let (app, pool, _) = app_with(
         pool,
-        review_config(&[&email], Utc::now() + Duration::days(30)),
+        review_config(&[email.as_str()], Utc::now() + Duration::days(30)),
     )
     .await;
     set_credentials(&pool, PATIENT_USER_ID, &email).await;
@@ -191,7 +191,7 @@ async fn listed_but_unflagged_account_gets_a_normal_email_code(pool: PgPool) {
     let email = unique_email("listed.only");
     let (app, pool, transport) = app_with(
         pool,
-        review_config(&[&email], Utc::now() + Duration::days(30)),
+        review_config(&[email.as_str()], Utc::now() + Duration::days(30)),
     )
     .await;
     set_credentials(&pool, PATIENT_USER_ID, &email).await;
@@ -212,7 +212,7 @@ async fn flagged_but_unlisted_account_gets_a_normal_email_code(pool: PgPool) {
     let listed = unique_email("someone.else");
     let (app, pool, transport) = app_with(
         pool,
-        review_config(&[&listed], Utc::now() + Duration::days(30)),
+        review_config(&[listed.as_str()], Utc::now() + Duration::days(30)),
     )
     .await;
     set_credentials(&pool, PATIENT_USER_ID, &email).await;
@@ -233,7 +233,7 @@ async fn fixed_code_stops_when_the_review_window_closes(pool: PgPool) {
     let email = unique_email("review.closed");
     let (app, pool, transport) = app_with(
         pool,
-        review_config(&[&email], Utc::now() - Duration::minutes(1)),
+        review_config(&[email.as_str()], Utc::now() - Duration::minutes(1)),
     )
     .await;
     set_credentials(&pool, PATIENT_USER_ID, &email).await;
@@ -254,7 +254,7 @@ async fn review_doctor_signs_in_to_the_care_app_with_the_fixed_code(pool: PgPool
     let email = unique_email("review.doctor");
     let (app, pool, transport) = app_with(
         pool,
-        review_config(&[&email], Utc::now() + Duration::days(30)),
+        review_config(&[email.as_str()], Utc::now() + Duration::days(30)),
     )
     .await;
     set_credentials(&pool, DOCTOR2_USER_ID, &email).await;

@@ -55,7 +55,9 @@ pub fn parse_play_review(
     code: Option<&str>,
     until: Option<&str>,
 ) -> Result<Option<PlayReviewLogin>, &'static str> {
-    let present = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty());
+    fn present(v: Option<&str>) -> Option<&str> {
+        v.map(str::trim).filter(|v| !v.is_empty())
+    }
     match (present(accounts), present(code), present(until)) {
         (None, None, None) => Ok(None),
         (Some(accounts), Some(code), Some(until)) => {
@@ -1518,8 +1520,9 @@ mod startup_mode_tests {
 #[cfg(test)]
 pub(crate) mod remediation_e3_tests {
     use super::{
-        validate_email_configuration, validate_storage_configuration, AppConfig, StorageProvider,
-        STANDARD,
+        parse_play_review, validate_email_configuration, validate_play_review,
+        validate_storage_configuration, AppConfig, PlayReviewLogin, StorageProvider,
+        PLAY_REVIEW_MAX_DAYS, STANDARD,
     };
     use base64::Engine as _;
 
