@@ -111,7 +111,7 @@ async fn patient_verify(
 fn ids(body: &Value) -> Vec<String> {
     body["data"]
         .as_array()
-        .unwrap()
+        .unwrap_or_else(|| panic!("expected a list in `data`, got: {body}"))
         .iter()
         .map(|d| d["id"].as_str().unwrap().to_string())
         .collect()
@@ -568,8 +568,11 @@ async fn review_peer_navigators_and_real_patients_never_meet(pool: PgPool) {
     );
 
     // The review Peer Navigator can only refer to review doctors.
-    let referral =
-        ids(&json_body(get(&app, "/api/v1/peer/referral-doctors", Some(&peer)).await).await);
+    let referral = get(&app, "/api/v1/peer/referral-doctors", Some(&peer)).await;
+    let status = referral.status();
+    let referral = json_body(referral).await;
+    assert_eq!(status, StatusCode::OK, "referral list: {referral}");
+    let referral = ids(&referral);
     assert_eq!(referral, vec![DOCTOR2_PROFILE_ID.to_string()]);
 
     flag(&pool, uid(PATIENT_USER_ID)).await;
