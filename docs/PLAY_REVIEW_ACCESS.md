@@ -52,6 +52,27 @@ it when reading the figures for the review period.
 
 ## Before a review
 
+**On the DigitalOcean droplet, steps 2 and 5 are one script.** Once the
+accounts exist and the new backend is running, `git pull` the repo checkout on
+the droplet, then run:
+
+```bash
+cd <repo>/deploy/single-vm
+sudo bash play-review.sh enable <patient-email> <doctor-email> <peer-email>
+```
+
+The script:
+
+- checks that the migration is applied and that each email is an account
+  with the right role;
+- asks for the code and the end date;
+- flags the accounts and writes the `PLAY_REVIEW_*` lines to the backend env
+  file, keeping a backup;
+- recreates the backend and waits for it to report healthy.
+
+`play-review.sh status` shows the state, and `play-review.sh disable` turns
+the fixed code off.
+
 ### 1. Create the accounts
 
 Use mailboxes you control: each account needs its emailed code once, at
