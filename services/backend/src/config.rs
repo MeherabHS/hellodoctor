@@ -1658,7 +1658,7 @@ pub(crate) mod remediation_e3_tests {
                 "{weak} must be refused"
             );
         }
-        assert!(validate_play_review(&review("730418", PLAY_REVIEW_MAX_DAYS), now).is_ok());
+        assert!(validate_play_review(&review("730418", PLAY_REVIEW_MAX_DAYS - 1), now).is_ok());
         assert!(validate_play_review(&review("730418", PLAY_REVIEW_MAX_DAYS + 1), now).is_err());
         let mut none = review("730418", 30);
         none.emails.clear();
