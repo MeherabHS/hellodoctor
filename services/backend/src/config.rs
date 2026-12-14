@@ -105,9 +105,7 @@ pub fn validate_play_review(
         return Err("PLAY_REVIEW_CODE must not be a repeated or sequential number.");
     }
     if review.until > now + chrono::Duration::days(PLAY_REVIEW_MAX_DAYS) {
-        return Err(
-            "PLAY_REVIEW_UNTIL must be at most 60 days ahead; review access is temporary.",
-        );
+        return Err("PLAY_REVIEW_UNTIL must be at most 60 days ahead; review access is temporary.");
     }
     Ok(())
 }
@@ -1623,7 +1621,9 @@ pub(crate) mod remediation_e3_tests {
     #[test]
     fn play_review_needs_all_three_settings_or_none() {
         assert!(parse_play_review(None, None, None).unwrap().is_none());
-        assert!(parse_play_review(Some(" "), Some(""), None).unwrap().is_none());
+        assert!(parse_play_review(Some(" "), Some(""), None)
+            .unwrap()
+            .is_none());
         assert!(parse_play_review(Some("a@example.test"), Some("730418"), None).is_err());
         assert!(parse_play_review(None, Some("730418"), Some("2027-01-31T21:00:00Z")).is_err());
         assert!(

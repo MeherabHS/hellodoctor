@@ -26,7 +26,10 @@ fn review_config(emails: &[&str], until: DateTime<Utc>) -> AppConfig {
     config
 }
 
-async fn app_with(pool: PgPool, config: AppConfig) -> (axum::Router, PgPool, Arc<CaptureTransport>) {
+async fn app_with(
+    pool: PgPool,
+    config: AppConfig,
+) -> (axum::Router, PgPool, Arc<CaptureTransport>) {
     let (_, pool, mut state) = test_app_and_state_with_config(pool, config).await;
     let transport = capture_transport();
     state.email_transport = transport.clone();
@@ -77,7 +80,11 @@ fn emails_to(transport: &CaptureTransport, email: &str) -> usize {
 }
 
 /// Patient password step; returns the challenge response body.
-async fn patient_login(app: &axum::Router, email: &str, password: &str) -> axum::http::Response<Body> {
+async fn patient_login(
+    app: &axum::Router,
+    email: &str,
+    password: &str,
+) -> axum::http::Response<Body> {
     post(
         app,
         "/api/v1/auth/patient/login",
@@ -87,7 +94,11 @@ async fn patient_login(app: &axum::Router, email: &str, password: &str) -> axum:
     .await
 }
 
-async fn patient_verify(app: &axum::Router, challenge: &Value, code: &str) -> axum::http::Response<Body> {
+async fn patient_verify(
+    app: &axum::Router,
+    challenge: &Value,
+    code: &str,
+) -> axum::http::Response<Body> {
     post(
         app,
         "/api/v1/auth/patient/verify-otp",
@@ -109,8 +120,11 @@ fn ids(body: &Value) -> Vec<String> {
 #[sqlx::test(migrations = "./migrations")]
 async fn review_patient_signs_in_with_the_fixed_code_without_an_email(pool: PgPool) {
     let email = unique_email("review.patient");
-    let (app, pool, transport) =
-        app_with(pool, review_config(&[&email], Utc::now() + Duration::days(30))).await;
+    let (app, pool, transport) = app_with(
+        pool,
+        review_config(&[&email], Utc::now() + Duration::days(30)),
+    )
+    .await;
     set_credentials(&pool, PATIENT_USER_ID, &email).await;
     flag(&pool, uid(PATIENT_USER_ID)).await;
 
@@ -148,8 +162,11 @@ async fn review_patient_signs_in_with_the_fixed_code_without_an_email(pool: PgPo
 #[sqlx::test(migrations = "./migrations")]
 async fn review_challenge_keeps_the_attempt_limit(pool: PgPool) {
     let email = unique_email("review.limit");
-    let (app, pool, _) =
-        app_with(pool, review_config(&[&email], Utc::now() + Duration::days(30))).await;
+    let (app, pool, _) = app_with(
+        pool,
+        review_config(&[&email], Utc::now() + Duration::days(30)),
+    )
+    .await;
     set_credentials(&pool, PATIENT_USER_ID, &email).await;
     flag(&pool, uid(PATIENT_USER_ID)).await;
     let started = json_body(patient_login(&app, &email, REVIEW_PASSWORD).await).await;
@@ -172,8 +189,11 @@ async fn review_challenge_keeps_the_attempt_limit(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn listed_but_unflagged_account_gets_a_normal_email_code(pool: PgPool) {
     let email = unique_email("listed.only");
-    let (app, pool, transport) =
-        app_with(pool, review_config(&[&email], Utc::now() + Duration::days(30))).await;
+    let (app, pool, transport) = app_with(
+        pool,
+        review_config(&[&email], Utc::now() + Duration::days(30)),
+    )
+    .await;
     set_credentials(&pool, PATIENT_USER_ID, &email).await;
     let started = patient_login(&app, &email, REVIEW_PASSWORD).await;
     assert_eq!(started.status(), StatusCode::OK);
@@ -190,8 +210,11 @@ async fn listed_but_unflagged_account_gets_a_normal_email_code(pool: PgPool) {
 async fn flagged_but_unlisted_account_gets_a_normal_email_code(pool: PgPool) {
     let email = unique_email("flagged.only");
     let listed = unique_email("someone.else");
-    let (app, pool, transport) =
-        app_with(pool, review_config(&[&listed], Utc::now() + Duration::days(30))).await;
+    let (app, pool, transport) = app_with(
+        pool,
+        review_config(&[&listed], Utc::now() + Duration::days(30)),
+    )
+    .await;
     set_credentials(&pool, PATIENT_USER_ID, &email).await;
     flag(&pool, uid(PATIENT_USER_ID)).await;
     let started = patient_login(&app, &email, REVIEW_PASSWORD).await;
@@ -208,8 +231,11 @@ async fn flagged_but_unlisted_account_gets_a_normal_email_code(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn fixed_code_stops_when_the_review_window_closes(pool: PgPool) {
     let email = unique_email("review.closed");
-    let (app, pool, transport) =
-        app_with(pool, review_config(&[&email], Utc::now() - Duration::minutes(1))).await;
+    let (app, pool, transport) = app_with(
+        pool,
+        review_config(&[&email], Utc::now() - Duration::minutes(1)),
+    )
+    .await;
     set_credentials(&pool, PATIENT_USER_ID, &email).await;
     flag(&pool, uid(PATIENT_USER_ID)).await;
     let started = patient_login(&app, &email, REVIEW_PASSWORD).await;
@@ -226,8 +252,11 @@ async fn fixed_code_stops_when_the_review_window_closes(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn review_doctor_signs_in_to_the_care_app_with_the_fixed_code(pool: PgPool) {
     let email = unique_email("review.doctor");
-    let (app, pool, transport) =
-        app_with(pool, review_config(&[&email], Utc::now() + Duration::days(30))).await;
+    let (app, pool, transport) = app_with(
+        pool,
+        review_config(&[&email], Utc::now() + Duration::days(30)),
+    )
+    .await;
     set_credentials(&pool, DOCTOR2_USER_ID, &email).await;
     flag(&pool, uid(DOCTOR2_USER_ID)).await;
     let started = post(
@@ -280,7 +309,10 @@ async fn review_doctors_and_real_patients_never_meet(pool: PgPool) {
     )
     .await;
     assert_eq!(made.status(), StatusCode::CREATED);
-    let review_slot = json_body(made).await["data"]["id"].as_str().unwrap().to_string();
+    let review_slot = json_body(made).await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let real_slot = schedule_slot_fixture(&app, &pool, "AVAILABLE", 0).await;
 
     // A real patient never sees or books the review doctor.
@@ -288,19 +320,26 @@ async fn review_doctors_and_real_patients_never_meet(pool: PgPool) {
     assert!(listed.contains(&DOCTOR1_PROFILE_ID.to_string()));
     assert!(!listed.contains(&DOCTOR2_PROFILE_ID.to_string()));
     assert_eq!(
-        get(&app, &format!("/api/v1/doctors/{DOCTOR2_PROFILE_ID}"), Some(&patient))
-            .await
-            .status(),
+        get(
+            &app,
+            &format!("/api/v1/doctors/{DOCTOR2_PROFILE_ID}"),
+            Some(&patient)
+        )
+        .await
+        .status(),
         StatusCode::NOT_FOUND
     );
     let slots = json_body(
-        get(&app, &format!("/api/v1/doctors/{DOCTOR2_PROFILE_ID}/slots"), Some(&patient)).await,
+        get(
+            &app,
+            &format!("/api/v1/doctors/{DOCTOR2_PROFILE_ID}/slots"),
+            Some(&patient),
+        )
+        .await,
     )
     .await;
     assert!(slots["data"].as_array().unwrap().is_empty());
-    let booking = |doctor: &str, slot: &str| {
-        serde_json::json!({"doctor_id": doctor, "slot_id": slot, "modality": "VIDEO"})
-    };
+    let booking = |doctor: &str, slot: &str| serde_json::json!({"doctor_id": doctor, "slot_id": slot, "modality": "VIDEO"});
     assert_eq!(
         post_idem(
             &app,
@@ -323,7 +362,10 @@ async fn review_doctors_and_real_patients_never_meet(pool: PgPool) {
     )
     .await;
     assert_eq!(asked.status(), StatusCode::CREATED);
-    let real_question = json_body(asked).await["data"]["id"].as_str().unwrap().to_string();
+    let real_question = json_body(asked).await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let seen_by = |token: String| {
         let app = app.clone();
         async move {
@@ -331,8 +373,11 @@ async fn review_doctors_and_real_patients_never_meet(pool: PgPool) {
         }
     };
     assert!(seen_by(real_doctor.clone()).await.contains(&real_question));
-    assert!(!seen_by(review_doctor.clone()).await.contains(&real_question));
-    let answer = serde_json::json!({"answer_text": "Follow the schedule on your prescription label."});
+    assert!(!seen_by(review_doctor.clone())
+        .await
+        .contains(&real_question));
+    let answer =
+        serde_json::json!({"answer_text": "Follow the schedule on your prescription label."});
     assert_eq!(
         post(
             &app,
@@ -356,7 +401,10 @@ async fn review_doctors_and_real_patients_never_meet(pool: PgPool) {
     )
     .await;
     assert_eq!(draft.status(), StatusCode::OK);
-    let draft_id = json_body(draft).await["data"]["id"].as_str().unwrap().to_string();
+    let draft_id = json_body(draft).await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_eq!(
         post(
             &app,
@@ -398,7 +446,10 @@ async fn review_doctors_and_real_patients_never_meet(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(real_slot_status, "AVAILABLE", "the real doctor's slot is untouched");
+    assert_eq!(
+        real_slot_status, "AVAILABLE",
+        "the real doctor's slot is untouched"
+    );
     assert_eq!(
         post_idem(
             &app,
@@ -422,7 +473,10 @@ async fn review_doctors_and_real_patients_never_meet(pool: PgPool) {
     )
     .await;
     assert_eq!(asked.status(), StatusCode::CREATED);
-    let review_question = json_body(asked).await["data"]["id"].as_str().unwrap().to_string();
+    let review_question = json_body(asked).await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let cohort: bool =
         sqlx::query_scalar("SELECT review_cohort FROM health_questions WHERE id = $1")
             .bind(uid(&review_question))
@@ -430,7 +484,9 @@ async fn review_doctors_and_real_patients_never_meet(pool: PgPool) {
             .await
             .unwrap();
     assert!(cohort);
-    assert!(!seen_by(real_doctor.clone()).await.contains(&review_question));
+    assert!(!seen_by(real_doctor.clone())
+        .await
+        .contains(&review_question));
     assert_eq!(
         post(
             &app,
@@ -442,7 +498,9 @@ async fn review_doctors_and_real_patients_never_meet(pool: PgPool) {
         .status(),
         StatusCode::CONFLICT
     );
-    assert!(seen_by(review_doctor.clone()).await.contains(&review_question));
+    assert!(seen_by(review_doctor.clone())
+        .await
+        .contains(&review_question));
     assert_eq!(
         post(
             &app,
@@ -458,7 +516,10 @@ async fn review_doctors_and_real_patients_never_meet(pool: PgPool) {
     let feed = |token: String| {
         let app = app.clone();
         async move {
-            ids(&json_body(get(&app, "/api/v1/patients/me/qna/questions", Some(&token)).await).await)
+            ids(
+                &json_body(get(&app, "/api/v1/patients/me/qna/questions", Some(&token)).await)
+                    .await,
+            )
         }
     };
     assert!(!feed(real_patient).await.contains(&review_question));
@@ -471,33 +532,44 @@ async fn review_peer_navigators_and_real_patients_never_meet(pool: PgPool) {
     let email = unique_email("review.peer");
     let (peer, peer_id, slots) =
         approved_peer_with_slots(&app, &pool, &email, "+254711220091", 2).await;
-    let peer_user: Uuid =
-        sqlx::query_scalar("SELECT user_id FROM peer_profiles WHERE id = $1")
-            .bind(uid(&peer_id))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let peer_user: Uuid = sqlx::query_scalar("SELECT user_id FROM peer_profiles WHERE id = $1")
+        .bind(uid(&peer_id))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     flag(&pool, peer_user).await;
     flag(&pool, uid(DOCTOR2_USER_ID)).await;
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let request = |slot: &str| {
-        serde_json::json!({"slot_id": slot, "support_type": "CHAT", "topic": "Staying on track with my PrEP"})
-    };
+    let request = |slot: &str| serde_json::json!({"slot_id": slot, "support_type": "CHAT", "topic": "Staying on track with my PrEP"});
 
-    assert!(!ids(&json_body(get(&app, "/api/v1/peers", Some(&patient)).await).await)
-        .contains(&peer_id));
-    let open = json_body(get(&app, &format!("/api/v1/peers/{peer_id}/slots"), Some(&patient)).await)
-        .await;
+    assert!(
+        !ids(&json_body(get(&app, "/api/v1/peers", Some(&patient)).await).await).contains(&peer_id)
+    );
+    let open = json_body(
+        get(
+            &app,
+            &format!("/api/v1/peers/{peer_id}/slots"),
+            Some(&patient),
+        )
+        .await,
+    )
+    .await;
     assert!(open["data"].as_array().unwrap().is_empty());
     assert_eq!(
-        post(&app, "/api/v1/peer-requests", Some(&patient), &request(&slots[0]))
-            .await
-            .status(),
+        post(
+            &app,
+            "/api/v1/peer-requests",
+            Some(&patient),
+            &request(&slots[0])
+        )
+        .await
+        .status(),
         StatusCode::CONFLICT
     );
 
     // The review Peer Navigator can only refer to review doctors.
-    let referral = ids(&json_body(get(&app, "/api/v1/peer/referral-doctors", Some(&peer)).await).await);
+    let referral =
+        ids(&json_body(get(&app, "/api/v1/peer/referral-doctors", Some(&peer)).await).await);
     assert_eq!(referral, vec![DOCTOR2_PROFILE_ID.to_string()]);
 
     flag(&pool, uid(PATIENT_USER_ID)).await;
@@ -506,9 +578,14 @@ async fn review_peer_navigators_and_real_patients_never_meet(pool: PgPool) {
         vec![peer_id.clone()]
     );
     assert_eq!(
-        post(&app, "/api/v1/peer-requests", Some(&patient), &request(&slots[0]))
-            .await
-            .status(),
+        post(
+            &app,
+            "/api/v1/peer-requests",
+            Some(&patient),
+            &request(&slots[0])
+        )
+        .await
+        .status(),
         StatusCode::CREATED
     );
 }
@@ -544,7 +621,10 @@ async fn review_flag_is_out_of_the_api_roles_reach_and_cohorts_are_fixed(pool: P
             .await
             .unwrap()
     };
-    assert!(cohort(pool.clone()).await, "set from the author, not the insert");
+    assert!(
+        cohort(pool.clone()).await,
+        "set from the author, not the insert"
+    );
     sqlx::query("UPDATE health_questions SET review_cohort = false WHERE id = $1")
         .bind(id)
         .execute(&pool)
