@@ -1118,8 +1118,10 @@ pub async fn create_request(
         .await?
         .ok_or_else(|| AppError::Conflict("This Peer Navigator is not available.".into()))?;
     // Google Play review accounts and real users never meet
-    // (services::play_review).
-    if crate::services::play_review::is_review_user(&state, peer_user).await? != review {
+    // (services::play_review). Checked on this transaction's connection, and
+    // the transaction is rolled back before refusing.
+    if crate::services::play_review::is_review_user_in(&mut *tx, peer_user).await? != review {
+        tx.rollback().await?;
         return Err(AppError::Conflict(
             "This Peer Navigator is not available.".into(),
         ));

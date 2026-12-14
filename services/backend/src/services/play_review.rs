@@ -23,9 +23,18 @@ use chrono::Utc;
 
 /// Whether `user_id` belongs to the review group. Unknown ids are `false`.
 pub async fn is_review_user(state: &AppState, user_id: UserId) -> Result<bool, AppError> {
+    is_review_user_in(&state.db, user_id).await
+}
+
+/// [`is_review_user`] on a connection the caller already holds, so a
+/// request with an open transaction does not take a second pool connection.
+pub async fn is_review_user_in<'e, E: sqlx::PgExecutor<'e>>(
+    executor: E,
+    user_id: UserId,
+) -> Result<bool, AppError> {
     Ok(sqlx::query_scalar("SELECT is_play_review_user($1)")
         .bind(user_id)
-        .fetch_one(&state.db)
+        .fetch_one(executor)
         .await?)
 }
 
