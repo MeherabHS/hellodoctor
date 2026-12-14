@@ -290,6 +290,7 @@ pub async fn refer(
             "Write a short reason for the referral (at least 10 characters).".into(),
         ));
     }
+    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
     let mut tx = state.begin_authed(&ctx).await?;
     let (request_id, patient, peer, status): (Uuid, UserId, UserId, String) = sqlx::query_as(
         "SELECT r.id, c.patient_user_id, c.peer_user_id, r.status \
@@ -309,9 +310,11 @@ pub async fn refer(
     }
     let doctor_name: String = sqlx::query_scalar(
         "SELECT full_name FROM doctor_public_directory \
-         WHERE id = $1 AND professional_verification_status = 'VERIFIED' AND account_active",
+         WHERE id = $1 AND professional_verification_status = 'VERIFIED' AND account_active \
+           AND review_account = $2",
     )
     .bind(body.doctor_id)
+    .bind(review)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Doctor not found.".into()))?;

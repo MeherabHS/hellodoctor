@@ -33,6 +33,85 @@ impl StorageProvider {
 pub const LOCAL_STORAGE_CLINICAL_DIR: &str = "clinical";
 pub const LOCAL_STORAGE_ARTICLE_MEDIA_DIR: &str = "article-media";
 
+/// Google Play review sign-in (docs/PLAY_REVIEW_ACCESS.md): the listed
+/// accounts, which must also carry `users.is_play_review`, take `code`
+/// instead of an emailed code until `until`. Never printed (see `Debug`).
+#[derive(Clone)]
+pub struct PlayReviewLogin {
+    /// Normalised (lower-case) email addresses.
+    pub emails: Vec<String>,
+    pub code: String,
+    pub until: chrono::DateTime<chrono::Utc>,
+}
+
+/// Longest review window the server accepts: review access is temporary.
+pub const PLAY_REVIEW_MAX_DAYS: i64 = 60;
+
+/// Reads `PLAY_REVIEW_ACCOUNTS` (comma-separated emails), `PLAY_REVIEW_CODE`
+/// and `PLAY_REVIEW_UNTIL` (RFC 3339, e.g. `2027-01-31T21:00:00Z`). All
+/// three or none; anything else stops startup.
+pub fn parse_play_review(
+    accounts: Option<&str>,
+    code: Option<&str>,
+    until: Option<&str>,
+) -> Result<Option<PlayReviewLogin>, &'static str> {
+    fn present(v: Option<&str>) -> Option<&str> {
+        v.map(str::trim).filter(|v| !v.is_empty())
+    }
+    match (present(accounts), present(code), present(until)) {
+        (None, None, None) => Ok(None),
+        (Some(accounts), Some(code), Some(until)) => {
+            let until = chrono::DateTime::parse_from_rfc3339(until)
+                .map_err(|_| {
+                    "PLAY_REVIEW_UNTIL must be an RFC 3339 time, e.g. 2027-01-31T21:00:00Z."
+                })?
+                .with_timezone(&chrono::Utc);
+            Ok(Some(PlayReviewLogin {
+                emails: accounts
+                    .split(',')
+                    .map(crate::domain::validation::normalize_email)
+                    .filter(|e| !e.is_empty())
+                    .collect(),
+                code: code.to_owned(),
+                until,
+            }))
+        }
+        _ => Err(
+            "PLAY_REVIEW_ACCOUNTS, PLAY_REVIEW_CODE and PLAY_REVIEW_UNTIL must be set together.",
+        ),
+    }
+}
+
+/// Startup rules for the review sign-in. `now` is a parameter for tests.
+pub fn validate_play_review(
+    review: &PlayReviewLogin,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), &'static str> {
+    if review.emails.is_empty() || review.emails.len() > 5 {
+        return Err("PLAY_REVIEW_ACCOUNTS must list 1 to 5 email addresses.");
+    }
+    if review
+        .emails
+        .iter()
+        .any(|e| crate::domain::validation::validate_email(e).is_err())
+    {
+        return Err("PLAY_REVIEW_ACCOUNTS contains an invalid email address.");
+    }
+    let code = review.code.as_bytes();
+    if code.len() != 6 || !code.iter().all(u8::is_ascii_digit) {
+        return Err("PLAY_REVIEW_CODE must be exactly 6 digits.");
+    }
+    let ascending = code.windows(2).all(|w| w[1] == w[0] + 1);
+    let descending = code.windows(2).all(|w| w[0] == w[1] + 1);
+    if code.iter().all(|d| *d == code[0]) || ascending || descending {
+        return Err("PLAY_REVIEW_CODE must not be a repeated or sequential number.");
+    }
+    if review.until > now + chrono::Duration::days(PLAY_REVIEW_MAX_DAYS) {
+        return Err("PLAY_REVIEW_UNTIL must be at most 60 days ahead; review access is temporary.");
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct AppConfig {
     pub port: u16,
@@ -223,6 +302,8 @@ pub struct AppConfig {
     /// `https://admin.example` (the email links to `{url}/invite?token=…`).
     /// Required, with email delivery, to send invitations outside development.
     pub email_admin_web_url: Option<String>,
+    /// Google Play review sign-in; `None` (the default) turns it off.
+    pub play_review: Option<PlayReviewLogin>,
 }
 
 /// Remediation E3: hand-written in place of `#[derive(Debug)]` so credential
@@ -416,6 +497,16 @@ impl std::fmt::Debug for AppConfig {
             .field("email_patient_app_url", &self.email_patient_app_url)
             .field("email_doctor_portal_url", &self.email_doctor_portal_url)
             .field("email_admin_web_url", &self.email_admin_web_url)
+            .field(
+                "play_review",
+                &self.play_review.as_ref().map(|r| {
+                    format!(
+                        "{} account(s) until {}; code <redacted>",
+                        r.emails.len(),
+                        r.until.to_rfc3339()
+                    )
+                }),
+            )
             .finish()
     }
 }
@@ -701,6 +792,12 @@ impl AppConfig {
             email_admin_web_url: env::var("EMAIL_ADMIN_WEB_URL")
                 .ok()
                 .filter(|v| !v.trim().is_empty()),
+            play_review: parse_play_review(
+                env::var("PLAY_REVIEW_ACCOUNTS").ok().as_deref(),
+                env::var("PLAY_REVIEW_CODE").ok().as_deref(),
+                env::var("PLAY_REVIEW_UNTIL").ok().as_deref(),
+            )
+            .unwrap_or_else(|error| panic!("FATAL: {error}")),
         };
         config
             .validate_public_exposure()
@@ -840,6 +937,9 @@ impl AppConfig {
         }
         validate_erasure_journal_configuration(self)?;
         validate_email_configuration(self)?;
+        if let Some(review) = &self.play_review {
+            validate_play_review(review, chrono::Utc::now())?;
+        }
         if self.password_reset_enabled {
             validate_password_reset_policy(
                 true,
@@ -1420,8 +1520,9 @@ mod startup_mode_tests {
 #[cfg(test)]
 pub(crate) mod remediation_e3_tests {
     use super::{
-        validate_email_configuration, validate_storage_configuration, AppConfig, StorageProvider,
-        STANDARD,
+        parse_play_review, validate_email_configuration, validate_play_review,
+        validate_storage_configuration, AppConfig, PlayReviewLogin, StorageProvider,
+        PLAY_REVIEW_MAX_DAYS, STANDARD,
     };
     use base64::Engine as _;
 
@@ -1504,7 +1605,70 @@ pub(crate) mod remediation_e3_tests {
             email_patient_app_url: Some("https://app.hellodoctor.asia".into()),
             email_doctor_portal_url: Some("https://doctor.hellodoctor.asia".into()),
             email_admin_web_url: Some("https://admin.afyamkononi.app".into()),
+            play_review: Some(PlayReviewLogin {
+                emails: vec!["review.patient@example.test".into()],
+                code: "730418".into(),
+                until: chrono::Utc::now() + chrono::Duration::days(10),
+            }),
         }
+    }
+
+    fn review(code: &str, days: i64) -> PlayReviewLogin {
+        PlayReviewLogin {
+            emails: vec!["review.patient@example.test".into()],
+            code: code.into(),
+            until: chrono::Utc::now() + chrono::Duration::days(days),
+        }
+    }
+
+    #[test]
+    fn play_review_needs_all_three_settings_or_none() {
+        assert!(parse_play_review(None, None, None).unwrap().is_none());
+        assert!(parse_play_review(Some(" "), Some(""), None)
+            .unwrap()
+            .is_none());
+        assert!(parse_play_review(Some("a@example.test"), Some("730418"), None).is_err());
+        assert!(parse_play_review(None, Some("730418"), Some("2027-01-31T21:00:00Z")).is_err());
+        assert!(
+            parse_play_review(Some("a@example.test"), Some("730418"), Some("31/01/2027")).is_err()
+        );
+        let parsed = parse_play_review(
+            Some(" Review.Patient@Example.test , review.doctor@example.test,"),
+            Some("730418"),
+            Some("2027-01-31T21:00:00Z"),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            parsed.emails,
+            vec!["review.patient@example.test", "review.doctor@example.test"]
+        );
+        assert_eq!(parsed.until.to_rfc3339(), "2027-01-31T21:00:00+00:00");
+    }
+
+    #[test]
+    fn play_review_rejects_weak_codes_long_windows_and_bad_lists() {
+        let now = chrono::Utc::now();
+        assert!(validate_play_review(&review("730418", 30), now).is_ok());
+        for weak in [
+            "000000", "999999", "123456", "654321", "345678", "73041", "7304189", "73041a",
+        ] {
+            assert!(
+                validate_play_review(&review(weak, 30), now).is_err(),
+                "{weak} must be refused"
+            );
+        }
+        assert!(validate_play_review(&review("730418", PLAY_REVIEW_MAX_DAYS - 1), now).is_ok());
+        assert!(validate_play_review(&review("730418", PLAY_REVIEW_MAX_DAYS + 1), now).is_err());
+        let mut none = review("730418", 30);
+        none.emails.clear();
+        assert!(validate_play_review(&none, now).is_err());
+        let mut six = review("730418", 30);
+        six.emails = (0..6).map(|i| format!("r{i}@example.test")).collect();
+        assert!(validate_play_review(&six, now).is_err());
+        let mut bad = review("730418", 30);
+        bad.emails = vec!["not-an-email".into()];
+        assert!(validate_play_review(&bad, now).is_err());
     }
 
     #[test]
@@ -1542,6 +1706,9 @@ pub(crate) mod remediation_e3_tests {
         // bytes) rather than a literal marker string, but must still be
         // redacted rather than printed in full.
         assert!(!formatted.contains(&cfg.storage_encryption_key_b64));
+        // The Play review code, and which accounts take it.
+        assert!(!formatted.contains("730418"));
+        assert!(!formatted.contains("review.patient@example.test"));
         // Non-secret diagnostic fields remain visible for operability.
         assert!(formatted.contains("PUBLIC_KEY_VISIBLE_888888"));
         assert!(formatted.contains("agora-app-id-visible"));

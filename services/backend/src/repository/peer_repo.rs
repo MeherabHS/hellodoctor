@@ -297,32 +297,41 @@ pub async fn cancel_open_slot<'e, E: PgExecutor<'e>>(
 }
 
 /// Approved peers with their next open slot, for patients.
+/// `review` is the caller's group (services::play_review): only Peer
+/// Navigators in the same group are listed.
 pub async fn directory<'e, E: PgExecutor<'e>>(
     executor: E,
+    review: bool,
 ) -> Result<Vec<PeerDirectoryEntry>, sqlx::Error> {
     sqlx::query_as::<_, PeerDirectoryEntry>(
         "SELECT p.id, p.full_name, p.county, p.organization, p.bio, \
                 (SELECT min(s.start_time) FROM peer_slots s \
                   WHERE s.peer_id = p.id AND s.status = 'AVAILABLE' AND s.start_time > clock_timestamp()) AS next_available \
          FROM peer_profiles p WHERE p.approval_status = 'APPROVED' \
+           AND is_play_review_user(p.user_id) = $1 \
          ORDER BY next_available NULLS LAST, p.full_name LIMIT 200",
     )
+    .bind(review)
     .fetch_all(executor)
     .await
 }
 
-/// A peer's open, future slots, for patients.
+/// A peer's open, future slots, for patients in the same group
+/// (services::play_review).
 pub async fn open_slots<'e, E: PgExecutor<'e>>(
     executor: E,
     peer_id: Uuid,
+    review: bool,
 ) -> Result<Vec<PeerSlot>, sqlx::Error> {
     sqlx::query_as::<_, PeerSlot>(
         "SELECT s.id, s.peer_id, s.start_time, s.end_time, s.status FROM peer_slots s \
          JOIN peer_profiles p ON p.id = s.peer_id AND p.approval_status = 'APPROVED' \
          WHERE s.peer_id = $1 AND s.status = 'AVAILABLE' AND s.start_time > clock_timestamp() \
+           AND is_play_review_user(p.user_id) = $2 \
          ORDER BY s.start_time LIMIT 300",
     )
     .bind(peer_id)
+    .bind(review)
     .fetch_all(executor)
     .await
 }

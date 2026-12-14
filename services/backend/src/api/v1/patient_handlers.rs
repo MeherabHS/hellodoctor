@@ -659,6 +659,9 @@ pub async fn list_answered_questions(
     abac::authorize(&ctx, Action::PatientRead)?;
     let limit = q.limit.unwrap_or(30).clamp(1, 100);
     let offset = q.offset.unwrap_or(0).max(0);
+    // Questions from Google Play review accounts never reach real patients
+    // (services::play_review); review accounts also read the public feed.
+    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
     let mut tx = state.begin_authed(&ctx).await?;
     let rows = sqlx::query(
         "SELECT q.id, q.question_text, q.category, q.status, q.created_at, a.answer_text, \
@@ -667,13 +670,15 @@ pub async fn list_answered_questions(
          FROM health_questions q \
          LEFT JOIN health_answers a ON a.question_id = q.id \
          LEFT JOIN doctor_public_directory d ON d.id = a.doctor_id \
-         WHERE (q.status = 'ANSWERED' AND COALESCE(a.audit_status, 'UNREVIEWED') <> 'FLAGGED') \
-            OR ($3 AND q.id IN (SELECT id FROM patient_owned_open_question_ids())) \
+         WHERE ((q.status = 'ANSWERED' AND COALESCE(a.audit_status, 'UNREVIEWED') <> 'FLAGGED') \
+            OR ($3 AND q.id IN (SELECT id FROM patient_owned_open_question_ids()))) \
+           AND (NOT q.review_cohort OR $4) \
          ORDER BY COALESCE(a.created_at,q.created_at) DESC, q.id LIMIT $1 OFFSET $2",
     )
     .bind(limit)
     .bind(offset)
     .bind(q.include_own_open.unwrap_or(false))
+    .bind(review)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;

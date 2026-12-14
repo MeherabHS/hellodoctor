@@ -390,7 +390,7 @@ async fn peer_endpoints_are_isolated_by_role(pool: PgPool) {
 }
 
 /// An approved peer with `n` open slots; returns (peer token, peer id, slot ids).
-async fn approved_peer_with_slots(
+pub(super) async fn approved_peer_with_slots(
     app: &axum::Router,
     pool: &PgPool,
     email: &str,

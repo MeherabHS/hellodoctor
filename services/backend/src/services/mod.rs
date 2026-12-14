@@ -24,6 +24,7 @@ pub mod notification_service;
 pub mod notification_transport;
 pub mod password_reset_service;
 pub mod peer_call_service;
+pub mod play_review;
 pub mod prescription_service;
 pub mod profile_picture_service;
 pub mod security_retention;

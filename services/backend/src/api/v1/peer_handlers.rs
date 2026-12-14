@@ -535,8 +535,9 @@ pub async fn directory(
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::PatientRead)?;
+    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
     let mut tx = state.begin_authed(&ctx).await?;
-    let peers = peer_repo::directory(&mut *tx).await?;
+    let peers = peer_repo::directory(&mut *tx, review).await?;
     tx.commit().await?;
     Ok(ok(peers))
 }
@@ -548,8 +549,9 @@ pub async fn peer_open_slots(
     Path(peer_id): Path<Uuid>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::PatientRead)?;
+    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
     let mut tx = state.begin_authed(&ctx).await?;
-    let slots = peer_repo::open_slots(&mut *tx, peer_id).await?;
+    let slots = peer_repo::open_slots(&mut *tx, peer_id, review).await?;
     tx.commit().await?;
     Ok(ok(slots))
 }
@@ -616,6 +618,8 @@ pub async fn referral_doctors(
     }
     let search = optional_text(query.search.as_deref(), 80, "Search")?;
     let specialty = optional_text(query.specialty.as_deref(), 80, "Specialty")?;
+    // Only doctors in the Peer Navigator's own group (services::play_review).
+    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
     let mut tx = state.begin_authed(&ctx).await?;
     let doctors: Vec<ReferralDoctor> = sqlx::query_as(
         "SELECT d.id, d.full_name, d.primary_specialty, d.current_hospital, \
@@ -625,6 +629,7 @@ pub async fn referral_doctors(
                     AND s.start_time > clock_timestamp()) AS next_available \
          FROM doctor_public_directory d \
          WHERE d.professional_verification_status = 'VERIFIED' AND d.account_active \
+           AND d.review_account = $3 \
            AND ($1::text IS NULL OR d.full_name ILIKE '%' || $1 || '%' \
                 OR d.primary_specialty ILIKE '%' || $1 || '%') \
            AND ($2::text IS NULL OR lower(d.primary_specialty) = lower($2)) \
@@ -632,6 +637,7 @@ pub async fn referral_doctors(
     )
     .bind(search)
     .bind(specialty)
+    .bind(review)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1091,6 +1097,7 @@ pub async fn create_request(
     };
     let topic = text_field(&body.topic, 3, 300, "Topic")?;
     let patient_id = ctx.patient_profile_id(&state).await?;
+    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
     let mut tx = state.begin_authed(&ctx).await?;
     let profile = crate::repository::patient_repo::find_by_id(&mut *tx, patient_id)
         .await?
@@ -1110,6 +1117,15 @@ pub async fn create_request(
     let peer_user = peer_repo::approved_peer_user(&mut *tx, peer_id)
         .await?
         .ok_or_else(|| AppError::Conflict("This Peer Navigator is not available.".into()))?;
+    // Google Play review accounts and real users never meet
+    // (services::play_review). Checked on this transaction's connection, and
+    // the transaction is rolled back before refusing.
+    if crate::services::play_review::is_review_user_in(&mut *tx, peer_user).await? != review {
+        tx.rollback().await?;
+        return Err(AppError::Conflict(
+            "This Peer Navigator is not available.".into(),
+        ));
+    }
     let id = Uuid::new_v4();
     let display = peer_display_name(&profile.full_name);
     let age = peer_age_range(profile.date_of_birth, Utc::now().date_naive());
