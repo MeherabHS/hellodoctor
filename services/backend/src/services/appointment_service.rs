@@ -46,6 +46,13 @@ impl AppointmentService {
                 "This Doctor is awaiting professional verification.".into(),
             ));
         }
+        // Google Play review accounts and real users never book each other
+        // (services::play_review); the doctor is reported as missing.
+        if doctor.review_account
+            != crate::services::play_review::is_review_user(state, ctx.user_id).await?
+        {
+            return Err(AppError::NotFound("Doctor profile not found.".into()));
+        }
 
         let mut tx = state.begin_authed_as(ctx, DbRole::PaymentWorker).await?;
 

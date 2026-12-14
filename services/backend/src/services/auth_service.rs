@@ -183,13 +183,26 @@ impl AuthService {
                 }
             }
         }
-        if state.config.environment != "development" && !state.config.email_configured() {
+        // Google Play review accounts sign in with a fixed code and no email
+        // (services::play_review); only after the password matched.
+        let review_code = match (register, existing_id) {
+            (false, Some(user_id)) => {
+                crate::services::play_review::fixed_code(state, user_id, &email).await?
+            }
+            _ => None,
+        };
+        if review_code.is_none()
+            && state.config.environment != "development"
+            && !state.config.email_configured()
+        {
             return Err(AppError::Conflict(
                 "Email OTP delivery is not configured.".into(),
             ));
         }
         abuse::otp_delivery(state, &email).await?;
-        let code = crypto::generate_numeric_code(6);
+        let code = review_code
+            .clone()
+            .unwrap_or_else(|| crypto::generate_numeric_code(6));
         let token = Uuid::new_v4().to_string();
         let password_hash = if register {
             Some(crypto::hash_password_async(password.to_owned()).await?)
@@ -210,6 +223,19 @@ impl AuthService {
             profile,
         )
         .await?;
+        if let (Some(_), Some(user_id)) = (&review_code, existing_id) {
+            if let Err(error) =
+                crate::services::play_review::audit_fixed_code(state, user_id, UserRole::Patient)
+                    .await
+            {
+                patient_auth_repo::delete(&state.auth_db, &token).await?;
+                return Err(error);
+            }
+            let debug_code = (state.config.environment == "development"
+                && state.config.dev_auth_otp_enabled)
+                .then_some(code);
+            return Ok((token, MFA_CHALLENGE_TTL_SECONDS, debug_code));
+        }
         let first_name = if register {
             profile
                 .map(|p| p.full_name.as_str())
@@ -593,14 +619,21 @@ impl AuthService {
             return Err(invalid_credentials());
         }
 
-        if state.config.environment != "development" && !state.config.email_configured() {
+        // Google Play review accounts (services::play_review).
+        let review_code = crate::services::play_review::fixed_code(state, user.id, email).await?;
+        if review_code.is_none()
+            && state.config.environment != "development"
+            && !state.config.email_configured()
+        {
             return Err(AppError::Conflict(
                 "Email verification is temporarily unavailable.".into(),
             ));
         }
 
         abuse::otp_delivery(state, email).await?;
-        let code = crypto::generate_numeric_code(6);
+        let code = review_code
+            .clone()
+            .unwrap_or_else(|| crypto::generate_numeric_code(6));
         let code_hash = crypto::hash_code(&code);
         let token = Uuid::new_v4().to_string();
         let expires_at = Utc::now() + Duration::seconds(MFA_CHALLENGE_TTL_SECONDS);
@@ -612,6 +645,20 @@ impl AuthService {
             expires_at,
         )
         .await?;
+
+        if review_code.is_some() {
+            if let Err(error) =
+                crate::services::play_review::audit_fixed_code(state, user.id, care.user_role())
+                    .await
+            {
+                session_repo::delete_pending_challenge(&state.auth_db, &token).await?;
+                return Err(error);
+            }
+            let debug_code = (state.config.environment == "development"
+                && state.config.dev_auth_otp_enabled)
+                .then_some(code);
+            return Ok((token, debug_code));
+        }
 
         let first_name = display_name
             .split_whitespace()

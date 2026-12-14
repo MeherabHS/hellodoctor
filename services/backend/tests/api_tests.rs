@@ -104,6 +104,8 @@ mod patient_legal_v2_1;
 mod patient_quizzes;
 #[path = "cases/peer_navigators.rs"]
 mod peer_navigators;
+#[path = "cases/play_review_accounts.rs"]
+mod play_review_accounts;
 #[path = "cases/pool_pressure.rs"]
 mod pool_pressure;
 #[path = "cases/profile_pictures.rs"]
@@ -322,6 +324,7 @@ fn test_config() -> AppConfig {
         email_patient_app_url: Some("https://app.hellodoctor.asia".into()),
         email_doctor_portal_url: Some("https://doctor.hellodoctor.asia".into()),
         email_admin_web_url: Some("https://admin.afyamkononi.app".into()),
+        play_review: None,
     }
 }
 

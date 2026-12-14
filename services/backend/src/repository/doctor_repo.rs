@@ -29,6 +29,9 @@ pub struct PublicDoctorProfile {
     /// are fetched through `GET /doctors/:id/photo`.
     pub profile_picture_size_bytes: Option<i32>,
     pub profile_picture_updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Google Play review account (services::play_review); never sent to clients.
+    #[serde(skip)]
+    pub review_account: bool,
 }
 
 /// Private object-storage reference for a profile picture — the raw
@@ -291,14 +294,18 @@ pub async fn list_pending_verifications<'e, E: PgExecutor<'e>>(
 
 // ---- Schedule slots ----
 
+/// `review` is the caller's group (services::play_review): a doctor in the
+/// other group has no open slots for them.
 pub async fn list_slots_for_doctor<'e, E: PgExecutor<'e>>(
     executor: E,
     doctor_id: DoctorProfileId,
+    review: bool,
 ) -> Result<Vec<ScheduleSlot>, sqlx::Error> {
     sqlx::query_as::<_, ScheduleSlot>(
-        "SELECT id, doctor_id, start_time, end_time, status, created_at FROM doctor_schedule_slots WHERE doctor_id = $1 AND status = 'AVAILABLE' AND start_time > clock_timestamp() AND EXISTS (SELECT 1 FROM doctor_public_directory d WHERE d.id=$1 AND d.professional_verification_status='VERIFIED') ORDER BY start_time",
+        "SELECT id, doctor_id, start_time, end_time, status, created_at FROM doctor_schedule_slots WHERE doctor_id = $1 AND status = 'AVAILABLE' AND start_time > clock_timestamp() AND EXISTS (SELECT 1 FROM doctor_public_directory d WHERE d.id=$1 AND d.professional_verification_status='VERIFIED' AND d.review_account=$2) ORDER BY start_time",
     )
     .bind(doctor_id)
+    .bind(review)
     .fetch_all(executor)
     .await
 }

@@ -391,6 +391,15 @@ async fn transition(
 ) -> Result<Json<serde_json::Value>, AppError> {
     abac::authorize(ctx, Action::DoctorArticles)?;
     let author = ctx.verified_doctor_profile_id(state).await?;
+    // Articles reach every patient, so Google Play review accounts cannot
+    // publish (services::play_review).
+    if status == ArticleStatus::Published
+        && crate::services::play_review::is_review_user(state, ctx.user_id).await?
+    {
+        return Err(AppError::Forbidden(
+            "Publishing is turned off for Google Play review accounts.".into(),
+        ));
+    }
     let mut tx = state.begin_authed(ctx).await?;
     let changed=sqlx::query("UPDATE doctor_articles SET status=$1,version=version+1,updated_at=NOW(),published_at=CASE WHEN $1='PUBLISHED' THEN COALESCE(published_at,NOW()) ELSE published_at END WHERE id=$2 AND author_id=$3 AND version=$4 AND status<>'ARCHIVED' AND status<>$1")
         .bind(status).bind(id).bind(author).bind(version).execute(&mut *tx).await?.rows_affected()==1;

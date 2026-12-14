@@ -47,11 +47,16 @@ types.
 
 **Privacy policy:** the URLs above.
 
-**App access:** both apps need a sign-in. **Open item, see §5.1:** reviewers
-need accounts they can use without receiving an email code or an
-authenticator code.
+**App access:** both apps need a sign-in, and every sign-in (patient,
+doctor, Peer Navigator) needs an emailed 6-digit code. Reviewers use the
+closed review accounts and the fixed code described in
+[PLAY_REVIEW_ACCESS.md](PLAY_REVIEW_ACCESS.md), which also has the text for
+the App access form.
 
-**Ads:** No ads.
+**Ads:** No ads. **Advertising ID:** No. Neither app includes an ads or
+analytics SDK; Firebase is used for push notifications only. Before
+answering, confirm that `release-info.txt` lists no
+`com.google.android.gms.permission.AD_ID`.
 
 **Content rating questionnaire:** category "Utility, Productivity,
 Communication, or Other" (not Reference/Education, not Social). Answers: no violence, sexual content (sexual-health education about HIV
@@ -121,10 +126,17 @@ unrecorded, as the Privacy Policy states.
   clinical records Kenyan law requires are kept (Privacy Policy and Data
   Retention Policy say so).
 
-## 4. Store listing (manual)
+## 4. Store listing
 
-- App icon 512 × 512 PNG, feature graphic 1024 × 500, at least 2 phone
-  screenshots per app (screens without any real patient data).
+Texts and graphics are in [play-store/](play-store/README.md): app names,
+short and full descriptions for both apps, the 512 × 512 icons, the
+1024 × 500 feature graphics and the phone screenshots.
+
+Play's screenshot rule: JPEG or 24-bit PNG, each side 320 to 3,840 px, and
+the long side at most twice the short side. Raw captures from modern phones
+(about 20:9) break the 2:1 limit, so the listing screenshots are placed on a
+1080 × 1920 (9:16) canvas.
+
 - Short description (80 characters) and full description: no claims of
   diagnosis or cure, no "best/#1" claims, no medical-device claims; say that
   consultations are with KMPDC-licensed doctors and that the app is not for
@@ -133,16 +145,16 @@ unrecorded, as the Privacy Policy states.
 
 ## 5. Open items before submitting
 
-1. **Reviewer sign-in (blocker).** Patient sign-in always emails a one-time
-   code, and doctors also use an authenticator code; Google's reviewers can
-   receive neither, and Play rejects apps whose reviewers cannot get in. It
-   needs a decision: for example, named review accounts (patient, doctor, Peer
-   Navigator) whose code is a fixed value set in the server's environment,
-   limited to those accounts, audited, and removed after approval.
+1. **Reviewer sign-in.** Built (closed review accounts with a fixed code;
+   [PLAY_REVIEW_ACCESS.md](PLAY_REVIEW_ACCESS.md)). Deploy the backend with
+   migration `20261222000027`, then follow that page before each review.
 2. **Battery exemption.** Google may refuse it; the fallback is in
    [PLAY_BATTERY_EXEMPTION_DECLARATION.md](PLAY_BATTERY_EXEMPTION_DECLARATION.md).
-3. **Deploy first.** Publish the backend (legal documents 2.2, migration
-   `20261222000026`) and the website before the apps reach reviewers, so the
-   texts in the app and on the policy URL agree.
-4. **Release.** Run *Google Play release bundle* on the merged commit, upload
-   each `.aab` to the Internal testing track, then promote.
+3. **Deploy first.** Done for legal documents 2.2: production served
+   `DOCTOR_TERMS` 2.2 on 2026-12-14. Migration `20261222000027` still has to
+   be deployed before the review accounts can be used.
+4. **Release.** Run *Google Play release bundle* on the merged `main`
+   commit; the last successful runs (2026-12-09) were on feature branches.
+   Upload each `.aab` to the Internal testing track, check it on a phone, then
+   create the production release. Organisation accounts can go straight to
+   production; use a staged rollout for later updates.

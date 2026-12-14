@@ -45,8 +45,10 @@ pub async fn list_doctors(
     }
     // Consultations are free: every verified doctor offers both VIDEO and
     // CHAT, so `modality` is validated but never filters the directory.
-    let list = sqlx::query_as::<_, doctor_repo::PublicDoctorProfile>("SELECT * FROM doctor_public_directory WHERE professional_verification_status='VERIFIED' AND ($1::text IS NULL OR lower(primary_specialty)=lower($1)) AND ($2::text IS NULL OR full_name ILIKE '%' || $2 || '%' OR current_hospital ILIKE '%' || $2 || '%') ORDER BY full_name")
-        .bind(query.specialty).bind(query.search).fetch_all(&state.db).await?;
+    // Google Play review accounts and real users only see their own group.
+    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
+    let list = sqlx::query_as::<_, doctor_repo::PublicDoctorProfile>("SELECT * FROM doctor_public_directory WHERE professional_verification_status='VERIFIED' AND review_account=$3 AND ($1::text IS NULL OR lower(primary_specialty)=lower($1)) AND ($2::text IS NULL OR full_name ILIKE '%' || $2 || '%' OR current_hospital ILIKE '%' || $2 || '%') ORDER BY full_name")
+        .bind(query.specialty).bind(query.search).bind(review).fetch_all(&state.db).await?;
 
     Ok(Json(ApiResponse {
         success: true,
@@ -64,6 +66,11 @@ pub async fn get_doctor(
     let doc = doctor_repo::find_public(&state.db, id)
         .await?
         .ok_or_else(|| AppError::NotFound("Doctor profile not found.".into()))?;
+    if doc.review_account
+        != crate::services::play_review::is_review_user(&state, ctx.user_id).await?
+    {
+        return Err(AppError::NotFound("Doctor profile not found.".into()));
+    }
 
     Ok(Json(ApiResponse {
         success: true,
@@ -77,7 +84,9 @@ pub async fn get_doctor_slots(
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::AnyAuthenticated)?;
-    let slots = doctor_repo::list_slots_for_doctor(&state.db, DoctorProfileId::from(id)).await?;
+    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
+    let slots =
+        doctor_repo::list_slots_for_doctor(&state.db, DoctorProfileId::from(id), review).await?;
     Ok(Json(ApiResponse {
         success: true,
         data: slots,
@@ -547,9 +556,11 @@ pub async fn list_open_questions(
             "Question status must be ALL, OPEN or ANSWERED.".into(),
         ));
     }
+    // Doctors only see questions from their own group (services::play_review).
+    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
     let mut tx = state.begin_authed(&ctx).await?;
-    let rows = sqlx::query("SELECT q.id, q.question_text, q.category, q.status, q.created_at, q.updated_at, a.answer_text, a.created_at AS answered_at, d.full_name AS answering_doctor FROM health_questions q LEFT JOIN health_answers a ON a.question_id=q.id LEFT JOIN doctor_public_directory d ON d.id=a.doctor_id WHERE ($3='ALL' AND q.status IN ('OPEN','ANSWERED')) OR q.status=$3 ORDER BY q.created_at DESC LIMIT $1 OFFSET $2")
-        .bind(limit).bind(offset).bind(status).fetch_all(&mut *tx).await?;
+    let rows = sqlx::query("SELECT q.id, q.question_text, q.category, q.status, q.created_at, q.updated_at, a.answer_text, a.created_at AS answered_at, d.full_name AS answering_doctor FROM health_questions q LEFT JOIN health_answers a ON a.question_id=q.id LEFT JOIN doctor_public_directory d ON d.id=a.doctor_id WHERE (($3='ALL' AND q.status IN ('OPEN','ANSWERED')) OR q.status=$3) AND q.review_cohort=$4 ORDER BY q.created_at DESC LIMIT $1 OFFSET $2")
+        .bind(limit).bind(offset).bind(status).bind(review).fetch_all(&mut *tx).await?;
     tx.commit().await?;
     let data: Vec<_> = rows.into_iter().map(|r| json!({"id": r.get::<Uuid,_>("id"), "question_text": r.get::<String,_>("question_text"), "category": r.get::<Option<String>,_>("category"), "status": r.get::<String,_>("status"), "created_at": r.get::<DateTime<Utc>,_>("created_at"), "updated_at": r.get::<DateTime<Utc>,_>("updated_at"), "answer_text":r.get::<Option<String>,_>("answer_text"), "answered_at":r.get::<Option<DateTime<Utc>>,_>("answered_at"), "answering_doctor":r.get::<Option<String>,_>("answering_doctor")})).collect();
     Ok(Json(ApiResponse {
@@ -571,9 +582,10 @@ pub async fn answer_question(
         ));
     }
     let doctor_id = ctx.verified_doctor_profile_id(&state).await?;
+    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
     let mut tx = state.begin_authed(&ctx).await?;
-    let inserted = sqlx::query("INSERT INTO health_answers (id, question_id, doctor_id, answer_text, created_at, updated_at) SELECT $1, id, $2, $3, $4, $4 FROM health_questions WHERE id=$5 AND status='OPEN' ON CONFLICT (question_id) DO NOTHING")
-        .bind(Uuid::new_v4()).bind(doctor_id).bind(body.answer_text.trim()).bind(Utc::now()).bind(question_id).execute(&mut *tx).await?;
+    let inserted = sqlx::query("INSERT INTO health_answers (id, question_id, doctor_id, answer_text, created_at, updated_at) SELECT $1, id, $2, $3, $4, $4 FROM health_questions WHERE id=$5 AND status='OPEN' AND review_cohort=$6 ON CONFLICT (question_id) DO NOTHING")
+        .bind(Uuid::new_v4()).bind(doctor_id).bind(body.answer_text.trim()).bind(Utc::now()).bind(question_id).bind(review).execute(&mut *tx).await?;
     if inserted.rows_affected() != 1 {
         return Err(AppError::Conflict(
             "Question is unavailable or already answered.".into(),
