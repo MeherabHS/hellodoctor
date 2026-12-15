@@ -168,7 +168,9 @@ jobs:
           set -euo pipefail
           baseline="${RUNNER_TEMP}/production-migrations"
           mkdir -p "${baseline}"
-          git archive "${PRODUCTION_BASELINE_REVISION}" services/backend/migrations             | tar -x -C "${baseline}" --strip-components=3
+          # <rev>:<path> names the tree from the repository root, whatever the
+          # step's working directory.
+          git archive "${PRODUCTION_BASELINE_REVISION}:services/backend/migrations"             | tar -x -C "${baseline}"
           echo "baseline migrations: $(ls "${baseline}"/*.up.sql | wc -l) from ${PRODUCTION_BASELINE_REVISION}"
           MIGRATION_BASELINE_DIR="${baseline}" cargo test --test migration_upgrade --locked -- --nocapture
 
