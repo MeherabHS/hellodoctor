@@ -66,14 +66,20 @@ async fn production_schema_upgrades_to_this_build() {
 
     // 1. The production schema, from production's own migration files.
     let baseline = Migrator::new(Path::new(&baseline_dir)).await.unwrap();
-    baseline.run(&pool).await.expect("baseline migrations apply");
+    baseline
+        .run(&pool)
+        .await
+        .expect("baseline migrations apply");
     let before = applied(&pool).await;
     assert_eq!(
         before.keys().next_back(),
         Some(&PRODUCTION_LATEST),
         "the baseline must end at the migration production had applied"
     );
-    println!("baseline: {} migrations applied, latest {PRODUCTION_LATEST}", before.len());
+    println!(
+        "baseline: {} migrations applied, latest {PRODUCTION_LATEST}",
+        before.len()
+    );
 
     // 2. Production-like rows written under the old schema.
     hellodoctor_backend::seed::seed_dev_data(&pool)
@@ -109,25 +115,39 @@ async fn production_schema_upgrades_to_this_build() {
         .collect();
     let mismatched: Vec<i64> = before
         .iter()
-        .filter(|(version, checksum)| embedded.get(version) != Some(checksum))
+        .filter(|(version, checksum)| embedded.get(*version) != Some(*checksum))
         .map(|(version, _)| *version)
         .collect();
     assert!(
         mismatched.is_empty(),
         "applied migrations whose bytes changed (production would fail with VersionMismatch): {mismatched:?}"
     );
-    println!("checksums: all {} applied migrations match this build", before.len());
+    println!(
+        "checksums: all {} applied migrations match this build",
+        before.len()
+    );
 
     // 4. The upgrade, as the backend runs it at startup; a restart is a no-op.
     current.run(&pool).await.expect("upgrade to this build");
     current.run(&pool).await.expect("second start is a no-op");
     let after = applied(&pool).await;
-    let pending: Vec<i64> = after.keys().filter(|v| !before.contains_key(v)).copied().collect();
+    let pending: Vec<i64> = after
+        .keys()
+        .filter(|v| !before.contains_key(*v))
+        .copied()
+        .collect();
     assert_eq!(after.keys().next_back(), embedded.keys().next_back());
     for (version, checksum) in &before {
-        assert_eq!(after.get(version), Some(checksum), "migration {version} was re-recorded");
+        assert_eq!(
+            after.get(version),
+            Some(checksum),
+            "migration {version} was re-recorded"
+        );
     }
-    println!("upgrade: applied {pending:?}; latest {:?}", after.keys().next_back());
+    println!(
+        "upgrade: applied {pending:?}; latest {:?}",
+        after.keys().next_back()
+    );
 
     // 5. Existing data is intact and the new columns default correctly.
     for (table, expected) in tables.iter().zip(counts) {
@@ -149,7 +169,10 @@ async fn production_schema_upgrades_to_this_build() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(review_questions, 0, "existing questions stay visible to real users");
+    assert_eq!(
+        review_questions, 0,
+        "existing questions stay visible to real users"
+    );
     println!("data: row counts unchanged; no account, doctor or question in the review group");
 
     pool.close().await;
