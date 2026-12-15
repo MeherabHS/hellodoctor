@@ -62,7 +62,38 @@ cd <repo>/deploy/single-vm
 sudo bash play-review.sh provision <patient-email> <doctor-email> <peer-email>
 ```
 
-It asks for each account's phone number (Kenyan; it must not belong to any
+**Fastest: one command from a root-only file.** This creates the accounts,
+flags them and turns on the review code in one go:
+
+```bash
+sudo install -m 600 /dev/null /root/play-review-accounts
+sudo nano /root/play-review-accounts
+```
+
+with these lines (your own values; the repository is public, so this file
+must never be committed):
+
+```
+patient  <patient-email>  <phone>  <password>
+doctor   <doctor-email>   <phone>  <password>
+peer     <peer-email>     <phone>  <password>
+code     <6-digit review code>
+```
+
+then:
+
+```bash
+cd <repo>/deploy/single-vm
+sudo bash play-review.sh provision --from-file /root/play-review-accounts
+sudo shred -u /root/play-review-accounts
+```
+
+The script refuses a file that other users can read. An optional
+`until <RFC 3339 time>` line sets the end of the review window (default
+30 days). Without a `code` line it only creates the accounts.
+
+**Interactively**, `provision <patient-email> <doctor-email> <peer-email>`
+asks for each account's phone number (Kenyan; it must not belong to any
 other account) and password (twice, not shown), checks both with the
 server's own rules, and hashes the password with Argon2id using the backend's
 exact parameters. `play-review-provision.sql` then writes the rows as

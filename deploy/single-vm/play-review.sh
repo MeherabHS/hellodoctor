@@ -5,6 +5,7 @@
 # 20261222000027_play_review_accounts is running:
 #
 #   sudo bash play-review.sh provision <patient-email> <doctor-email> <peer-email>
+#   sudo bash play-review.sh provision --from-file /root/play-review-accounts
 #   sudo bash play-review.sh enable <patient-email> <doctor-email> <peer-email>
 #   sudo bash play-review.sh status
 #   sudo bash play-review.sh disable
@@ -17,6 +18,15 @@
 #   argon2). Never changes an existing account: it stops if any email, phone
 #   or the demo licence is already in use. The doctor and Peer Navigator stay
 #   pending until approved in Admin Web.
+# provision --from-file: the same, non-interactively, from a file readable by
+#   its owner only (chmod 600), then also enables the review code when the
+#   file has a `code` line. Lines (# comments allowed):
+#     patient <email> <phone> <password>
+#     doctor  <email> <phone> <password>
+#     peer    <email> <phone> <password>
+#     code    <6 digits>                (optional: also runs `enable`)
+#     until   <RFC 3339 end>            (optional; default 30 days)
+#   Delete the file afterwards (shred -u). It never belongs in git.
 # enable: validates the code and end date with the server's own rules, flags
 #   the three accounts (users.is_play_review) in one transaction that is rolled
 #   back if any of them is already linked to a real user, writes the
@@ -179,105 +189,97 @@ valid_code() {
   [ "$up" -eq 0 ] && [ "$down" -eq 0 ]
 }
 
-case "${1:-}" in
-  provision)
-    [ "$#" -eq 4 ] || { echo "usage: $0 provision <patient-email> <doctor-email> <peer-email>" >&2; exit 2; }
-    command -v argon2 >/dev/null || {
-      echo "The argon2 tool is missing. Install it with: sudo apt-get install -y argon2" >&2; exit 1; }
-    [ -f play-review-provision.sql ] || { echo "play-review-provision.sql not found next to this script (git pull)." >&2; exit 1; }
-    declare -A EMAIL PHONE HASH
-    EMAIL[patient]=$(echo "$2" | tr '[:upper:]' '[:lower:]')
-    EMAIL[doctor]=$(echo "$3" | tr '[:upper:]' '[:lower:]')
-    EMAIL[peer]=$(echo "$4" | tr '[:upper:]' '[:lower:]')
-    for r in patient doctor peer; do
-      [[ "${EMAIL[$r]}" =~ ^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]+$ ]] || { echo "Not an email address: ${EMAIL[$r]}" >&2; exit 1; }
-    done
-    [ "${EMAIL[patient]}" != "${EMAIL[doctor]}" ] && [ "${EMAIL[patient]}" != "${EMAIL[peer]}" ] \
-      && [ "${EMAIL[doctor]}" != "${EMAIL[peer]}" ] || { echo "The three review accounts must be different." >&2; exit 1; }
+usage() {
+  cat >&2 <<USAGE
+usage: $0 provision <patient-email> <doctor-email> <peer-email>
+       $0 provision --from-file <root-only file>
+       $0 enable <patient-email> <doctor-email> <peer-email>
+       $0 status | disable
+USAGE
+  exit 2
+}
 
-    has_column=$(sql -tA <<<"SELECT count(*) FROM information_schema.columns WHERE table_name='users' AND column_name='is_play_review';")
-    [ "$has_column" = "1" ] || {
-      echo "Migration 20261222000027 is not applied yet: deploy the new backend image first." >&2; exit 1; }
-    existing=$(sql -tA <<<"SELECT string_agg(email || ' (' || role || ')', ', ') FROM users WHERE lower(email) IN ('${EMAIL[patient]}', '${EMAIL[doctor]}', '${EMAIL[peer]}');")
-    [ -z "$existing" ] || {
-      echo "Nothing created: these accounts already exist: $existing" >&2
-      echo "provision never changes an existing account. Use fresh emails, or use 'enable' if they were created in the apps." >&2
-      exit 1; }
+lower() { echo "$1" | tr '[:upper:]' '[:lower:]'; }
 
-    for r in patient doctor peer; do
-      echo
-      echo "== ${r^} account: ${EMAIL[$r]}"
-      while :; do
-        read -rp "Phone number (Kenyan, e.g. 0712 345 678; must not belong to any other account): " raw
-        PHONE[$r]=$(kenya_phone "$raw") && break
-        echo "  Enter a Kenyan number with 9 digits after +254." >&2
-      done
-      while :; do
-        read -rsp "Password (not shown): " pw1; echo
-        read -rsp "Same password again: " pw2; echo
-        if [ "$pw1" != "$pw2" ]; then echo "  The two entries differ; try again." >&2; continue; fi
-        if ! strong_password "$pw1"; then
-          echo "  Use at least 8 characters with an upper-case letter, a lower-case letter, a digit and a special character." >&2
-          continue
-        fi
-        break
-      done
-      HASH[$r]=$(printf '%s' "$pw1" | argon2_hash)
-      unset pw1 pw2
-      [[ "${HASH[$r]}" == '$argon2id$v=19$m=19456,t=2,p=1$'* ]] || { echo "Hashing failed." >&2; exit 1; }
-    done
+# Three distinct, well-formed addresses.
+check_emails() {
+  local email
+  for email in "$@"; do
+    [[ "$email" =~ ^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]+$ ]] || { echo "Not an email address: $email" >&2; exit 1; }
+  done
+  [ "$1" != "$2" ] && [ "$1" != "$3" ] && [ "$2" != "$3" ] || {
+    echo "The three review accounts must be different." >&2; exit 1; }
+}
 
-    echo
-    echo "Creating the three accounts in one transaction..."
-    sql -v patient_email="${EMAIL[patient]}" -v doctor_email="${EMAIL[doctor]}" -v peer_email="${EMAIL[peer]}" \
-        -v patient_phone="${PHONE[patient]}" -v doctor_phone="${PHONE[doctor]}" -v peer_phone="${PHONE[peer]}" \
-        -v patient_hash="${HASH[patient]}" -v doctor_hash="${HASH[doctor]}" -v peer_hash="${HASH[peer]}" \
-        < play-review-provision.sql
-    echo
-    echo "Created. Next:"
-    echo "  1. sudo bash play-review.sh enable ${EMAIL[patient]} ${EMAIL[doctor]} ${EMAIL[peer]}"
-    echo "  2. Approve the doctor and the Peer Navigator in Admin Web."
-    echo "  3. Sign in to both apps with the review code and open demo slots."
-    ;;
-  enable)
-    [ "$#" -eq 4 ] || { echo "usage: $0 enable <patient-email> <doctor-email> <peer-email>" >&2; exit 2; }
-    patient=$(echo "$2" | tr '[:upper:]' '[:lower:]')
-    doctor=$(echo "$3" | tr '[:upper:]' '[:lower:]')
-    peer=$(echo "$4" | tr '[:upper:]' '[:lower:]')
-    for email in "$patient" "$doctor" "$peer"; do
-      [[ "$email" =~ ^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]+$ ]] || { echo "Not an email address: $email" >&2; exit 1; }
-    done
-    [ "$patient" != "$doctor" ] && [ "$patient" != "$peer" ] && [ "$doctor" != "$peer" ] || {
-      echo "The three review accounts must be different." >&2; exit 1; }
+require_migration() {
+  local has_column
+  has_column=$(sql -tA <<<"SELECT count(*) FROM information_schema.columns WHERE table_name='users' AND column_name='is_play_review';")
+  [ "$has_column" = "1" ] || {
+    echo "Migration 20261222000027 is not applied yet: deploy the new backend image first." >&2; exit 1; }
+}
 
-    has_column=$(sql -tA <<<"SELECT count(*) FROM information_schema.columns WHERE table_name='users' AND column_name='is_play_review';")
-    [ "$has_column" = "1" ] || {
-      echo "Migration 20261222000027 is not applied yet: deploy the new backend image first." >&2; exit 1; }
+# Normalises and checks one account's phone and password; sets PHONE/HASH.
+set_credentials() {
+  local r=$1 raw_phone=$2 password=$3
+  PHONE[$r]=$(kenya_phone "$raw_phone") || { echo "$r: not a Kenyan phone number: $raw_phone" >&2; exit 1; }
+  strong_password "$password" || {
+    echo "$r: the password needs at least 8 characters with an upper-case letter, a lower-case letter, a digit and a special character." >&2
+    exit 1; }
+  HASH[$r]=$(printf '%s' "$password" | argon2_hash)
+  [[ "${HASH[$r]}" == '$argon2id$v=19$m=19456,t=2,p=1$'* ]] || { echo "Hashing failed." >&2; exit 1; }
+}
 
-    # Each address must be an existing, active account with the expected role.
-    for pair in "$patient:PATIENT" "$doctor:DOCTOR" "$peer:PEER"; do
-      email=${pair%:*}; role=${pair##*:}
-      found=$(sql -tA <<<"SELECT role::text || CASE WHEN is_active THEN '' ELSE ' (inactive)' END FROM users WHERE lower(email) = '$email';")
-      [ "$found" = "$role" ] || {
-        echo "$email: expected an active $role account, found '${found:-none}'. Create it in the app first." >&2; exit 1; }
-    done
+# Creates the three accounts (play-review-provision.sql, one transaction).
+do_provision() {
+  local existing
+  command -v argon2 >/dev/null || {
+    echo "The argon2 tool is missing. Install it with: sudo apt-get install -y argon2" >&2; exit 1; }
+  [ -f play-review-provision.sql ] || { echo "play-review-provision.sql not found next to this script (git pull)." >&2; exit 1; }
+  require_migration
+  existing=$(sql -tA <<<"SELECT string_agg(email || ' (' || role || ')', ', ') FROM users WHERE lower(email) IN ('${EMAIL[patient]}', '${EMAIL[doctor]}', '${EMAIL[peer]}');")
+  [ -z "$existing" ] || {
+    echo "Nothing created: these accounts already exist: $existing" >&2
+    echo "provision never changes an existing account. Use fresh emails, or use 'enable' if they were created in the apps." >&2
+    exit 1; }
+}
 
-    read -rsp "6-digit review code (not shown): " code; echo
-    valid_code "$code" || { echo "The code must be 6 digits and not repeated or sequential (e.g. not 111111 or 123456)." >&2; exit 1; }
-    default_until=$(date -u -d '+30 days' +%Y-%m-%dT21:00:00Z)
-    read -rp "Review window ends (UTC, RFC 3339) [$default_until]: " until
-    until=${until:-$default_until}
-    until_s=$(date -u -d "$until" +%s 2>/dev/null) || { echo "Not a valid time: $until" >&2; exit 1; }
-    [[ "$until" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:[0-9]{2})$ ]] || {
-      echo "Use RFC 3339, e.g. $default_until" >&2; exit 1; }
-    now_s=$(date -u +%s)
-    [ "$until_s" -gt "$now_s" ] || { echo "The review window must end in the future." >&2; exit 1; }
-    [ "$until_s" -le $(( now_s + MAX_DAYS * 86400 - 60 )) ] || {
-      echo "The review window can be at most $MAX_DAYS days ahead." >&2; exit 1; }
+run_provision_sql() {
+  echo "Creating the three accounts in one transaction..."
+  sql -v patient_email="${EMAIL[patient]}" -v doctor_email="${EMAIL[doctor]}" -v peer_email="${EMAIL[peer]}" \
+      -v patient_phone="${PHONE[patient]}" -v doctor_phone="${PHONE[doctor]}" -v peer_phone="${PHONE[peer]}" \
+      -v patient_hash="${HASH[patient]}" -v doctor_hash="${HASH[doctor]}" -v peer_hash="${HASH[peer]}" \
+      < play-review-provision.sql
+}
 
-    # Flag and check isolation in one transaction: any link between a review
-    # account and a real user (or a real question) aborts it unchanged.
-    sql -v patient="$patient" -v doctor="$doctor" -v peer="$peer" <<'SQL'
+# Checks the code and end date with the server's rules; sets UNTIL.
+check_window() {
+  local code=$1 until=$2 until_s now_s
+  valid_code "$code" || { echo "The code must be 6 digits and not repeated or sequential (e.g. not 111111 or 123456)." >&2; exit 1; }
+  [[ "$until" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:[0-9]{2})$ ]] || {
+    echo "Use RFC 3339 for the end date, e.g. $(date -u -d '+30 days' +%Y-%m-%dT21:00:00Z)" >&2; exit 1; }
+  until_s=$(date -u -d "$until" +%s 2>/dev/null) || { echo "Not a valid time: $until" >&2; exit 1; }
+  now_s=$(date -u +%s)
+  [ "$until_s" -gt "$now_s" ] || { echo "The review window must end in the future." >&2; exit 1; }
+  [ "$until_s" -le $(( now_s + MAX_DAYS * 86400 - 60 )) ] || {
+    echo "The review window can be at most $MAX_DAYS days ahead." >&2; exit 1; }
+  UNTIL=$until
+}
+
+# Flags the accounts (isolation-checked), writes PLAY_REVIEW_* and recreates
+# the backend.
+do_enable() {
+  local patient=$1 doctor=$2 peer=$3 code=$4 until=$5 pair email role found backup
+  # Each address must be an existing, active account with the expected role.
+  for pair in "$patient:PATIENT" "$doctor:DOCTOR" "$peer:PEER"; do
+    email=${pair%:*}; role=${pair##*:}
+    found=$(sql -tA <<<"SELECT role::text || CASE WHEN is_active THEN '' ELSE ' (inactive)' END FROM users WHERE lower(email) = '$email';")
+    [ "$found" = "$role" ] || {
+      echo "$email: expected an active $role account, found '${found:-none}'. Create it first." >&2; exit 1; }
+  done
+
+  # Flag and check isolation in one transaction: any link between a review
+  # account and a real user (or a real question) aborts it unchanged.
+  sql -v patient="$patient" -v doctor="$doctor" -v peer="$peer" <<'SQL'
 BEGIN;
 UPDATE users SET is_play_review = true
  WHERE lower(email) IN (:'patient', :'doctor', :'peer');
@@ -323,21 +325,120 @@ END
 $check$;
 COMMIT;
 SQL
-    echo "Flagged review accounts (no links to real users found):"
-    show_accounts
+  echo "Flagged review accounts (no links to real users found):"
+  show_accounts
 
-    backup=$(backup_env)
-    remove_settings
-    {
-      echo "PLAY_REVIEW_ACCOUNTS=$patient,$doctor,$peer"
-      echo "PLAY_REVIEW_CODE=$code"
-      echo "PLAY_REVIEW_UNTIL=$until"
-    } >> "$ENV_FILE"
-    echo "Wrote PLAY_REVIEW_* to $ENV_FILE (backup: $backup)."
-    recreate_backend "$backup"
+  backup=$(backup_env)
+  remove_settings
+  {
+    echo "PLAY_REVIEW_ACCOUNTS=$patient,$doctor,$peer"
+    echo "PLAY_REVIEW_CODE=$code"
+    echo "PLAY_REVIEW_UNTIL=$until"
+  } >> "$ENV_FILE"
+  echo "Wrote PLAY_REVIEW_* to $ENV_FILE (backup: $backup)."
+  recreate_backend "$backup"
+  echo
+  echo "Review sign-in is on until $until. Next: approve the review doctor and"
+  echo "Peer Navigator in Admin Web, open demo slots, and sign in to both apps"
+  echo "with the code to check it works."
+}
+
+declare -A EMAIL PHONE HASH
+case "${1:-}" in
+  provision)
+    if [ "${2:-}" = --from-file ]; then
+      # One command: create, flag and enable. The file holds the secrets; it
+      # must be readable by its owner only, and is never read into git.
+      [ "$#" -eq 3 ] || usage
+      file=$3
+      [ -f "$file" ] || { echo "$file not found." >&2; exit 1; }
+      mode=$(stat -c '%a' "$file")
+      (( (8#$mode & 8#077) == 0 )) || {
+        echo "$file is readable by other users (mode $mode). Run: sudo chmod 600 $file" >&2; exit 1; }
+      code='' until=''
+      declare -A RAW_PHONE PASSWORD
+      while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}   # strip a Windows CR: it must never become part of a password
+        read -r key a b c <<<"$line" || true
+        case "${key:-}" in
+          ''|'#'*) continue ;;
+          patient|doctor|peer)
+            [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] || {
+              echo "$file: '$key' needs: $key <email> <phone> <password>" >&2; exit 1; }
+            EMAIL[$key]=$(lower "$a"); RAW_PHONE[$key]=$b; PASSWORD[$key]=$c ;;
+          code) code=$a ;;
+          until) until=$a ;;
+          *) echo "$file: unknown line starting with '$key'." >&2; exit 1 ;;
+        esac
+      done < "$file"
+      for r in patient doctor peer; do
+        [ -n "${EMAIL[$r]:-}" ] || { echo "$file: missing the '$r' line." >&2; exit 1; }
+      done
+      check_emails "${EMAIL[patient]}" "${EMAIL[doctor]}" "${EMAIL[peer]}"
+      if [ -n "$code" ]; then
+        check_window "$code" "${until:-$(date -u -d '+30 days' +%Y-%m-%dT21:00:00Z)}"
+      fi
+      do_provision
+      for r in patient doctor peer; do
+        set_credentials "$r" "${RAW_PHONE[$r]}" "${PASSWORD[$r]}"
+      done
+      unset PASSWORD
+      run_provision_sql
+      if [ -n "$code" ]; then
+        echo
+        do_enable "${EMAIL[patient]}" "${EMAIL[doctor]}" "${EMAIL[peer]}" "$code" "$UNTIL"
+      else
+        echo "Created. Turn on the review code with:"
+        echo "  sudo bash play-review.sh enable ${EMAIL[patient]} ${EMAIL[doctor]} ${EMAIL[peer]}"
+      fi
+      echo
+      echo "Now delete the credentials file: sudo shred -u $file"
+      exit 0
+    fi
+
+    [ "$#" -eq 4 ] || usage
+    EMAIL[patient]=$(lower "$2"); EMAIL[doctor]=$(lower "$3"); EMAIL[peer]=$(lower "$4")
+    check_emails "${EMAIL[patient]}" "${EMAIL[doctor]}" "${EMAIL[peer]}"
+    do_provision
+    for r in patient doctor peer; do
+      echo
+      echo "== ${r^} account: ${EMAIL[$r]}"
+      while :; do
+        read -rp "Phone number (Kenyan, e.g. 0712 345 678; must not belong to any other account): " raw
+        kenya_phone "$raw" >/dev/null && break
+        echo "  Enter a Kenyan number with 9 digits after +254." >&2
+      done
+      while :; do
+        read -rsp "Password (not shown): " pw1; echo
+        read -rsp "Same password again: " pw2; echo
+        if [ "$pw1" != "$pw2" ]; then echo "  The two entries differ; try again." >&2; continue; fi
+        if ! strong_password "$pw1"; then
+          echo "  Use at least 8 characters with an upper-case letter, a lower-case letter, a digit and a special character." >&2
+          continue
+        fi
+        break
+      done
+      set_credentials "$r" "$raw" "$pw1"
+      unset pw1 pw2
+    done
     echo
-    echo "Next: approve the review doctor and Peer Navigator in Admin, open demo slots,"
-    echo "then sign in to both apps with the code to check it works."
+    run_provision_sql
+    echo
+    echo "Created. Next:"
+    echo "  1. sudo bash play-review.sh enable ${EMAIL[patient]} ${EMAIL[doctor]} ${EMAIL[peer]}"
+    echo "  2. Approve the doctor and the Peer Navigator in Admin Web."
+    echo "  3. Sign in to both apps with the review code and open demo slots."
+    ;;
+  enable)
+    [ "$#" -eq 4 ] || usage
+    patient=$(lower "$2"); doctor=$(lower "$3"); peer=$(lower "$4")
+    check_emails "$patient" "$doctor" "$peer"
+    require_migration
+    read -rsp "6-digit review code (not shown): " code; echo
+    default_until=$(date -u -d '+30 days' +%Y-%m-%dT21:00:00Z)
+    read -rp "Review window ends (UTC, RFC 3339) [$default_until]: " until
+    check_window "$code" "${until:-$default_until}"
+    do_enable "$patient" "$doctor" "$peer" "$code" "$UNTIL"
     ;;
   disable)
     backup=$(backup_env)
@@ -361,7 +462,6 @@ SQL
     echo "Backend networks: $(backend_networks || echo unknown)"
     ;;
   *)
-    echo "usage: $0 enable <patient-email> <doctor-email> <peer-email> | status | disable" >&2
-    exit 2
+    usage
     ;;
 esac
