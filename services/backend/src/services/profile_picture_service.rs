@@ -19,13 +19,19 @@
 
 use crate::auth_context::AuthContext;
 use crate::domain::ids::{DoctorProfileId, PatientProfileId};
-use crate::error::AppError;
+use crate::error::{AppError, Refusal};
 use crate::repository::{doctor_repo, patient_repo, peer_repo, AppState};
 use crate::services::document_storage_service::DocumentStorageService;
 use crate::services::upload_security_service::UploadSecurityService;
 use chrono::Utc;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
+
+/// "No profile picture is set": an expected answer (clients fall back to
+/// initials), so it is a named refusal and never an Admin incident.
+fn no_picture() -> AppError {
+    AppError::refused(Refusal::NoProfilePicture, "No profile picture is set.")
+}
 
 pub struct ProfilePictureService;
 
@@ -164,7 +170,7 @@ impl ProfilePictureService {
         tx.commit().await?;
         let (key, hash, mime) = match (meta.object_key, meta.content_hash, meta.mime_type) {
             (Some(k), Some(h), Some(m)) => (k, h, m),
-            _ => return Err(AppError::NotFound("No profile picture is set.".into())),
+            _ => return Err(no_picture()),
         };
         let bytes = DocumentStorageService::get(state, &key, &hash).await?;
         Ok(StoredProfilePicture {
@@ -453,7 +459,7 @@ impl ProfilePictureService {
             .map(serde_json::from_value)
             .transpose()
             .map_err(|_| AppError::internal("Profile picture metadata is invalid.".into()))?
-            .ok_or_else(|| AppError::NotFound("No profile picture is set.".into()))?;
+            .ok_or_else(no_picture)?;
         if row.bucket.as_deref() != Some(state.config.storage_bucket.as_str()) {
             return Err(AppError::Conflict(
                 "The profile picture is unavailable; it must be uploaded again.".into(),
@@ -553,7 +559,7 @@ impl ProfilePictureService {
             Some((key, hash, mime)) => {
                 Self::photo_from_meta(state, Some(key), Some(hash), Some(mime)).await
             }
-            None => Err(AppError::NotFound("No profile picture is set.".into())),
+            None => Err(no_picture()),
         }
     }
 
@@ -565,7 +571,7 @@ impl ProfilePictureService {
     ) -> Result<StoredProfilePicture, AppError> {
         let (key, hash, mime) = match (object_key, content_hash, mime_type) {
             (Some(k), Some(h), Some(m)) => (k, h, m),
-            _ => return Err(AppError::NotFound("No profile picture is set.".into())),
+            _ => return Err(no_picture()),
         };
         let bytes = DocumentStorageService::get(state, &key, &hash).await?;
         Ok(StoredProfilePicture {

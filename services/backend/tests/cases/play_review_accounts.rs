@@ -152,6 +152,17 @@ async fn review_patient_signs_in_with_the_fixed_code_without_an_email(pool: PgPo
     assert_eq!(signed_in["data"]["user"]["role"], "PATIENT");
     assert!(signed_in["data"]["access_token"].is_string());
 
+    // Audited, but not an Admin incident: the sign-in is expected.
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let incidents: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM system_error_logs \
+         WHERE error_message LIKE '%Google Play review account sign-in%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(incidents, 0, "review sign-ins must not become incidents");
+
     // The challenge is single use.
     assert!(patient_verify(&app, &challenge, REVIEW_CODE)
         .await

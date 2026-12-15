@@ -84,6 +84,8 @@ pub async fn audit_fixed_code(
         )),
     )
     .await?;
-    tracing::warn!(%user_id, ?role, "Google Play review account sign-in with the fixed code");
+    // INFO, not WARN: WARN lines become Admin incidents, and this is an
+    // expected, audited event (the PLAY_REVIEW_FIXED_CODE row above).
+    tracing::info!(%user_id, ?role, "Google Play review account sign-in with the fixed code");
     Ok(())
 }
