@@ -34,6 +34,13 @@ TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-}"
 BACKUP_TELEGRAM_ON_SUCCESS="${BACKUP_TELEGRAM_ON_SUCCESS:-silent}"
 # The daily --check run alerts when the newest success is older than this.
 BACKUP_OVERDUE_HOURS="${BACKUP_OVERDUE_HOURS:-26}"
+# Off-site copy (deploy/single-vm/offsite-pull): when set, each verified dump
+# is also encrypted for this public certificate (OpenSSL CMS, AES-256) into
+# BACKUP_OFFSITE_DIR, which the download-only backup user can read. This VM
+# holds only the certificate, so it can encrypt but never decrypt.
+BACKUP_OFFSITE_CERT="${BACKUP_OFFSITE_CERT:-}"
+BACKUP_OFFSITE_DIR="${BACKUP_OFFSITE_DIR:-/var/backups/hellodoctor-offsite}"
+BACKUP_OFFSITE_GROUP="${BACKUP_OFFSITE_GROUP:-hdbackup}"
 PREFIX="hellodoctor"
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
@@ -168,6 +175,34 @@ if [ "$BACKUP_RESTORE_TEST_DAY" = "always" ] || [ "$BACKUP_RESTORE_TEST_DAY" = "
     write_status last_restore_test "{\"at\":$(json_str "$(now_utc)"),\"result\":\"failed\",\"file\":$(json_str "$(basename "$final")")}"
     fail "test restore of $(basename "$final") failed"
   fi
+fi
+
+# Encrypted off-site copy of the verified dump, for the operator to download.
+if [ -n "$BACKUP_OFFSITE_CERT" ]; then
+  [ -r "$BACKUP_OFFSITE_CERT" ] || fail "off-site certificate $BACKUP_OFFSITE_CERT is not readable"
+  mkdir -p "$BACKUP_OFFSITE_DIR"
+  chgrp "$BACKUP_OFFSITE_GROUP" "$BACKUP_OFFSITE_DIR" && chmod 750 "$BACKUP_OFFSITE_DIR" \
+    || fail "could not prepare $BACKUP_OFFSITE_DIR for group $BACKUP_OFFSITE_GROUP"
+  for src in "$final" "$globals"; do
+    out="$BACKUP_OFFSITE_DIR/$(basename "$src").enc"
+    nice -n 10 openssl cms -encrypt -binary -stream -aes256 -outform DER \
+      -in "$src" -out "$out.partial" "$BACKUP_OFFSITE_CERT" \
+      || { rm -f "$out.partial"; fail "could not encrypt $(basename "$src") for the off-site copy"; }
+    { chgrp "$BACKUP_OFFSITE_GROUP" "$out.partial" && chmod 640 "$out.partial" && mv -f "$out.partial" "$out"; } \
+      || fail "could not publish $(basename "$out")"
+  done
+  # The plaintext checksums let the download side prove each file decrypts intact.
+  sums="$BACKUP_OFFSITE_DIR/$(basename "$final").sha256"
+  { cp "$final.sha256" "$sums" && chgrp "$BACKUP_OFFSITE_GROUP" "$sums" && chmod 640 "$sums"; } \
+    || fail "could not publish the off-site checksums"
+  offsite_removed=0
+  while IFS= read -r old; do
+    [ -n "$old" ] || continue
+    base="${old%.dump.enc}"
+    rm -f -- "$old" "$base.globals.sql.enc" "$base.dump.sha256"
+    offsite_removed=$((offsite_removed + 1))
+  done < <(ls -1t "$BACKUP_OFFSITE_DIR/${PREFIX}"-*.dump.enc 2>/dev/null | tail -n +"$((BACKUP_KEEP + 1))")
+  log "off-site copy encrypted ($(du -h "$BACKUP_OFFSITE_DIR/$(basename "$final").enc" | cut -f1)); removed $offsite_removed older"
 fi
 
 # Keep the newest BACKUP_KEEP dumps; delete older ones and their checksums.
