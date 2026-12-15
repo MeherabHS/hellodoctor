@@ -4,10 +4,19 @@
 # Run on the droplet, after the backend with migration
 # 20261222000027_play_review_accounts is running:
 #
+#   sudo bash play-review.sh provision <patient-email> <doctor-email> <peer-email>
 #   sudo bash play-review.sh enable <patient-email> <doctor-email> <peer-email>
 #   sudo bash play-review.sh status
 #   sudo bash play-review.sh disable
 #
+# provision: creates the three accounts in one transaction (play-review-
+#   provision.sql), flagged as review accounts from creation. Asks for each
+#   account's phone number and password (twice, not shown), checks them with
+#   the server's own rules and hashes the password with Argon2id using the
+#   backend's exact parameters (needs the `argon2` tool: apt-get install
+#   argon2). Never changes an existing account: it stops if any email, phone
+#   or the demo licence is already in use. The doctor and Peer Navigator stay
+#   pending until approved in Admin Web.
 # enable: validates the code and end date with the server's own rules, flags
 #   the three accounts (users.is_play_review) in one transaction that is rolled
 #   back if any of them is already linked to a real user, writes the
@@ -26,8 +35,50 @@
 # with that container's own POSTGRES_USER/POSTGRES_PASSWORD/POSTGRES_DB, read
 # there. No password is put on this host's command line or printed.
 set -euo pipefail
+export LC_ALL=C
 
 cd "$(dirname "$0")"
+
+# Argon2id exactly as the backend's `argon2` crate defaults make it
+# (src/crypto.rs hash_password): v=19, m=19456 KiB, t=2, p=1, 32-byte hash,
+# 16-byte random salt. Password on stdin; prints the PHC string.
+argon2_hash() {
+  command -v argon2 >/dev/null || {
+    echo "The argon2 tool is missing. Install it with: sudo apt-get install -y argon2" >&2; return 1; }
+  local salt
+  salt=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+  argon2 "$salt" -id -v 13 -t 2 -k 19456 -p 1 -l 32 -e
+}
+
+# The server's password rule (src/domain/validation.rs validate_password_strength).
+strong_password() {
+  local p=$1 i specials='!@#$%^&*()_+-=[]{};:,.<>/?\|~`'"'"'"'
+  [ "${#p}" -ge 8 ] && [[ $p =~ [A-Z] ]] && [[ $p =~ [a-z] ]] && [[ $p =~ [0-9] ]] || return 1
+  for ((i = 0; i < ${#p}; i++)); do
+    [[ "$specials" == *"${p:i:1}"* ]] && return 0
+  done
+  return 1
+}
+
+# The server's phone rule (normalize_kenya_phone_number): prints +254XXXXXXXXX.
+kenya_phone() {
+  local clean=${1//[ ()-]/} national
+  case "$clean" in
+    +254*) national=${clean#+254} ;;
+    254*) national=${clean#254} ;;
+    0*) national=${clean#0} ;;
+    *) return 1 ;;
+  esac
+  [[ "$national" =~ ^[0-9]{9}$ ]] || return 1
+  echo "+254$national"
+}
+
+if [ "${1:-}" = hash ]; then
+  # Used by the API tests to hash exactly as `provision` does.
+  argon2_hash
+  exit
+fi
+
 COMPOSE_ENV=${HELLODOCTOR_COMPOSE_ENV:-/etc/hellodoctor/compose.env}
 WRAPPER=${HELLODOCTOR_COMPOSE:-/usr/local/sbin/hellodoctor-compose}
 if [ -x "$WRAPPER" ]; then
@@ -129,6 +180,65 @@ valid_code() {
 }
 
 case "${1:-}" in
+  provision)
+    [ "$#" -eq 4 ] || { echo "usage: $0 provision <patient-email> <doctor-email> <peer-email>" >&2; exit 2; }
+    command -v argon2 >/dev/null || {
+      echo "The argon2 tool is missing. Install it with: sudo apt-get install -y argon2" >&2; exit 1; }
+    [ -f play-review-provision.sql ] || { echo "play-review-provision.sql not found next to this script (git pull)." >&2; exit 1; }
+    declare -A EMAIL PHONE HASH
+    EMAIL[patient]=$(echo "$2" | tr '[:upper:]' '[:lower:]')
+    EMAIL[doctor]=$(echo "$3" | tr '[:upper:]' '[:lower:]')
+    EMAIL[peer]=$(echo "$4" | tr '[:upper:]' '[:lower:]')
+    for r in patient doctor peer; do
+      [[ "${EMAIL[$r]}" =~ ^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]+$ ]] || { echo "Not an email address: ${EMAIL[$r]}" >&2; exit 1; }
+    done
+    [ "${EMAIL[patient]}" != "${EMAIL[doctor]}" ] && [ "${EMAIL[patient]}" != "${EMAIL[peer]}" ] \
+      && [ "${EMAIL[doctor]}" != "${EMAIL[peer]}" ] || { echo "The three review accounts must be different." >&2; exit 1; }
+
+    has_column=$(sql -tA <<<"SELECT count(*) FROM information_schema.columns WHERE table_name='users' AND column_name='is_play_review';")
+    [ "$has_column" = "1" ] || {
+      echo "Migration 20261222000027 is not applied yet: deploy the new backend image first." >&2; exit 1; }
+    existing=$(sql -tA <<<"SELECT string_agg(email || ' (' || role || ')', ', ') FROM users WHERE lower(email) IN ('${EMAIL[patient]}', '${EMAIL[doctor]}', '${EMAIL[peer]}');")
+    [ -z "$existing" ] || {
+      echo "Nothing created: these accounts already exist: $existing" >&2
+      echo "provision never changes an existing account. Use fresh emails, or use 'enable' if they were created in the apps." >&2
+      exit 1; }
+
+    for r in patient doctor peer; do
+      echo
+      echo "== ${r^} account: ${EMAIL[$r]}"
+      while :; do
+        read -rp "Phone number (Kenyan, e.g. 0712 345 678; must not belong to any other account): " raw
+        PHONE[$r]=$(kenya_phone "$raw") && break
+        echo "  Enter a Kenyan number with 9 digits after +254." >&2
+      done
+      while :; do
+        read -rsp "Password (not shown): " pw1; echo
+        read -rsp "Same password again: " pw2; echo
+        if [ "$pw1" != "$pw2" ]; then echo "  The two entries differ; try again." >&2; continue; fi
+        if ! strong_password "$pw1"; then
+          echo "  Use at least 8 characters with an upper-case letter, a lower-case letter, a digit and a special character." >&2
+          continue
+        fi
+        break
+      done
+      HASH[$r]=$(printf '%s' "$pw1" | argon2_hash)
+      unset pw1 pw2
+      [[ "${HASH[$r]}" == '$argon2id$v=19$m=19456,t=2,p=1$'* ]] || { echo "Hashing failed." >&2; exit 1; }
+    done
+
+    echo
+    echo "Creating the three accounts in one transaction..."
+    sql -v patient_email="${EMAIL[patient]}" -v doctor_email="${EMAIL[doctor]}" -v peer_email="${EMAIL[peer]}" \
+        -v patient_phone="${PHONE[patient]}" -v doctor_phone="${PHONE[doctor]}" -v peer_phone="${PHONE[peer]}" \
+        -v patient_hash="${HASH[patient]}" -v doctor_hash="${HASH[doctor]}" -v peer_hash="${HASH[peer]}" \
+        < play-review-provision.sql
+    echo
+    echo "Created. Next:"
+    echo "  1. sudo bash play-review.sh enable ${EMAIL[patient]} ${EMAIL[doctor]} ${EMAIL[peer]}"
+    echo "  2. Approve the doctor and the Peer Navigator in Admin Web."
+    echo "  3. Sign in to both apps with the review code and open demo slots."
+    ;;
   enable)
     [ "$#" -eq 4 ] || { echo "usage: $0 enable <patient-email> <doctor-email> <peer-email>" >&2; exit 2; }
     patient=$(echo "$2" | tr '[:upper:]' '[:lower:]')

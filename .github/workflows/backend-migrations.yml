@@ -181,7 +181,9 @@ jobs:
         # service above. Never touches the real dev Redis (there isn't one
         # in this job).
         run: |
-          sudo apt-get update -y && sudo apt-get install -y redis-tools
+          # argon2 and psql: tests/cases/play_review_provisioning.rs runs the
+          # real deploy/single-vm/play-review.sh hashing and provisioning SQL.
+          sudo apt-get update -y && sudo apt-get install -y redis-tools argon2 postgresql-client
           redis-cli -h 127.0.0.1 -p 16380 -n 14 SET hd:test-fixture:owner "final-remediation-ci"
 
       - name: cargo test --test api_tests (every migration applied fresh, real HTTP against it)
@@ -190,4 +192,6 @@ jobs:
         # tests/api_tests.rs: the five capability roles are cluster-wide
         # Postgres objects, so parallel test threads race on shared
         # pg_authid catalog rows across the one Postgres service container.
+        env:
+          PLAY_REVIEW_PROVISION_TEST: "1"
         run: timeout 55m cargo test --test api_tests --locked -- --test-threads=1
