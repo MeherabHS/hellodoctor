@@ -52,6 +52,60 @@ it when reading the figures for the review period.
 
 ## Before a review
 
+**Creating the accounts on the droplet (instead of signing up in the apps).**
+`play-review.sh provision` creates all three accounts in one transaction,
+flagged as review accounts from creation:
+
+```bash
+sudo apt-get install -y argon2      # once: the Argon2 reference tool
+cd <repo>/deploy/single-vm
+sudo bash play-review.sh provision <patient-email> <doctor-email> <peer-email>
+```
+
+**Fastest: one command from a root-only file.** This creates the accounts,
+flags them and turns on the review code in one go:
+
+```bash
+sudo install -m 600 /dev/null /root/play-review-accounts
+sudo nano /root/play-review-accounts
+```
+
+with these lines (your own values; the repository is public, so this file
+must never be committed):
+
+```
+patient  <patient-email>  <phone>  <password>
+doctor   <doctor-email>   <phone>  <password>
+peer     <peer-email>     <phone>  <password>
+code     <6-digit review code>
+```
+
+then:
+
+```bash
+cd <repo>/deploy/single-vm
+sudo bash play-review.sh provision --from-file /root/play-review-accounts
+sudo shred -u /root/play-review-accounts
+```
+
+The script refuses a file that other users can read. An optional
+`until <RFC 3339 time>` line sets the end of the review window (default
+30 days). Without a `code` line it only creates the accounts.
+
+**Interactively**, `provision <patient-email> <doctor-email> <peer-email>`
+asks for each account's phone number (Kenyan; it must not belong to any
+other account) and password (twice, not shown), checks both with the
+server's own rules, and hashes the password with Argon2id using the backend's
+exact parameters. `play-review-provision.sql` then writes the rows as
+`hellodoctor_auth_worker` with the same per-user settings as app sign-up, so
+RLS and the sign-up triggers (professional verification, identity, legal
+acceptance) apply. Each account accepts its role's current legal documents.
+The doctor (demo licence `GPLAY-REVIEW-DEMO`) and the Peer Navigator stay
+pending until Admin Web approves them. It never changes an existing account:
+if any email, phone or the demo licence is already in use, nothing is
+written. Tested in CI by `tests/cases/play_review_provisioning.rs`, which runs
+the real script and SQL.
+
 **On the DigitalOcean droplet, steps 2 and 5 are one script.** Once the
 accounts exist and the new backend is running, `git pull` the repo checkout on
 the droplet, then run:

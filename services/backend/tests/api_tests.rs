@@ -106,6 +106,8 @@ mod patient_quizzes;
 mod peer_navigators;
 #[path = "cases/play_review_accounts.rs"]
 mod play_review_accounts;
+#[path = "cases/play_review_provisioning.rs"]
+mod play_review_provisioning;
 #[path = "cases/pool_pressure.rs"]
 mod pool_pressure;
 #[path = "cases/profile_pictures.rs"]
