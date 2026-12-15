@@ -215,8 +215,14 @@ jobs:
         run: |
           set -euo pipefail
           tag="ghcr.io/${OWNER_LC}/hellodoctor-backend:amd64-${SOURCE_REVISION}"
+          # OCI labels: the commit an image was built from is readable from
+          # the image itself (docker image inspect / buildx imagetools).
           docker buildx build --platform linux/amd64 \
             --build-arg BACKEND_IMAGE="hellodoctor-backend:amd64-${SOURCE_REVISION}" \
+            --label "org.opencontainers.image.revision=${SOURCE_REVISION}" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --label "org.opencontainers.image.title=hellodoctor-backend" \
             --tag "$tag" --push \
             --metadata-file /tmp/backend-metadata.json \
             --file deploy/single-vm/backend.Dockerfile deploy/single-vm
@@ -236,6 +242,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Verify the pushed digest actually pulls
         run: docker buildx imagetools inspect "$BACKEND_RUNTIME_IMAGE"
+      - name: Verify the pushed image carries its OCI revision label
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect "$BACKEND_RUNTIME_IMAGE" --format '{{json .Image}}' > /tmp/backend-image.json
+          revision="$(python3 .github/scripts/oci_label.py /tmp/backend-image.json org.opencontainers.image.revision)"
+          echo "org.opencontainers.image.revision=${revision}"
+          test "$revision" = "$SOURCE_REVISION" || { echo "::error::image revision label '${revision}' is not ${SOURCE_REVISION}"; exit 1; }
+          echo "BACKEND_REVISION_LABEL=${revision}" >> "$GITHUB_STEP_SUMMARY"
 
   publish-admin-web:
     name: Build and push hellodoctor-admin-web

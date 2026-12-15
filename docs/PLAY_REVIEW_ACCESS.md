@@ -63,12 +63,23 @@ sudo bash play-review.sh enable <patient-email> <doctor-email> <peer-email>
 
 The script:
 
-- checks that the migration is applied and that each email is an account
-  with the right role;
-- asks for the code and the end date;
-- flags the accounts and writes the `PLAY_REVIEW_*` lines to the backend env
-  file, keeping a backup;
-- recreates the backend and waits for it to report healthy.
+- uses the production wrapper `/usr/local/sbin/hellodoctor-compose` when it
+  exists, so the backend is recreated with the production overlays (Redis
+  authentication, network segmentation);
+- runs psql inside the postgres container, authenticated with that
+  container's own credentials; no password reaches the host command line or
+  the output;
+- checks that the migration is applied and that each email is an active
+  account with the right role;
+- asks for the code and the end date and refuses values the server would
+  refuse (weak code, a window in the past or more than 60 days ahead), so a
+  typo cannot stop the backend from starting;
+- flags the accounts in one transaction that is rolled back if any of them is
+  already linked to a real user or real content (bookings, peer requests, Q&A
+  answers, referrals, published articles);
+- writes the `PLAY_REVIEW_*` lines to the backend env file, keeping a backup;
+- recreates the backend and checks it is healthy on the same networks as
+  before; otherwise it restores the backup and recreates the backend again.
 
 `play-review.sh status` shows the state, and `play-review.sh disable` turns
 the fixed code off.
