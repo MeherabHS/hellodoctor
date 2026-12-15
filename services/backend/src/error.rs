@@ -203,6 +203,9 @@ pub enum Refusal {
     /// The Admin step-up password was wrong. Audited as
     /// `ADMIN_REAUTH_FAILED` and limited by `admin_step_up`.
     StepUpPasswordIncorrect,
+    /// The account has no profile picture: clients ask for it before
+    /// knowing, and fall back to initials. Not a broken link or a probe.
+    NoProfilePicture,
 }
 
 impl Refusal {
@@ -215,7 +218,7 @@ impl Refusal {
             Refusal::AttemptsLocked
             | Refusal::VerificationPending
             | Refusal::StepUpPasswordIncorrect => StatusCode::FORBIDDEN,
-            Refusal::ProfileIncomplete => StatusCode::NOT_FOUND,
+            Refusal::ProfileIncomplete | Refusal::NoProfilePicture => StatusCode::NOT_FOUND,
         }
     }
 
@@ -239,6 +242,7 @@ impl Refusal {
             Refusal::ProfileIncomplete => "profile_incomplete",
             Refusal::VerificationPending => "verification_pending",
             Refusal::StepUpPasswordIncorrect => "step_up_password_incorrect",
+            Refusal::NoProfilePicture => "no_profile_picture",
         }
     }
 }

@@ -578,3 +578,22 @@ async fn client_reports_alert_only_without_a_backend_record(pool: PgPool) {
     assert!(alerted.contains(&ids[2]), "a gateway failure alerts");
     assert!(alerted.contains(&ids[3]), "an app exception alerts");
 }
+
+/// A missing profile picture is an ordinary answer (the apps fall back to
+/// initials): still 404 RESOURCE_NOT_FOUND with the same message, but no
+/// incident (production showed it in the Admin incident list, 2026-12-15).
+#[sqlx::test(migrations = "./migrations")]
+async fn missing_profile_picture_creates_no_incident(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let response = get(&app, "/api/v1/patients/me/photo", Some(&patient)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let body = json_body(response).await;
+    assert_eq!(body["error"]["code"], "RESOURCE_NOT_FOUND");
+    assert_eq!(body["error"]["message"], "No profile picture is set.");
+    settle().await;
+    assert!(!has_endpoint(
+        &request_incidents(&pool).await,
+        "GET /api/v1/patients/me/photo"
+    ));
+}
