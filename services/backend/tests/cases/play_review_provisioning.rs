@@ -81,7 +81,7 @@ async fn run_provision(pool: &PgPool) -> std::process::Output {
     let base = std::env::var("DATABASE_URL").unwrap();
     let url = format!("{}/{db}", base.rsplit_once('/').unwrap().0);
     let mut cmd = Command::new("psql");
-    cmd.arg(&url).args(["-X", "-q", "-v", "ON_ERROR_STOP=1"]);
+    cmd.arg(url).args(["-X", "-q", "-v", "ON_ERROR_STOP=1"]);
     for a in &ACCOUNTS {
         cmd.arg("-v").arg(format!("{}_email={}", a.role, a.email));
         cmd.arg("-v").arg(format!("{}_phone={}", a.role, a.phone));
@@ -157,7 +157,12 @@ async fn sign_in(app: &axum::Router, account: &Account) -> Value {
         &serde_json::json!({"email": account.email, "password": account.password}),
     )
     .await;
-    assert_eq!(started.status(), StatusCode::OK, "{} password step", account.role);
+    assert_eq!(
+        started.status(),
+        StatusCode::OK,
+        "{} password step",
+        account.role
+    );
     let started = json_body(started).await;
     let verified = post(
         app,
@@ -166,7 +171,12 @@ async fn sign_in(app: &axum::Router, account: &Account) -> Value {
         &serde_json::json!({token_field: started["data"][token_field], "otp_code": CODE}),
     )
     .await;
-    assert_eq!(verified.status(), StatusCode::OK, "{} code step", account.role);
+    assert_eq!(
+        verified.status(),
+        StatusCode::OK,
+        "{} code step",
+        account.role
+    );
     json_body(verified).await["data"].clone()
 }
 
@@ -199,7 +209,11 @@ async fn provisioned_review_accounts_sign_in_pending_and_isolated(pool: PgPool) 
         let account = ACCOUNTS.iter().find(|a| a.email == email.as_str()).unwrap();
         assert!(*review, "{email} is a review account from creation");
         assert_eq!(role, &account.role.to_uppercase());
-        assert_eq!(*verified, role == "PATIENT", "{email} is_verified as at sign-up");
+        assert_eq!(
+            *verified,
+            role == "PATIENT",
+            "{email} is_verified as at sign-up"
+        );
         assert!(
             hellodoctor_backend::crypto::verify_password(account.password, hash),
             "{email}: the backend accepts the script's Argon2id hash"
