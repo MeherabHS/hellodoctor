@@ -5,8 +5,11 @@
 #   powershell -ExecutionPolicy Bypass -File install-windows-task.ps1
 #
 # The task runs daily at 12:00 and at every logon, catches up when the PC was
-# off (StartWhenAvailable), needs a network, and runs hidden (conhost
-# --headless) through Git Bash. It copies pull-backups.sh to
+# off (StartWhenAvailable), needs a network, and runs Git Bash hidden through
+# a small VBScript launched by Windows' own wscript.exe (no window, waits for
+# the result, no administrator rights needed). Not used: conhost --headless
+# exits without running the command yet reports success; an S4U task needs
+# administrator rights. It copies pull-backups.sh to
 # %USERPROFILE%\.afyamkononi so the task does not depend on this checkout.
 param(
     [string]$Dest = 'E:\AfyaMkononi-Backups',
@@ -33,8 +36,13 @@ $destPosix = '/' + $Dest.Substring(0, 1).ToLower() + ($Dest.Substring(2) -replac
 $scriptPosix = '/' + $script.Substring(0, 1).ToLower() + ($script.Substring(2) -replace '\\', '/')
 $inner = "AFYA_BACKUP_DEST='$destPosix' AFYA_BACKUP_KEEP_DAYS=$KeepDays bash '$scriptPosix'"
 
-$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" `
-    -Argument "--headless `"$bash`" -lc `"$inner`""
+# Hidden launcher: wscript runs bash with window style 0 and returns its exit code.
+$vbs = Join-Path $home_ 'run-hidden.vbs'
+$cmd = '"' + $bash + '" -lc "' + $inner + '"'
+$vbsText = "Set sh = CreateObject(""WScript.Shell"")`r`n" +
+           "WScript.Quit sh.Run(""" + ($cmd -replace '"', '""') + """, 0, True)`r`n"
+[IO.File]::WriteAllText($vbs, $vbsText, (New-Object Text.ASCIIEncoding))
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\wscript.exe" -Argument "//B //Nologo `"$vbs`""
 $triggers = @(
     (New-ScheduledTaskTrigger -Daily -At $Time),
     (New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME")
@@ -44,7 +52,7 @@ $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAv
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
 
 Register-ScheduledTask -TaskName 'AfyaMkononi backup pull' -Action $action -Trigger $triggers `
-    -Settings $settings -Principal $principal -Force `
+    -Settings $settings -Principal $principal -Force -ErrorAction Stop `
     -Description "Downloads the encrypted AfyaMkononi nightly backups to $Dest (keeps $KeepDays days)." | Out-Null
 
 Write-Output "Registered 'AfyaMkononi backup pull': daily at $Time and at logon -> $Dest ($KeepDays days)."

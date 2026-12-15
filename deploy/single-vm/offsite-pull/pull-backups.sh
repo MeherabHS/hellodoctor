@@ -25,8 +25,9 @@ log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$DEST/pul
 status() { printf '%s\n%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" > "$DEST/LAST-PULL.txt"; }
 fail() { log "FAILED: $*"; status "FAILED: $*"; exit 1; }
 
+# -n: ssh must not read stdin, or it swallows the file list being looped over.
 remote() {
-  ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=30 \
+  ssh -n -i "$SSH_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=30 \
       -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 "$REMOTE" "$@"
 }
 
