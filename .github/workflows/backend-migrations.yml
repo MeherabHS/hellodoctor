@@ -16,11 +16,13 @@ on:
     paths:
       - "services/backend/**"
       - ".github/workflows/backend-migrations.yml"
+      - ".github/scripts/verify_migration_checksums.py"
   pull_request:
     branches: [main]
     paths:
       - "services/backend/**"
       - ".github/workflows/backend-migrations.yml"
+      - ".github/scripts/verify_migration_checksums.py"
   # Manual run on any commit, e.g. a main commit that only changed the apps:
   # the image publish requires this check on the exact commit it builds,
   # and the path filter above skips such commits.
@@ -87,9 +89,32 @@ jobs:
       # before any test runs.
       TEST_REDIS_URL: redis://127.0.0.1:16380/14
       TEST_REDIS_FIXTURE_ID: final-remediation-ci
+      # The commit whose migrations production has applied (the source of the
+      # backend image it runs). The upgrade test replays exactly these files,
+      # then upgrades with this build. Move it forward after each production
+      # deploy.
+      PRODUCTION_BASELINE_REVISION: 2c5aff1932ccbdf52163dae72028f48184e371d1
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # Full history: the immutability guard compares with the PR base and
+          # the upgrade test reads the production baseline's migrations.
+          fetch-depth: 0
+
+      - name: Migration immutability guard (applied migrations never change)
+        # SQLx refuses to start when an applied migration's bytes change
+        # (VersionMismatch); a comment-only edit did exactly that in
+        # production on 2026-12-14. Fails before anything is compiled.
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ -n "${BASE_REF}" ]; then
+            python3 .github/scripts/verify_migration_checksums.py --base "origin/${BASE_REF}"
+          else
+            python3 .github/scripts/verify_migration_checksums.py
+          fi
 
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master @ 2026-10-17
         with:
@@ -133,6 +158,19 @@ jobs:
         # security-scan.yml (fixes h18-cargo-audit-unaudited-drift).
         working-directory: services/backend
         run: cargo test --lib --locked
+
+      - name: Incremental upgrade from the production schema
+        # The api_tests suite only ever migrates empty databases. This replays
+        # the migrations production applied (PRODUCTION_BASELINE_REVISION),
+        # adds data, checks SQLx's checksum rule and upgrades with this build.
+        working-directory: services/backend
+        run: |
+          set -euo pipefail
+          baseline="${RUNNER_TEMP}/production-migrations"
+          mkdir -p "${baseline}"
+          git archive "${PRODUCTION_BASELINE_REVISION}" services/backend/migrations             | tar -x -C "${baseline}" --strip-components=3
+          echo "baseline migrations: $(ls "${baseline}"/*.up.sql | wc -l) from ${PRODUCTION_BASELINE_REVISION}"
+          MIGRATION_BASELINE_DIR="${baseline}" cargo test --test migration_upgrade --locked -- --nocapture
 
       - name: Bootstrap the disposable test-Redis fixture ownership marker
         # One-time safety handshake `reset_owned_redis` requires before it
