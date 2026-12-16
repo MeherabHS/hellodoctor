@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
 import 'package:hellodoctor_mobile/core/notifications/background_sync_worker.dart';
@@ -20,6 +21,7 @@ NotificationDto _dto({
     );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group('computeNewNotifications', () {
     test(
         '3 notifications newer than the cursor and 2 older -> exactly 3 new '
@@ -140,4 +142,92 @@ void main() {
       expect(result, isTrue);
     });
   });
+
+  // Production incident 2026-12-15: a signed-out phone's background sync
+  // sent GET /notifications with no Authorization header.
+  group('runBackgroundSyncOnce session check', () {
+    ({ApiClient api, List<RequestOptions> sent}) client(_Tokens tokens) {
+      final sent = <RequestOptions>[];
+      final dio = Dio(BaseOptions(baseUrl: 'http://localhost/api/v1'));
+      final api = ApiClient(dio: dio, tokenStore: tokens);
+      // Added after ApiClient's own interceptors, so it sees the request
+      // exactly as it would leave the phone.
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
+        sent.add(o);
+        h.resolve(Response(
+          requestOptions: o,
+          statusCode: 200,
+          data: {
+            'data': o.path.endsWith('/unread-count')
+                ? {'unread_count': 0}
+                : <dynamic>[],
+          },
+        ));
+      }));
+      return (api: api, sent: sent);
+    }
+
+    test(
+        'signed out: sends no request and unschedules itself instead of '
+        'calling the API without a session', () async {
+      final c = client(_Tokens());
+      var unscheduled = 0, prepared = 0;
+      final result = await runBackgroundSyncOnce(
+        api: c.api,
+        cursorStore: _Tokens(),
+        onSignedOut: () async => unscheduled++,
+        prepare: () async => prepared++,
+      );
+      expect(result, isTrue);
+      expect(c.sent, isEmpty);
+      expect(unscheduled, 1);
+      expect(prepared, 0);
+      c.api.dispose();
+    });
+
+    test('signed in: both sync requests carry the stored access token',
+        () async {
+      final c = client(_Tokens()..values['access_token'] = 'access-1');
+      var unscheduled = 0, prepared = 0;
+      final result = await runBackgroundSyncOnce(
+        api: c.api,
+        cursorStore: _Tokens(),
+        onSignedOut: () async => unscheduled++,
+        prepare: () async => prepared++,
+      );
+      expect(result, isTrue);
+      expect(c.sent.map((o) => o.path),
+          ['/notifications', '/notifications/unread-count']);
+      for (final request in c.sent) {
+        expect(request.headers['Authorization'], 'Bearer access-1');
+      }
+      expect(unscheduled, 0);
+      expect(prepared, 1);
+      c.api.dispose();
+    });
+
+    test('cancelling without the platform plugin never throws', () async {
+      await cancelBackgroundSync();
+    });
+  });
+}
+
+class _Tokens implements TokenStore {
+  final values = <String, String>{};
+  @override
+  Future<String?> read(String key) async => values[key];
+  @override
+  Future<void> write(String key, String value) async {
+    values[key] = value;
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    values.remove(key);
+  }
+
+  @override
+  Future<void> clear() async {
+    values.clear();
+  }
 }
