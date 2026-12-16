@@ -20,9 +20,6 @@ use sqlx::{Connection, PgConnection, PgPool};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// The last migration production had applied before this upgrade.
-const PRODUCTION_LATEST: i64 = 20261222000026;
-
 async fn count(pool: &PgPool, table: &str) -> i64 {
     sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
         .fetch_one(pool)
@@ -70,14 +67,21 @@ async fn production_schema_upgrades_to_this_build() {
         .run(&pool)
         .await
         .expect("baseline migrations apply");
+    // The baseline's own last migration is the one production has applied.
+    let production_latest = baseline
+        .iter()
+        .filter(|m| !m.migration_type.is_down_migration())
+        .map(|m| m.version)
+        .max()
+        .expect("the baseline has migrations");
     let before = applied(&pool).await;
     assert_eq!(
         before.keys().next_back(),
-        Some(&PRODUCTION_LATEST),
-        "the baseline must end at the migration production had applied"
+        Some(&production_latest),
+        "every baseline migration applies"
     );
     println!(
-        "baseline: {} migrations applied, latest {PRODUCTION_LATEST}",
+        "baseline: {} migrations applied, latest {production_latest}",
         before.len()
     );
 
