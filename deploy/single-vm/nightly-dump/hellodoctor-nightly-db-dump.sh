@@ -34,6 +34,13 @@ TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-}"
 BACKUP_TELEGRAM_ON_SUCCESS="${BACKUP_TELEGRAM_ON_SUCCESS:-silent}"
 # The daily --check run alerts when the newest success is older than this.
 BACKUP_OVERDUE_HOURS="${BACKUP_OVERDUE_HOURS:-26}"
+# Off-site copy (deploy/single-vm/offsite-pull): when set, each verified dump
+# is also encrypted for this public certificate (OpenSSL CMS, AES-256) into
+# BACKUP_OFFSITE_DIR, which the download-only backup user can read. This VM
+# holds only the certificate, so it can encrypt but never decrypt.
+BACKUP_OFFSITE_CERT="${BACKUP_OFFSITE_CERT:-}"
+BACKUP_OFFSITE_DIR="${BACKUP_OFFSITE_DIR:-/var/backups/hellodoctor-offsite}"
+BACKUP_OFFSITE_GROUP="${BACKUP_OFFSITE_GROUP:-hdbackup}"
 PREFIX="hellodoctor"
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
@@ -110,7 +117,10 @@ free_mb="$(df -Pm "$BACKUP_DIR" | awk 'NR==2 {print $4}')"
 # the database, so wait (up to BACKUP_WAIT_SECONDS) for it to accept
 # connections instead of skipping the night.
 waited=0
-until docker exec "$CONTAINER" sh -c 'pg_isready -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null 2>&1; do
+# Production PostgreSQL requires a password even on its local socket. Every
+# call below takes it from the container's own POSTGRES_PASSWORD, inside the
+# container, so it never appears on this host's command line or in logs.
+until docker exec "$CONTAINER" sh -c 'export PGPASSWORD="$POSTGRES_PASSWORD"; pg_isready -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null 2>&1; do
   [ "$waited" -lt "$BACKUP_WAIT_SECONDS" ] || fail "database in $CONTAINER not ready after ${BACKUP_WAIT_SECONDS}s"
   sleep 10
   waited=$((waited + 10))
@@ -126,7 +136,7 @@ trap 'rm -f "$partial"' EXIT
 log "dumping $CONTAINER to $final"
 # pg_dump runs inside the database container, outside this service's own
 # limits, so lower its CPU and disk priority there: live traffic always wins.
-docker exec "$CONTAINER" sh -c 'exec nice -n 10 ionice -c 3 pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --compress=9' > "$partial" \
+docker exec "$CONTAINER" sh -c 'export PGPASSWORD="$POSTGRES_PASSWORD"; exec nice -n 10 ionice -c 3 pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --compress=9' > "$partial" \
   || fail "pg_dump exited with an error"
 
 # A dump only counts once pg_restore can read its table of contents.
@@ -140,7 +150,7 @@ trap - EXIT
 # them, a restore onto a NEW server fails on every GRANT and RLS policy that
 # names hellodoctor_api and the other capability roles. Passwords are left
 # out: the backend sets them from its environment at start-up.
-docker exec "$CONTAINER" sh -c 'pg_dumpall -U "$POSTGRES_USER" --globals-only --no-role-passwords' > "$globals" \
+docker exec "$CONTAINER" sh -c 'export PGPASSWORD="$POSTGRES_PASSWORD"; pg_dumpall -U "$POSTGRES_USER" --globals-only --no-role-passwords' > "$globals" \
   || fail "could not dump database roles"
 ( cd "$BACKUP_DIR" && sha256sum "$(basename "$final")" "$(basename "$globals")" > "$(basename "$final").sha256" )
 log "ok: $(du -h "$final" | cut -f1), $entries catalogue entries, roles saved"
@@ -152,19 +162,47 @@ today="$(TZ=Africa/Nairobi date +%a)"
 if [ "$BACKUP_RESTORE_TEST_DAY" = "always" ] || [ "$BACKUP_RESTORE_TEST_DAY" = "$today" ]; then
   scratch="restore_check_$(date +%s)"
   log "test restore into scratch database $scratch"
-  docker exec "$CONTAINER" sh -c "createdb -U \"\$POSTGRES_USER\" $scratch" \
+  docker exec "$CONTAINER" sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; createdb -U \"\$POSTGRES_USER\" $scratch" \
     || fail "could not create the scratch database for the test restore"
-  if docker exec -i "$CONTAINER" sh -c "exec nice -n 10 ionice -c 3 pg_restore -U \"\$POSTGRES_USER\" -d $scratch --no-owner --exit-on-error" < "$final" >/dev/null 2>&1; then
-    rows="$(docker exec "$CONTAINER" sh -c "psql -U \"\$POSTGRES_USER\" -d $scratch -Atc 'select count(*) from _sqlx_migrations'" 2>/dev/null || echo 0)"
-    docker exec "$CONTAINER" sh -c "dropdb -U \"\$POSTGRES_USER\" $scratch" || log "could not drop $scratch; drop it by hand"
+  if docker exec -i "$CONTAINER" sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; exec nice -n 10 ionice -c 3 pg_restore -U \"\$POSTGRES_USER\" -d $scratch --no-owner --exit-on-error" < "$final" >/dev/null 2>&1; then
+    rows="$(docker exec "$CONTAINER" sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; psql -U \"\$POSTGRES_USER\" -d $scratch -Atc 'select count(*) from _sqlx_migrations'" 2>/dev/null || echo 0)"
+    docker exec "$CONTAINER" sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; dropdb -U \"\$POSTGRES_USER\" $scratch" || log "could not drop $scratch; drop it by hand"
     [ "${rows:-0}" -gt 0 ] || fail "test restore produced an empty database"
     log "test restore ok: $rows migrations present"
     write_status last_restore_test "{\"at\":$(json_str "$(now_utc)"),\"result\":\"ok\",\"file\":$(json_str "$(basename "$final")"),\"migrations\":$rows}"
   else
-    docker exec "$CONTAINER" sh -c "dropdb -U \"\$POSTGRES_USER\" --if-exists $scratch" >/dev/null 2>&1 || true
+    docker exec "$CONTAINER" sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; dropdb -U \"\$POSTGRES_USER\" --if-exists $scratch" >/dev/null 2>&1 || true
     write_status last_restore_test "{\"at\":$(json_str "$(now_utc)"),\"result\":\"failed\",\"file\":$(json_str "$(basename "$final")")}"
     fail "test restore of $(basename "$final") failed"
   fi
+fi
+
+# Encrypted off-site copy of the verified dump, for the operator to download.
+if [ -n "$BACKUP_OFFSITE_CERT" ]; then
+  [ -r "$BACKUP_OFFSITE_CERT" ] || fail "off-site certificate $BACKUP_OFFSITE_CERT is not readable"
+  mkdir -p "$BACKUP_OFFSITE_DIR"
+  chgrp "$BACKUP_OFFSITE_GROUP" "$BACKUP_OFFSITE_DIR" && chmod 750 "$BACKUP_OFFSITE_DIR" \
+    || fail "could not prepare $BACKUP_OFFSITE_DIR for group $BACKUP_OFFSITE_GROUP"
+  for src in "$final" "$globals"; do
+    out="$BACKUP_OFFSITE_DIR/$(basename "$src").enc"
+    nice -n 10 openssl cms -encrypt -binary -stream -aes256 -outform DER \
+      -in "$src" -out "$out.partial" "$BACKUP_OFFSITE_CERT" \
+      || { rm -f "$out.partial"; fail "could not encrypt $(basename "$src") for the off-site copy"; }
+    { chgrp "$BACKUP_OFFSITE_GROUP" "$out.partial" && chmod 640 "$out.partial" && mv -f "$out.partial" "$out"; } \
+      || fail "could not publish $(basename "$out")"
+  done
+  # The plaintext checksums let the download side prove each file decrypts intact.
+  sums="$BACKUP_OFFSITE_DIR/$(basename "$final").sha256"
+  { cp "$final.sha256" "$sums" && chgrp "$BACKUP_OFFSITE_GROUP" "$sums" && chmod 640 "$sums"; } \
+    || fail "could not publish the off-site checksums"
+  offsite_removed=0
+  while IFS= read -r old; do
+    [ -n "$old" ] || continue
+    base="${old%.dump.enc}"
+    rm -f -- "$old" "$base.globals.sql.enc" "$base.dump.sha256"
+    offsite_removed=$((offsite_removed + 1))
+  done < <(ls -1t "$BACKUP_OFFSITE_DIR/${PREFIX}"-*.dump.enc 2>/dev/null | tail -n +"$((BACKUP_KEEP + 1))")
+  log "off-site copy encrypted ($(du -h "$BACKUP_OFFSITE_DIR/$(basename "$final").enc" | cut -f1)); removed $offsite_removed older"
 fi
 
 # Keep the newest BACKUP_KEEP dumps; delete older ones and their checksums.

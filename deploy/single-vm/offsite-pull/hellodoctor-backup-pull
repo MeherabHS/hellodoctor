@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The only program the operator's backup-download SSH key may run on the VM
+# (deploy/single-vm/offsite-pull/README.md). It is set as the key's forced
+# command in ~hdbackup/.ssh/authorized_keys together with `restrict` (no
+# shell, no TTY, no forwarding), so whatever the client asks for, sshd runs
+# this program instead and passes the request in SSH_ORIGINAL_COMMAND.
+#
+#   list         names of the encrypted backups available, oldest first
+#   get <name>   the bytes of one of those files on stdout
+#
+# Only files whose names match the nightly backup pattern exactly can be
+# listed or read: no paths, no wildcards, nothing outside BACKUP_OFFSITE_DIR.
+# The files are encrypted for the operator's certificate; this VM cannot
+# decrypt them.
+set -euo pipefail
+
+DIR="${BACKUP_OFFSITE_DIR:-/var/backups/hellodoctor-offsite}"
+NAME_RE='^hellodoctor-[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}\.(dump\.enc|globals\.sql\.enc|dump\.sha256)$'
+request="${SSH_ORIGINAL_COMMAND:-}"
+
+case "$request" in
+  list)
+    cd "$DIR"
+    for f in hellodoctor-*; do
+      if [[ "$f" =~ $NAME_RE ]]; then
+        printf '%s %s\n' "$f" "$(stat -c %s -- "$f")"
+      fi
+    done
+    exit 0
+    ;;
+  "get "*)
+    name="${request#get }"
+    [[ "$name" =~ $NAME_RE ]] || { echo "refused: not a backup file name" >&2; exit 2; }
+    [ -f "$DIR/$name" ] || { echo "no such backup: $name" >&2; exit 3; }
+    exec cat -- "$DIR/$name"
+    ;;
+  *)
+    echo "This key can only list and download encrypted AfyaMkononi backups." >&2
+    exit 2
+    ;;
+esac
