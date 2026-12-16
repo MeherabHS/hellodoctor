@@ -1,9 +1,11 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/network/api_client.dart';
 import '../../core/cache/doctor_cache_store.dart';
+import '../../core/notifications/background_sync_worker.dart';
 import '../../core/widgets/person_photo.dart';
 import '../notifications/notification_repository.dart';
 
@@ -92,6 +94,8 @@ class AuthCubit extends Cubit<AuthState> {
   AuthCubit(this.api, {this.cache}) : super(const SignedOut()) {
     api.onSessionExpired = () {
       _challenge = null;
+      // No session left for the background inbox sync to use.
+      unawaited(cancelBackgroundSync());
       cache?.clear();
       PersonPhotoCache.clear();
       if (!isClosed) emit(const SignedOut());
@@ -412,6 +416,9 @@ class AuthCubit extends Cubit<AuthState> {
           'confirmed. Connect to the service and sign in again.';
     } finally {
       await api.clearSession();
+      // The background inbox sync must not keep calling the API without a
+      // session; the doctor shell schedules it again after the next sign-in.
+      unawaited(cancelBackgroundSync());
       await cache?.clear();
       PersonPhotoCache.clear();
       _challenge = null;

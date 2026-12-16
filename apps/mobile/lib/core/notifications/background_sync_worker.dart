@@ -174,19 +174,50 @@ Future<bool> runGracefully(Future<void> Function() body) async {
   return true;
 }
 
+/// Unschedules the periodic sync. Called when the doctor signs out or the
+/// session expires, and by the worker itself when it finds no session; the
+/// doctor shell schedules it again after the next sign-in
+/// (`_initLocalNotificationDelivery` in `app.dart`).
+///
+/// Best effort: a failure (no plugin under `flutter test`, an OS refusal) is
+/// swallowed, because the worker's own session check in
+/// [runBackgroundSyncOnce] already keeps a signed-out phone silent.
+Future<void> cancelBackgroundSync() async {
+  try {
+    await Workmanager().cancelByUniqueName(backgroundSyncUniqueName);
+  } catch (_) {
+    // See the doc comment: the session check is the guarantee.
+  }
+}
+
 /// Runs one background sync pass: fetches the doctor's notification inbox
 /// with a fresh [api] and shows local notifications for anything newly
 /// discovered since [cursorStore]'s persisted cursor.
+///
+/// Signed out (or the session expired and was cleared) means no stored
+/// access token. The pass then sends nothing and calls [onSignedOut]
+/// (default: [cancelBackgroundSync]). Sending the sync anyway would reach the
+/// server with no `Authorization` header, which the Admin incident log
+/// records as a security refusal (production, 2026-12-15:
+/// `GET /api/v1/notifications answered 401: Missing Authorization header`).
+///
+/// [prepare] initializes the local-notification plugin; tests replace it.
 ///
 /// Always returns `true` — see [runGracefully].
 Future<bool> runBackgroundSyncOnce({
   required ApiClient api,
   required TokenStore cursorStore,
+  Future<void> Function() onSignedOut = cancelBackgroundSync,
+  Future<void> Function() prepare = LocalNotificationService.init,
 }) =>
     runGracefully(() async {
+      if (await api.read('access_token') == null) {
+        await onSignedOut();
+        return;
+      }
       // Separate isolate from the main app — its own fresh plugin state, so
       // this must be (re-)initialized here. Idempotent: safe every run.
-      await LocalNotificationService.init();
+      await prepare();
 
       final notificationRepo = NotificationRepository(api);
       final fetched = await notificationRepo.list(limit: 25);
