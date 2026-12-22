@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/theme/patient_glass.dart';
 import '../../../core/network/chat_live.dart';
 import '../../../core/network/screen_refresh.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
@@ -378,10 +379,9 @@ class _PatientChatPageState extends State<PatientChatPage> {
               BlocBuilder<ChatCubit, ChatState>(
                 builder: (context, state) => Container(
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                  decoration: const BoxDecoration(
-                      color: PatientTokens.surface,
-                      border:
-                          Border(top: BorderSide(color: PatientTokens.border))),
+                  // No fill: the bar sits on the page, so the Kenyan
+                  // beadwork ring shows through, as on every other Patient
+                  // screen (product owner, 2026-12-23: the chat was white).
                   child: Column(children: [
                     if (state.notSent)
                       Padding(
@@ -435,9 +435,10 @@ class _PatientChatPageState extends State<PatientChatPage> {
                       Expanded(
                         child: Container(
                           decoration: BoxDecoration(
-                              color: PatientTokens.surfaceSubtle,
+                              color: context.glass.card,
                               borderRadius: BorderRadius.circular(20),
-                              border: Border.all(color: PatientTokens.border)),
+                              border:
+                                  Border.all(color: context.glass.cardLine)),
                           padding: const EdgeInsets.symmetric(horizontal: 14),
                           child: TextField(
                             controller: _input,
@@ -524,11 +525,10 @@ class _ChatTopBar extends StatelessWidget {
     final initials = _initialsOf(name);
     final colors = _avatarColors(appointmentId);
     final l10n = AppLocalizations.of(context);
+    // No fill: the header sits on the page, so the beadwork ring shows
+    // through (see the input bar).
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-      decoration: const BoxDecoration(
-          color: PatientTokens.surface,
-          border: Border(bottom: BorderSide(color: PatientTokens.border))),
       child: Row(children: [
         InkWell(
           onTap: () => Navigator.of(context).maybePop(),
@@ -537,9 +537,9 @@ class _ChatTopBar extends StatelessWidget {
             width: 34,
             height: 34,
             decoration: BoxDecoration(
-                color: PatientTokens.surfaceSubtle,
+                color: context.glass.card,
                 borderRadius: BorderRadius.circular(11),
-                border: Border.all(color: PatientTokens.border)),
+                border: Border.all(color: context.glass.cardLine)),
             alignment: Alignment.center,
             child: const Icon(Icons.arrow_back, size: 18),
           ),
@@ -639,9 +639,9 @@ class _ChatIconBtn extends StatelessWidget {
                 width: 34,
                 height: 34,
                 decoration: BoxDecoration(
-                    color: PatientTokens.surfaceSubtle,
+                    color: context.glass.card,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: PatientTokens.border)),
+                    border: Border.all(color: context.glass.cardLine)),
                 alignment: Alignment.center,
                 child: Icon(icon,
                     size: 17,
@@ -728,8 +728,9 @@ class _ChatBubble extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: fromMe ? PatientTokens.primary : PatientTokens.surface,
-          border: fromMe ? null : Border.all(color: PatientTokens.border),
+          // The doctor's messages are frosted glass, not white.
+          color: fromMe ? PatientTokens.primary : context.glass.card,
+          border: fromMe ? null : Border.all(color: context.glass.cardLine),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(

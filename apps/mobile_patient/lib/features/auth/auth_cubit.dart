@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/l10n/app_words.dart';
 import '../../core/notifications/local_notification_service.dart';
 import 'dart:async';
 
@@ -374,7 +375,8 @@ class AuthCubit extends Cubit<AuthState> {
     if (e.status == 422) {
       return AuthFailure(e.message.isNotEmpty
           ? e.message
-          : 'Please check the entered information.');
+          : say(
+              (t) => t.apiCheckInput, 'Please check the entered information.'));
     }
     return _commonFailure(e);
   }
