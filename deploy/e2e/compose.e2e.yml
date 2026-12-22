@@ -1,0 +1,54 @@
+# Throwaway end-to-end test server for the Android emulator.
+#
+# Development mode only: seeded demo accounts (services/backend/src/seed.rs),
+# development sign-in codes returned to the app, encrypted uploads kept in
+# memory, fresh secrets for every session. Start and stop it only through
+# ./session.sh; `session.sh down` deletes the database, uploads and secrets.
+# Never point it at production data. The emulator reaches it at
+# http://10.0.2.2:58280/api/v1.
+name: hellodoctor-e2e
+
+services:
+  postgres:
+    image: postgres:16-bookworm@sha256:e8a07d2c7579b038938cdba6c539e580e5001caf9ea203d397b5cc83e76bd938
+    environment:
+      POSTGRES_USER: hellodoctor
+      POSTGRES_DB: hellodoctor
+      POSTGRES_PASSWORD: ${E2E_DB_PASSWORD:?run through session.sh}
+    volumes: ["e2e-pgdata:/var/lib/postgresql/data"]
+    mem_limit: 768m
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U hellodoctor -d hellodoctor"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+    mem_limit: 128m
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    # The image production runs; services/backend is unchanged since 12f50f5.
+    image: ${E2E_BACKEND_IMAGE:-ghcr.io/meherabhs/hellodoctor-backend:amd64-12f50f5e1ef447518f3e59bf702fede3d280946f}
+    env_file: ["${E2E_ENV_FILE:?run through session.sh}"]
+    ports: ["58280:8080"]
+    tmpfs:
+      - /var/lib/hellodoctor/storage:uid=10001,gid=10001,mode=0700
+    mem_limit: 768m
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: [CMD-SHELL, "bash -lc 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf \"GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && timeout 5 grep -q \"200 OK\" <&3'"]
+      interval: 5s
+      timeout: 8s
+      start_period: 60s
+      retries: 30
+
+volumes:
+  e2e-pgdata:

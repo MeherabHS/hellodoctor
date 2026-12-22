@@ -6,3 +6,6 @@ services/backend/migrations/*.sql text eol=lf
 # Pentest scripts run on Linux; CRLF would break them.
 deploy/pentest/*.sh text eol=lf
 deploy/pentest/*.py text eol=lf
+
+# The end-to-end test server scripts run in WSL Linux; CRLF would break them.
+deploy/e2e/*.sh text eol=lf
