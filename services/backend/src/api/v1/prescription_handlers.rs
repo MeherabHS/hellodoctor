@@ -609,6 +609,26 @@ pub async fn add_prescription_correction(
 
 /// GET /consultations/:appointment_id/prescription/corrections — the notes,
 /// for the consultation's doctor or patient (row-level security decides).
+/// `GET /consultations/:appointment_id/prescription`: the pages the
+/// consultation's own doctor already uploaded (metadata only; bug audit
+/// Care H2). Anyone else gets 404, like every consultation route.
+pub async fn list_doctor_prescription_pages(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path(appointment_id): Path<Uuid>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::UploadDoctorPrescription)?;
+    let doctor_id = ctx.doctor_profile_id(&state).await?;
+    let data = PrescriptionService::list_doctor_prescription_pages(
+        &state,
+        &ctx,
+        appointment_id,
+        doctor_id,
+    )
+    .await?;
+    Ok(Json(serde_json::json!({"success": true, "data": data})))
+}
+
 pub async fn list_prescription_corrections(
     State(state): State<AppState>,
     ctx: AuthContext,

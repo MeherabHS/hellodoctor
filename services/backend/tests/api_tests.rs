@@ -11141,8 +11141,13 @@ async fn test_admin_compliance_alerts_abac_and_real_prescription_data(pool: PgPo
         let alert = &alerts[0];
         assert_eq!(alert["id"], flagged_id);
         assert_eq!(alert["doctor_name"], doctor_name);
-        assert_eq!(alert["patient_name"], patient_name);
-        assert_eq!(alert["doctor_notes"], notes);
+        // Never the patient's name or the doctor's clinical notes (bug audit
+        // backend 1): Admin sees that a prescription was flagged, not what
+        // it says or whose it is.
+        assert!(alert.get("patient_name").is_none(), "{alert}");
+        assert!(alert.get("doctor_notes").is_none(), "{alert}");
+        assert!(!body.to_string().contains(&patient_name), "{body}");
+        assert!(!body.to_string().contains(notes), "{body}");
         assert_eq!(alert["category"], "Schedule H / Narcotics Dispensation");
         assert_eq!(alert["status"], "FLAGGED");
         assert!(!alert["rx_number"].as_str().unwrap().is_empty());
@@ -11155,6 +11160,14 @@ async fn test_admin_compliance_alerts_abac_and_real_prescription_data(pool: PgPo
         get(&app, uri, Some(&security)).await.status(),
         StatusCode::OK
     );
+    // Every Admin read of the alerts leaves an audit row.
+    let viewed: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_events WHERE action = 'COMPLIANCE_ALERTS_VIEWED'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(viewed, 3, "each Admin read of the alerts is audited");
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -17813,4 +17826,53 @@ async fn test_chat_live_socket_delivers_nudge_end_to_end(pool: PgPool) {
     assert!(frame.contains(&conv_id.to_string()), "{frame}");
     assert!(frame.contains(r#""type":"chat""#), "{frame}");
     assert!(!frame.contains("secret"), "{frame}");
+}
+
+/// Bug audit Care H2 (2026-12-22): after the app was closed mid-dispatch the
+/// doctor could not see which pages were already on the server and sent
+/// them again. The consultation's own doctor can list the uploaded pages
+/// (metadata only); nobody else can.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_doctor_lists_rx_pages_already_uploaded(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let other_doctor = make_token(uid(DOCTOR2_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    open_clinical_window(&pool, appointment).await;
+    start_consultation(&pool, appointment).await;
+    let pages = format!("/api/v1/consultations/{appointment}/prescription");
+
+    let empty = get(&app, &pages, Some(&doctor)).await;
+    assert_eq!(empty.status(), StatusCode::OK);
+    assert_eq!(json_body(empty).await["data"], serde_json::json!([]));
+
+    let upload = post(
+        &app,
+        &pages,
+        Some(&doctor),
+        &serde_json::json!({"base64_photo": minimal_jpeg_base64()}),
+    )
+    .await;
+    assert_eq!(upload.status(), StatusCode::CREATED);
+    let uploaded = json_body(upload).await["data"]["id"].clone();
+
+    let listed = json_body(get(&app, &pages, Some(&doctor)).await).await;
+    let rows = listed["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], uploaded);
+    assert_eq!(rows[0]["page_number"], 1);
+    // Metadata only: no image, storage location or notes.
+    let keys: Vec<&String> = rows[0].as_object().unwrap().keys().collect();
+    assert_eq!(keys.len(), 3, "{keys:?}");
+
+    // Another doctor and the patient cannot list them.
+    assert_eq!(
+        get(&app, &pages, Some(&other_doctor)).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_ne!(
+        get(&app, &pages, Some(&patient)).await.status(),
+        StatusCode::OK
+    );
 }

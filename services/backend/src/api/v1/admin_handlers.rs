@@ -1604,19 +1604,16 @@ pub async fn get_compliance_alerts(
                     .await?
                     .map(|d| d.full_name)
                     .unwrap_or_else(|| "Doctor".into());
-                let patient_name = patient_repo::find_by_id(&mut *tx, rx.patient_id)
-                    .await?
-                    .map(|p| p.full_name)
-                    .unwrap_or_else(|| "Patient".into());
 
+                // Never the patient's name or the doctor's clinical notes:
+                // Admin sees that a prescription was flagged, not its
+                // content (bug audit backend 1).
                 alerts.push(serde_json::json!({
                     "id": rx.id,
                     "rx_number": rx.rx_number,
                     "doctor_name": doc_name,
-                    "patient_name": patient_name,
                     "category": "Schedule H / Narcotics Dispensation",
                     "flag_reason": "Contains controlled substance keywords requiring DGDA counter-signature",
-                    "doctor_notes": notes,
                     "created_at": rx.created_at,
                     "status": "FLAGGED",
                 }));

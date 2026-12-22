@@ -876,6 +876,41 @@ impl PrescriptionService {
         Ok(serde_json::json!({"id": id, "note": note, "created_at": created_at}))
     }
 
+    /// The pages this doctor already uploaded for one consultation, by page
+    /// number. Smart Rx shows them when it is opened again (after the app
+    /// was closed mid-dispatch), so the doctor finishes the dispatch instead
+    /// of photographing the pages again (bug audit Care H2). Metadata only:
+    /// never the image, its notes or where it is stored.
+    pub async fn list_doctor_prescription_pages(
+        state: &AppState,
+        ctx: &AuthContext,
+        appointment_id: Uuid,
+        doctor_id: DoctorProfileId,
+    ) -> Result<Vec<serde_json::Value>, AppError> {
+        let mut tx = state.begin_authed(ctx).await?;
+        let apt = appointment_repo::find_by_id(&mut *tx, appointment_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Appointment not found.".into()))?;
+        if apt.doctor_id != doctor_id {
+            return Err(AppError::NotFound("Appointment not found.".into()));
+        }
+        let rows: Vec<(Uuid, i16, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT id, page_number, created_at FROM prescriptions \
+             WHERE appointment_id=$1 AND NOT is_no_rx_required \
+             ORDER BY page_number, created_at, id",
+        )
+        .bind(appointment_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, page_number, created_at)| {
+                serde_json::json!({"id": id, "page_number": page_number, "created_at": created_at})
+            })
+            .collect())
+    }
+
     /// The correction notes on one consultation's prescription, oldest
     /// first. Row-level security limits them to its doctor and patient.
     pub async fn list_prescription_corrections(

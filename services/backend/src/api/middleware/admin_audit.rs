@@ -50,6 +50,10 @@ const UNAUDITED_READS: &[&str] = &[
     "/admin/patients/:id/peer-sessions",
 ];
 
+/// Admin lists with clinical context, audited like a record read (bug audit
+/// backend 1: the compliance alerts were read without a trace).
+const AUDITED_LIST_READS: &[&str] = &["/admin/compliance/alerts"];
+
 /// The resource an Admin route acts on, from its first path segment.
 pub fn resource_type_for(route: &str) -> &'static str {
     let first = route
@@ -86,6 +90,7 @@ pub fn action_for(method: &Method, route: &str) -> &'static str {
             "DOCTOR_RECORD_VIEWED"
         }
         "/admin/doctors/:id/verification-documents/:document_id" => "DOCTOR_DOCUMENT_VIEWED",
+        "/admin/compliance/alerts" => "COMPLIANCE_ALERTS_VIEWED",
         _ => "ADMIN_RECORD_VIEWED",
     }
 }
@@ -97,7 +102,7 @@ pub fn needs_audit(method: &Method, route: &str) -> bool {
         return false;
     }
     match *method {
-        Method::GET => route.contains("/:"),
+        Method::GET => route.contains("/:") || AUDITED_LIST_READS.contains(&route),
         Method::HEAD | Method::OPTIONS => false,
         _ => true,
     }
@@ -170,6 +175,11 @@ mod tests {
             &Method::GET,
             "/admin/doctors/:id/verification-documents/:document_id"
         ));
+        assert!(needs_audit(&Method::GET, "/api/v1/admin/compliance/alerts"));
+        assert_eq!(
+            action_for(&Method::GET, "/admin/compliance/alerts"),
+            "COMPLIANCE_ALERTS_VIEWED"
+        );
         assert!(!needs_audit(&Method::GET, "/admin/patients"));
         assert!(!needs_audit(&Method::GET, "/admin/notifications"));
         assert!(!needs_audit(&Method::GET, "/admin/activity"));

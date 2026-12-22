@@ -29,6 +29,7 @@ const ACTION_LABEL: Record<string, string> = {
   get PATIENT_RECORD_VIEWED(){return tr('ui2.openedPatientRecord')},
   get DOCTOR_RECORD_VIEWED(){return tr('ui2.openedDoctorRecord')},
   get DOCTOR_DOCUMENT_VIEWED(){return tr('ui2.viewedDoctorVerificationDocument')},
+  get COMPLIANCE_ALERTS_VIEWED(){return tr('ui2.viewedRxComplianceAlerts')},
   get PEER_NAVIGATOR_RECORD_VIEWED(){return tr('ui2.openedPeerNavigatorApplication')},
   get PEER_NAVIGATOR_HISTORY_VIEWED(){return tr('ui2.openedPeerNavigatorRecord')},
   get ADMIN_RECORD_VIEWED(){return tr('ui2.viewedRecordDetails')},

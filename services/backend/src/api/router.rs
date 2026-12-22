@@ -679,7 +679,8 @@ fn protected_routes() -> Router<AppState> {
         )
         .route(
             "/consultations/:appointment_id/prescription",
-            axum::routing::post(prescription_handlers::upload_doctor_prescription),
+            axum::routing::post(prescription_handlers::upload_doctor_prescription)
+                .get(prescription_handlers::list_doctor_prescription_pages),
         )
         .route(
             "/consultations/:appointment_id/prescription/corrections",
