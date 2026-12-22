@@ -4,6 +4,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/theme/care_theme.dart';
+
 import '../../core/network/api_client.dart';
 
 /// Key of the "this account has finished or skipped onboarding on this
@@ -111,5 +113,8 @@ class _AccountOnboardingGateState extends State<AccountOnboardingGate> {
 
   @override
   Widget build(BuildContext context) =>
-      _seen == false ? widget.onboarding(_finish) : widget.child;
+      // Onboarding stays light whatever the Appearance choice.
+      _seen == false
+          ? CareLightOnly(child: widget.onboarding(_finish))
+          : widget.child;
 }

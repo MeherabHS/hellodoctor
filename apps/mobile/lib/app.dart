@@ -5,9 +5,14 @@ import 'features/peer/peer_repository.dart';
 import 'core/notifications/notification_taps.dart';
 import 'features/notifications/notification_navigation.dart';
 import 'core/l10n/doctor_locale.dart';
+import 'core/theme/care_colors.dart';
+import 'core/theme/care_glass.dart';
+import 'core/theme/care_theme.dart';
+import 'core/widgets/care_splash.dart';
 import 'l10n/app_localizations.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'core/network/api_client.dart';
 import 'core/network/app_update_gate.dart';
@@ -56,6 +61,7 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
   // failure from rendering as an unexplained blank screen on a real device.
   Object? _startupError;
   DoctorLocaleController? locale;
+  CareThemeController? appearance;
   Timer? _incidentRetryTimer;
   StreamSubscription<AuthState>? _authSubscription;
   StreamSubscription<NetworkStatus>? _networkSubscription;
@@ -100,6 +106,7 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
     api?.dispose();
     connectivity?.dispose();
     locale?.dispose();
+    appearance?.dispose();
     super.dispose();
   }
 
@@ -122,6 +129,7 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
           authenticated: () => auth?.state is SignedIn);
       ClientErrorReporter.current!.loadBuildMetadata();
       locale ??= DoctorLocaleController(secureStore!)..load();
+      appearance ??= CareThemeController(secureStore!)..load();
       // An onboarding language choice is saved to the account at once.
       locale!.bindServerSync(
           (code) => NotificationRepository(api!).syncLanguage(code));
@@ -166,75 +174,77 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
       return StartupErrorPage(
           error: startupError, onRetry: () => setState(_initializeServices));
     }
-    return DoctorLocaleScope(
-        controller: locale!,
-        child: ListenableBuilder(
-            listenable: locale!,
-            builder: (context, _) => BlocProvider.value(
-                value: auth!,
-                child: BlocBuilder<AuthCubit, AuthState>(builder: (_, state) {
-                  Widget application(Widget home) => MaterialApp(
-                      key: ValueKey(state is SignedIn),
-                      locale: locale!.locale,
-                      localizationsDelegates:
-                          AppLocalizations.localizationsDelegates,
-                      supportedLocales: AppLocalizations.supportedLocales,
-                      navigatorObservers: [screenRouteObserver],
-                      debugShowCheckedModeBanner: false,
-                      theme: DoctorTokens.theme(),
-                      home: home);
-                  if (state is SignedIn && state.isPeer) {
-                    // Peer Navigators get their own screens; no doctor data.
-                    return application(PeerApp(
-                        repo: PeerRepository(api!),
-                        onboardingStore: secureStore));
-                  }
-                  if (state is SignedIn) {
-                    // Scope both the Navigator and all routed subflows to this account.
-                    // Removing these providers on logout also disposes their route
-                    // stack and, for NotificationCubit, any in-flight requests.
-                    return MultiBlocProvider(
-                        providers: [
-                          BlocProvider<DoctorCubit>(
-                              create: (_) => DoctorCubit(DoctorRepository(api!,
-                                  cache: cache, connectivity: connectivity!))),
-                          BlocProvider<NotificationCubit>(
-                              create: (_) => NotificationCubit(
-                                  NotificationRepository(api!))
-                                ..startPolling(
-                                    interval: const Duration(minutes: 1))),
-                        ],
-                        child: application(Builder(
-                            builder: (context) => NotificationNavigationHost(
-                                cubit: context.read<NotificationCubit>(),
-                                child: DoctorShell(
-                                    onboardingStore: secureStore)))));
-                  }
-                  return application(state is SessionRestoring
-                      ? const _SplashPage()
-                      : WelcomePage(auth: auth!));
-                }))));
+    return CareThemeScope(
+        controller: appearance!,
+        child: DoctorLocaleScope(
+            controller: locale!,
+            child: ListenableBuilder(
+                listenable: Listenable.merge([locale!, appearance!]),
+                builder: (context, _) => BlocProvider.value(
+                    value: auth!,
+                    child:
+                        BlocBuilder<AuthCubit, AuthState>(builder: (_, state) {
+                      Widget application(Widget home) => MaterialApp(
+                          key: ValueKey(state is SignedIn),
+                          locale: locale!.locale,
+                          localizationsDelegates:
+                              AppLocalizations.localizationsDelegates,
+                          supportedLocales: AppLocalizations.supportedLocales,
+                          navigatorObservers: [screenRouteObserver],
+                          debugShowCheckedModeBanner: false,
+                          theme: DoctorTokens.theme(),
+                          darkTheme: DoctorTokens.darkTheme(),
+                          // Sign-in and registration stay light; the restoring
+                          // splash and the signed-in app follow Appearance.
+                          themeMode: careDarkModeEnabled &&
+                                  (state is SignedIn ||
+                                      state is SessionRestoring)
+                              ? appearance!.mode
+                              : ThemeMode.light,
+                          builder: careDarkModeEnabled
+                              ? (context, child) =>
+                                  AnnotatedRegion<SystemUiOverlayStyle>(
+                                      value: careOverlayStyle(
+                                          Theme.of(context).brightness),
+                                      child: child ?? const SizedBox.shrink())
+                              : null,
+                          home: home);
+                      if (state is SignedIn && state.isPeer) {
+                        // Peer Navigators get their own screens; no doctor data.
+                        return application(PeerApp(
+                            repo: PeerRepository(api!),
+                            onboardingStore: secureStore));
+                      }
+                      if (state is SignedIn) {
+                        // Scope both the Navigator and all routed subflows to this account.
+                        // Removing these providers on logout also disposes their route
+                        // stack and, for NotificationCubit, any in-flight requests.
+                        return MultiBlocProvider(
+                            providers: [
+                              BlocProvider<DoctorCubit>(
+                                  create: (_) => DoctorCubit(DoctorRepository(
+                                      api!,
+                                      cache: cache,
+                                      connectivity: connectivity!))),
+                              BlocProvider<NotificationCubit>(
+                                  create: (_) => NotificationCubit(
+                                      NotificationRepository(api!))
+                                    ..startPolling(
+                                        interval: const Duration(minutes: 1))),
+                            ],
+                            child: application(Builder(
+                                builder: (context) =>
+                                    NotificationNavigationHost(
+                                        cubit:
+                                            context.read<NotificationCubit>(),
+                                        child: DoctorShell(
+                                            onboardingStore: secureStore)))));
+                      }
+                      return application(state is SessionRestoring
+                          ? const CareSplash()
+                          : WelcomePage(auth: auth!));
+                    })))));
   }
-}
-
-class _SplashPage extends StatelessWidget {
-  const _SplashPage();
-  @override
-  Widget build(BuildContext context) => const Scaffold(
-      backgroundColor: DoctorTokens.screen,
-      body: Center(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-        AfyaBrandHeader(),
-        SizedBox(height: 22),
-        SizedBox(
-            width: 22,
-            height: 22,
-            child: CircularProgressIndicator(
-                strokeWidth: 2, color: DoctorTokens.primary)),
-        SizedBox(height: 12),
-        Text('Restoring your secure session…',
-            style: TextStyle(fontSize: 13, color: DoctorTokens.slate)),
-      ])));
 }
 
 /// Panel 1 of the Doctor reference board. Layout only: every action still
@@ -264,7 +274,7 @@ class _LoginState extends State<LoginPage> {
   @override
   Widget build(BuildContext c) {
     return Scaffold(
-        backgroundColor: DoctorTokens.screen,
+        backgroundColor: c.care.screen,
         body: SafeArea(
             child: SingleChildScrollView(
                 child: Center(
@@ -291,11 +301,11 @@ class _LoginState extends State<LoginPage> {
                                     excludeFromSemantics: true)),
                             const SizedBox(height: 14),
                             Text(m ? 'Check your email' : 'Welcome, Team',
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontSize: 27,
                                     fontWeight: FontWeight.w800,
                                     letterSpacing: -0.3,
-                                    color: DoctorTokens.navy)),
+                                    color: c.care.navy)),
                             const SizedBox(height: 6),
                             Padding(
                                 padding:
@@ -305,9 +315,8 @@ class _LoginState extends State<LoginPage> {
                                         ? 'Enter the verification code for this secure session.'
                                         : 'Sign in to your professional account',
                                     textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                        fontSize: 16,
-                                        color: DoctorTokens.slate))),
+                                    style: TextStyle(
+                                        fontSize: 16, color: c.care.slate))),
                             const SizedBox(height: 22),
                             Padding(
                                 padding:
@@ -445,21 +454,21 @@ class VerificationGateView extends StatelessWidget {
         switch (status) {
       'REJECTED' => (
           Icons.gpp_bad_outlined,
-          DoctorTokens.danger,
+          context.care.danger,
           'Registration Not Approved',
           'Your registration was reviewed and was not approved. '
               'Clinical access is not available.'
         ),
       'REVOKED' => (
           Icons.gpp_bad_outlined,
-          DoctorTokens.danger,
+          context.care.danger,
           'Verification Withdrawn',
           'Your verification has been withdrawn. '
               'Clinical access is not available.'
         ),
       _ => (
           Icons.gpp_maybe_outlined,
-          DoctorTokens.warning,
+          context.care.warning,
           'Verification Unavailable',
           'Your verification status could not be confirmed. '
               'Clinical access requires approval.'
@@ -661,7 +670,7 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
     final professional = c.watch<DoctorCubit>().state.profile;
     if (professional != null && !professional.verified) {
       return Scaffold(
-          backgroundColor: DoctorTokens.screen,
+          backgroundColor: c.care.screen,
           body: VerificationGateView(
               name: professional.name,
               license: professional.license,
@@ -721,7 +730,7 @@ class DoctorBottomNav extends StatelessWidget {
       items: items,
       selected: selected,
       onSelected: onSelected,
-      activeColor: DoctorTokens.primary,
-      activeFill: DoctorTokens.primaryLight,
-      inactiveColor: DoctorTokens.fieldText);
+      activeColor: context.glass.selectedText,
+      activeFill: context.glass.selected,
+      inactiveColor: context.glass.secondary);
 }

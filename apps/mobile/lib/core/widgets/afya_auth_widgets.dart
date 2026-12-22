@@ -1,7 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import 'package:flutter/material.dart';
-import '../theme/tokens.dart';
+import '../theme/care_colors.dart';
 
 /// Presentation pieces for the signed-out and approval screens, measured
 /// from the Doctor reference board (panel 1 "Login & Access" and panel 12
@@ -24,29 +24,37 @@ class AfyaLogoMark extends StatelessWidget {
 /// a deep teal in the artwork.
 const _wordmark = Color(0xFF0E4A4A);
 
+/// Dark counterparts of this file's own colours (light values unchanged).
+extension on CareColors {
+  Color get wordmark => pick(_wordmark, CareDark.wordmark);
+}
+
 /// Mark, "AfyaMkononi" and the product line. The splash reads
 /// "AfyaMkononi Care" (product-owner instruction, 2026-11-13).
 class AfyaBrandHeader extends StatelessWidget {
-  const AfyaBrandHeader({super.key, this.product = 'Care'});
+  const AfyaBrandHeader({super.key, this.product = 'Care', this.mark = true});
   final String product;
+
+  /// False when the mark is drawn elsewhere (the splash puts it in the ring).
+  final bool mark;
   @override
   Widget build(BuildContext context) =>
       Column(mainAxisSize: MainAxisSize.min, children: [
-        const AfyaLogoMark(),
-        const SizedBox(height: 4),
-        const Text('AfyaMkononi',
+        if (mark) ...[const AfyaLogoMark(), const SizedBox(height: 4)],
+        Text('AfyaMkononi',
             style: TextStyle(
                 fontSize: 29,
                 height: 1.1,
                 fontWeight: FontWeight.w800,
                 letterSpacing: -0.4,
-                color: _wordmark)),
+                color: context.care
+                    .pick(context.care.wordmark, CareDark.wordmark))),
         Text(product,
-            style: const TextStyle(
+            style: TextStyle(
                 fontSize: 21,
                 height: 1.25,
                 fontWeight: FontWeight.w700,
-                color: DoctorTokens.navy)),
+                color: context.care.navy)),
       ]);
 }
 
@@ -91,14 +99,14 @@ class AfyaAuthField extends StatelessWidget {
         maxLength: maxLength,
         textInputAction: textInputAction,
         onSubmitted: onSubmitted,
-        style: const TextStyle(
+        style: TextStyle(
             fontSize: 15,
             fontWeight: FontWeight.w500,
-            color: DoctorTokens.fieldText),
+            color: context.care.fieldText),
         decoration: InputDecoration(
             counterText: '',
             filled: true,
-            fillColor: Colors.white,
+            fillColor: context.care.surface,
             isDense: true,
             contentPadding:
                 const EdgeInsets.symmetric(horizontal: 14, vertical: 17),
@@ -106,7 +114,7 @@ class AfyaAuthField extends StatelessWidget {
                 ? null
                 : Padding(
                     padding: const EdgeInsets.only(left: 16, right: 12),
-                    child: Icon(icon, size: 22, color: DoctorTokens.fieldText)),
+                    child: Icon(icon, size: 22, color: context.care.fieldText)),
             prefixIconConstraints: const BoxConstraints(minWidth: 0),
             suffixIcon: onToggleObscure == null
                 ? null
@@ -118,22 +126,22 @@ class AfyaAuthField extends StatelessWidget {
                             ? Icons.visibility_outlined
                             : Icons.visibility_off_outlined,
                         size: 22,
-                        color: DoctorTokens.fieldText)),
+                        color: context.care.fieldText)),
             label: requiredMark
-                ? Text.rich(TextSpan(text: hint, children: const [
+                ? Text.rich(TextSpan(text: hint, children: [
                     TextSpan(
                         text: ' *',
-                        style: TextStyle(color: DoctorTokens.danger))
+                        style: TextStyle(color: context.care.danger))
                   ]))
                 : Text(hint),
             floatingLabelBehavior: FloatingLabelBehavior.never,
-            labelStyle: const TextStyle(
+            labelStyle: TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w500,
-                color: DoctorTokens.slate),
-            border: border(DoctorTokens.fieldBorder),
-            enabledBorder: border(DoctorTokens.fieldBorder),
-            focusedBorder: border(DoctorTokens.primary, 1.5)));
+                color: context.care.slate),
+            border: border(context.care.fieldBorder),
+            enabledBorder: border(context.care.fieldBorder),
+            focusedBorder: border(context.care.primaryInk, 1.5)));
   }
 }
 
@@ -163,9 +171,9 @@ class AfyaPrimaryButton extends StatelessWidget {
           child: FilledButton(
               onPressed: busy ? null : onPressed,
               style: FilledButton.styleFrom(
-                  backgroundColor: DoctorTokens.primary,
+                  backgroundColor: context.care.primary,
                   disabledBackgroundColor:
-                      DoctorTokens.primary.withValues(alpha: .55),
+                      context.care.primaryInk.withValues(alpha: .55),
                   disabledForegroundColor: Colors.white,
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14))),
@@ -176,8 +184,7 @@ class AfyaPrimaryButton extends StatelessWidget {
                       child: CircularProgressIndicator(
                           color: Colors.white, strokeWidth: 2))
                   : Text(label,
-                      style: const TextStyle(
-                          fontSize: 17, fontWeight: FontWeight.w800)))));
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)))));
 }
 
 /// Pale information band with a shield (panel 1, the 2FA note).
@@ -188,19 +195,19 @@ class AfyaSecurityNote extends StatelessWidget {
   Widget build(BuildContext context) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
       decoration: BoxDecoration(
-          color: DoctorTokens.noticeBg,
+          color: context.care.noticeBg,
           borderRadius: BorderRadius.circular(12)),
       child: Row(children: [
-        const Icon(Icons.verified_user_outlined,
-            size: 28, color: DoctorTokens.primary),
+        Icon(Icons.verified_user_outlined,
+            size: 28, color: context.care.primaryInk),
         const SizedBox(width: 12),
         Expanded(
             child: Text(text,
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 13.5,
                     height: 1.35,
                     fontWeight: FontWeight.w500,
-                    color: DoctorTokens.slate)))
+                    color: context.care.slate)))
       ]));
 }
 
@@ -213,8 +220,8 @@ class AfyaFormError extends StatelessWidget {
       padding: const EdgeInsets.only(top: 14),
       child: Text(message,
           textAlign: TextAlign.center,
-          style: const TextStyle(
-              color: DoctorTokens.danger, fontWeight: FontWeight.w600)));
+          style: TextStyle(
+              color: context.care.danger, fontWeight: FontWeight.w600)));
 }
 
 /// One line of the review checklist (panel 12, third phone).
@@ -237,7 +244,7 @@ class AfyaReviewStatusView extends StatelessWidget {
       required this.primaryLabel,
       required this.onPrimary,
       this.icon = Icons.verified_user_outlined,
-      this.iconColor = DoctorTokens.primary,
+      this.iconColor,
       this.details = const [],
       this.note,
       this.secondaryLabel,
@@ -246,7 +253,7 @@ class AfyaReviewStatusView extends StatelessWidget {
   final List<AfyaReviewStep> steps;
   final VoidCallback? onPrimary;
   final IconData icon;
-  final Color iconColor;
+  final Color? iconColor;
 
   /// Small identifying lines (name, registration number).
   final List<String> details;
@@ -264,30 +271,31 @@ class AfyaReviewStatusView extends StatelessWidget {
               child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 420),
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(icon, size: 104, color: iconColor),
+                    Icon(icon,
+                        size: 104, color: iconColor ?? context.care.primaryInk),
                     const SizedBox(height: 14),
                     Text(title,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 25,
                             fontWeight: FontWeight.w800,
-                            color: DoctorTokens.navy)),
+                            color: context.care.navy)),
                     const SizedBox(height: 10),
                     Text(message,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 15,
                             height: 1.45,
-                            color: DoctorTokens.slate)),
+                            color: context.care.slate)),
                     if (details.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       for (final line in details)
                         Text(line,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
-                                color: DoctorTokens.fieldText))
+                                color: context.care.fieldText))
                     ],
                     if (steps.isNotEmpty) ...[
                       const SizedBox(height: 20),
@@ -295,33 +303,34 @@ class AfyaReviewStatusView extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 14, vertical: 6),
                           decoration: BoxDecoration(
-                              color: Colors.white,
+                              color: context.care.surface,
                               borderRadius: BorderRadius.circular(14),
                               border:
-                                  Border.all(color: DoctorTokens.fieldBorder)),
+                                  Border.all(color: context.care.fieldBorder)),
                           child: Column(children: [
                             for (final step in steps)
                               Padding(
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 9),
                                   child: Row(children: [
-                                    const Icon(Icons.check_circle_outline,
-                                        size: 22, color: DoctorTokens.primary),
+                                    Icon(Icons.check_circle_outline,
+                                        size: 22,
+                                        color: context.care.primaryInk),
                                     const SizedBox(width: 12),
                                     Expanded(
                                         child: Text(step.label,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                                 fontSize: 15,
                                                 fontWeight: FontWeight.w600,
-                                                color: DoctorTokens.navy))),
+                                                color: context.care.navy))),
                                     Icon(
                                         step.done
                                             ? Icons.check_circle
                                             : Icons.radio_button_unchecked,
                                         size: 22,
                                         color: step.done
-                                            ? DoctorTokens.primary
-                                            : DoctorTokens.textSub)
+                                            ? context.care.primaryInk
+                                            : context.care.textSub)
                                   ]))
                           ]))
                     ],
@@ -331,13 +340,13 @@ class AfyaReviewStatusView extends StatelessWidget {
                           width: double.infinity,
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
-                              color: DoctorTokens.noticeBg,
+                              color: context.care.noticeBg,
                               borderRadius: BorderRadius.circular(12)),
                           child: Text(note!,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 14,
                                   height: 1.4,
-                                  color: DoctorTokens.fieldText)))
+                                  color: context.care.fieldText)))
                     ],
                     const SizedBox(height: 24),
                     AfyaPrimaryButton(
@@ -366,7 +375,7 @@ class AfyaAuthFormPage extends StatelessWidget {
   final bool showBar;
   @override
   Widget build(BuildContext context) => Scaffold(
-      backgroundColor: DoctorTokens.screen,
+      backgroundColor: context.care.screen,
       appBar: showBar ? AppBar(title: Text(barTitle)) : null,
       body: SafeArea(
           child: Center(
@@ -379,17 +388,17 @@ class AfyaAuthFormPage extends StatelessWidget {
                         const SizedBox(height: 10),
                         Text(heading,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 23,
                                 fontWeight: FontWeight.w800,
-                                color: DoctorTokens.navy)),
+                                color: context.care.navy)),
                         const SizedBox(height: 6),
                         Text(message,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 15,
                                 height: 1.4,
-                                color: DoctorTokens.slate)),
+                                color: context.care.slate)),
                         const SizedBox(height: 22),
                         ...children
                       ]))))));

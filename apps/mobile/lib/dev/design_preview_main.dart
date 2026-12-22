@@ -18,12 +18,14 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../app.dart';
 import '../core/l10n/doctor_locale.dart';
 import '../core/network/api_client.dart';
 import '../core/network/screen_refresh.dart';
+import '../core/theme/care_theme.dart';
 import '../core/theme/tokens.dart';
 import '../features/auth/auth_cubit.dart';
 import '../core/video/join_eligibility.dart';
@@ -78,6 +80,11 @@ const _peerMode = String.fromEnvironment('PREVIEW_PEER', defaultValue: '');
 /// onboarding exactly as on a first real sign-in.
 const _onboarding = bool.fromEnvironment('PREVIEW_ONBOARDING');
 
+/// light (default), dark or auto (follows the device). The preview shows
+/// dark mode even while `careDarkModeEnabled` keeps the app itself light.
+const _previewTheme =
+    String.fromEnvironment('PREVIEW_THEME', defaultValue: 'light');
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (kReleaseMode) {
@@ -105,45 +112,60 @@ Future<void> main() async {
         ..httpClientAdapter = _FixtureAdapter(),
       tokenStore: store);
   final locale = DoctorLocaleController(store);
-  runApp(DoctorLocaleScope(
-      controller: locale,
-      child: MultiBlocProvider(
-          providers: [
-            BlocProvider<AuthCubit>(create: (_) => AuthCubit(api)),
-            BlocProvider<DoctorCubit>(
-                create: (_) => DoctorCubit(DoctorRepository(api))),
-            BlocProvider<NotificationCubit>(
-                create: (_) => NotificationCubit(NotificationRepository(api))),
-          ],
-          child: ListenableBuilder(
-              listenable: locale,
-              builder: (_, __) => MaterialApp(
-                  locale: locale.locale,
-                  localizationsDelegates:
-                      AppLocalizations.localizationsDelegates,
-                  supportedLocales: AppLocalizations.supportedLocales,
-                  navigatorObservers: [screenRouteObserver],
-                  debugShowCheckedModeBanner: false,
-                  theme: DoctorTokens.theme(),
-                  builder: (_, child) => Banner(
-                      message: 'PREVIEW DATA',
-                      // Top-left: the top-right corner holds the profile photo.
-                      location: BannerLocation.topStart,
-                      color: const Color(0xFFB45309),
-                      child: child ?? const SizedBox()),
-                  home: _role == 'PEER'
-                      ? PeerApp(
-                          repo: PeerRepository(api),
-                          onboardingStore: _onboarding ? store : null)
-                      : _screen == 'CALL_ENDED'
-                          ? const _CallEndedPreview()
-                          : _screen == 'SCHEDULE'
-                              ? const _SchedulePreview()
-                              : _screen.startsWith('CHAT_') || _screen == 'CALL'
-                                  ? const _PushedPreview()
-                                  : DoctorShell(
-                                      onboardingStore:
-                                          _onboarding ? store : null))))));
+  final appearance = CareThemeController(store);
+  await appearance.choose(switch (_previewTheme) {
+    'dark' => CareThemeChoice.dark,
+    'auto' => CareThemeChoice.auto,
+    _ => CareThemeChoice.light,
+  });
+  runApp(CareThemeScope(
+      controller: appearance,
+      child: DoctorLocaleScope(
+          controller: locale,
+          child: MultiBlocProvider(
+              providers: [
+                BlocProvider<AuthCubit>(create: (_) => AuthCubit(api)),
+                BlocProvider<DoctorCubit>(
+                    create: (_) => DoctorCubit(DoctorRepository(api))),
+                BlocProvider<NotificationCubit>(
+                    create: (_) =>
+                        NotificationCubit(NotificationRepository(api))),
+              ],
+              child: ListenableBuilder(
+                  listenable: Listenable.merge([locale, appearance]),
+                  builder: (_, __) => MaterialApp(
+                      locale: locale.locale,
+                      localizationsDelegates:
+                          AppLocalizations.localizationsDelegates,
+                      supportedLocales: AppLocalizations.supportedLocales,
+                      navigatorObservers: [screenRouteObserver],
+                      debugShowCheckedModeBanner: false,
+                      theme: DoctorTokens.theme(),
+                      darkTheme: DoctorTokens.darkTheme(),
+                      themeMode: appearance.mode,
+                      builder: (context, child) => Banner(
+                          message: 'PREVIEW DATA',
+                          // Top-left: the top-right corner holds the profile photo.
+                          location: BannerLocation.topStart,
+                          color: const Color(0xFFB45309),
+                          child: AnnotatedRegion<SystemUiOverlayStyle>(
+                              value: careOverlayStyle(
+                                  Theme.of(context).brightness),
+                              child: child ?? const SizedBox())),
+                      home: _role == 'PEER'
+                          ? PeerApp(
+                              repo: PeerRepository(api),
+                              onboardingStore: _onboarding ? store : null)
+                          : _screen == 'CALL_ENDED'
+                              ? const _CallEndedPreview()
+                              : _screen == 'SCHEDULE'
+                                  ? const _SchedulePreview()
+                                  : _screen.startsWith('CHAT_') ||
+                                          _screen == 'CALL'
+                                      ? const _PushedPreview()
+                                      : DoctorShell(
+                                          onboardingStore:
+                                              _onboarding ? store : null)))))));
 }
 
 ChatDto _previewChat({required bool expired, String modality = 'CHAT'}) =>

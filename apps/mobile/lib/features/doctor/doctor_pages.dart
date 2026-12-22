@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'dart:math';
 import 'dart:typed_data';
@@ -39,7 +40,6 @@ import '../peer/peer_ui.dart'
         PeerCircleButton,
         PeerHeader,
         PeerPillTabs,
-        PeerTokens,
         peerListTime;
 
 part 'doctor_pages_queue.dart';

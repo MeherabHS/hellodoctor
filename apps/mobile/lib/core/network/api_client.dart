@@ -67,15 +67,15 @@ class SecureTokenStore implements TokenStore {
   Future<void> delete(String key) => storage.delete(key: key);
 
   /// Ends the session. Per-account onboarding flags (keys starting with
-  /// [keptOnSignOutPrefix]) belong to the phone, not the session, and are
-  /// kept so signing out does not show onboarding again.
+  /// [keptOnSignOutPrefix]) and device preferences ([keptOnSignOutKeys])
+  /// belong to the phone, not the session, and are kept so signing out does
+  /// not show onboarding again or reset the Appearance choice.
   @override
   Future<void> clear() async {
     Map<String, String> keep = const {};
     try {
-      keep = Map.fromEntries((await storage.readAll())
-          .entries
-          .where((e) => e.key.startsWith(keptOnSignOutPrefix)));
+      keep = Map.fromEntries(
+          (await storage.readAll()).entries.where((e) => keptOnSignOut(e.key)));
     } catch (_) {/* cleared with the rest; onboarding shows once more */}
     await storage.deleteAll();
     for (final e in keep.entries) {
@@ -87,6 +87,13 @@ class SecureTokenStore implements TokenStore {
 /// Keys with this prefix survive [SecureTokenStore.clear]: the per-account
 /// Doctor and Peer Navigator onboarding "seen" flags.
 const keptOnSignOutPrefix = 'onboarding_seen_v1:';
+
+/// Device preferences that survive [SecureTokenStore.clear]: the Appearance
+/// (light/dark) choice. Nothing account-specific may be added here.
+const keptOnSignOutKeys = {'care_theme_v1'};
+
+bool keptOnSignOut(String key) =>
+    key.startsWith(keptOnSignOutPrefix) || keptOnSignOutKeys.contains(key);
 
 /// Shown for every server failure (5xx, including a restarting or overloaded
 /// server behind the proxy). Users see a network problem; the real cause is

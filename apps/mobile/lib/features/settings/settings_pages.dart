@@ -1,8 +1,8 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import '../../core/theme/tokens.dart';
 import '../auth/auth_cubit.dart';
 
 /// Confirmed scope (see the plan's Security-tab decision): Doctor Web itself
@@ -13,7 +13,7 @@ class SecuritySettingsPage extends StatelessWidget {
   const SecuritySettingsPage({super.key});
   @override
   Widget build(BuildContext context) => Scaffold(
-      backgroundColor: DoctorTokens.bg,
+      backgroundColor: context.care.bg,
       appBar: AppBar(title: const Text('Security')),
       body: Padding(
           padding: const EdgeInsets.all(20),
@@ -22,10 +22,10 @@ class SecuritySettingsPage extends StatelessWidget {
             const Text('Current session',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
-            const Text(
+            Text(
                 'You are signed in on this device. Signing out ends this session; '
                 'sign back in with your email and password.',
-                style: TextStyle(color: DoctorTokens.textSub)),
+                style: TextStyle(color: context.care.textSub)),
             const SizedBox(height: 20),
             FilledButton(
                 onPressed: () => context.read<AuthCubit>().logout(),

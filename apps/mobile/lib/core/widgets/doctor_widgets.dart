@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../theme/care_colors.dart';
 import '../l10n/doctor_locale.dart';
 import 'package:flutter/material.dart';
 import '../theme/tokens.dart';
@@ -17,25 +18,27 @@ class DoctorCard extends StatelessWidget {
   Widget build(BuildContext c) => Card(
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(DoctorTokens.radius),
-          side: const BorderSide(color: DoctorTokens.border)),
+          side: BorderSide(color: c.care.border)),
       child: Padding(padding: padding, child: child));
 }
 
 class StatusChip extends StatelessWidget {
-  const StatusChip(this.text,
-      {super.key,
-      this.color = DoctorTokens.primaryLight,
-      this.textColor = DoctorTokens.primaryDark});
+  const StatusChip(this.text, {super.key, this.color, this.textColor});
   final String text;
-  final Color color, textColor;
+
+  /// Defaults: the primary-light chip with primary-dark text.
+  final Color? color, textColor;
   @override
   Widget build(BuildContext c) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-      decoration:
-          BoxDecoration(color: color, borderRadius: BorderRadius.circular(20)),
+      decoration: BoxDecoration(
+          color: color ?? c.care.primaryLight,
+          borderRadius: BorderRadius.circular(20)),
       child: Text(text,
           style: TextStyle(
-              fontSize: 11, fontWeight: FontWeight.w700, color: textColor)));
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: textColor ?? c.care.primaryDark)));
 }
 
 /// Header shared by the Doctor Mobile screens — ports docs/design/prototype/index.html's
@@ -54,9 +57,9 @@ class DoctorPageHeader extends StatelessWidget {
   Widget build(BuildContext context) => Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
-      decoration: const BoxDecoration(
-          color: DoctorTokens.surface,
-          border: Border(bottom: BorderSide(color: DoctorTokens.border))),
+      decoration: BoxDecoration(
+          color: context.care.surface,
+          border: Border(bottom: BorderSide(color: context.care.border))),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         // These screens were tab roots and are now pushed from More or Home;
         // a pushed one needs a way back.
@@ -70,26 +73,26 @@ class DoctorPageHeader extends StatelessWidget {
                   constraints:
                       const BoxConstraints(minWidth: 36, minHeight: 36),
                   icon: const Icon(Icons.arrow_back, size: 22),
-                  color: DoctorTokens.navy)),
+                  color: context.care.navy)),
         Expanded(
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(title,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.w800,
-                  color: DoctorTokens.text,
+                  color: context.care.text,
                   letterSpacing: -0.3)),
           const SizedBox(height: 2),
           Text(subtitle,
-              style: const TextStyle(fontSize: 12, color: DoctorTokens.textSub))
+              style: TextStyle(fontSize: 12, color: context.care.textSub))
         ])),
         ...actions,
         if (onRefresh != null)
           IconButton(
               onPressed: onRefresh,
               icon: const Icon(Icons.refresh, size: 18),
-              color: DoctorTokens.primaryDark)
+              color: context.care.primaryDark)
       ]));
 }
 
@@ -109,9 +112,9 @@ class NotificationBellAction extends StatelessWidget {
       icon: Badge(
           isLabelVisible: unreadCount > 0,
           label: Text(unreadCount > 99 ? '99+' : '$unreadCount'),
-          backgroundColor: DoctorTokens.danger,
+          backgroundColor: context.care.dangerFill,
           child: const Icon(Icons.notifications_outlined, size: 20)),
-      color: DoctorTokens.primaryDark);
+      color: context.care.primaryDark);
 }
 
 class ErrorPanel extends StatelessWidget {
@@ -123,7 +126,7 @@ class ErrorPanel extends StatelessWidget {
       child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.cloud_off, color: DoctorTokens.textSub, size: 34),
+            Icon(Icons.cloud_off, color: c.care.textSub, size: 34),
             const SizedBox(height: 8),
             Text(message, textAlign: TextAlign.center),
             if (onRetry != null)
@@ -141,10 +144,10 @@ class InlineError extends StatelessWidget {
         margin: const EdgeInsets.fromLTRB(18, 8, 18, 4),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-            color: DoctorTokens.danger.withValues(alpha: .08),
+            color: context.care.danger.withValues(alpha: .08),
             borderRadius: BorderRadius.circular(10)),
         child: Row(children: [
-          const Icon(Icons.error_outline, color: DoctorTokens.danger, size: 18),
+          Icon(Icons.error_outline, color: context.care.danger, size: 18),
           const SizedBox(width: 8),
           Expanded(child: Text(message)),
           if (onRetry != null)
@@ -174,10 +177,10 @@ class CacheStatusBar extends StatelessWidget {
       if (offline)
         Container(
           width: double.infinity,
-          color: DoctorTokens.text.withValues(alpha: .06),
+          color: context.care.text.withValues(alpha: .06),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
           child: Row(children: [
-            const Icon(Icons.cloud_off, size: 16, color: DoctorTokens.textSub),
+            Icon(Icons.cloud_off, size: 16, color: context.care.textSub),
             const SizedBox(width: 8),
             Expanded(
                 child: Text(time == null
@@ -191,8 +194,8 @@ class CacheStatusBar extends StatelessWidget {
             child: Padding(
                 padding: const EdgeInsets.fromLTRB(18, 6, 18, 2),
                 child: Text(doctorL10n(context).cacheLastUpdated(time),
-                    style: const TextStyle(
-                        fontSize: 11, color: DoctorTokens.textSub)))),
+                    style:
+                        TextStyle(fontSize: 11, color: context.care.textSub)))),
     ]);
   }
 }

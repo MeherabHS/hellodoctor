@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -7,7 +8,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../core/network/api_client.dart';
-import '../../core/theme/tokens.dart';
 import '../../core/video/agora_engine.dart';
 import '../../core/video/call_controller.dart';
 import '../../core/video/join_eligibility.dart';
@@ -377,7 +377,7 @@ class _InCallView extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
             child: controller.videoEnabled
                 ? controller.engine.buildLocalPreview()
-                : Container(color: DoctorTokens.surfaceSubtle),
+                : Container(color: context.care.surfaceSubtle),
           ),
         ),
         if (controller.state == CallScreenState.reconnecting)

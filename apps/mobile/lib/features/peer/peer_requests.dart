@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/network/api_client.dart';
@@ -111,8 +112,8 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
                     key: ValueKey('peer-filter-$value'),
                     title: Text(label),
                     trailing: mode == value
-                        ? const Icon(Icons.check_rounded,
-                            color: PeerTokens.green)
+                        ? Icon(Icons.check_rounded,
+                            color: context.care.peerGreenInk)
                         : null,
                     onTap: () => Navigator.pop(c, value)),
             ])));
@@ -177,11 +178,11 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
                                 hintText: 'Search by name or topic',
                                 prefixIcon: const Icon(Icons.search_rounded),
                                 filled: true,
-                                fillColor: Colors.white,
+                                fillColor: context.care.surface,
                                 border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(24),
-                                    borderSide: const BorderSide(
-                                        color: PeerTokens.line))))),
+                                    borderSide: BorderSide(
+                                        color: context.care.line))))),
                   PeerPillTabs(
                       labels: const ['Pending', 'Accepted', 'All Requests'],
                       selected: tab,
@@ -196,25 +197,26 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
                         action: 'Set Availability',
                         actionIcon: Icons.notifications_none_rounded,
                         onAction: widget.onSetAvailability,
-                        footer: const Row(
+                        footer: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Icon(Icons.edit_calendar_outlined,
-                                  color: PeerTokens.grey),
-                              SizedBox(width: 10),
+                                  color: context.care.grey),
+                              const SizedBox(width: 10),
                               Flexible(
                                   child: Text(
                                       'Or create support slots from Schedule',
                                       style: TextStyle(
                                           fontSize: 14,
-                                          color: PeerTokens.grey))),
+                                          color: context.care.grey))),
                             ]))
                   else ...[
                     if (banner && tab == 0)
                       Padding(
                           padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
                           child: PeerCard(
-                              color: const Color(0xFFEAF6EF),
+                              color: context.care.pick(const Color(0xFFEAF6EF),
+                                  CareDark.highlightSoft),
                               padding: const EdgeInsets.fromLTRB(14, 14, 6, 14),
                               child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -222,15 +224,16 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
                                     Container(
                                         width: 52,
                                         height: 46,
-                                        decoration: const BoxDecoration(
-                                            color: Color(0xFFD5F0E0),
+                                        decoration: BoxDecoration(
+                                            color: context.care.pick(
+                                                const Color(0xFFD5F0E0),
+                                                CareDark.highlight),
                                             shape: BoxShape.circle),
-                                        child: const Icon(
-                                            Icons.handshake_outlined,
-                                            color: PeerTokens.green,
+                                        child: Icon(Icons.handshake_outlined,
+                                            color: context.care.peerGreenInk,
                                             size: 25)),
                                     const SizedBox(width: 12),
-                                    const Expanded(
+                                    Expanded(
                                         child: Column(
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.start,
@@ -239,14 +242,14 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
                                               style: TextStyle(
                                                   fontSize: 15,
                                                   fontWeight: FontWeight.w800,
-                                                  color: PeerTokens.navy)),
-                                          SizedBox(height: 3),
+                                                  color: context.care.navy)),
+                                          const SizedBox(height: 3),
                                           Text(
                                               'Review request details and accept to start a support conversation.',
                                               style: TextStyle(
                                                   fontSize: 12.5,
                                                   height: 1.35,
-                                                  color: PeerTokens.grey)),
+                                                  color: context.care.grey)),
                                         ])),
                                     IconButton(
                                         key: const ValueKey(
@@ -254,8 +257,8 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
                                         tooltip: 'Dismiss',
                                         onPressed: () =>
                                             setState(() => banner = false),
-                                        icon: const Icon(Icons.close_rounded,
-                                            color: PeerTokens.grey)),
+                                        icon: Icon(Icons.close_rounded,
+                                            color: context.care.grey)),
                                   ]))),
                     if (shown.isEmpty)
                       Padding(
@@ -267,7 +270,7 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
                                       ? 'No pending requests right now.'
                                       : 'No accepted requests yet.',
                               textAlign: TextAlign.center,
-                              style: const TextStyle(color: PeerTokens.grey))),
+                              style: TextStyle(color: context.care.grey))),
                     for (final r in shown)
                       Padding(
                           padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
@@ -293,18 +296,16 @@ class _AgeChip extends StatelessWidget {
   Widget build(BuildContext context) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-          color: Colors.white,
+          color: context.care.surface,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: PeerTokens.line)),
+          border: Border.all(color: context.care.line)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        const Icon(Icons.person_outline_rounded,
-            size: 15, color: PeerTokens.grey),
+        Icon(Icons.person_outline_rounded, size: 15, color: context.care.grey),
         const SizedBox(width: 4),
         Flexible(
             child: Text('Age ${age.replaceAll('-', '–')}',
                 overflow: TextOverflow.ellipsis,
-                style:
-                    const TextStyle(fontSize: 11.5, color: PeerTokens.grey))),
+                style: TextStyle(fontSize: 11.5, color: context.care.grey))),
       ]));
 }
 
@@ -327,20 +328,19 @@ class _RequestCard extends StatelessWidget {
     final r = request;
     Widget meta(IconData icon, String label, String value) => Expanded(
             child: Row(children: [
-          Icon(icon, size: 20, color: PeerTokens.navy),
+          Icon(icon, size: 20, color: context.care.navy),
           const SizedBox(width: 12),
           Expanded(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                 Text(label,
-                    style:
-                        const TextStyle(fontSize: 11, color: PeerTokens.grey)),
+                    style: TextStyle(fontSize: 11, color: context.care.grey)),
                 Text(value,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w800,
-                        color: PeerTokens.navy)),
+                        color: context.care.navy)),
               ])),
         ]));
     return PeerCard(
@@ -361,10 +361,10 @@ class _RequestCard extends StatelessWidget {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                   Text(r.patientName,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 16.5,
                           fontWeight: FontWeight.w800,
-                          color: PeerTokens.navy)),
+                          color: context.care.navy)),
                   if (r.ageRange != null) _AgeChip(r.ageRange!),
                 ])),
             const SizedBox(width: 8),
@@ -374,24 +374,25 @@ class _RequestCard extends StatelessWidget {
           Container(
               padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
               decoration: BoxDecoration(
-                  color: const Color(0xFFF5F6F8),
+                  color: context.care
+                      .pick(const Color(0xFFF5F6F8), CareDark.subtle),
                   borderRadius: BorderRadius.circular(12)),
               child: Row(children: [
-                const Icon(Icons.chat_bubble_outline_rounded,
-                    size: 20, color: PeerTokens.navy),
+                Icon(Icons.chat_bubble_outline_rounded,
+                    size: 20, color: context.care.navy),
                 const SizedBox(width: 14),
                 Expanded(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                      const Text('Topic',
-                          style:
-                              TextStyle(fontSize: 11, color: PeerTokens.grey)),
+                      Text('Topic',
+                          style: TextStyle(
+                              fontSize: 11, color: context.care.grey)),
                       Text(r.topic,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              fontSize: 13.5, color: PeerTokens.navy)),
+                          style: TextStyle(
+                              fontSize: 13.5, color: context.care.navy)),
                     ])),
               ])),
           const SizedBox(height: 10),
@@ -399,7 +400,7 @@ class _RequestCard extends StatelessWidget {
               child: Row(children: [
             meta(r.isCall ? Icons.call_outlined : Icons.chat_bubble_outline,
                 'Requested Mode', _mode(r)),
-            const VerticalDivider(color: PeerTokens.line, width: 20),
+            VerticalDivider(color: context.care.line, width: 20),
             meta(Icons.calendar_month_outlined, 'Requested Time',
                 _when(r.start)),
           ])),
@@ -427,9 +428,9 @@ class _RequestCard extends StatelessWidget {
             OutlinedButton(
                 key: ValueKey('open-conversation-${r.id}'),
                 style: OutlinedButton.styleFrom(
-                    foregroundColor: PeerTokens.green,
+                    foregroundColor: context.care.peerGreenInk,
                     minimumSize: const Size.fromHeight(50),
-                    side: const BorderSide(color: PeerTokens.line),
+                    side: BorderSide(color: context.care.line),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14))),
                 onPressed: onChat,
@@ -530,27 +531,27 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
             decoration: BoxDecoration(
                 border: last
                     ? null
-                    : const Border(bottom: BorderSide(color: PeerTokens.line))),
+                    : Border(bottom: BorderSide(color: context.care.line))),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Icon(icon, size: 24, color: PeerTokens.grey),
+              Icon(icon, size: 24, color: context.care.grey),
               const SizedBox(width: 14),
               SizedBox(
                   width: 124,
                   child: Text(label,
-                      style: const TextStyle(
-                          fontSize: 14, color: PeerTokens.grey))),
+                      style:
+                          TextStyle(fontSize: 14, color: context.care.grey))),
               Expanded(
                   child: Text(value,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
-                          color: PeerTokens.navy))),
+                          color: context.care.navy))),
             ]));
     final pending = r.status == 'PENDING';
     final accepted = r.status == 'ACCEPTED';
     final age = r.ageRange?.replaceAll('-', '–');
     return Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: context.care.surface,
         body: SafeArea(
             child:
                 ListView(padding: const EdgeInsets.only(bottom: 24), children: [
@@ -562,7 +563,8 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
           Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: PeerCard(
-                  color: const Color(0xFFEDF7F1),
+                  color: context.care
+                      .pick(const Color(0xFFEDF7F1), CareDark.subtle),
                   wave: true,
                   padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
                   child: Row(children: [
@@ -570,26 +572,28 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                         width: 66,
                         height: 66,
                         alignment: Alignment.center,
-                        decoration: const BoxDecoration(
-                            color: Color(0xFFD6F1E1), shape: BoxShape.circle),
+                        decoration: BoxDecoration(
+                            color: context.care.pick(
+                                const Color(0xFFD6F1E1), CareDark.highlight),
+                            shape: BoxShape.circle),
                         child: Text(peerInitials(r.patientName),
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 24,
                                 fontWeight: FontWeight.w800,
-                                color: PeerTokens.green))),
+                                color: context.care.peerGreenInk))),
                     const SizedBox(width: 14),
                     Expanded(
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                           Text(r.patientName,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 21,
                                   fontWeight: FontWeight.w800,
-                                  color: PeerTokens.navy)),
-                          const Text('Peer Support Request',
+                                  color: context.care.navy)),
+                          Text('Peer Support Request',
                               style: TextStyle(
-                                  fontSize: 14.5, color: PeerTokens.grey)),
+                                  fontSize: 14.5, color: context.care.grey)),
                           if (r.ageRange != null) ...[
                             const SizedBox(height: 6),
                             _AgeChip(r.ageRange!),
@@ -617,12 +621,13 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
           Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
               child: PeerCard(
-                  color: const Color(0xFFEDF7F1),
+                  color: context.care
+                      .pick(const Color(0xFFEDF7F1), CareDark.subtle),
                   child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(Icons.info_outline_rounded,
-                            color: PeerTokens.green, size: 28),
+                        Icon(Icons.info_outline_rounded,
+                            color: context.care.peerGreenInk, size: 28),
                         const SizedBox(width: 14),
                         Expanded(
                             child: Column(
@@ -634,10 +639,10 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                                       : accepted
                                           ? 'Session Status'
                                           : 'About this Session',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                       fontSize: 16,
                                       fontWeight: FontWeight.w800,
-                                      color: PeerTokens.navy)),
+                                      color: context.care.navy)),
                               const SizedBox(height: 4),
                               Text(
                                   switch (r.displayStatus) {
@@ -652,10 +657,10 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                                     _ =>
                                       'This request is ${r.status.toLowerCase()}.',
                                   },
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                       fontSize: 14,
                                       height: 1.4,
-                                      color: PeerTokens.grey)),
+                                      color: context.care.grey)),
                             ])),
                       ]))),
           Padding(
@@ -705,9 +710,9 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                                 child: OutlinedButton.icon(
                                     key: const ValueKey('peer-detail-chat'),
                                     style: OutlinedButton.styleFrom(
-                                        foregroundColor: PeerTokens.navy,
-                                        side: const BorderSide(
-                                            color: PeerTokens.line),
+                                        foregroundColor: context.care.navy,
+                                        side: BorderSide(
+                                            color: context.care.line),
                                         shape: RoundedRectangleBorder(
                                             borderRadius:
                                                 BorderRadius.circular(16))),
@@ -726,9 +731,10 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                                 child: OutlinedButton.icon(
                                     key: const ValueKey('mark-complete'),
                                     style: OutlinedButton.styleFrom(
-                                        foregroundColor: PeerTokens.green,
-                                        side: const BorderSide(
-                                            color: PeerTokens.green,
+                                        foregroundColor:
+                                            context.care.peerGreenInk,
+                                        side: BorderSide(
+                                            color: context.care.peerGreenInk,
                                             width: 1.3),
                                         shape: RoundedRectangleBorder(
                                             borderRadius:
@@ -754,19 +760,19 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                                   key: const ValueKey('peer-referred'),
                                   padding: const EdgeInsets.all(14),
                                   decoration: BoxDecoration(
-                                      color: PeerTokens.mint,
+                                      color: context.care.mint,
                                       borderRadius: BorderRadius.circular(16)),
-                                  child: const Row(children: [
+                                  child: Row(children: [
                                     Icon(Icons.medical_services_rounded,
-                                        color: PeerTokens.green),
-                                    SizedBox(width: 12),
+                                        color: context.care.peerGreenInk),
+                                    const SizedBox(width: 12),
                                     Expanded(
                                         child: Text(
                                             'Referred to a doctor. The referral card is in your chat.',
                                             style: TextStyle(
                                                 fontSize: 14,
                                                 fontWeight: FontWeight.w600,
-                                                color: PeerTokens.navy))),
+                                                color: context.care.navy))),
                                   ])),
                             if (r.referredAt != null)
                               const SizedBox(height: 12),
@@ -775,9 +781,9 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                                 child: OutlinedButton.icon(
                                     key: const ValueKey('peer-detail-refer'),
                                     style: OutlinedButton.styleFrom(
-                                        foregroundColor: PeerTokens.navy,
-                                        side: const BorderSide(
-                                            color: PeerTokens.line),
+                                        foregroundColor: context.care.navy,
+                                        side: BorderSide(
+                                            color: context.care.line),
                                         shape: RoundedRectangleBorder(
                                             borderRadius:
                                                 BorderRadius.circular(16))),

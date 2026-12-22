@@ -13,9 +13,9 @@ class _QnaFlowTop extends StatelessWidget {
   @override
   Widget build(BuildContext c) => Container(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-      decoration: const BoxDecoration(
-          color: DoctorTokens.surface,
-          border: Border(bottom: BorderSide(color: DoctorTokens.border))),
+      decoration: BoxDecoration(
+          color: c.care.surface,
+          border: Border(bottom: BorderSide(color: c.care.border))),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         IconButton(
             tooltip: 'Back to Queue',
@@ -27,14 +27,13 @@ class _QnaFlowTop extends StatelessWidget {
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Open Health Q&A Triage',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-          const Text('Answer anonymous community questions',
-              style: TextStyle(fontSize: 10.5, color: DoctorTokens.textSub)),
+          Text('Answer anonymous community questions',
+              style: TextStyle(fontSize: 10.5, color: c.care.textSub)),
           if (license != null)
             Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: StatusChip('KMPDC #$license',
-                    color: DoctorTokens.primaryLight,
-                    textColor: DoctorTokens.primaryDark))
+                    color: c.care.primaryLight, textColor: c.care.primaryDark))
         ]))
       ]));
 }
@@ -56,6 +55,7 @@ class _QnaHeroBanner extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(18, 12, 18, 4),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
+          // Deep greens behind white text: the same in both themes.
           gradient: const LinearGradient(
               colors: [Color(0xFF064E3B), Color(0xFF047857)]),
           borderRadius: BorderRadius.circular(18),
@@ -70,13 +70,15 @@ class _QnaHeroBanner extends StatelessWidget {
           Container(
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
               decoration: BoxDecoration(
-                  color: const Color(0xFFA7F3D0),
+                  color: c.care
+                      .pick(const Color(0xFFA7F3D0), CareDark.highlightLine),
                   borderRadius: BorderRadius.circular(6)),
-              child: const Text('Physician Community Care',
+              child: Text('Physician Community Care',
                   style: TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
-                      color: Color(0xFF064E3B)))),
+                      color: c.care.pick(
+                          const Color(0xFF064E3B), CareDark.primaryText)))),
           const SizedBox(height: 7),
           const Text('Resolve Open Patient Inquiries',
               style: TextStyle(
@@ -92,7 +94,7 @@ class _QnaHeroBanner extends StatelessWidget {
             width: 38,
             height: 38,
             decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: .18),
+                color: c.care.surface.withValues(alpha: .18),
                 borderRadius: BorderRadius.circular(12)),
             alignment: Alignment.center,
             child: const Icon(Icons.question_answer_outlined,
@@ -117,7 +119,7 @@ class _QnaPageState extends State<QnaPage> {
         .toList();
     final unanswered = allQuestions.where((q) => q.status == 'OPEN').length;
     return Scaffold(
-        backgroundColor: DoctorTokens.bg,
+        backgroundColor: c.care.bg,
         // QnaPage is presented as a full-bleed modal sheet (showModalBottomSheet),
         // not a normal pushed route, so nothing else gives its custom
         // flow-header a top inset — without this it renders straight under
@@ -176,10 +178,10 @@ class _QnaPageState extends State<QnaPage> {
                                                 ? 'No answered questions on this page'
                                                 : 'No open questions')
                                             : '$unanswered unanswered · ${questions.length} shown',
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                             fontSize: 12,
                                             fontWeight: FontWeight.w700,
-                                            color: DoctorTokens.textSub))),
+                                            color: c.care.textSub))),
                                 if (questions.isNotEmpty)
                                   Padding(
                                       key: const ValueKey(
@@ -215,13 +217,13 @@ class _QnaAnsweredCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-          color: DoctorTokens.surface,
-          border: Border.all(color: DoctorTokens.border),
+          color: context.care.surface,
+          border: Border.all(color: context.care.border),
           borderRadius: BorderRadius.circular(16)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const StatusChip('Answered',
-            color: DoctorTokens.primaryLight,
-            textColor: DoctorTokens.primaryDark),
+        StatusChip('Answered',
+            color: context.care.primaryLight,
+            textColor: context.care.primaryDark),
         const SizedBox(height: 8),
         Text(question.question,
             style: const TextStyle(
@@ -232,7 +234,7 @@ class _QnaAnsweredCard extends StatelessWidget {
         const SizedBox(height: 8),
         Text(
             '${question.answeringDoctor ?? 'Doctor'} · ${_mediumDateTime(question.answeredAt)}',
-            style: const TextStyle(fontSize: 10, color: DoctorTokens.textSub)),
+            style: TextStyle(fontSize: 10, color: context.care.textSub)),
       ]));
 }
 
@@ -287,8 +289,8 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
           child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                  color: DoctorTokens.surfaceSubtle,
-                  border: Border.all(color: DoctorTokens.border),
+                  color: context.care.surfaceSubtle,
+                  border: Border.all(color: context.care.border),
                   borderRadius: BorderRadius.circular(14)),
               child: Text(label,
                   style: const TextStyle(
@@ -313,15 +315,14 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-            color: DoctorTokens.surface,
+            color: c.care.surface,
             border: Border.all(color: const Color(0xFFF59E0B), width: 1.5),
             borderRadius: BorderRadius.circular(16)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Flexible(
                 child: StatusChip(q.category ?? 'General',
-                    color: DoctorTokens.infoLight,
-                    textColor: DoctorTokens.info)),
+                    color: c.care.infoLight, textColor: c.care.info)),
             const SizedBox(width: 6),
             Flexible(
                 child: Text(
@@ -339,11 +340,11 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
               style: const TextStyle(
                   fontSize: 13, fontWeight: FontWeight.w700, height: 1.35)),
           const SizedBox(height: 10),
-          const Text('QUICK PRESETS',
+          Text('QUICK PRESETS',
               style: TextStyle(
                   fontSize: 9.5,
                   fontWeight: FontWeight.w700,
-                  color: DoctorTokens.muted)),
+                  color: c.care.muted)),
           const SizedBox(height: 4),
           SingleChildScrollView(
               scrollDirection: Axis.horizontal,

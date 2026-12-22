@@ -181,7 +181,7 @@ class _PendingDoctorBubble extends StatelessWidget {
           margin: const EdgeInsets.only(bottom: 12),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-              color: DoctorTokens.primary.withValues(alpha: .75),
+              color: context.care.primaryInk.withValues(alpha: .75),
               borderRadius: BorderRadius.circular(12)),
           child: Column(
               mainAxisSize: MainAxisSize.min,

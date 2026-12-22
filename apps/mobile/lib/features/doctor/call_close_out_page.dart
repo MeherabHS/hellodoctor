@@ -1,9 +1,9 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../core/theme/tokens.dart';
 import '../../core/widgets/doctor_widgets.dart';
 import 'agora_page.dart';
 import 'doctor_cubit.dart';
@@ -93,38 +93,38 @@ class _CallCloseOutPageState extends State<CallCloseOutPage> {
           }
         },
         child: Scaffold(
-            backgroundColor: DoctorTokens.bg,
+            backgroundColor: context.care.bg,
             appBar: AppBar(
                 automaticallyImplyLeading: false,
                 title: const Text('Close consultation')),
             body: ListView(padding: const EdgeInsets.all(18), children: [
               DoctorCard(
                   child: Column(children: [
-                const CircleAvatar(
+                CircleAvatar(
                     radius: 30,
-                    backgroundColor: DoctorTokens.noticeBg,
+                    backgroundColor: context.care.noticeBg,
                     child: Icon(Icons.call_end,
-                        size: 30, color: DoctorTokens.primaryDark)),
+                        size: 30, color: context.care.primaryDark)),
                 const SizedBox(height: 12),
-                const Text('Video call ended',
+                Text('Video call ended',
                     style: TextStyle(
                         fontSize: 19,
                         fontWeight: FontWeight.w800,
-                        color: DoctorTokens.navy)),
+                        color: context.care.navy)),
                 if (a.patientName != null) ...[
                   const SizedBox(height: 4),
                   Text(a.patientName!,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
-                          color: DoctorTokens.slate)),
+                          color: context.care.slate)),
                 ],
                 const SizedBox(height: 10),
-                const Text(
+                Text(
                     'Record the prescription decision for this consultation before you continue.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                        fontSize: 14, height: 1.4, color: DoctorTokens.slate)),
+                        fontSize: 14, height: 1.4, color: context.care.slate)),
               ])),
               const SizedBox(height: 16),
               FilledButton.icon(

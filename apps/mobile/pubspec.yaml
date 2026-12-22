@@ -31,6 +31,9 @@ dev_dependencies:
   fake_async: ^1.3.3
   flutter_test:
     sdk: flutter
+  # On-device end-to-end tests against the throwaway server (deploy/e2e).
+  integration_test:
+    sdk: flutter
   bloc_test: ^9.1.7
   flutter_lints: ^4.0.0
 flutter:

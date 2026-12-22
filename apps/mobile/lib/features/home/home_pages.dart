@@ -1,13 +1,19 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../app.dart';
-import '../../core/theme/tokens.dart';
+import '../../core/l10n/doctor_locale.dart';
+import '../../core/theme/care_theme.dart';
 import '../../core/legal/care_legal_page.dart';
 import '../../core/time/kenya_time.dart';
 import '../../core/widgets/afya_auth_widgets.dart';
+import '../../core/widgets/appearance_switch.dart';
 import '../../core/widgets/doctor_widgets.dart';
+import '../../core/widgets/glass.dart';
+import '../../core/widgets/kenyan_ring.dart';
+import '../../core/theme/care_glass.dart';
 import '../auth/auth_cubit.dart';
 import '../doctor/articles_page.dart';
 import '../doctor/doctor_cubit.dart';
@@ -27,6 +33,13 @@ import 'consultation_pages.dart';
 const _wordmark = Color(0xFF0E4A4A);
 const _greetingBg = Color(0xFFDAEDE9); // board, panel 2 greeting card
 const _pillBg = Color(0xFFE2F3E8);
+
+/// Dark counterparts of this file's own colours (light values unchanged).
+extension on CareColors {
+  Color get wordmark => pick(_wordmark, CareDark.wordmark);
+  Color get greetingBg => pick(_greetingBg, CareDark.highlight);
+  Color get pillBg => pick(_pillBg, CareDark.highlight);
+}
 
 String personInitials(String name) => name
     .trim()
@@ -60,32 +73,22 @@ const _open = ['CONFIRMED', 'WAITING'];
 
 /// Wording of the status pill (panel 3). Anything the board does not name
 /// is shown as the server's own status, never as "Upcoming".
-(String, Color, Color) appointmentPill(AppointmentDto a) => switch (a.status) {
+(String, Color, Color) appointmentPill(AppointmentDto a,
+        [CareColors c = CareColors.light]) =>
+    switch (a.status) {
       // Recorded as missed by the server: never shown as "Upcoming".
-      _ when a.isMissed => (
-          'Missed',
-          DoctorTokens.roseLight,
-          DoctorTokens.danger
-        ),
-      'CONFIRMED' || 'WAITING' => (
-          'Upcoming',
-          _pillBg,
-          DoctorTokens.primaryDark
-        ),
+      _ when a.isMissed => ('Missed', c.roseLight, c.danger),
+      'CONFIRMED' || 'WAITING' => ('Upcoming', c.pillBg, c.primaryDark),
       'IN_CONSULTATION' => (
           'In Progress',
-          DoctorTokens.warningLight,
-          const Color(0xFFB45309)
+          c.warningLight,
+          c.pick(const Color(0xFFB45309), CareDark.onWarning)
         ),
-      'COMPLETED' => (
-          'Completed',
-          DoctorTokens.surfaceSubtle,
-          DoctorTokens.slate
-        ),
+      'COMPLETED' => ('Completed', c.surfaceSubtle, c.slate),
       _ => (
           a.status.replaceAll('_', ' ').toLowerCase(),
-          DoctorTokens.surfaceSubtle,
-          DoctorTokens.slate
+          c.surfaceSubtle,
+          c.slate
         ),
     };
 
@@ -99,7 +102,7 @@ void _push(BuildContext context, Widget page) => Navigator.push(
     MaterialPageRoute(
         // Some legacy screens draw inside their own SafeArea with nothing
         // behind the status bar; give every pushed page a background.
-        builder: (_) => ColoredBox(color: DoctorTokens.screen, child: page)));
+        builder: (_) => ColoredBox(color: context.care.screen, child: page)));
 
 /// Initials avatar. Patients have no photographs in this system, so the
 /// portraits drawn on the board are not reproduced for real people.
@@ -113,12 +116,12 @@ class InitialsAvatar extends StatelessWidget {
       height: size,
       alignment: Alignment.center,
       decoration:
-          const BoxDecoration(color: _greetingBg, shape: BoxShape.circle),
+          BoxDecoration(color: context.care.greetingBg, shape: BoxShape.circle),
       child: Text(personInitials(name),
           style: TextStyle(
               fontSize: size * .36,
               fontWeight: FontWeight.w800,
-              color: DoctorTokens.primaryDark)));
+              color: context.care.primaryDark)));
 }
 
 /// Back-arrow title bar used by panels 3–11.
@@ -136,16 +139,16 @@ class BoardTitleBar extends StatelessWidget {
           IconButton(
               onPressed: onBack,
               tooltip: 'Back',
-              icon: const Icon(Icons.arrow_back, color: DoctorTokens.navy))
+              icon: Icon(Icons.arrow_back, color: context.care.navy))
         else
           const SizedBox(width: 14, height: 48),
         const SizedBox(width: 6),
         Expanded(
             child: Text(title,
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w800,
-                    color: DoctorTokens.navy))),
+                    color: context.care.navy))),
         ...actions
       ]));
 }
@@ -168,22 +171,22 @@ class DoctorTopBar extends StatelessWidget {
           IconButton(
               onPressed: onMenu,
               tooltip: 'More',
-              icon: const Icon(Icons.menu, color: DoctorTokens.navy)),
+              icon: Icon(Icons.menu, color: c.care.navy)),
           // Scales down rather than overflowing on narrow phones or at
           // large text sizes.
-          const Expanded(
+          Expanded(
               child: Center(
                   child: FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        AfyaLogoMark(size: 34),
-                        SizedBox(width: 6),
+                        const AfyaLogoMark(size: 34),
+                        const SizedBox(width: 6),
                         Text('AfyaMkononi',
                             style: TextStyle(
                                 fontSize: 19,
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: -0.3,
-                                color: _wordmark)),
+                                color: c.care.wordmark)),
                       ])))),
           NotificationBellAction(
               unreadCount: unread,
@@ -197,8 +200,8 @@ class DoctorTopBar extends StatelessWidget {
                       width: 34,
                       height: 34,
                       alignment: Alignment.center,
-                      decoration: const BoxDecoration(
-                          color: DoctorTokens.primary, shape: BoxShape.circle),
+                      decoration: BoxDecoration(
+                          color: c.care.primary, shape: BoxShape.circle),
                       child: Text(
                           profile == null ? '' : personInitials(profile.name),
                           style: const TextStyle(
@@ -243,141 +246,159 @@ class HomePage extends StatelessWidget {
         s.questions.whereType<QnaDto>().where((q) => q.status == 'OPEN').length;
 
     return Scaffold(
-        backgroundColor: DoctorTokens.screen,
-        body: SafeArea(
-            bottom: false,
-            child: RefreshIndicator(
-                onRefresh: cubit.loadAll,
-                child: ListView(padding: EdgeInsets.zero, children: [
-                  DoctorTopBar(onMenu: () => onOpenTab(3)),
-                  CacheStatusBar(
-                      offline: s.offline,
-                      refreshing: s.refreshing,
-                      lastUpdated: null),
-                  if (s.error != null)
-                    InlineError(s.error!, onRetry: cubit.loadAll),
-                  Container(
-                      margin: const EdgeInsets.fromLTRB(18, 10, 18, 14),
-                      padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-                      decoration: BoxDecoration(
-                          color: _greetingBg,
-                          borderRadius: BorderRadius.circular(14)),
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                                'Hello ${_greetingName(profile?.name ?? '')} 👋',
-                                style: const TextStyle(
-                                    fontSize: 21,
-                                    fontWeight: FontWeight.w800,
-                                    color: DoctorTokens.navy)),
-                            const SizedBox(height: 6),
-                            Text(
-                                s.loading && all.isEmpty
-                                    ? 'Loading your consultations…'
-                                    : today.length == 1
-                                        ? 'You have 1 consultation today.'
-                                        : 'You have ${today.length} consultations today.',
-                                style: const TextStyle(
-                                    fontSize: 15, color: DoctorTokens.slate)),
-                          ])),
-                  Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      child: Column(children: [
-                        Row(children: [
-                          Expanded(
-                              child: _CounterTile(Icons.calendar_today_outlined,
-                                  today.length, 'Today')),
-                          const SizedBox(width: 12),
-                          Expanded(
-                              child: _CounterTile(
-                                  Icons.schedule, upcoming, 'Upcoming')),
-                        ]),
-                        const SizedBox(height: 12),
-                        Row(children: [
-                          Expanded(
-                              child: _CounterTile(Icons.videocam_outlined,
-                                  inProgress, 'In Progress')),
-                          const SizedBox(width: 12),
-                          Expanded(
-                              child: _CounterTile(Icons.check_circle_outline,
-                                  completed, 'Completed')),
-                        ]),
-                      ])),
-                  // Not on the board: the duty switch the app already has.
-                  // Kept on Home by product-owner decision (2026-11-13).
-                  Padding(
-                      padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
-                      child: _BoardCard(
-                          child: Row(children: [
-                        Icon(Icons.circle,
-                            size: 10,
-                            color: s.duty
-                                ? DoctorTokens.primary
-                                : DoctorTokens.warning),
-                        const SizedBox(width: 10),
-                        Expanded(
-                            child: Text(
-                                s.duty
-                                    ? 'Online — available for consultations'
-                                    : 'On break — not taking consultations',
-                                style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                    color: DoctorTokens.navy))),
-                        Switch(
-                            value: s.duty,
-                            activeTrackColor: DoctorTokens.primary,
-                            onChanged: s.dutyUpdating
-                                ? null
-                                : (_) => cubit.toggleDuty())
-                      ]))),
-                  const Padding(
-                      padding: EdgeInsets.fromLTRB(18, 18, 18, 8),
-                      child: Text('Quick Actions',
-                          style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w800,
-                              color: DoctorTokens.navy))),
-                  Padding(
-                      padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
-                      child: Column(children: [
-                        BoardActionRow(
-                            icon: Icons.event_available_outlined,
-                            title: 'My Appointments',
-                            subtitle: 'View and manage consultations',
-                            onTap: () => onOpenTab(1)),
-                        // Added by product-owner instruction (2026-11-13);
-                        // not on the reference board. Kept second so it is
-                        // visible without scrolling.
-                        BoardActionRow(
-                            icon: Icons.question_answer_outlined,
-                            title:
-                                'Answer HIV-related open questions from patients',
-                            subtitle: openQuestions > 0
-                                ? '$openQuestions unanswered'
-                                : 'Anonymous questions awaiting a doctor’s answer',
-                            onTap: () => showDoctorQna(c)),
-                        // Chat consultations and consultation history:
-                        // product-owner instruction (2026-11-13); history
-                        // replaces "Patient Records".
-                        BoardActionRow(
-                            icon: Icons.chat_bubble_outline,
-                            title: 'Chat Consultations',
-                            subtitle: 'Open patient chats and reply',
-                            onTap: () => _push(c, const ChatPage())),
-                        BoardActionRow(
-                            icon: Icons.calendar_month_outlined,
-                            title: 'Availability',
-                            subtitle: 'Set your consultation schedule',
-                            onTap: () => DoctorShell.openSchedule(c)),
-                        BoardActionRow(
-                            icon: Icons.history,
-                            title: 'Consultation History',
-                            subtitle: 'Past consultations, notes and documents',
-                            onTap: () => onOpenTab(2)),
-                      ])),
-                ]))));
+        backgroundColor: c.glass.page,
+        body: KenyanRingBackdrop(
+            child: SafeArea(
+                bottom: false,
+                child: RefreshIndicator(
+                    onRefresh: cubit.loadAll,
+                    child: ListView(
+                        // Ends above the floating bottom bar.
+                        padding: EdgeInsets.only(
+                            bottom: MediaQuery.paddingOf(c).bottom),
+                        children: [
+                          DoctorTopBar(onMenu: () => onOpenTab(3)),
+                          CacheStatusBar(
+                              offline: s.offline,
+                              refreshing: s.refreshing,
+                              lastUpdated: null),
+                          if (s.error != null)
+                            InlineError(s.error!, onRetry: cubit.loadAll),
+                          Padding(
+                              padding:
+                                  const EdgeInsets.fromLTRB(18, 10, 18, 14),
+                              child: GlassCard(
+                                  hero: true,
+                                  live: true,
+                                  radius: 24,
+                                  padding:
+                                      const EdgeInsets.fromLTRB(19, 17, 19, 17),
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                            'Hello ${_greetingName(profile?.name ?? '')}',
+                                            style: TextStyle(
+                                                fontSize: 22,
+                                                fontWeight: FontWeight.w800,
+                                                color: c.care.navy)),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                            s.loading && all.isEmpty
+                                                ? 'Loading your consultations…'
+                                                : today.length == 1
+                                                    ? 'You have 1 consultation today.'
+                                                    : 'You have ${today.length} consultations today.',
+                                            style: TextStyle(
+                                                fontSize: 16,
+                                                color: c.care.slate)),
+                                      ]))),
+                          Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 18),
+                              child: Column(children: [
+                                Row(children: [
+                                  Expanded(
+                                      child: _CounterTile(
+                                          Icons.calendar_today_outlined,
+                                          today.length,
+                                          'Today')),
+                                  const SizedBox(width: 11),
+                                  Expanded(
+                                      child: _CounterTile(Icons.schedule,
+                                          upcoming, 'Upcoming')),
+                                ]),
+                                const SizedBox(height: 11),
+                                Row(children: [
+                                  Expanded(
+                                      child: _CounterTile(
+                                          Icons.videocam_outlined,
+                                          inProgress,
+                                          'In Progress')),
+                                  const SizedBox(width: 11),
+                                  Expanded(
+                                      child: _CounterTile(
+                                          Icons.check_circle_outline,
+                                          completed,
+                                          'Completed')),
+                                ]),
+                              ])),
+                          // Not on the board: the duty switch the app already has.
+                          // Kept on Home by product-owner decision (2026-11-13).
+                          Padding(
+                              padding: const EdgeInsets.fromLTRB(18, 15, 18, 0),
+                              child: _BoardCard(
+                                  child: Row(children: [
+                                Icon(Icons.circle,
+                                    size: 10,
+                                    color: s.duty
+                                        ? c.care.primaryInk
+                                        : c.care.warning),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                    child: Text(
+                                        s.duty
+                                            ? 'Online — available for consultations'
+                                            : 'On break — not taking consultations',
+                                        style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                            color: c.care.navy))),
+                                Switch(
+                                    value: s.duty,
+                                    activeTrackColor: c.care.primary,
+                                    onChanged: s.dutyUpdating
+                                        ? null
+                                        : (_) => cubit.toggleDuty())
+                              ]))),
+                          Padding(
+                              padding:
+                                  const EdgeInsets.fromLTRB(18, 18, 18, 10),
+                              child: Text('Quick Actions',
+                                  style: TextStyle(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w800,
+                                      color: c.care.navy))),
+                          Padding(
+                              padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+                              child: Column(children: [
+                                BoardActionRow(
+                                    icon: Icons.event_available_outlined,
+                                    title: 'My Appointments',
+                                    subtitle: 'View and manage consultations',
+                                    onTap: () => onOpenTab(1)),
+                                // Added by product-owner instruction (2026-11-13);
+                                // not on the reference board. Kept second so it is
+                                // visible without scrolling.
+                                BoardActionRow(
+                                    icon: Icons.question_answer_outlined,
+                                    title: 'Open questions',
+                                    subtitle: openQuestions > 0
+                                        ? '$openQuestions unanswered'
+                                        : 'No unanswered questions',
+                                    onTap: () => showDoctorQna(c)),
+                                // Chat consultations and consultation history:
+                                // product-owner instruction (2026-11-13); history
+                                // replaces "Patient Records".
+                                BoardActionRow(
+                                    icon: Icons.chat_bubble_outline,
+                                    title: 'Chat Consultations',
+                                    subtitle: 'Open patient chats and reply',
+                                    onTap: () => _push(c, const ChatPage())),
+                                BoardActionRow(
+                                    icon: Icons.calendar_month_outlined,
+                                    title: 'Availability',
+                                    subtitle: 'Set your consultation schedule',
+                                    onTap: () => DoctorShell.openSchedule(c)),
+                                BoardActionRow(
+                                    icon: Icons.history,
+                                    title: 'Consultation History',
+                                    subtitle:
+                                        'Past consultations, notes and documents',
+                                    onTap: () => onOpenTab(2)),
+                              ])),
+                        ])))));
   }
 }
 
@@ -386,13 +407,9 @@ class _BoardCard extends StatelessWidget {
   final Widget child;
   final EdgeInsets? padding;
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => GlassCard(
       padding:
           padding ?? const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: DoctorTokens.fieldBorder)),
       child: child);
 }
 
@@ -403,19 +420,19 @@ class _CounterTile extends StatelessWidget {
   final String label;
   @override
   Widget build(BuildContext context) => _BoardCard(
-      padding: const EdgeInsets.symmetric(vertical: 14),
+      padding: const EdgeInsets.symmetric(vertical: 15),
       child: Column(children: [
-        Icon(icon, size: 26, color: DoctorTokens.primary),
-        const SizedBox(height: 6),
+        Icon(icon, size: 25, color: context.care.primaryInk),
+        const SizedBox(height: 4),
         Text('$value',
-            style: const TextStyle(
-                fontSize: 23,
+            style: TextStyle(
+                fontSize: 26,
                 height: 1.1,
                 fontWeight: FontWeight.w800,
-                color: DoctorTokens.navy)),
-        const SizedBox(height: 2),
+                color: context.care.navy)),
+        const SizedBox(height: 3),
         Text(label,
-            style: const TextStyle(fontSize: 13.5, color: DoctorTokens.slate)),
+            style: TextStyle(fontSize: 15.5, color: context.care.slate)),
       ]));
 }
 
@@ -427,45 +444,43 @@ class BoardActionRow extends StatelessWidget {
       required this.title,
       required this.subtitle,
       required this.onTap,
-      this.color = DoctorTokens.primary});
+      this.color,
+      this.trailing});
   final IconData icon;
   final String title, subtitle;
-  final VoidCallback onTap;
-  final Color color;
+  final VoidCallback? onTap;
+
+  /// The icon colour; the primary green by default.
+  final Color? color;
+
+  /// Replaces the chevron (e.g. the Appearance switch).
+  final Widget? trailing;
   @override
   Widget build(BuildContext context) => Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-          color: Colors.white,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: const BorderSide(color: DoctorTokens.fieldBorder)),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-              onTap: onTap,
-              child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                  child: Row(children: [
-                    Icon(icon, size: 28, color: color),
-                    const SizedBox(width: 14),
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                          Text(title,
-                              style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w800,
-                                  color: DoctorTokens.navy)),
-                          const SizedBox(height: 2),
-                          Text(subtitle,
-                              style: const TextStyle(
-                                  fontSize: 12.5, color: DoctorTokens.slate)),
-                        ])),
-                    const Icon(Icons.chevron_right,
-                        color: DoctorTokens.navy, size: 22)
-                  ])))));
+      padding: const EdgeInsets.only(bottom: 14),
+      child: GlassCard(
+          onTap: onTap,
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
+          child: Row(children: [
+            GlassIconTile(icon, color: color ?? context.care.primaryInk),
+            const SizedBox(width: 14),
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  Text(title,
+                      style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: context.care.navy)),
+                  const SizedBox(height: 2),
+                  Text(subtitle,
+                      style:
+                          TextStyle(fontSize: 15, color: context.care.slate)),
+                ])),
+            trailing ??
+                Icon(Icons.chevron_right, color: context.care.navy, size: 24)
+          ])));
 }
 
 // -------------------------------------------------------- Appointments
@@ -507,7 +522,7 @@ class _AppointmentsState extends State<AppointmentsPage> {
       'No completed consultations yet'
     ];
     return Scaffold(
-        backgroundColor: DoctorTokens.screen,
+        backgroundColor: c.care.screen,
         body: SafeArea(
             bottom: false,
             child: Column(children: [
@@ -515,13 +530,12 @@ class _AppointmentsState extends State<AppointmentsPage> {
                 IconButton(
                     tooltip: 'Schedule',
                     onPressed: widget.onOpenSchedule,
-                    icon: const Icon(Icons.edit_calendar_outlined,
-                        color: DoctorTokens.navy)),
+                    icon:
+                        Icon(Icons.edit_calendar_outlined, color: c.care.navy)),
                 IconButton(
                     tooltip: 'Consultation chats',
                     onPressed: () => _push(c, const ChatPage()),
-                    icon: const Icon(Icons.chat_bubble_outline,
-                        color: DoctorTokens.navy))
+                    icon: Icon(Icons.chat_bubble_outline, color: c.care.navy))
               ]),
               Padding(
                   padding: const EdgeInsets.fromLTRB(18, 4, 18, 10),
@@ -547,7 +561,9 @@ class _AppointmentsState extends State<AppointmentsPage> {
                       : RefreshIndicator(
                           onRefresh: cubit.loadAll,
                           child: ListView(
-                              padding: const EdgeInsets.fromLTRB(18, 2, 18, 24),
+                              // Ends above the floating bottom bar.
+                              padding: EdgeInsets.fromLTRB(18, 2, 18,
+                                  24 + MediaQuery.paddingOf(context).bottom),
                               children: [
                                 if (s.error != null && all.isEmpty)
                                   ErrorPanel(s.error!, onRetry: cubit.loadAll)
@@ -556,9 +572,9 @@ class _AppointmentsState extends State<AppointmentsPage> {
                                       padding: const EdgeInsets.only(top: 64),
                                       child: Center(
                                           child: Text(empty[tab],
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                   fontSize: 15,
-                                                  color: DoctorTokens.slate))))
+                                                  color: c.care.slate))))
                                 else
                                   for (final a in shown)
                                     AppointmentRow(a,
@@ -588,13 +604,13 @@ class _Segment extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Expanded(
       child: Material(
-          color: active ? DoctorTokens.primary : Colors.white,
+          color: active ? context.care.primary : context.care.surface,
           shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
               side: BorderSide(
                   color: active
-                      ? DoctorTokens.primary
-                      : DoctorTokens.fieldBorder)),
+                      ? context.care.primaryInk
+                      : context.care.fieldBorder)),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
               onTap: onTap,
@@ -609,7 +625,7 @@ class _Segment extends StatelessWidget {
                               fontWeight: FontWeight.w700,
                               color: active
                                   ? Colors.white
-                                  : DoctorTokens.fieldText)))))));
+                                  : context.care.fieldText)))))));
 }
 
 /// One appointment (panel 3).
@@ -619,15 +635,15 @@ class AppointmentRow extends StatelessWidget {
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) {
-    final (label, bg, fg) = appointmentPill(a);
+    final (label, bg, fg) = appointmentPill(a, context.care);
     final name = a.patientName ?? 'Patient';
     return Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Material(
-            color: Colors.white,
+            color: context.care.surface,
             shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
-                side: const BorderSide(color: DoctorTokens.fieldBorder)),
+                side: BorderSide(color: context.care.fieldBorder)),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
                 onTap: onTap,
@@ -643,18 +659,18 @@ class AppointmentRow extends StatelessWidget {
                             Text(name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w800,
-                                    color: DoctorTokens.navy)),
+                                    color: context.care.navy)),
                             const SizedBox(height: 2),
                             Text(
                                 _isToday(a.start) || a.start == null
                                     ? appointmentTimeRange(a)
                                     : '${appointmentDateLabel(a.start)} • ${appointmentTimeRange(a)}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontSize: 13.5,
-                                    color: DoctorTokens.fieldText)),
+                                    color: context.care.fieldText)),
                             const SizedBox(height: 3),
                             Row(children: [
                               Icon(
@@ -662,7 +678,7 @@ class AppointmentRow extends StatelessWidget {
                                       ? Icons.chat_bubble_outline
                                       : Icons.videocam_outlined,
                                   size: 16,
-                                  color: DoctorTokens.primary),
+                                  color: context.care.primaryInk),
                               const SizedBox(width: 5),
                               Flexible(
                                   child: Text(
@@ -671,9 +687,9 @@ class AppointmentRow extends StatelessWidget {
                                           : 'Video Consultation',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           fontSize: 12.5,
-                                          color: DoctorTokens.slate)))
+                                          color: context.care.slate)))
                             ])
                           ])),
                       const SizedBox(width: 8),
@@ -726,76 +742,88 @@ class MorePage extends StatelessWidget {
     final open =
         s.questions.whereType<QnaDto>().where((q) => q.status == 'OPEN').length;
     return Scaffold(
-        backgroundColor: DoctorTokens.screen,
-        body: SafeArea(
-            bottom: false,
-            child: Column(children: [
-              BoardTitleBar('More', onBack: onBack),
-              Expanded(
-                  child: ListView(
-                      padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
-                      children: [
-                    BoardActionRow(
-                        icon: Icons.badge_outlined,
-                        title: 'My Profile',
-                        subtitle: 'Qualifications, license, experience',
-                        onTap: () => _push(c, const MyProfilePage())),
-                    BoardActionRow(
-                        icon: Icons.calendar_month_outlined,
-                        title: 'Availability & Schedule',
-                        subtitle: 'Set your consultation slots',
-                        onTap: () => DoctorShell.openSchedule(c)),
-                    BoardActionRow(
-                        icon: Icons.chat_bubble_outline,
-                        title: 'Consultation Chats',
-                        subtitle: 'Patient messages and follow-ups',
-                        onTap: () => _push(c, const ChatPage())),
-                    BoardActionRow(
-                        icon: Icons.receipt_long_outlined,
-                        title: 'Prescriptions',
-                        subtitle: 'Capture and send a prescription',
-                        onTap: () => _push(c, const ScannerPage())),
-                    BoardActionRow(
-                        icon: Icons.help_outline,
-                        title:
-                            'Answer HIV-related open questions from patients',
-                        subtitle: open > 0
-                            ? '$open unanswered'
-                            : 'Anonymous questions awaiting a doctor’s answer',
-                        onTap: () => showDoctorQna(c)),
-                    BoardActionRow(
-                        icon: Icons.article_outlined,
-                        title: 'My Articles',
-                        subtitle: 'Write and publish educational articles',
-                        onTap: () => _push(
-                            c,
-                            DoctorArticlesPage(
-                                api: c.read<DoctorCubit>().repo.api))),
-                    BoardActionRow(
-                        icon: Icons.notifications_outlined,
-                        title: 'Notification Settings',
-                        subtitle: 'Language, categories and quiet hours',
-                        onTap: () =>
-                            _push(c, const NotificationSettingsPage())),
-                    BoardActionRow(
-                        icon: Icons.lock_outline,
-                        title: 'Security',
-                        subtitle: 'Session and sign-out',
-                        onTap: () => _push(c, const SecuritySettingsPage())),
-                    BoardActionRow(
-                        key: const ValueKey('more-legal-privacy'),
-                        icon: Icons.policy_outlined,
-                        title: 'Legal, privacy & account',
-                        subtitle: 'Privacy policy, terms, delete account',
-                        onTap: () =>
-                            _push(c, const CareLegalPage(peer: false))),
-                    const SizedBox(height: 4),
-                    TextButton.icon(
-                        onPressed: () => c.read<AuthCubit>().logout(),
-                        icon: const Icon(Icons.logout),
-                        label: const Text('Log out')),
-                  ]))
-            ])));
+        backgroundColor: c.glass.page,
+        body: KenyanRingBackdrop(
+            child: SafeArea(
+                bottom: false,
+                child: Column(children: [
+                  BoardTitleBar('More', onBack: onBack),
+                  Expanded(
+                      child: ListView(
+                          // Ends above the floating bottom bar.
+                          padding: EdgeInsets.fromLTRB(
+                              18, 4, 18, 24 + MediaQuery.paddingOf(c).bottom),
+                          children: [
+                        BoardActionRow(
+                            icon: Icons.badge_outlined,
+                            title: 'My Profile',
+                            subtitle: 'Qualifications, license, experience',
+                            onTap: () => _push(c, const MyProfilePage())),
+                        BoardActionRow(
+                            icon: Icons.calendar_month_outlined,
+                            title: 'Availability & Schedule',
+                            subtitle: 'Set your consultation slots',
+                            onTap: () => DoctorShell.openSchedule(c)),
+                        BoardActionRow(
+                            icon: Icons.chat_bubble_outline,
+                            title: 'Consultation Chats',
+                            subtitle: 'Patient messages and follow-ups',
+                            onTap: () => _push(c, const ChatPage())),
+                        BoardActionRow(
+                            icon: Icons.receipt_long_outlined,
+                            title: 'Prescriptions',
+                            subtitle: 'Capture and send a prescription',
+                            onTap: () => _push(c, const ScannerPage())),
+                        BoardActionRow(
+                            icon: Icons.help_outline,
+                            title:
+                                'Answer HIV-related open questions from patients',
+                            subtitle: open > 0
+                                ? '$open unanswered'
+                                : 'Anonymous questions awaiting a doctor’s answer',
+                            onTap: () => showDoctorQna(c)),
+                        BoardActionRow(
+                            icon: Icons.article_outlined,
+                            title: 'My Articles',
+                            subtitle: 'Write and publish educational articles',
+                            onTap: () => _push(
+                                c,
+                                DoctorArticlesPage(
+                                    api: c.read<DoctorCubit>().repo.api))),
+                        BoardActionRow(
+                            icon: Icons.notifications_outlined,
+                            title: 'Notification Settings',
+                            subtitle: 'Language, categories and quiet hours',
+                            onTap: () =>
+                                _push(c, const NotificationSettingsPage())),
+                        if (careDarkModeEnabled)
+                          BoardActionRow(
+                              key: const ValueKey('more-appearance'),
+                              icon: Icons.contrast,
+                              title: doctorL10n(c).appearanceTitle,
+                              subtitle: appearanceSummary(c),
+                              onTap: null,
+                              trailing: const AppearanceSwitch()),
+                        BoardActionRow(
+                            icon: Icons.lock_outline,
+                            title: 'Security',
+                            subtitle: 'Session and sign-out',
+                            onTap: () =>
+                                _push(c, const SecuritySettingsPage())),
+                        BoardActionRow(
+                            key: const ValueKey('more-legal-privacy'),
+                            icon: Icons.policy_outlined,
+                            title: 'Legal, privacy & account',
+                            subtitle: 'Privacy policy, terms, delete account',
+                            onTap: () =>
+                                _push(c, const CareLegalPage(peer: false))),
+                        const SizedBox(height: 4),
+                        TextButton.icon(
+                            onPressed: () => c.read<AuthCubit>().logout(),
+                            icon: const Icon(Icons.logout),
+                            label: const Text('Log out')),
+                      ]))
+                ]))));
   }
 }
 
@@ -810,7 +838,7 @@ class MyProfilePage extends StatelessWidget {
   Widget build(BuildContext c) {
     final p = c.watch<DoctorCubit>().state.profile;
     return Scaffold(
-        backgroundColor: DoctorTokens.screen,
+        backgroundColor: c.care.screen,
         body: SafeArea(
             child: Column(children: [
           BoardTitleBar('My Profile', onBack: () => Navigator.pop(c)),
@@ -822,7 +850,8 @@ class MyProfilePage extends StatelessWidget {
                     padding: const EdgeInsets.all(14),
                     margin: const EdgeInsets.only(bottom: 14),
                     decoration: BoxDecoration(
-                        color: const Color(0xFFF5F9FA),
+                        color: c.care
+                            .pick(const Color(0xFFF5F9FA), CareDark.subtle),
                         borderRadius: BorderRadius.circular(14)),
                     child: Row(children: [
                       const ProfilePhotoAvatar(radius: 36),
@@ -832,17 +861,17 @@ class MyProfilePage extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                             Text(p?.name ?? 'Loading profile…',
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontSize: 18,
                                     fontWeight: FontWeight.w800,
-                                    color: DoctorTokens.navy)),
+                                    color: c.care.navy)),
                             if (p != null && p.specialty.isNotEmpty)
                               Padding(
                                   padding: const EdgeInsets.only(top: 2),
                                   child: Text(p.specialty,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           fontSize: 14,
-                                          color: DoctorTokens.fieldText))),
+                                          color: c.care.fieldText))),
                             if (p != null)
                               Container(
                                   margin: const EdgeInsets.only(top: 8),
@@ -850,8 +879,8 @@ class MyProfilePage extends StatelessWidget {
                                       horizontal: 10, vertical: 5),
                                   decoration: BoxDecoration(
                                       color: p.verified
-                                          ? _pillBg
-                                          : DoctorTokens.warningLight,
+                                          ? c.care.pillBg
+                                          : c.care.warningLight,
                                       borderRadius: BorderRadius.circular(8)),
                                   child: Row(
                                       mainAxisSize: MainAxisSize.min,
@@ -862,17 +891,17 @@ class MyProfilePage extends StatelessWidget {
                                                 : Icons.hourglass_top,
                                             size: 16,
                                             color: p.verified
-                                                ? DoctorTokens.primary
-                                                : DoctorTokens.warning),
+                                                ? c.care.primaryInk
+                                                : c.care.warning),
                                         const SizedBox(width: 6),
                                         Text(
                                             p.verified
                                                 ? 'Verified Doctor'
                                                 : p.verificationLabel,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                                 fontSize: 13,
                                                 fontWeight: FontWeight.w700,
-                                                color: DoctorTokens.navy))
+                                                color: c.care.navy))
                                       ]))
                           ]))
                     ])),

@@ -81,4 +81,41 @@ void main() {
       });
     }
   }
+
+  // Found on the emulator (2026-12-22): the floating bar covered the end of
+  // every tab list, so the last row could not be scrolled clear of it.
+  testWidgets('the last rows of Home and More scroll clear of the bar',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 800);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+
+    final api = ApiClient(dio: Dio());
+    addTearDown(api.dispose);
+    await tester.pumpWidget(MultiBlocProvider(providers: [
+      BlocProvider<DoctorCubit>(
+          create: (_) => LayoutDoctorCubit(DoctorRepository(api))),
+      BlocProvider<NotificationCubit>(
+          create: (_) => LayoutNotificationCubit(NotificationRepository(api))),
+    ], child: const MaterialApp(home: DoctorShell())));
+    await tester.pumpAndSettle();
+
+    Future<void> expectClearAtEnd(String last) async {
+      await tester.drag(find.byType(ListView).first, const Offset(0, -4000));
+      await tester.pumpAndSettle();
+      final barTop = tester.getRect(find.byType(DoctorBottomNav)).top;
+      expect(tester.getRect(find.text(last)).bottom, lessThanOrEqualTo(barTop));
+      expect(find.text(last).hitTestable(), findsOneWidget);
+    }
+
+    await expectClearAtEnd('Consultation History');
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await expectClearAtEnd('Log out');
+    expect(tester.takeException(), isNull);
+  });
 }

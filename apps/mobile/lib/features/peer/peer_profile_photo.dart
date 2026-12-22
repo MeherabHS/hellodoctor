@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -173,9 +174,10 @@ class _PeerProfilePhotoPickerState extends State<PeerProfilePhotoPicker> {
                 right: -2,
                 child: Container(
                     padding: const EdgeInsets.all(4),
-                    decoration: const BoxDecoration(
-                        color: Colors.white, shape: BoxShape.circle),
+                    decoration: BoxDecoration(
+                        color: context.care.surface, shape: BoxShape.circle),
                     child: Icon(Icons.camera_alt,
-                        size: widget.size * 0.26, color: PeerTokens.green))),
+                        size: widget.size * 0.26,
+                        color: context.care.peerGreenInk))),
           ])));
 }

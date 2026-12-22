@@ -1,7 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
-import '../../core/theme/tokens.dart';
 import '../../l10n/app_localizations.dart';
 import '../../core/utils/time_format.dart';
 import 'doctor_models.dart';
@@ -22,7 +22,7 @@ class ClinicalMessageBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mine = myUserId != null && message.senderId == myUserId;
-    final text = mine ? Colors.white : DoctorTokens.text;
+    final text = mine ? Colors.white : context.care.text;
     // Kenya display time; sender timestamps remain their authoritative UTC instants.
     final local = DateTime.tryParse(message.sentAt)
         ?.toUtc()
@@ -37,8 +37,8 @@ class ClinicalMessageBubble extends StatelessWidget {
           margin: const EdgeInsets.only(bottom: 12),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-              color: mine ? DoctorTokens.primary : DoctorTokens.surface,
-              border: mine ? null : Border.all(color: DoctorTokens.border),
+              color: mine ? context.care.primary : context.care.surface,
+              border: mine ? null : Border.all(color: context.care.border),
               borderRadius: BorderRadius.circular(12)),
           child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -72,7 +72,7 @@ class ClinicalMessageBubble extends StatelessWidget {
                   Text(time,
                       style: TextStyle(
                           fontSize: 11,
-                          color: mine ? Colors.white70 : DoctorTokens.textSub)),
+                          color: mine ? Colors.white70 : context.care.textSub)),
                   if (mine && receipt != null) ...[
                     const SizedBox(width: 4),
                     ReceiptTick(receipt: receipt!),
@@ -116,7 +116,7 @@ class ReceiptTick extends StatelessWidget {
         ),
       MessageReceipt.read => (
           Icons.done_all_rounded,
-          const Color(0xFFB9F6CA),
+          context.care.pick(const Color(0xFFB9F6CA), CareDark.highlightLine),
           l10n?.chatReceiptRead ?? 'Read'
         ),
     };

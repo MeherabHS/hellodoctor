@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import '../../core/l10n/doctor_locale.dart';
 import '../../core/notifications/notification_taps.dart';
 import 'notification_navigation.dart';
@@ -10,7 +11,7 @@ import '../../core/widgets/doctor_widgets.dart';
 import 'notification_cubit.dart';
 import 'notification_models.dart';
 import '../peer/peer_ui.dart'
-    show PeerCard, PeerEmptyState, PeerHeader, PeerPillTabs, PeerTokens;
+    show PeerCard, PeerEmptyState, PeerHeader, PeerPillTabs;
 
 const _monthNames = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
@@ -121,7 +122,7 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
     }
     // The Peer Navigator notifications design (product owner, 2026-11-20).
     return Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: context.care.surface,
         body: SafeArea(
             bottom: false,
             child: s.loading && items.isEmpty
@@ -152,9 +153,9 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                                                 'notifications-mark-all-read'),
                                             style: TextButton.styleFrom(
                                                 foregroundColor:
-                                                    PeerTokens.green,
+                                                    context.care.peerGreenInk,
                                                 backgroundColor:
-                                                    PeerTokens.mint,
+                                                    context.care.mint,
                                                 shape: const StadiumBorder()),
                                             onPressed: s.busy
                                                 ? null
@@ -169,8 +170,7 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                                                 : Text(l10n.notificationsMarkAllRead,
                                                     style: const TextStyle(
                                                         fontSize: 13,
-                                                        fontWeight:
-                                                            FontWeight.w800))))),
+                                                        fontWeight: FontWeight.w800))))),
                               CacheStatusBar(
                                   offline: false,
                                   refreshing: s.refreshing,
@@ -206,10 +206,10 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                                           18, 14, 18, 10),
                                       child: Row(children: [
                                         Text(g.key,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                                 fontSize: 19,
                                                 fontWeight: FontWeight.w800,
-                                                color: PeerTokens.grey)),
+                                                color: context.care.grey)),
                                         const SizedBox(width: 10),
                                         Container(
                                             constraints: const BoxConstraints(
@@ -219,7 +219,7 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                                             padding: const EdgeInsets.symmetric(
                                                 horizontal: 8),
                                             decoration: BoxDecoration(
-                                                color: PeerTokens.green,
+                                                color: context.care.peerGreen,
                                                 borderRadius:
                                                     BorderRadius.circular(14)),
                                             child: Text('${g.value.length}',
@@ -270,35 +270,37 @@ class _NotificationTile extends StatelessWidget {
       'appointments' => n.type.contains('REMINDER')
           ? (
               Icons.alarm_rounded,
-              const Color(0xFFFFF5E5),
+              context.care
+                  .pick(const Color(0xFFFFF5E5), CareDark.warningContainer),
               const Color(0xFFD98A00)
             )
           : n.type.contains('CANCEL') || n.type.contains('EXPIRED')
               ? (
                   Icons.event_busy_outlined,
-                  const Color(0xFFFFF5E5),
+                  context.care
+                      .pick(const Color(0xFFFFF5E5), CareDark.warningContainer),
                   const Color(0xFFD98A00)
                 )
               : (
                   Icons.event_available_outlined,
-                  PeerTokens.blue,
-                  PeerTokens.blueText
+                  context.care.blue,
+                  context.care.blueText
                 ),
       'messages' => (
           Icons.chat_bubble_outline_rounded,
-          PeerTokens.purple,
-          PeerTokens.purpleText
+          context.care.purple,
+          context.care.purpleText
         ),
       _ => (
           Icons.notifications_none_rounded,
-          const Color(0xFFE8F5E9),
-          PeerTokens.green
+          context.care.pick(const Color(0xFFE8F5E9), CareDark.highlightSoft),
+          context.care.peerGreenInk
         ),
     };
     return PeerCard(
         onTap: onTap,
         radius: 20,
-        color: unread ? PeerTokens.mintSoft : Colors.white,
+        color: unread ? context.care.mintSoft : context.care.surface,
         padding: const EdgeInsets.fromLTRB(16, 16, 10, 16),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Container(
@@ -316,15 +318,16 @@ class _NotificationTile extends StatelessWidget {
                     style: TextStyle(
                         fontSize: 15.5,
                         fontWeight: unread ? FontWeight.w800 : FontWeight.w700,
-                        color: PeerTokens.navy)),
+                        color: context.care.navy)),
                 const SizedBox(height: 3),
                 Text(n.body,
-                    style: const TextStyle(
-                        fontSize: 13.5, height: 1.35, color: PeerTokens.navy)),
+                    style: TextStyle(
+                        fontSize: 13.5,
+                        height: 1.35,
+                        color: context.care.navy)),
                 const SizedBox(height: 4),
                 Text(time,
-                    style: const TextStyle(
-                        fontSize: 12.5, color: PeerTokens.grey)),
+                    style: TextStyle(fontSize: 12.5, color: context.care.grey)),
               ])),
           Column(children: [
             SizedBox(
@@ -334,11 +337,12 @@ class _NotificationTile extends StatelessWidget {
                         key: ValueKey('notification-unread-${n.id}'),
                         width: 10,
                         height: 10,
-                        decoration: const BoxDecoration(
-                            color: PeerTokens.green, shape: BoxShape.circle))
+                        decoration: BoxDecoration(
+                            color: context.care.peerGreen,
+                            shape: BoxShape.circle))
                     : null),
             const SizedBox(height: 8),
-            const Icon(Icons.chevron_right_rounded, color: PeerTokens.navy),
+            Icon(Icons.chevron_right_rounded, color: context.care.navy),
           ]),
         ]));
   }

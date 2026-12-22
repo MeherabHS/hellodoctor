@@ -63,9 +63,9 @@ class _QueuePageState extends State<QueuePage> {
                         TextStyle(fontSize: 15, fontWeight: FontWeight.w800))),
             InkWell(
                 onTap: cubit.loadAll,
-                child: const Text('↻ Refresh',
+                child: Text('↻ Refresh',
                     style: TextStyle(
-                        color: DoctorTokens.primaryDark,
+                        color: c.care.primaryDark,
                         fontSize: 11,
                         fontWeight: FontWeight.w700)))
           ])),
@@ -259,13 +259,13 @@ class _EncounterHistoryState extends State<EncounterHistoryPage> {
       future: others,
       builder: (context, snap) {
         final children = <Widget>[
-          const Padding(
-              padding: EdgeInsets.only(top: 20, bottom: 8),
+          Padding(
+              padding: const EdgeInsets.only(top: 20, bottom: 8),
               child: Text('Previous consultations with this patient',
                   style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
-                      color: DoctorTokens.navy))),
+                      color: context.care.navy))),
         ];
         if (snap.connectionState != ConnectionState.done) {
           children.add(const LinearProgressIndicator());
@@ -274,15 +274,15 @@ class _EncounterHistoryState extends State<EncounterHistoryPage> {
         } else {
           final earlier = _earlier(snap.data ?? const []);
           if (earlier.isEmpty) {
-            children.add(const Text('No previous consultations.',
-                style: TextStyle(color: DoctorTokens.slate)));
+            children.add(Text('No previous consultations.',
+                style: TextStyle(color: context.care.slate)));
           }
           for (final p in earlier) {
             children.add(Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(
                     leading: Icon(p.isChat ? Icons.chat_bubble_outline : Icons.videocam_outlined,
-                        color: DoctorTokens.primary),
+                        color: context.care.primaryInk),
                     title: Text(
                         '${p.isChat ? 'Chat' : 'Video'} consultation · ${_mediumDateTime(p.start?.toIso8601String())}'),
                     subtitle: Text([
@@ -369,12 +369,12 @@ class _EncounterHistoryState extends State<EncounterHistoryPage> {
                             MaterialPageRoute(
                                 builder: (_) => ScannerPage(
                                     initialAppointment: widget.appointment)))),
-                    const Padding(
-                        padding: EdgeInsets.only(top: 4),
+                    Padding(
+                        padding: const EdgeInsets.only(top: 4),
                         child: Text(
                             'You can send a prescription up to 24 hours after the consultation ends.',
                             style: TextStyle(
-                                fontSize: 12, color: DoctorTokens.textSub))),
+                                fontSize: 12, color: context.care.textSub))),
                   ],
                   const Padding(
                       padding: EdgeInsets.symmetric(vertical: 12),
@@ -422,26 +422,26 @@ class _DoctorProfileBar extends StatelessWidget {
     final p = profile;
     return Container(
         padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
-        decoration: const BoxDecoration(
-            color: Colors.white,
-            border: Border(bottom: BorderSide(color: DoctorTokens.border))),
+        decoration: BoxDecoration(
+            color: context.care.surface,
+            border: Border(bottom: BorderSide(color: context.care.border))),
         child: Row(children: [
           DoctorOwnPhoto(
               size: 42,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: DoctorTokens.primary),
+              border: Border.all(color: context.care.primaryInk),
               fallback: Container(
                   width: 42,
                   height: 42,
                   decoration: BoxDecoration(
-                      color: DoctorTokens.primaryLight,
+                      color: context.care.primaryLight,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: DoctorTokens.primary)),
+                      border: Border.all(color: context.care.primaryInk)),
                   alignment: Alignment.center,
                   child: Text(p == null ? '' : _initials(p.name),
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontWeight: FontWeight.w800,
-                          color: DoctorTokens.primaryDark)))),
+                          color: context.care.primaryDark)))),
           const SizedBox(width: 10),
           Expanded(
               child: Column(
@@ -455,21 +455,23 @@ class _DoctorProfileBar extends StatelessWidget {
                     p == null
                         ? ' '
                         : '${p.verified ? '✓  ' : ''}KMPDC Registration: ${p.license}',
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w700,
-                        color: DoctorTokens.primaryDark))
+                        color: context.care.primaryDark))
               ])),
           Container(
               padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
               decoration: BoxDecoration(
                   color: duty
-                      ? const Color(0xFFECFDF5)
-                      : DoctorTokens.warningLight,
+                      ? context.care
+                          .pick(const Color(0xFFECFDF5), CareDark.highlight)
+                      : context.care.warningLight,
                   border: Border.all(
                       color: duty
-                          ? const Color(0xFF10B981)
-                          : DoctorTokens.warning),
+                          ? context.care.pick(
+                              const Color(0xFF10B981), CareDark.primaryText)
+                          : context.care.warning),
                   borderRadius: BorderRadius.circular(20)),
               child: InkWell(
                   onTap: updating ? null : () => onDutyChanged(!duty),
@@ -480,7 +482,7 @@ class _DoctorProfileBar extends StatelessWidget {
                         decoration: BoxDecoration(
                             color: duty
                                 ? const Color(0xFF10B981)
-                                : DoctorTokens.warning,
+                                : context.care.warningFill,
                             shape: BoxShape.circle)),
                     const SizedBox(width: 6),
                     Text(duty ? 'Online' : 'Break',
@@ -488,8 +490,9 @@ class _DoctorProfileBar extends StatelessWidget {
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
                             color: duty
-                                ? DoctorTokens.primaryDark
-                                : const Color(0xFFB45309)))
+                                ? context.care.primaryDark
+                                : context.care.pick(const Color(0xFFB45309),
+                                    CareDark.onWarning)))
                   ]))),
           ...actions,
         ]));
@@ -507,6 +510,7 @@ class _QnaBanner extends StatelessWidget {
           margin: const EdgeInsets.fromLTRB(18, 10, 18, 4),
           padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
           decoration: BoxDecoration(
+              // Deep greens behind white text: the same in both themes.
               gradient: const LinearGradient(
                   colors: [Color(0xFF064E3B), Color(0xFF047857)]),
               borderRadius: BorderRadius.circular(16),
@@ -521,7 +525,7 @@ class _QnaBanner extends StatelessWidget {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: .18),
+                    color: context.care.surface.withValues(alpha: .18),
                     borderRadius: BorderRadius.circular(12)),
                 alignment: Alignment.center,
                 child: const Text('❓', style: TextStyle(fontSize: 18))),
@@ -545,11 +549,14 @@ class _QnaBanner extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 6, vertical: 1),
                           decoration: BoxDecoration(
-                              color: const Color(0xFFFEF08A),
+                              color: context.care.pick(
+                                  const Color(0xFFFEF08A), CareDark.available),
                               borderRadius: BorderRadius.circular(4)),
                           child: Text('$unansweredCount Unanswered',
-                              style: const TextStyle(
-                                  color: Color(0xFF854D0E),
+                              style: TextStyle(
+                                  color: context.care.pick(
+                                      const Color(0xFF854D0E),
+                                      CareDark.onWarning),
                                   fontSize: 9.5,
                                   fontWeight: FontWeight.w800)))
                     ]
@@ -585,18 +592,18 @@ class _QueueFilter extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
                 decoration: BoxDecoration(
-                    color: active ? DoctorTokens.primary : Colors.white,
+                    color: active ? context.care.primary : context.care.surface,
                     border: Border.all(
                         color: active
-                            ? DoctorTokens.primary
-                            : DoctorTokens.border),
+                            ? context.care.primaryInk
+                            : context.care.border),
                     borderRadius: BorderRadius.circular(20)),
                 child: Text(label,
                     style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                         color:
-                            active ? Colors.white : DoctorTokens.textSub)))));
+                            active ? Colors.white : context.care.textSub)))));
   }
 }
 
@@ -615,19 +622,23 @@ class AppointmentCard extends StatelessWidget {
               margin: const EdgeInsets.only(bottom: 12),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                  color: const Color(0xFFDCFCE7),
+                  color:
+                      c.care.pick(const Color(0xFFDCFCE7), CareDark.highlight),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: const Color(0xFF86EFAC))),
               child: Row(children: [
-                const Icon(Icons.videocam, color: Color(0xFF166534)),
+                Icon(Icons.videocam,
+                    color: c.care
+                        .pick(const Color(0xFF166534), CareDark.primaryText)),
                 const SizedBox(width: 8),
                 Expanded(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                      const Text('Active Consultation',
+                      Text('Active Consultation',
                           style: TextStyle(
-                              color: Color(0xFF166534),
+                              color: c.care.pick(const Color(0xFF166534),
+                                  CareDark.primaryText),
                               fontWeight: FontWeight.w800)),
                       Text(
                           a.isWaitingForReconnect
@@ -639,8 +650,10 @@ class AppointmentCard extends StatelessWidget {
                                       ? 'You are disconnected. Rejoin to continue the consultation.'
                                       : 'The room is empty. Either participant can rejoin now.')
                               : 'The consultation is still active.',
-                          style: const TextStyle(
-                              color: Color(0xFF166534), fontSize: 11)),
+                          style: TextStyle(
+                              color: c.care.pick(const Color(0xFF166534),
+                                  CareDark.primaryText),
+                              fontSize: 11)),
                     ])),
                 FilledButton(
                     style: FilledButton.styleFrom(
@@ -652,11 +665,11 @@ class AppointmentCard extends StatelessWidget {
         Row(children: [
           CircleAvatar(
               radius: 20,
-              backgroundColor: _avatarColors(a.patientId ?? a.id).$1,
+              backgroundColor: _avatarColors(c, a.patientId ?? a.id).$1,
               child: Text(_initials(a.patientName ?? 'Patient'),
                   style: TextStyle(
                       fontWeight: FontWeight.w800,
-                      color: _avatarColors(a.patientId ?? a.id).$2))),
+                      color: _avatarColors(c, a.patientId ?? a.id).$2))),
           const SizedBox(width: 10),
           Expanded(
               child: Column(
@@ -666,24 +679,23 @@ class AppointmentCard extends StatelessWidget {
                     style: const TextStyle(
                         fontSize: 13.5, fontWeight: FontWeight.w700)),
                 Text(a.isChat ? 'Chat consultation' : 'Video consultation',
-                    style: const TextStyle(
-                        fontSize: 11, color: DoctorTokens.textSub))
+                    style: TextStyle(fontSize: 11, color: c.care.textSub))
               ])),
           StatusChip(_timeLabel(a.start),
-              color: const Color(0xFFECFDF5),
-              textColor: DoctorTokens.primaryDark)
+              color: c.care.pick(const Color(0xFFECFDF5), CareDark.highlight),
+              textColor: c.care.primaryDark)
         ]),
         const SizedBox(height: 9),
         Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
-                color: DoctorTokens.surfaceSubtle,
+                color: c.care.surfaceSubtle,
                 borderRadius: BorderRadius.circular(10)),
             child: Text(
                 'Chief Complaint: ${a.complaint ?? 'Consultation details are available from the backend.'}',
-                style: const TextStyle(
-                    fontSize: 11.5, color: DoctorTokens.muted, height: 1.35))),
+                style: TextStyle(
+                    fontSize: 11.5, color: c.care.muted, height: 1.35))),
         const SizedBox(height: 10),
         ConsultationActions(appointment: a)
       ])));

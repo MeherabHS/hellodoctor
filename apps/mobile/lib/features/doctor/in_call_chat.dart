@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/network/api_client.dart';
@@ -38,7 +39,7 @@ class _InCallChatState extends State<_InCallChat> {
 
   @override
   Widget build(BuildContext context) => ColoredBox(
-        color: Colors.white,
+        color: context.care.surface,
         child: FutureBuilder<Widget>(
           future: _chat,
           builder: (context, snapshot) {

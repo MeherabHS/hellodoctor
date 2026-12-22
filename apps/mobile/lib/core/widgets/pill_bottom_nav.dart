@@ -1,8 +1,9 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/material.dart';
+
+import '../theme/care_glass.dart';
+import 'glass.dart';
 
 /// One tab of [PillBottomNav].
 class PillNavItem {
@@ -15,9 +16,11 @@ class PillNavItem {
 
 /// Bottom navigation as a floating frosted-glass pill (product owner,
 /// 2026-12-04), shared by the Doctor and Peer navigator shells. The shells
-/// extend their body under the bar, so page content shows through it blurred. Inactive tabs are icons only; the
-/// active tab widens into a tinted capsule with a filled icon and its label.
-/// Every tab keeps its label as the tooltip, which screen readers announce.
+/// extend their body under the bar, so page content shows through it
+/// blurred. Inactive tabs are icons only; the active tab widens into the
+/// glass capsule every selected chip and main action copies (frost design,
+/// 2026-12-22). Every tab keeps its label as the tooltip, which screen
+/// readers announce.
 class PillBottomNav extends StatelessWidget {
   const PillBottomNav({
     super.key,
@@ -38,20 +41,21 @@ class PillBottomNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const radius = BorderRadius.all(Radius.circular(height / 2));
+    final g = context.glass;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
       child: ClipRRect(
         borderRadius: radius,
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+          filter: GlassCard.blur,
           child: Container(
             height: height,
-            // 5 (not 6) keeps every tab >=48 dp tall inside the 0.5 border.
+            // 5 (not 6) keeps every tab >=48 dp tall inside the 1 dp border.
             padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
                 borderRadius: radius,
-                color: Colors.white.withValues(alpha: 0.85),
-                border: Border.all(color: const Color(0x14000000), width: 0.5)),
+                color: g.nav,
+                border: Border.all(color: g.navLine)),
             child: Row(children: [
               for (var i = 0; i < items.length; i++)
                 Expanded(
@@ -76,6 +80,10 @@ class PillBottomNav extends StatelessWidget {
                                 color: selected == i
                                     ? activeFill
                                     : Colors.transparent,
+                                border: Border.all(
+                                    color: selected == i
+                                        ? g.selectedLine
+                                        : Colors.transparent),
                                 borderRadius: BorderRadius.circular(24)),
                             child: selected == i
                                 ? FittedBox(

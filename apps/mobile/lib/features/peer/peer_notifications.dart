@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 
 import '../notifications/notification_models.dart';
@@ -92,7 +93,7 @@ class _PeerNotificationsPageState extends State<PeerNotificationsPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: context.care.surface,
       body: SafeArea(
           child: RefreshIndicator(
               onRefresh: () async {
@@ -142,10 +143,10 @@ class _PeerNotificationsPageState extends State<PeerNotificationsPage> {
                                           18, 14, 18, 10),
                                       child: Row(children: [
                                         Text(g.key,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                                 fontSize: 19,
                                                 fontWeight: FontWeight.w800,
-                                                color: PeerTokens.grey)),
+                                                color: context.care.grey)),
                                         const SizedBox(width: 10),
                                         Container(
                                             constraints: const BoxConstraints(
@@ -155,7 +156,7 @@ class _PeerNotificationsPageState extends State<PeerNotificationsPage> {
                                             padding: const EdgeInsets.symmetric(
                                                 horizontal: 8),
                                             decoration: BoxDecoration(
-                                                color: PeerTokens.green,
+                                                color: context.care.peerGreen,
                                                 borderRadius:
                                                     BorderRadius.circular(14)),
                                             child: Text('${g.value.length}',
@@ -208,28 +209,28 @@ class _NoticeCard extends StatelessWidget {
     final (icon, bg, fg) = switch (n.type) {
       'PEER_REQUEST_NEW' => (
           Icons.person_add_alt_outlined,
-          const Color(0xFFE8F5E9),
-          PeerTokens.green
+          context.care.pick(const Color(0xFFE8F5E9), CareDark.highlightSoft),
+          context.care.peerGreenInk
         ),
       'NEW_CHAT_MESSAGE' => (
           Icons.chat_bubble_outline_rounded,
-          PeerTokens.purple,
-          PeerTokens.purpleText
+          context.care.purple,
+          context.care.purpleText
         ),
       'PEER_REQUEST_CANCELLED' => (
           Icons.event_busy_outlined,
-          const Color(0xFFFFF5E5),
+          context.care.pick(const Color(0xFFFFF5E5), CareDark.warningContainer),
           const Color(0xFFD98A00)
         ),
       'PEER_REQUEST_ACCEPTED' => (
           Icons.event_available_outlined,
-          PeerTokens.blue,
-          PeerTokens.blueText
+          context.care.blue,
+          context.care.blueText
         ),
       _ => (
           Icons.notifications_none_rounded,
-          PeerTokens.blue,
-          PeerTokens.blueText
+          context.care.blue,
+          context.care.blueText
         ),
     };
     final card = PeerCard(
@@ -250,18 +251,19 @@ class _NoticeCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                 Text(n.title,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 15.5,
                         fontWeight: FontWeight.w800,
-                        color: PeerTokens.navy)),
+                        color: context.care.navy)),
                 const SizedBox(height: 3),
                 Text(n.body,
-                    style: const TextStyle(
-                        fontSize: 13.5, height: 1.35, color: PeerTokens.navy)),
+                    style: TextStyle(
+                        fontSize: 13.5,
+                        height: 1.35,
+                        color: context.care.navy)),
                 const SizedBox(height: 4),
                 Text(peerAgo(n.createdAt.toLocal()),
-                    style: const TextStyle(
-                        fontSize: 12.5, color: PeerTokens.grey)),
+                    style: TextStyle(fontSize: 12.5, color: context.care.grey)),
                 if (pendingRequest != null) ...[
                   const SizedBox(height: 10),
                   Align(
@@ -270,13 +272,15 @@ class _NoticeCard extends StatelessWidget {
                         OutlinedButton(
                             key: ValueKey('peer-notice-decline-${n.id}'),
                             style: OutlinedButton.styleFrom(
-                                foregroundColor: PeerTokens.navy,
+                                foregroundColor: context.care.navy,
                                 side:
                                     const BorderSide(color: Color(0xFFCDD2D9)),
                                 visualDensity: VisualDensity.compact,
                                 padding:
                                     const EdgeInsets.symmetric(horizontal: 14),
-                                textStyle: const TextStyle(fontSize: 13.5),
+                                textStyle: const TextStyle(
+                                    fontFamily: 'Plus Jakarta Sans',
+                                    fontSize: 13.5),
                                 shape: const StadiumBorder()),
                             onPressed: () => onDecline(pendingRequest!),
                             child: const Text('Decline',
@@ -284,11 +288,13 @@ class _NoticeCard extends StatelessWidget {
                         FilledButton(
                             key: ValueKey('peer-notice-view-${n.id}'),
                             style: FilledButton.styleFrom(
-                                backgroundColor: PeerTokens.green,
+                                backgroundColor: context.care.peerGreen,
                                 visualDensity: VisualDensity.compact,
                                 padding:
                                     const EdgeInsets.symmetric(horizontal: 14),
-                                textStyle: const TextStyle(fontSize: 13.5),
+                                textStyle: const TextStyle(
+                                    fontFamily: 'Plus Jakarta Sans',
+                                    fontSize: 13.5),
                                 shape: const StadiumBorder()),
                             onPressed: onOpen,
                             child: const Text('View Request',
@@ -304,11 +310,12 @@ class _NoticeCard extends StatelessWidget {
                         key: ValueKey('peer-notice-unread-${n.id}'),
                         width: 10,
                         height: 10,
-                        decoration: const BoxDecoration(
-                            color: PeerTokens.green, shape: BoxShape.circle))
+                        decoration: BoxDecoration(
+                            color: context.care.peerGreen,
+                            shape: BoxShape.circle))
                     : null),
             const SizedBox(height: 8),
-            const Icon(Icons.chevron_right_rounded, color: PeerTokens.navy),
+            Icon(Icons.chevron_right_rounded, color: context.care.navy),
           ]),
         ]));
     if (!(unread && pendingRequest != null)) return card;
@@ -321,7 +328,7 @@ class _NoticeCard extends StatelessWidget {
           child: Container(
               width: 3,
               decoration: BoxDecoration(
-                  color: PeerTokens.green,
+                  color: context.care.peerGreen,
                   borderRadius: BorderRadius.circular(2)))),
     ]);
   }

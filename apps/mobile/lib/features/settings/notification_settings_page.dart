@@ -1,9 +1,9 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import '../../core/l10n/doctor_locale.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import '../../core/theme/tokens.dart';
 import '../../core/utils/time_format.dart';
 import '../../core/widgets/doctor_widgets.dart';
 import '../doctor/doctor_pages.dart' show showMessage;
@@ -134,7 +134,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   Widget build(BuildContext context) {
     final prefs = _prefs;
     return Scaffold(
-        backgroundColor: DoctorTokens.bg,
+        backgroundColor: context.care.bg,
         appBar: AppBar(title: Text(doctorL10n(context).settingsTitle)),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
@@ -142,7 +142,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                 ? Center(
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                     Text(doctorL10n(context).settingsLoadError,
-                        style: const TextStyle(color: DoctorTokens.textSub)),
+                        style: TextStyle(color: context.care.textSub)),
                     const SizedBox(height: 12),
                     OutlinedButton(
                         onPressed: _load,
@@ -191,9 +191,9 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                         fontWeight: FontWeight.w700)),
                                 subtitle: Text(
                                     doctorL10n(context).settingsGreetingsHelp,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                         fontSize: 12,
-                                        color: DoctorTokens.textSub)),
+                                        color: context.care.textSub)),
                                 value: prefs.greetingNotificationsEnabled,
                                 onChanged: _saving
                                     ? null
@@ -210,9 +210,9 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                           fontWeight: FontWeight.w700)),
                                   subtitle: Text(
                                       doctorL10n(context).settingsReligiousHelp,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           fontSize: 12,
-                                          color: DoctorTokens.textSub)),
+                                          color: context.care.textSub)),
                                   value: prefs.religiousGreetingsEnabled,
                                   onChanged: _saving
                                       ? null
@@ -228,9 +228,9 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                         fontWeight: FontWeight.w700)),
                                 subtitle: Text(
                                     doctorL10n(context).settingsRoutineHelp,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                         fontSize: 12,
-                                        color: DoctorTokens.textSub)),
+                                        color: context.care.textSub)),
                                 value: prefs.operationalEnabled,
                                 onChanged: _saving
                                     ? null
@@ -247,9 +247,9 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                 subtitle: Text(
                                     doctorL10n(context)
                                         .settingsAnnouncementsHelp,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                         fontSize: 12,
-                                        color: DoctorTokens.textSub)),
+                                        color: context.care.textSub)),
                                 value: prefs.engagementEnabled,
                                 onChanged: _saving
                                     ? null
@@ -266,9 +266,9 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                       fontWeight: FontWeight.w700)),
                               subtitle: Text(
                                   doctorL10n(context).settingsQuietHoursHelp,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                       fontSize: 12,
-                                      color: DoctorTokens.textSub)),
+                                      color: context.care.textSub)),
                               value: prefs.quietHoursEnabled,
                               onChanged: _saving
                                   ? null
@@ -320,17 +320,17 @@ class _LanguageChip extends StatelessWidget {
           alignment: Alignment.center,
           decoration: BoxDecoration(
               color: selected
-                  ? DoctorTokens.primaryDark.withValues(alpha: 0.12)
+                  ? context.care.primaryDark.withValues(alpha: 0.12)
                   : Colors.transparent,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
                   color: selected
-                      ? DoctorTokens.primaryDark
-                      : DoctorTokens.textSub)),
+                      ? context.care.primaryDark
+                      : context.care.textSub)),
           child: Text(label,
               style: TextStyle(
                   fontWeight: FontWeight.w700,
                   color: selected
-                      ? DoctorTokens.primaryDark
-                      : DoctorTokens.text))));
+                      ? context.care.primaryDark
+                      : context.care.text))));
 }

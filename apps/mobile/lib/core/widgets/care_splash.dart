@@ -1,0 +1,62 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
+import 'package:flutter/material.dart';
+
+import '../theme/care_glass.dart';
+import 'afya_auth_widgets.dart';
+import 'kenyan_ring.dart';
+
+/// Shown while a saved session is restored at start-up: the Kenyan ring
+/// framing the logo, the wordmark, and a frosted capsule with the progress
+/// indicator. Follows the Appearance setting (light or dark).
+class CareSplash extends StatelessWidget {
+  const CareSplash({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return Scaffold(
+        backgroundColor: g.page,
+        body: Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+          SizedBox.square(
+              dimension: 220,
+              child: Stack(alignment: Alignment.center, children: [
+                ExcludeSemantics(
+                    child: CustomPaint(
+                        size: const Size.square(220),
+                        painter: KenyanRingPainter(g.ringStrong))),
+                const AfyaLogoMark(),
+              ])),
+          const SizedBox(height: 8),
+          const AfyaBrandHeader(mark: false),
+          const SizedBox(height: 26),
+          // Wraps to a second line on narrow phones or with large text.
+          Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                      color: g.capsule,
+                      shape: StadiumBorder(
+                          side: BorderSide(color: g.capsuleLine))),
+                  child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 10),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: g.selectedText)),
+                        const SizedBox(width: 10),
+                        Flexible(
+                            child: Text('Restoring your secure session…',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: g.body))),
+                      ])))),
+        ])));
+  }
+}

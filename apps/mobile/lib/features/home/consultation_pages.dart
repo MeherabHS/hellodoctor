@@ -1,8 +1,8 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import '../../core/theme/tokens.dart';
 import '../../core/widgets/doctor_widgets.dart';
 import '../doctor/doctor_cubit.dart';
 import '../doctor/doctor_models.dart';
@@ -23,7 +23,7 @@ AppointmentDto? _find(DoctorState s, String id) {
 void _go(BuildContext context, Widget page) => Navigator.push(
     context,
     MaterialPageRoute(
-        builder: (_) => ColoredBox(color: DoctorTokens.screen, child: page)));
+        builder: (_) => ColoredBox(color: context.care.screen, child: page)));
 
 class _PatientHeader extends StatelessWidget {
   const _PatientHeader(this.name, {this.lines = const []});
@@ -37,16 +37,16 @@ class _PatientHeader extends StatelessWidget {
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(name,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 19,
                   fontWeight: FontWeight.w800,
-                  color: DoctorTokens.navy)),
+                  color: context.care.navy)),
           for (final line in lines)
             Padding(
                 padding: const EdgeInsets.only(top: 3),
                 child: Text(line,
-                    style: const TextStyle(
-                        fontSize: 14, color: DoctorTokens.fieldText)))
+                    style:
+                        TextStyle(fontSize: 14, color: context.care.fieldText)))
         ]))
       ]);
 }
@@ -70,7 +70,7 @@ class _UnderlineTabs extends StatelessWidget {
                               bottom: BorderSide(
                                   width: 2.5,
                                   color: i == index
-                                      ? DoctorTokens.primary
+                                      ? context.care.primaryInk
                                       : Colors.transparent))),
                       child: Text(labels[i],
                           style: TextStyle(
@@ -79,8 +79,8 @@ class _UnderlineTabs extends StatelessWidget {
                                   ? FontWeight.w800
                                   : FontWeight.w500,
                               color: i == index
-                                  ? DoctorTokens.navy
-                                  : DoctorTokens.fieldText)))))
+                                  ? context.care.navy
+                                  : context.care.fieldText)))))
       ]);
 }
 
@@ -93,23 +93,23 @@ class BoardInfoRow extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       decoration: BoxDecoration(
-          color: const Color(0xFFF5F9FA),
+          color: context.care.pick(const Color(0xFFF5F9FA), CareDark.subtle),
           borderRadius: BorderRadius.circular(12)),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(icon, size: 24, color: DoctorTokens.primary),
+        Icon(icon, size: 24, color: context.care.primaryInk),
         const SizedBox(width: 12),
         Expanded(
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(label,
-              style: const TextStyle(fontSize: 12, color: DoctorTokens.slate)),
+              style: TextStyle(fontSize: 12, color: context.care.slate)),
           const SizedBox(height: 2),
           Text(value,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 14.5,
                   height: 1.35,
                   fontWeight: FontWeight.w700,
-                  color: DoctorTokens.navy))
+                  color: context.care.navy))
         ]))
       ]));
 }
@@ -179,15 +179,15 @@ class _PatientDetailsState extends State<PatientDetailsPage> {
   Widget build(BuildContext c) {
     final a = _find(c.watch<DoctorCubit>().state, widget.appointmentId);
     return Scaffold(
-        backgroundColor: DoctorTokens.screen,
+        backgroundColor: c.care.screen,
         body: SafeArea(
             child: Column(children: [
           BoardTitleBar('Patient Details', onBack: () => Navigator.pop(c)),
           if (a == null)
-            const Expanded(
+            Expanded(
                 child: Center(
                     child: Text('This appointment is no longer listed.',
-                        style: TextStyle(color: DoctorTokens.slate))))
+                        style: TextStyle(color: c.care.slate))))
           else ...[
             Padding(
                 padding: const EdgeInsets.fromLTRB(18, 2, 18, 8),
@@ -206,7 +206,7 @@ class _PatientDetailsState extends State<PatientDetailsPage> {
                     }
                   });
                 })),
-            const Divider(height: 1, color: DoctorTokens.fieldBorder),
+            Divider(height: 1, color: c.care.fieldBorder),
             Expanded(
                 child: ListView(
                     padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
@@ -284,7 +284,7 @@ class _PatientDetailsState extends State<PatientDetailsPage> {
               padding: const EdgeInsets.only(top: 4),
               child: Text(
                   'Status: ${a.status.replaceAll('_', ' ').toLowerCase()}',
-                  style: const TextStyle(color: DoctorTokens.slate))),
+                  style: TextStyle(color: context.care.slate))),
       ];
 
   Widget _historyTab() => FutureBuilder<List<Json>>(
@@ -364,8 +364,7 @@ class _Empty extends StatelessWidget {
       child: Center(
           child: Text(text,
               textAlign: TextAlign.center,
-              style:
-                  const TextStyle(fontSize: 15, color: DoctorTokens.slate))));
+              style: TextStyle(fontSize: 15, color: context.care.slate))));
 }
 
 /// Thin named access to the repository calls these screens use, so the
@@ -390,15 +389,15 @@ class WaitingRoomPage extends StatelessWidget {
     // The server reports presence only for a session that has started.
     final present = a?.patientPresent == true;
     return Scaffold(
-        backgroundColor: DoctorTokens.screen,
+        backgroundColor: c.care.screen,
         body: SafeArea(
             child: Column(children: [
           BoardTitleBar('Waiting Room', onBack: () => Navigator.pop(c)),
           Expanded(
               child: a == null
-                  ? const Center(
+                  ? Center(
                       child: Text('This appointment is no longer listed.',
-                          style: TextStyle(color: DoctorTokens.slate)))
+                          style: TextStyle(color: c.care.slate)))
                   : ListView(
                       padding: const EdgeInsets.fromLTRB(22, 10, 22, 12),
                       children: [
@@ -406,18 +405,18 @@ class WaitingRoomPage extends StatelessWidget {
                           const SizedBox(height: 18),
                           Text(present ? 'Patient is waiting' : 'Waiting Room',
                               textAlign: TextAlign.center,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 21,
                                   fontWeight: FontWeight.w800,
-                                  color: DoctorTokens.navy)),
+                                  color: c.care.navy)),
                           const SizedBox(height: 16),
                           Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                  color: Colors.white,
+                                  color: c.care.surface,
                                   borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
-                                      color: DoctorTokens.fieldBorder)),
+                                  border:
+                                      Border.all(color: c.care.fieldBorder)),
                               child: _PatientHeader(a.patientName ?? 'Patient',
                                   lines: [
                                     present
@@ -428,13 +427,14 @@ class WaitingRoomPage extends StatelessWidget {
                           Container(
                               padding: const EdgeInsets.all(14),
                               decoration: BoxDecoration(
-                                  color: const Color(0xFFE6F3E6),
+                                  color: c.care.pick(const Color(0xFFE6F3E6),
+                                      CareDark.highlightSoft),
                                   borderRadius: BorderRadius.circular(12)),
                               child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Icon(Icons.info_outline,
-                                        size: 22, color: DoctorTokens.primary),
+                                    Icon(Icons.info_outline,
+                                        size: 22, color: c.care.primaryInk),
                                     const SizedBox(width: 10),
                                     Expanded(
                                         child: Text(
@@ -444,10 +444,10 @@ class WaitingRoomPage extends StatelessWidget {
                                                 : present
                                                     ? 'The patient is in the waiting room. Start the consultation when you are ready.'
                                                     : 'The room is open. Start the consultation when you are ready; the patient can join at any time.',
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                                 fontSize: 14,
                                                 height: 1.4,
-                                                color: DoctorTokens.fieldText)))
+                                                color: c.care.fieldText)))
                                   ])),
                         ])),
           if (a != null)
@@ -474,9 +474,10 @@ class _WaitingArt extends StatelessWidget {
       child: Container(
           width: 210,
           height: 170,
-          decoration: const BoxDecoration(
-              color: Color(0xFFDFF1E6),
-              borderRadius: BorderRadius.all(Radius.elliptical(105, 85))),
+          decoration: BoxDecoration(
+              color: context.care
+                  .pick(const Color(0xFFDFF1E6), CareDark.highlight),
+              borderRadius: const BorderRadius.all(Radius.elliptical(105, 85))),
           alignment: Alignment.center,
           child: Container(
               width: 132,
@@ -484,7 +485,10 @@ class _WaitingArt extends StatelessWidget {
               decoration: BoxDecoration(
                   color: const Color(0xFF2F80ED),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF1B4F9C), width: 5)),
+                  border: Border.all(
+                      color: context.care
+                          .pick(const Color(0xFF1B4F9C), CareDark.info),
+                      width: 5)),
               child: const Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
