@@ -107,7 +107,7 @@
       let currentId = '';
       tocSections.forEach((sec) => { if (sec.el.getBoundingClientRect().top <= 140) currentId = sec.id; });
       if (currentId) {
-        tocLinks.forEach((link) => link.classList.toggle('active-toc-link', link.getAttribute('href') === `#${currentId}`));
+        tocLinks.forEach((link) => link.classList.toggle('is-active', link.getAttribute('href') === `#${currentId}`));
       }
     }, { passive: true });
   }
