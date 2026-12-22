@@ -5,6 +5,7 @@ import {act,create,type ReactTestRenderer} from 'react-test-renderer';
 import {NavigationGuard} from '../src/components/navigation/NavigationGuard';
 import {VideoEditor} from '../src/components/blogs/VideoEditor';
 import {QuizEditor} from '../src/components/blogs/QuizEditor';
+import {CoverPicker} from '../src/components/blogs/CoverPicker';
 import {categoryFor,youTubeId,OTHER} from '../src/lib/contentTopics';
 import {blankArticle,type AdminArticle,type ArticleCategory} from '../src/lib/blogContent';
 
@@ -82,6 +83,24 @@ test('a video: the YouTube cover is fetched from the link, then one Publish save
     const saved=fake.calls.find(c=>c.path==='/admin/articles')!.body!.content as Record<string,string>;
     assert.equal(saved.video_url,'https://youtu.be/dQw4w9WgXcQ');assert.equal(saved.category_id,'cat-new');
     assert.equal(closed,'Published “How PrEP works”.');
+    act(()=>v.unmount());
+  });
+});
+
+// AW-18 (bug audit 2026-12-22): after saving, a changed link replaced the
+// Admin's uploaded cover with YouTube's.
+test('a video: an uploaded cover survives Save draft and a later link change',async()=>{
+  const fake=server();let v!:ReactTestRenderer;
+  await withEnv(fake,async()=>{
+    await act(async()=>{v=create(<NavigationGuard><VideoEditor initial={null} categories={[]} onSaved={()=>{}} onClose={()=>{}}/></NavigationGuard>);});
+    await act(async()=>{by(v,'video-title').props.onChange({target:{value:'How PrEP works'}});});
+    await act(async()=>{by(v,'video-sub').props.onChange({target:{value:'A two-minute explainer.'}});});
+    await act(async()=>{v.root.findByType(CoverPicker).props.onFile(new File([new Uint8Array([255,216,255])],'own.jpg',{type:'image/jpeg'}));});
+    await act(async()=>{by(v,'video-link').props.onChange({target:{value:'https://youtu.be/dQw4w9WgXcQ'}});});
+    await act(async()=>{button(v,'Save draft').props.onClick();});
+    assert.ok(fake.calls.some(c=>c.path.startsWith('/api/article-media/')),'own cover uploaded');
+    await act(async()=>{by(v,'video-link').props.onChange({target:{value:'https://youtu.be/aaaaaaaaaaa'}});});
+    assert.ok(!fake.calls.some(c=>c.path.startsWith('/api/youtube-thumbnail/')),'YouTube cover never fetched over the uploaded one');
     act(()=>v.unmount());
   });
 });

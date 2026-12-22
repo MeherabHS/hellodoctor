@@ -2,8 +2,8 @@
 
 'use client';
 
-import { tr, LanguageSwitch, useT } from '@/lib/i18n';
-import { authErrorMessage } from '@/lib/i18n/apiErrors';
+import { tr, LanguageSwitch, useT, type MessageKey } from '@/lib/i18n';
+import { authPost } from '@/lib/authPost';
 import React, { useState } from 'react';
 import { BotChallenge } from '@/components/BotChallenge';
 
@@ -14,21 +14,17 @@ import { BotChallenge } from '@/components/BotChallenge';
 // memory and is dropped as soon as it is used.
 // Plain ASCII only, like the backend: no lookalike or invisible characters.
 const EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{3,253}$/;
-const RULES: [string, (p: string) => boolean][] = [
-  ['At least 8 characters', (p) => p.length >= 8],
-  ['An uppercase letter', (p) => /[A-Z]/.test(p)],
-  ['A lowercase letter', (p) => /[a-z]/.test(p)],
-  ['A digit', (p) => /[0-9]/.test(p)],
-  ['A special character', (p) => /[^A-Za-z0-9]/.test(p)],
+const RULES: [MessageKey, (p: string) => boolean][] = [
+  ['extra.pwLength', (p) => p.length >= 8],
+  ['extra.pwUpper', (p) => /[A-Z]/.test(p)],
+  ['extra.pwLower', (p) => /[a-z]/.test(p)],
+  ['extra.pwDigit', (p) => /[0-9]/.test(p)],
+  ['extra.pwSpecial', (p) => /[^A-Za-z0-9]/.test(p)],
 ];
 
 type Stage = 'email' | 'code' | 'password' | 'done';
 
-async function post(path: string, body: Record<string, unknown>) {
-  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', credentials: 'same-origin' });
-  const json = await res.json().catch(() => null);
-  return { ok: res.ok && json?.success === true, data: json?.data, error: authErrorMessage(res.status, json?.error, tr('ui2.somethingWentWrongPleaseTryAgain')) };
-}
+const post = (path: string, body: Record<string, unknown>) => authPost(path, body);
 
 export default function ForgotPasswordPage() {
   useT(); // re-render this screen when the language changes
@@ -134,7 +130,7 @@ export default function ForgotPasswordPage() {
                 <label htmlFor="fp-password">{tr('ui.newPassword')}</label>
                 <input id="fp-password" type="password" autoComplete="new-password" required maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} />
                 <ul className="afya-check-list" style={{ margin: '4px 0 2px', gap: 4, fontSize: 12.5 }} aria-label={tr('ui.passwordRequirements')}>
-                  {RULES.map(([label, test]) => <li key={label} style={{ color: test(password) ? 'var(--afya-success-fg)' : 'var(--afya-muted)' }}>{label}</li>)}
+                  {RULES.map(([label, test]) => <li key={label} style={{ color: test(password) ? 'var(--afya-success-fg)' : 'var(--afya-muted)' }}>{tr(label)}</li>)}
                 </ul>
                 <label htmlFor="fp-confirm">{tr('ui.confirmNewPassword')}</label>
                 <input id="fp-confirm" type="password" autoComplete="new-password" required maxLength={128} value={confirm} onChange={(e) => setConfirm(e.target.value)} />

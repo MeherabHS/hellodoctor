@@ -6,7 +6,7 @@ import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {Activity,ArrowLeft,CheckCircle2,Eye,Inbox,MapPin,MessageSquare,Phone,UserCheck,UserX,Users,XCircle} from 'lucide-react';
 import {getAdminPeerDirectory,getAdminPeerHistory,type AdminPeerDirectoryRow,type AdminPeerHistory,type AdminPeerSession,type PeerApprovalStatus} from '../../lib/api';
 import {buildSearchIndex,searchIndex} from '../../lib/searchIndex';
-import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,eatDate,type ChipTone} from '../ui/afya';
+import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,dateLocale,eatDate,type ChipTone} from '../ui/afya';
 import {initialsOf} from './PatientsDirectory';
 
 /**
@@ -27,7 +27,7 @@ const EVENT_LABEL:Record<string,string>={get CREATED(){return tr('ui2.signedUpIn
 export const patientCode=(id:string)=>`#PT-${id.slice(0,5).toUpperCase()}`;
 export function eatDateTime(value:string|null|undefined):string{
   if(!value)return '—';const d=new Date(value);if(!Number.isFinite(d.getTime()))return '—';
-  return `${eatDate(value)}, ${d.toLocaleTimeString('en-US',{timeZone:'Africa/Nairobi',hour:'numeric',minute:'2-digit'})}`;
+  return `${eatDate(value)}, ${d.toLocaleTimeString(dateLocale(),{timeZone:'Africa/Nairobi',hour:'numeric',minute:'2-digit'})}`;
 }
 const callMinutes=(s:AdminPeerSession)=>{
   if(!s.call_started_at||!s.call_ended_at)return null;

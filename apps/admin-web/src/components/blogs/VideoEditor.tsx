@@ -65,7 +65,9 @@ export function VideoEditor({initial,categories,onSaved,onClose}:{initial:AdminA
     let categoryId=content.category_id;
     if(!categoryId){categoryId=(await named(VIDEO_CATEGORY,categories.length?categories:await listCategories(),saveCategory)).id;}
     const saved=await persistEntry(id,article,{...content,category_id:categoryId},textChanged||!article,cover);
-    setCover(null);setCoverSource(null);settle(saved);return saved;
+    // An uploaded cover stays the Admin's choice after saving, so a later
+    // link change does not replace it with YouTube's (bug audit AW-18).
+    setCover(null);setCoverSource(s=>s==='upload'?'upload':null);settle(saved);return saved;
   }
   async function run(work:()=>Promise<void>,failure=''){
     setBusy(true);setError('');setNotice('');

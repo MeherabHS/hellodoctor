@@ -24,13 +24,13 @@ export function quizErrors(quiz:QuizContent,complete=false):QuizIssue[]{
     const row=i+1;if(!q.id||questionIds.has(q.id))add(row,'id',tr('lib.questionIdsUnique'));questionIds.add(q.id);
     for(const [field,max,required] of [['text_en',2000,complete],['text_sw',2000,false],['explanation_en',4000,complete],['explanation_sw',4000,false]] as const){
       const text=q[field];bytes+=new TextEncoder().encode(text).length;
-      if((required&&!text.trim())||Array.from(text).length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text))add(row,field,'Text is missing, too long or contains prohibited control characters.');
+      if((required&&!text.trim())||Array.from(text).length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text))add(row,field,tr('extra.quizTextInvalid'));
     }
     for(const [text,seen] of [[q.text_en,en],[q.text_sw,sw]] as const){const key=normalized(text);if(key&&seen.has(key))add(row,'text',tr('lib.duplicateQuestion'));if(key)seen.add(key);}
     if(q.options.length>6||(complete&&q.options.length<2))add(row,'options',tr('lib.optionsCount'));
     const hasSw=Boolean(q.text_sw.trim()||q.explanation_sw.trim()||q.options.some(o=>o.text_sw.trim()));
     q.options.forEach(o=>{if(!o.id||optionIds.has(o.id))add(row,'options.id',tr('lib.optionIdsUnique'));optionIds.add(o.id);
-      for(const lang of ['en','sw'] as const){const text=o[`text_${lang}`];bytes+=new TextEncoder().encode(text).length;if((complete&&(lang==='en'||hasSw)&&!text.trim())||Array.from(text).length>500||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text))add(row,`options.text_${lang}`,'Option text is missing, too long or contains prohibited control characters.');}
+      for(const lang of ['en','sw'] as const){const text=o[`text_${lang}`];bytes+=new TextEncoder().encode(text).length;if((complete&&(lang==='en'||hasSw)&&!text.trim())||Array.from(text).length>500||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text))add(row,`options.text_${lang}`,tr('extra.quizOptionInvalid'));}
     });
     if(complete&&hasSw&&(!q.text_sw.trim()||!q.explanation_sw.trim()))add(row,'translation',tr('lib.completeSwFields'));
     if((q.correct_option_id&&!q.options.some(o=>o.id===q.correct_option_id))||(complete&&!q.correct_option_id))add(row,'correct_option_id',tr('lib.selectOneAnswer'));

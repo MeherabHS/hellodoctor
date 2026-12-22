@@ -28,7 +28,7 @@ import {
 import { CampaignNotificationPreview } from './CampaignNotificationPreview';
 import { ArrowLeft, Megaphone, Pencil, Plus, Send } from 'lucide-react';
 import { Card, Chip, EmptyState, PageHead, SearchField, eatDate, type ChipTone } from '../ui/afya';
-import { CAMPAIGN_BODY_MAX, CAMPAIGN_TITLE_MAX, campaignFieldErrors } from '@/lib/campaignValidation';
+import { CAMPAIGN_BODY_MAX, CAMPAIGN_TITLE_MAX, campaignFieldErrors, hasUnsavedEdits } from '@/lib/campaignValidation';
 import { isUnpublished, stepsBeforePublish } from '@/lib/publishFlow';
 
 // Kenya has a single fixed UTC+3 offset year-round (no DST), so an
@@ -107,8 +107,11 @@ export function CampaignManager() {
     setListLoading(true);
     setListError('');
     try {
-      const rows = await listCampaigns(statusFilter === 'ALL' ? undefined : statusFilter);
-      setCampaigns(rows);
+      // "Draft" covers every unpublished state, which all show as Draft
+      // (bug audit AW-13: the filter listed three identical "Draft" options).
+      const drafts = statusFilter === 'DRAFT';
+      const rows = await listCampaigns(statusFilter === 'ALL' || drafts ? undefined : statusFilter);
+      setCampaigns(drafts ? rows.filter((c) => isUnpublished(c.status)) : rows);
     } catch (e) {
       setListError(errorMessage(e));
     } finally {
@@ -190,8 +193,9 @@ export function CampaignManager() {
   }
 
   async function loadAudit(id: string) {
+    // Show and Refresh both load the latest entries (bug audit AW-14:
+    // Refresh returned early once anything had been loaded).
     setAuditOpen(true);
-    if (auditLogs) return;
     setAuditError('');
     try {
       setAuditLogs(await getAdminLogs());
@@ -273,12 +277,28 @@ export function CampaignManager() {
     return updated;
   }
 
+  /// Saves edits still in the form before a campaign is published or
+  /// scheduled, so what is sent is what the Admin sees (bug audit AW-1).
+  /// Null when the edits do not pass validation: nothing is sent.
+  async function saveEditsFirst(campaign: Campaign): Promise<Campaign | null> {
+    if (!hasUnsavedEdits(campaign, content)) return campaign;
+    if (validationErrors.length > 0) {
+      setTouched(true);
+      return null;
+    }
+    const updated = await updateCampaign(campaign.id, campaign.version, content);
+    setSelected(updated);
+    return updated;
+  }
+
   async function publishCampaignNow() {
     if (!selected) return;
     setBusy(true);
     setActionError('');
     try {
-      let updated = await readyToSchedule(selected);
+      const saved = await saveEditsFirst(selected);
+      if (!saved) return;
+      let updated = await readyToSchedule(saved);
       updated = await scheduleCampaign(updated.id, updated.version, new Date().toISOString());
       setSelected(updated);
       setContent({
@@ -311,7 +331,9 @@ export function CampaignManager() {
     setBusy(true);
     setActionError('');
     try {
-      const ready = await readyToSchedule(selected);
+      const saved = await saveEditsFirst(selected);
+      if (!saved) return;
+      const ready = await readyToSchedule(saved);
       const updated = await scheduleCampaign(ready.id, ready.version, scheduledForUtc);
       setSelected(updated);
       await loadList();
@@ -358,7 +380,7 @@ export function CampaignManager() {
             </select>
             <select className="afya-select" aria-label={tr('ui.status')} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as CampaignStatus | 'ALL')}>
               <option value="ALL">{tr('ui.allStatuses')}</option>
-              {(Object.keys(STATUS_LABEL) as CampaignStatus[]).map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+              {(Object.keys(STATUS_LABEL) as CampaignStatus[]).filter((s) => s === 'DRAFT' || !isUnpublished(s)).map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
             </select>
           </div>
           {listError && <div className="afya-login-error" role="alert" style={{ marginBottom: 12 }}>{listError} <button type="button" className="afya-btn-secondary" onClick={() => void loadList()}>{tr('ui.retry')}</button></div>}

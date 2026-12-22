@@ -35,21 +35,24 @@ export function ProgrammeDashboard(){
   const [period,setPeriod]=useState<Period>('30');
   const [range,setRange]=useState({from:'',to:today});
   const [applied,setApplied]=useState<{from:string;to:string}|null>(null);
-  const [data,setData]=useState<ProgrammeKpis|null>(null);
+  // Results are tagged with the period they were loaded for, so another
+  // period never shows them under its own label (bug audit AW-9).
+  const [loaded,setLoaded]=useState<{key:string;kpis:ProgrammeKpis|null;error:string|null}|null>(null);
   const [history,setHistory]=useState<ProgrammeHistory|null>(null);
-  const [error,setError]=useState<string|null>(null);
 
   const query:ProgrammePeriodQuery|null=period==='all'?{all:true}
     :period==='custom'?(applied?{from:applied.from,to:applied.to}:null)
     :{days:Number(period)};
   const queryKey=JSON.stringify(query);
+  const data=loaded?.key===queryKey?loaded.kpis:null;
+  const error=loaded?.key===queryKey?loaded.error:null;
 
   useEffect(()=>{
     if(!query)return;
     let live=true;
     getProgrammeKpis(query)
-      .then(k=>{if(live){setData(k);setError(null);}})
-      .catch(e=>{if(live){setData(null);setError(apiErrorMessage(e,tr('programme.loadFailed')));}});
+      .then(k=>{if(live)setLoaded({key:queryKey,kpis:k,error:null});})
+      .catch(e=>{if(live)setLoaded({key:queryKey,kpis:null,error:apiErrorMessage(e,tr('programme.loadFailed'))});});
     return()=>{live=false;};
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[queryKey]);
@@ -61,7 +64,7 @@ export function ProgrammeDashboard(){
   },[]);
 
   const periodLabel=useMemo(()=>period==='all'?tr('programme.allTime')
-    :period==='custom'&&applied?tr('programme.rangeLabel',{from:applied.from,to:applied.to})
+    :period==='custom'?(applied?tr('programme.rangeLabel',{from:applied.from,to:applied.to}):tr('programme.custom'))
     :tr('programme.lastDays',{days:period}),[period,applied]);
 
   const p=data?.peer,d=data?.doctor;

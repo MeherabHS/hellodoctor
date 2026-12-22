@@ -173,7 +173,6 @@ function AdminPortalContent() {
 
   // Filter States
   const [doctorSearchQuery, setDoctorSearchQuery] = useState('');
-  const [patientFilterCategory, setPatientFilterCategory] = useState<'all' | 'chronic' | 'chat' | 'pediatric'>('all');
   const [patientSearchQuery, setPatientSearchQuery] = useState('');
   const [logQuickFilter, setLogQuickFilter] = useState<'all' | 'critical' | 'webrtc' | 'offline' | 'unresolved'>('all');
   const [logSearchQuery, setLogSearchQuery] = useState('');
@@ -236,7 +235,7 @@ function AdminPortalContent() {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast('Logs Exported 📥', `${errorLogs.length} incidents exported as JSON file.`, '📥', 'success');
+    showToast(tr('extra.logsExportedTitle'), tr('extra.logsExportedBody', { count: errorLogs.length }), '📥', 'success');
   }
 
   // 2. Professional registration Approval — operates on whichever real pending doctor is selected, not a fixed id.
@@ -292,7 +291,12 @@ function AdminPortalContent() {
   }
 
   // 4. Grievance Adjudication
-  const [adjudicationNotes, setAdjudicationNotes] = useState('');
+  // The draft belongs to the grievance it was typed for: opening another
+  // grievance starts with empty notes (bug audit AW-3: notes used to carry
+  // over and could be recorded in the wrong grievance's decision).
+  const [adjudicationDraft, setAdjudicationDraft] = useState<{ grievanceId: string | null; text: string }>({ grievanceId: null, text: '' });
+  const adjudicationNotes = adjudicationDraft.grievanceId === selectedGrievanceId ? adjudicationDraft.text : '';
+  const setAdjudicationNotes = (text: string) => setAdjudicationDraft({ grievanceId: selectedGrievanceId, text });
   async function handleAdjudicateGrievance(grvId: string, action: 'WARN' | 'RESOLVE') {
     if (adjudicationBusy || adjudicationNotes.trim().length < 8) return;
     setAdjudicationBusy(true);
@@ -371,8 +375,7 @@ function AdminPortalContent() {
     setDataRightsBusy(patientId);
     try {
       const result = await executePatientDataRights(patientId, trimmed);
-      let refreshed = true;
-      try { await refreshBackend(); } catch { refreshed = false; }
+      const refreshed = await refreshBackend().catch(() => false);
       setSelectedPatientKey(null);
       const notice = dataRightsNotice(result, 'Patient', refreshed);
       showToast(notice.title, notice.message, notice.icon, notice.level);
@@ -398,8 +401,7 @@ function AdminPortalContent() {
     setDataRightsBusy(doctorId);
     try {
       const result = await executeDoctorDataRights(doctorId, trimmed);
-      let refreshed = true;
-      try { await refreshBackend(); } catch { refreshed = false; }
+      const refreshed = await refreshBackend().catch(() => false);
       setSelectedDoctorKey(null);
       const notice = dataRightsNotice(result, 'Doctor', refreshed);
       showToast(notice.title, notice.message, notice.icon, notice.level);
@@ -420,7 +422,7 @@ function AdminPortalContent() {
     try {
       await acknowledgeSystemError(logId);
       await refreshBackend();
-      showToast('Incident Acknowledged', 'Marked as under investigation.', '🔍', 'info');
+      showToast(tr('extra.incidentAcknowledgedTitle'), tr('extra.incidentAcknowledgedBody'), '🔍', 'info');
     } catch (e) {
       showToast(tr('ui.updateFailed'), apiErrorMessage(e, 'The backend did not accept this change.'), '⚠️', 'warning');
     } finally {
@@ -434,7 +436,7 @@ function AdminPortalContent() {
     try {
       await resolveSystemError(logId, 'Administrative resolution requested by the authenticated Admin account.');
       await refreshBackend();
-      showToast('Incident Resolved', 'Telemetry exception marked resolved.', '✓', 'success');
+      showToast(tr('extra.incidentResolvedTitle'), tr('extra.incidentResolvedBody'), '✓', 'success');
     } catch (e) {
       showToast(tr('ui.updateFailed'), apiErrorMessage(e, 'The backend did not accept this change.'), '⚠️', 'warning');
     } finally {
@@ -455,19 +457,6 @@ function AdminPortalContent() {
     return matchesSearch;
   });
 
-  const filteredPatients = Object.values(patientStore).filter((pt) => {
-    const text = (pt.name + ' ' + pt.id + ' ' + pt.meta + ' ' + pt.cohort).toLowerCase();
-    const matchesSearch = !patientSearchQuery || text.includes(patientSearchQuery.toLowerCase());
-    const matchesCat =
-      patientFilterCategory === 'all'
-        ? true
-        : patientFilterCategory === 'chronic'
-        ? pt.category.includes('chronic')
-        : patientFilterCategory === 'chat'
-        ? pt.category.includes('chat')
-        : pt.category.includes('pediatric');
-    return matchesSearch && matchesCat;
-  });
 
   const filteredLogs = errorLogs.filter((log) => {
     if (logQuickFilter === 'critical' && log.severity !== 'CRITICAL') return false;
@@ -723,7 +712,7 @@ function AdminPortalContent() {
                   busy={dataRightsBusy === selectedPatientKey}
                 />
               ) : (
-                <PatientsDirectory patients={Object.values(patientStore)} onOpen={setSelectedPatientKey} />
+                <PatientsDirectory patients={Object.values(patientStore)} onOpen={setSelectedPatientKey} topSearch={patientSearchQuery} />
               )}
             </div>
           )}
@@ -757,7 +746,9 @@ function AdminPortalContent() {
                 onInspect={setSelectedLogId}
                 onResolve={(id) => void handleResolveLog(id)}
                 onExport={handleExportLogs}
-                onRefresh={() => { refreshBackend(); showToast('Incidents refreshed', 'Loaded the latest errors from the backend.', '🔄', 'info'); }}
+                onRefresh={() => { void refreshBackend().then(ok => ok
+                  ? showToast(tr('extra.incidentsRefreshedTitle'), tr('extra.incidentsRefreshedBody'), '🔄', 'info')
+                  : showToast(tr('extra.refreshFailedTitle'), tr('extra.refreshFailedBody'), '⚠️', 'warning')); }}
               />
             </div>
           )}
@@ -765,7 +756,7 @@ function AdminPortalContent() {
           {/* PAGE 8: CONSULTATION GRIEVANCES — Operations board, panel 4 (with appeals) */}
           {activeAdminPage === 'grievances' && (
             <div className="admin-page-view active" id="adminPage_grievances">
-              <GrievancesPage grievances={grievances} onOpen={setSelectedGrievanceId} onChanged={() => refreshBackend()} />
+              <GrievancesPage grievances={grievances} onOpen={setSelectedGrievanceId} onChanged={async () => { await refreshBackend(); }} />
             </div>
           )}
 
@@ -802,8 +793,13 @@ function AdminPortalContent() {
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <span style={{ fontSize: '16.5px', fontWeight: 800, color: '#FFFFFF' }}>{selectedDocObj.name}</span>
                     <span className="badge badge-green">{selectedDocObj.registrationNumber}</span>
-                    <span className="badge badge-blue">{tr('ui.verifiedSpecialist')}</span>
-                    <span className="badge" style={{ background: 'rgba(255,255,255,0.12)', color: '#E2E8F0', fontSize: '10px' }}>{tr('ui.activePractitioner')}</span>
+                    {/* Real verification status only (bug audit AW-4: every doctor used to say verified). */}
+                    {selectedDocObj.professionalVerificationStatus === 'VERIFIED' && <>
+                      <span className="badge badge-blue">{tr('ui.verifiedSpecialist')}</span>
+                      <span className="badge" style={{ background: 'rgba(255,255,255,0.12)', color: '#E2E8F0', fontSize: '10px' }}>{tr('ui.activePractitioner')}</span>
+                    </>}
+                    {selectedDocObj.professionalVerificationStatus === 'PENDING' && <span className="badge badge-amber">{tr('ui.pendingReview')}</span>}
+                    {selectedDocObj.professionalVerificationStatus === 'REJECTED' && <span className="badge badge-rose">{tr('ui.rejected')}</span>}
                   </div>
                   <div style={{ fontSize: '11.5px', color: '#94A3B8', marginTop: '2px' }}>{selectedDocObj.meta}</div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginTop: '6px', fontSize: '11px', flexWrap: 'wrap' }}>
@@ -867,7 +863,7 @@ function AdminPortalContent() {
             </div>
 
             <div style={{ padding: '14px 22px', background: '#F8FAFC', borderTop: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '11px', color: '#64748B' }}>{tr('ui.professionalRegistrationVerifiedCredenti')}</span>
+              <span style={{ fontSize: '11px', color: '#64748B' }}>{selectedDocObj.professionalVerificationStatus === 'VERIFIED' ? tr('ui.professionalRegistrationVerifiedCredenti') : ''}</span>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button
                   className="admin-btn-sec"
@@ -908,7 +904,7 @@ function AdminPortalContent() {
                       {selectedLogObj.status}
                     </span>
                   </div>
-                  <div style={{ fontSize: '11.5px', color: '#94A3B8', marginTop: '3px' }}>Logged: {selectedLogObj.timeFormatted} ({selectedLogObj.relativeTime})</div>
+                  <div style={{ fontSize: '11.5px', color: '#94A3B8', marginTop: '3px' }}>{tr('extra.loggedAt', { time: selectedLogObj.timeFormatted, relative: selectedLogObj.relativeTime })}</div>
                 </div>
               </div>
               <button onClick={() => setSelectedLogId(null)} style={{ background: 'transparent', border: 'none', color: '#94A3B8', fontSize: '20px', cursor: 'pointer' }}>✕</button>
@@ -917,8 +913,8 @@ function AdminPortalContent() {
             <div style={{ padding: '22px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '18px' }}>
               <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '16px' }}>
                 <div style={{ fontSize: '11px', fontWeight: 800, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '12px', display: 'flex', justifyContent: 'space-between' }}>
-                  <span>1. IMPACTED USER &amp; CLIENT ENVIRONMENT</span>
-                  <span className="badge badge-green">{selectedLogObj.user.role} Account</span>
+                  <span>{tr('extra.impactedUser')}</span>
+                  <span className="badge badge-green">{tr('extra.roleAccount', { role: selectedLogObj.user.role })}</span>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -927,52 +923,52 @@ function AdminPortalContent() {
                     </div>
                     <div>
                       <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>{selectedLogObj.user.name} ({selectedLogObj.user.ageGender})</div>
-                      <div style={{ fontSize: '11px', color: '#64748B' }}>ID: {selectedLogObj.user.id} • {selectedLogObj.user.phone}</div>
+                      <div style={{ fontSize: '11px', color: '#64748B' }}>{tr('extra.idLabel')}: {selectedLogObj.user.id} • {selectedLogObj.user.phone}</div>
                     </div>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '11.5px' }}>
-                    <div><b style={{ color: '#475569' }}>Device:</b> <span style={{ color: '#0F172A' }}>{selectedLogObj.user.device}</span></div>
-                    <div><b style={{ color: '#475569' }}>App build:</b> <span style={{ color: '#0F172A' }}>{selectedLogObj.user.appVersion}</span></div>
-                    <div><b style={{ color: '#475569' }}>Network:</b> <span style={{ color: '#0F172A' }}>{selectedLogObj.user.network}</span></div>
+                    <div><b style={{ color: '#475569' }}>{tr('extra.deviceLabel')}</b> <span style={{ color: '#0F172A' }}>{selectedLogObj.user.device}</span></div>
+                    <div><b style={{ color: '#475569' }}>{tr('extra.appBuildLabel')}</b> <span style={{ color: '#0F172A' }}>{selectedLogObj.user.appVersion}</span></div>
+                    <div><b style={{ color: '#475569' }}>{tr('extra.networkLabel')}</b> <span style={{ color: '#0F172A' }}>{selectedLogObj.user.network}</span></div>
                   </div>
                 </div>
               </div>
 
               <div style={{ background: '#FFF1F2', border: '1px solid #FECDD3', borderRadius: '14px', padding: '16px' }}>
                 <div style={{ fontSize: '11px', fontWeight: 800, color: '#9F1239', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '10px' }}>
-                  2. FAILURE ROOT CAUSE &amp; FAILED SUBSYSTEM
+                  {tr('extra.rootCause')}
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
                   <div>
-                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>SUBSYSTEM CODENAME</div>
+                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>{tr('extra.subsystemCodename')}</div>
                     <div style={{ fontSize: '13px', fontWeight: 800, color: '#9F1239', marginTop: '2px', fontFamily: 'monospace' }}>{selectedLogObj.subsystem}</div>
                   </div>
                   <div>
-                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>COMPONENT CODENAME</div>
+                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>{tr('extra.componentCodename')}</div>
                     <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: '#9F1239', marginTop: '2px' }}>{selectedLogObj.component}</div>
                   </div>
                   <div>
-                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>ERROR CODE / HTTP STATUS</div>
+                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>{tr('extra.errorCodeHttp')}</div>
                     <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: '#9F1239', marginTop: '2px' }}>{selectedLogObj.errorCode}{selectedLogObj.httpStatus ? ` (HTTP ${selectedLogObj.httpStatus})` : ''}</div>
                   </div>
                   <div>
-                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>ENDPOINT / OCCURRENCES</div>
-                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: '#9F1239', marginTop: '2px', wordBreak: 'break-all' }}>{selectedLogObj.endpoint || '—'} • seen {selectedLogObj.occurrenceCount}×</div>
+                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>{tr('extra.endpointOccurrences')}</div>
+                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: '#9F1239', marginTop: '2px', wordBreak: 'break-all' }}>{selectedLogObj.endpoint || '—'} • {tr('extra.seenTimes', { count: selectedLogObj.occurrenceCount })}</div>
                   </div>
                   <div>
-                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>SCREEN / OPERATION</div>
+                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>{tr('extra.screenOperation')}</div>
                     <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: '#9F1239', marginTop: '2px' }}>{selectedLogObj.failedPart}</div>
                   </div>
                 </div>
                 <div style={{ background: '#fff', border: '1px solid #FDA4AF', borderRadius: '10px', padding: '12px' }}>
-                  <div style={{ fontSize: '10.5px', color: '#64748B', fontWeight: 700 }}>CLINICAL &amp; SYSTEM ERROR SUMMARY</div>
+                  <div style={{ fontSize: '10.5px', color: '#64748B', fontWeight: 700 }}>{tr('extra.errorSummary')}</div>
                   <div style={{ fontSize: '12px', color: '#9F1239', marginTop: '2px', lineHeight: 1.45 }}>{selectedLogObj.errorMessage}</div>
                 </div>
               </div>
 
               <div style={{ background: '#0F172A', borderRadius: '14px', padding: '16px', color: '#E2E8F0' }}>
                 <div style={{ fontSize: '11px', fontWeight: 800, color: '#94A3B8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px' }}>
-                  3. SOURCE CODE SNIPPET / STACK TRACE
+                  {tr('extra.stackTrace')}
                 </div>
                 <pre style={{ margin: 0, fontFamily: 'monospace', fontSize: '11px', lineHeight: 1.55, color: '#38BDF8', whiteSpace: 'pre-wrap', wordBreak: 'break-all', maxHeight: '180px', overflowY: 'auto' }}>
                   {selectedLogObj.stackTrace}
@@ -985,15 +981,15 @@ function AdminPortalContent() {
               <div style={{ display: 'flex', gap: '8px' }}>
                 {selectedLogObj.status === 'UNRESOLVED' && (
                   <button disabled={logActionBusy === selectedLogObj.id} className="slot-subtle-btn" style={{ background: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE', padding: '8px 14px', borderRadius: '8px', fontSize: '11.5px', fontWeight: 750, cursor: 'pointer' }} onClick={() => handleAcknowledgeLog(selectedLogObj.id)}>
-                    Acknowledge / Investigate 🔍
+                    {tr('extra.acknowledgeBtn')}
                   </button>
                 )}
                 {selectedLogObj.status !== 'RESOLVED' ? (
                   <button disabled={logActionBusy === selectedLogObj.id} className="admin-btn-pri" onClick={() => handleResolveLog(selectedLogObj.id)} style={{ padding: '8px 16px', fontSize: '11.5px' }}>
-                    Mark as Resolved ✓
+                    {tr('extra.markResolvedBtn')}
                   </button>
                 ) : (
-                  <span className="badge badge-green" style={{ padding: '8px 16px', fontSize: '11.5px' }}>✓ Resolved{selectedLogObj.resolutionNote ? `: ${selectedLogObj.resolutionNote}` : ''}</span>
+                  <span className="badge badge-green" style={{ padding: '8px 16px', fontSize: '11.5px' }}>✓ {tr('ui.resolved')}{selectedLogObj.resolutionNote ? `: ${selectedLogObj.resolutionNote}` : ''}</span>
                 )}
               </div>
             </div>

@@ -9,7 +9,9 @@ export type PublicationStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
 export const weekdays = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
 export type Weekday = (typeof weekdays)[number];
 export const weekdayLabels: Record<Weekday, string> = {
-  MON: 'Monday', TUE: 'Tuesday', WED: 'Wednesday', THU: 'Thursday', FRI: 'Friday', SAT: 'Saturday', SUN: 'Sunday',
+  get MON() { return tr('extra.weekdayMon'); }, get TUE() { return tr('extra.weekdayTue'); }, get WED() { return tr('extra.weekdayWed'); },
+  get THU() { return tr('extra.weekdayThu'); }, get FRI() { return tr('extra.weekdayFri'); }, get SAT() { return tr('extra.weekdaySat'); },
+  get SUN() { return tr('extra.weekdaySun'); },
 };
 
 export interface Period { open: string; close: string; overnight?: boolean }
@@ -99,38 +101,40 @@ const minutes = (hhmm: string, allow24: boolean): number | null => {
 export function openingHoursErrors(hours: OpeningHours | null): string[] {
   if (!hours) return [];
   const errors: string[] = [];
+  // A flag, not a text search: the messages are translated.
+  let dayOverlap = false;
   const all: [number, number][] = [];
   weekdays.forEach((day, index) => {
     const d = hours[day];
     if (!d) return;
     const label = weekdayLabels[day];
     const periods = d.periods ?? [];
-    if (d.all_day && periods.length) { errors.push(`${label}: choose open 24 hours or periods, not both.`); return; }
-    if (periods.length > 3) errors.push(`${label}: at most three opening periods.`);
+    if (d.all_day && periods.length) { errors.push(tr('extra.hoursBoth', { day: label })); return; }
+    if (periods.length > 3) errors.push(tr('extra.hoursMaxPeriods', { day: label }));
     const spans: [number, number][] = [];
     if (d.all_day) spans.push([0, 1440]);
     for (const p of periods) {
       const open = minutes(p.open, false); const close = minutes(p.close, true);
-      if (open === null || close === null) { errors.push(`${label}: times must be HH:MM.`); continue; }
+      if (open === null || close === null) { errors.push(tr('extra.hoursFormat', { day: label })); continue; }
       if (p.overnight) {
-        if (close > open || close === 1440) errors.push(`${label}: an overnight period closes the next morning, at or before its opening time.`);
+        if (close > open || close === 1440) errors.push(tr('extra.hoursOvernight', { day: label }));
         spans.push([open, close + 1440]);
       } else {
-        if (close <= open) errors.push(`${label}: closing time must be after opening time (tick "overnight" if it closes after midnight).`);
+        if (close <= open) errors.push(tr('extra.hoursCloseAfterOpen', { day: label }));
         spans.push([open, close]);
       }
     }
     spans.sort((a, b) => a[0] - b[0]);
-    for (let i = 1; i < spans.length; i++) if (spans[i][0] < spans[i - 1][1]) errors.push(`${label}: opening periods overlap.`);
+    for (let i = 1; i < spans.length; i++) if (spans[i][0] < spans[i - 1][1]) { errors.push(tr('extra.hoursOverlap', { day: label })); dayOverlap = true; };
     all.push(...spans.map(([s, e]) => [index * 1440 + s, index * 1440 + e] as [number, number]));
   });
   all.sort((a, b) => a[0] - b[0]);
   for (let i = 1; i < all.length; i++) {
-    if (all[i][0] < all[i - 1][1] && !errors.some(e => e.includes('overlap'))) errors.push(tr('lib.overnightOverlaps'));
+    if (all[i][0] < all[i - 1][1] && !dayOverlap) errors.push(tr('lib.overnightOverlaps'));
   }
   const week = 7 * 1440;
   const last = all[all.length - 1]; const first = all[0];
-  if (last && first && last[1] > week && first[0] < last[1] - week) errors.push("Sunday's overnight period overlaps Monday.");
+  if (last && first && last[1] > week && first[0] < last[1] - week) errors.push(tr('extra.sundayOverlapsMonday'));
   return [...new Set(errors)];
 }
 
@@ -155,7 +159,7 @@ export function publishProblems(c: FacilityContent, hasImage: boolean): string[]
   if (!c.contact_phone.trim()) p.push(tr('lib.phoneRequired'));
   if (!c.google_maps_url.trim()) p.push(tr('lib.mapsRequired'));
   if (!c.services.length) p.push(tr('lib.selectService'));
-  if (!hasImage) p.push('A facility photo is required.');
+  if (!hasImage) p.push(tr('extra.facilityPhotoRequired'));
   return p;
 }
 
@@ -167,4 +171,4 @@ export function copyMondayToWeekdays(hours: OpeningHours | null): OpeningHours {
   return next;
 }
 
-export const statusLabel: Record<PublicationStatus, string> = { DRAFT: 'Draft', PUBLISHED: 'Published', ARCHIVED: 'Archived' };
+export const statusLabel: Record<PublicationStatus, string> = { get DRAFT() { return tr('ui.draft'); }, get PUBLISHED() { return tr('ui.published'); }, get ARCHIVED() { return tr('ui.archived'); } };

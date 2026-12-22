@@ -13,7 +13,8 @@ import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,eatDa
  * Prescriptions: the backend's controlled-substance alerts. Q&A: doctors'
  * answers to patient questions; approve or flag with a note. A flagged answer
  * is hidden from patients until approved again. The patient who asked is
- * never shown.
+ * never shown, and a flagged prescription shows neither the patient nor the
+ * doctor's notes (no clinical information about a patient in Admin).
  */
 const PAGE=20;
 const AUDIT_CHIP:Record<AuditStatus,{tone:ChipTone;label:string}>={UNREVIEWED:{tone:'warn',get label(){return tr('ui.awaitingReview')}},APPROVED:{tone:'success',get label(){return tr('ui.approved')}},FLAGGED:{tone:'danger',get label(){return tr('ui.flaggedHidden')}}};
@@ -43,10 +44,10 @@ export function AuditPage({alerts}:{alerts:ComplianceAlert[]}){
       <Tabs label={tr('ui.audit')} value={tab} onChange={setTab} items={[{id:'qna',label:tr('ui.qAAnswers'),count:counts?.ALL},{id:'rx',label:tr('ui.prescriptions'),count:alerts.length}]}/>
       {tab==='rx'?<>
         <div className="afya-table-wrap"><table className="admin-table">
-          <thead><tr><th>{tr('ui.rx')}</th><th>{tr('ui.category')}</th><th>{tr('ui.doctor')}</th><th>{tr('ui.patient')}</th><th>{tr('ui.reason')}</th><th>{tr('ui.status')}</th><th>{tr('ui.date')}</th></tr></thead>
+          <thead><tr><th>{tr('ui.rx')}</th><th>{tr('ui.category')}</th><th>{tr('ui.doctor')}</th><th>{tr('ui.reason')}</th><th>{tr('ui.status')}</th><th>{tr('ui.date')}</th></tr></thead>
           <tbody>{alerts.map(a=><tr key={a.id}>
-            <td><span className="afya-mono">{a.rx_number}</span></td><td>{a.category}</td><td style={{fontWeight:650}}>{a.doctor_name}</td><td>{a.patient_name}</td>
-            <td style={{maxWidth:320}}><div>{a.flag_reason}</div>{a.doctor_notes&&<div className="afya-stat-note">{tr('mix.doctorPrefix')}{clip(a.doctor_notes,90)}</div>}</td>
+            <td><span className="afya-mono">{a.rx_number}</span></td><td>{a.category}</td><td style={{fontWeight:650}}>{a.doctor_name}</td>
+            <td style={{maxWidth:320}}>{a.flag_reason}</td>
             <td><Chip tone="warn">{a.status.charAt(0)+a.status.slice(1).toLowerCase().replaceAll('_',' ')}</Chip></td>
             <td style={{whiteSpace:'nowrap'}}>{eatDate(a.created_at)}</td>
           </tr>)}</tbody>

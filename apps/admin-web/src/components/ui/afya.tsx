@@ -1,7 +1,10 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 'use client';
-import { tr } from '@/lib/i18n';
+import { currentLocale, tr } from '@/lib/i18n';
+
+/** Date locale for the current language; English output is unchanged. */
+export const dateLocale = () => (currentLocale() === 'sw' ? 'sw-KE' : 'en-US');
 import {useEffect, useState, type CSSProperties, type ReactNode} from 'react';
 import {adminFetch} from '../../lib/adminQueue.mjs';
 import type {LucideIcon} from 'lucide-react';
@@ -165,5 +168,5 @@ export function QueuedImage({src, alt, style, fallback}: {src: string; alt: stri
 export function eatDate(value: string | null | undefined): string {
   if (!value) return '—';
   const d = new Date(value);
-  return Number.isFinite(d.getTime()) ? d.toLocaleDateString('en-US', {timeZone: 'Africa/Nairobi', month: 'short', day: 'numeric', year: 'numeric'}) : '—';
+  return Number.isFinite(d.getTime()) ? d.toLocaleDateString(dateLocale(), {timeZone: 'Africa/Nairobi', month: 'short', day: 'numeric', year: 'numeric'}) : '—';
 }
