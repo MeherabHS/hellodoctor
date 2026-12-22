@@ -252,7 +252,7 @@ class AuthCubit extends Cubit<AuthState> {
       final data = Map<String, dynamic>.from(response.data['data'] as Map);
       emit(RegistrationSubmitted(data['doctor_id'].toString()));
     } on ApiException catch (e) {
-      emit(AuthFailure(e.status == 409
+      emit(AuthFailure(e.isConflict
           ? 'Those registration details are already in use.'
           : e.userMessage));
     } catch (_) {

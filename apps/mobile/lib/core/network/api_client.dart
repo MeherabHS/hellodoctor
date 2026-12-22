@@ -130,6 +130,15 @@ class ApiException implements Exception {
   /// The backend's stable machine-readable error code (e.g. `NOT_YET_OPEN`).
   /// Decide behaviour from this, never from the human `message`.
   final String? code;
+
+  /// The request was not run because the session was renewed while it was
+  /// sent; it only needs retrying.
+  bool get sessionRenewed => code == 'SESSION_RENEWED';
+
+  /// A real 409 from the server. A renewed session also arrives as 409 and
+  /// was read as "already recorded", "already answered" and similar (bug
+  /// audit Care H1).
+  bool get isConflict => status == 409 && !sessionRenewed;
   String get userMessage {
     if (status != null && status! >= 500) {
       return kNetworkErrorMessage;
@@ -413,6 +422,7 @@ class ApiClient {
                     statusCode: 409,
                     data: {
                       'error': {
+                        'code': 'SESSION_RENEWED',
                         'message':
                             'Your session was renewed. Please retry this action.',
                       },

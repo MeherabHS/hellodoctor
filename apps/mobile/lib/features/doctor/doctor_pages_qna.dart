@@ -266,13 +266,13 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
             .showSnackBar(const SnackBar(content: Text('Answer published.')));
       }
     } catch (e) {
-      if (e is ApiException && e.status == 409) {
+      if (e is ApiException && e.isConflict) {
         if (mounted) setState(() => answerPublished = true);
         await cubit.refreshQuestions();
       }
       if (messenger.mounted) {
         messenger.showSnackBar(SnackBar(
-            content: Text(e is ApiException && e.status == 409
+            content: Text(e is ApiException && e.isConflict
                 ? 'This question has already been answered.'
                 : 'Your answer could not be published. Please retry.')));
       }

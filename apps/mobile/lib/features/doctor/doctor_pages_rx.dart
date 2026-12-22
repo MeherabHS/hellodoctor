@@ -425,6 +425,54 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
   /// of returning to the picker.
   bool get _openedForOne => widget.initialAppointment != null && !decidedNotice;
 
+  /// Pages are uploading or the dispatch is finishing. Leaving now dropped
+  /// the remaining pages, left the consultation open, and sending again
+  /// later duplicated pages (bug audit Care H2), so the screen stays.
+  bool get _sending =>
+      dispatching || pages.any((p) => p.status == _PageStatus.uploading);
+
+  /// Some pages are on the server but the prescription is not dispatched:
+  /// the server cannot list them back, so leaving loses track of them.
+  bool get _partlySent =>
+      appointment != null && pages.any((p) => p.status == _PageStatus.done);
+
+  /// Back from the capture step: wait while sending, confirm before leaving
+  /// pages that are sent but not dispatched, else leave as before.
+  Future<void> _leaveCapture() async {
+    if (_sending) {
+      showMessage(context,
+          'Sending the prescription. Stay on this screen until it finishes.');
+      return;
+    }
+    if (_partlySent) {
+      final leave = await showDialog<bool>(
+          context: context,
+          builder: (d) => AlertDialog(
+                title: const Text('Leave without dispatching?'),
+                content: const Text(
+                    'Some pages are already sent, but the prescription is not '
+                    'dispatched and the consultation stays open. Tap Dispatch '
+                    'to finish; leaving means sending the pages again later.'),
+                actions: [
+                  TextButton(
+                      key: const ValueKey('rx-leave-stay'),
+                      onPressed: () => Navigator.pop(d, false),
+                      child: const Text('Stay')),
+                  TextButton(
+                      key: const ValueKey('rx-leave-confirm'),
+                      onPressed: () => Navigator.pop(d, true),
+                      child: const Text('Leave')),
+                ],
+              ));
+      if (leave != true || !mounted) return;
+    }
+    if (appointment == null || _openedForOne) {
+      Navigator.pop(context);
+    } else {
+      _backToPicker();
+    }
+  }
+
   /// Leaves the capture step for the picker. Unsent pages are discarded (and
   /// their files removed), the same as choosing another consultation did.
   void _backToPicker() {
@@ -522,9 +570,9 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     return PopScope(
         // From the capture step, back returns to the picker (unless the
         // screen was opened for this one consultation).
-        canPop: !onCapture || _openedForOne,
+        canPop: !_sending && !_partlySent && (!onCapture || _openedForOne),
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) _backToPicker();
+          if (!didPop) unawaited(_leaveCapture());
         },
         child: SafeArea(
             bottom: false,

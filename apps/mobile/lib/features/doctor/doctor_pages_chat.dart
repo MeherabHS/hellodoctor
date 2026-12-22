@@ -535,7 +535,7 @@ class _ChatThreadState extends State<ChatThreadPage> {
       if (mounted) {
         setState(() {
           notSent = true;
-          if (e is ApiException && (e.status == 403 || e.status == 409)) {
+          if (e is ApiException && (e.status == 403 || e.isConflict)) {
             serverClosed = true;
           }
         });
@@ -690,7 +690,7 @@ class _ChatThreadState extends State<ChatThreadPage> {
       });
     } catch (e) {
       if (mounted) {
-        setState(() => attachmentError = e is ApiException && e.status == 409
+        setState(() => attachmentError = e is ApiException && e.isConflict
             ? 'Document upload is currently unavailable. Your image was not sent.'
             : e is ApiException
                 ? e.userMessage

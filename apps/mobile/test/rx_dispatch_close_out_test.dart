@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -183,5 +185,39 @@ void main() {
     expect(find.text('Refer or escalate'), findsNothing);
     expect(find.text('Dispatch prescription'), findsOneWidget);
     expect(find.text('No prescription needed'), findsOneWidget);
+  });
+
+  // Bug audit Care H2 (2026-12-22): Back while the pages were being sent
+  // left the screen; the remaining pages were dropped, the consultation
+  // stayed open and sending again later duplicated pages.
+  testWidgets('Back while sending keeps the doctor on Smart Rx',
+      (tester) async {
+    final dir = Directory.systemTemp.createTempSync('rx_h2_');
+    addTearDown(() {
+      try {
+        dir.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    final photo = File('${dir.path}/page1.jpg')..writeAsBytesSync([1, 2, 3]);
+    const picker = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(picker, (call) async => photo.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+
+    await _pump(tester, ScannerPage(initialAppointment: _apt()));
+    await tester.tap(find.text('Camera').first);
+    await tester.pump();
+    await tester.tap(find.text('Dispatch Prescription to Patient'));
+    await tester.pump(); // sending: the page upload is under way
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(ScannerPage), findsOneWidget);
+    expect(
+        find.text(
+            'Sending the prescription. Stay on this screen until it finishes.'),
+        findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 }

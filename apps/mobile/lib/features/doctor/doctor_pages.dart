@@ -74,7 +74,7 @@ List<Widget> _notificationBellActions(BuildContext context) => [
     ];
 
 void showError(BuildContext c, Object e, {String? conflict}) {
-  final text = e is ApiException && e.status == 409 && conflict != null
+  final text = e is ApiException && e.isConflict && conflict != null
       ? conflict
       : e is ApiException
           ? e.userMessage

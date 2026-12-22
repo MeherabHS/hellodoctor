@@ -265,10 +265,15 @@ class _FakeNotifications extends NotificationRepository {
       : super(ApiClient(dio: Dio()), deviceIdStore: _MemoryStore());
   final List<NotificationDto> items;
   final read = <String>[];
+  int unreadChecks = 0;
   @override
   Future<List<NotificationDto>> list({int? offset, int? limit}) async => items;
   @override
-  Future<int> unreadCount() async => items.where((n) => !n.isRead).length;
+  Future<int> unreadCount() async {
+    unreadChecks++;
+    return items.where((n) => !n.isRead).length;
+  }
+
   @override
   Future<void> markRead(String id) async => read.add(id);
 }
@@ -654,6 +659,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(notes.read, ['n1']);
     expect(find.text('Support Request Details'), findsOneWidget);
+  });
+
+  // Bug audit Care H4 (2026-12-22): Peer Navigators had only the in-app
+  // list; nothing checked for new notifications to show on the phone.
+  testWidgets('the peer app keeps checking for new notifications',
+      (tester) async {
+    _phone(tester);
+    // The poll runs while the app is in front.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final notes = _FakeNotifications(const []);
+    await tester
+        .pumpWidget(_host(PeerApp(repo: _FakeRepo(), notifications: notes)));
+    await tester.pumpAndSettle();
+    final first = notes.unreadChecks;
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pump(const Duration(minutes: 1));
+    expect(notes.unreadChecks, greaterThan(first),
+        reason: 'checks again while signed in');
+    // Leaving the peer app stops the checks.
+    await tester.pumpWidget(const SizedBox());
+    final after = notes.unreadChecks;
+    await tester.pump(const Duration(minutes: 3));
+    expect(notes.unreadChecks, after);
   });
 
   testWidgets('notifications: empty state', (tester) async {

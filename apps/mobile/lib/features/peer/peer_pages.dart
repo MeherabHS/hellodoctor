@@ -1,5 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
+
 import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -14,6 +16,9 @@ import '../auth/auth_cubit.dart';
 import '../../core/network/api_client.dart';
 import '../../core/notifications/battery_optimization.dart';
 import '../../core/notifications/local_notification_service.dart';
+import '../../core/notifications/background_sync_worker.dart';
+import '../../core/notifications/push_notification_service.dart';
+import '../notifications/notification_cubit.dart';
 import '../notifications/notification_repository.dart';
 import '../onboarding/peer_onboarding_page.dart';
 import 'peer_chats.dart';
@@ -203,9 +208,19 @@ class PeerShell extends StatefulWidget {
 class _PeerShellState extends State<PeerShell> {
   int tab = 0;
 
+  /// Phone notifications for Peer Navigators, delivered as for doctors: a
+  /// one-minute poll that shows each new item on the phone, the background
+  /// sync worker, and push registration (bug audit Care H4: peers only had
+  /// the in-app list, so a new request or message never reached the phone).
+  late final NotificationCubit _alerts = NotificationCubit(widget.notifications)
+    ..load()
+    ..startPolling(interval: const Duration(minutes: 1));
+  PushNotificationService? _push;
+
   @override
   void initState() {
     super.initState();
+    _alerts; // starts the poll now
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
         // The Care app's max-importance channels, for peers too.
@@ -215,7 +230,25 @@ class _PeerShellState extends State<PeerShell> {
               requestPermission: LocalNotificationService.requestPermission);
         }
       } catch (_) {/* best effort; the Home banner remains */}
+      // Each step on its own: one failing must not stop the others.
+      try {
+        await registerBackgroundSync();
+      } catch (_) {}
+      if (!mounted) return;
+      try {
+        _push = PushNotificationService(
+            repository: widget.notifications,
+            onNotificationReceived: _alerts.load);
+        await _push!.initialize();
+      } catch (_) {}
     });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_alerts.close());
+    unawaited(_push?.dispose());
+    super.dispose();
   }
 
   /// Bumped to make the Schedule tab open on "Create Slots" or "My Schedule".
