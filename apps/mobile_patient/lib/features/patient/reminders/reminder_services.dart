@@ -2,6 +2,8 @@
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:intl/intl.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../../core/notifications/local_notification_service.dart';
@@ -50,8 +52,44 @@ class ReminderAlertText {
   const ReminderAlertText(
       {required this.channelName,
       required this.doneLabel,
-      required this.snoozeLabel});
+      required this.snoozeLabel,
+      this.upcomingChannelName = 'Upcoming reminders',
+      this.upcomingTitle = 'Upcoming reminder',
+      this.ringsAtTemplate = 'Rings at {time}',
+      this.locale = 'en'});
   final String channelName, doneLabel, snoozeLabel;
+
+  /// The "rings in ..." notice (see [ReminderAlarm.upcomingDetails]).
+  final String upcomingChannelName, upcomingTitle;
+
+  /// "Rings at {time}"; {time} is the ring time in [locale].
+  final String ringsAtTemplate;
+  final String locale;
+  String ringsAt(DateTime at) {
+    String time;
+    try {
+      time = DateFormat.jm(locale).format(at);
+    } catch (_) {
+      // Locale data not loaded: a plain 24-hour time still says when.
+      time = '${at.hour}:${at.minute.toString().padLeft(2, '0')}';
+    }
+    return ringsAtTemplate.replaceAll('{time}', time);
+  }
+}
+
+/// The rings that get a "rings in ..." notice: the next ones within
+/// [ReminderAlarm.upcomingHorizon], at most [ReminderAlarm.maxUpcoming].
+List<DateTime> upcomingRings(Reminder reminder, DateTime now) {
+  final rings = <DateTime>[];
+  final until = now.add(ReminderAlarm.upcomingHorizon);
+  var from = now;
+  while (rings.length < ReminderAlarm.maxUpcoming) {
+    final next = reminder.nextAlert(from);
+    if (next == null || next.isAfter(until) || !next.isAfter(from)) break;
+    rings.add(next);
+    from = next;
+  }
+  return rings;
 }
 
 /// Schedules and cancels the device alerts for reminders.
@@ -146,6 +184,59 @@ class LocalReminderScheduler implements ReminderScheduler {
         matchDateTimeComponents: match,
       );
     }
+    // The countdown notices are extra: a failure here (for example the
+    // system's alarm limit) must not mark the reminder itself as failed.
+    try {
+      await _scheduleUpcoming(reminder, text: text, now: now, exact: exact);
+    } catch (_) {}
+  }
+
+  /// One quiet "rings in ..." notice per coming ring, shown
+  /// [ReminderAlarm.upcomingLead] before it (at once when the ring is
+  /// sooner) and gone when it rings.
+  Future<void> _scheduleUpcoming(Reminder reminder,
+      {required ReminderAlertText text,
+      required DateTime now,
+      required bool exact}) async {
+    final rings = upcomingRings(reminder, now);
+    // Reminders can be armed before the app's localizations load (at start,
+    // or from the preview): load the time format so "Rings at" shows a full
+    // time such as "8:00 PM", not the plain fallback.
+    try {
+      await initializeDateFormatting(text.locale);
+    } catch (_) {}
+    for (var n = 0; n < rings.length; n++) {
+      final ringAt = rings[n];
+      final showAt = ringAt.subtract(ReminderAlarm.upcomingLead);
+      final id = ReminderAlarm.upcomingIdFor(reminder.id, n);
+      final body = text.ringsAt(ringAt);
+      if (!showAt.isAfter(now)) {
+        await _plugin.show(
+            id,
+            text.upcomingTitle,
+            body,
+            ReminderAlarm.upcomingDetails(
+                channelName: text.upcomingChannelName,
+                ringAt: ringAt,
+                showFor: ringAt.difference(now)));
+        continue;
+      }
+      await _plugin.zonedSchedule(
+        id,
+        text.upcomingTitle,
+        body,
+        reminderAlarmTime(showAt),
+        ReminderAlarm.upcomingDetails(
+            channelName: text.upcomingChannelName,
+            ringAt: ringAt,
+            showFor: ReminderAlarm.upcomingLead),
+        androidScheduleMode: exact
+            ? AndroidScheduleMode.exactAllowWhileIdle
+            : AndroidScheduleMode.inexactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+      );
+    }
   }
 
   @override
@@ -154,6 +245,9 @@ class LocalReminderScheduler implements ReminderScheduler {
       await _plugin.cancel(ReminderAlarm.slotIdFor(reminderId, slot));
     }
     await _plugin.cancel(ReminderAlarm.snoozeIdFor(reminderId));
+    for (var n = 0; n < ReminderAlarm.maxUpcoming; n++) {
+      await _plugin.cancel(ReminderAlarm.upcomingIdFor(reminderId, n));
+    }
   }
 }
 

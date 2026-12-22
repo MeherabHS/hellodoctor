@@ -1146,4 +1146,8 @@ class _Choice extends StatelessWidget {
 ReminderAlertText reminderAlertText(AppLocalizations l) => ReminderAlertText(
     channelName: l.reminderChannelName,
     doneLabel: l.reminderAlarmDone,
-    snoozeLabel: l.reminderAlarmSnooze);
+    snoozeLabel: l.reminderAlarmSnooze,
+    upcomingChannelName: l.reminderUpcomingChannel,
+    upcomingTitle: l.reminderUpcomingTitle,
+    ringsAtTemplate: l.reminderUpcomingBody('{time}'),
+    locale: l.localeName);

@@ -3291,5 +3291,15 @@
       }
     }
   },
-  "profileNotLoadedYet": "Your account details haven't loaded yet. Check your connection and try again."
+  "profileNotLoadedYet": "Your account details haven't loaded yet. Check your connection and try again.",
+  "reminderUpcomingChannel": "Upcoming reminders",
+  "reminderUpcomingTitle": "Upcoming reminder",
+  "reminderUpcomingBody": "Rings at {time}",
+  "@reminderUpcomingBody": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  }
 }

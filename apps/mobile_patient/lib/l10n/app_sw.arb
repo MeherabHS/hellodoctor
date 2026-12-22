@@ -1230,5 +1230,8 @@
   "countdownMinutesSeconds": "dak {minutes} sek {seconds}",
   "intakePickFailed": "Imeshindwa kufungua kamera au faili zako. Angalia ruhusa za programu kisha ujaribu tena.",
   "emergencyDialFailed": "Imeshindwa kufungua programu ya simu. Piga {number} sasa.",
-  "profileNotLoadedYet": "Taarifa za akaunti yako bado hazijapakia. Angalia muunganisho wako kisha ujaribu tena."
+  "profileNotLoadedYet": "Taarifa za akaunti yako bado hazijapakia. Angalia muunganisho wako kisha ujaribu tena.",
+  "reminderUpcomingChannel": "Vikumbusho vinavyokuja",
+  "reminderUpcomingTitle": "Kikumbusho kinakuja",
+  "reminderUpcomingBody": "Kitalia saa {time}"
 }
