@@ -266,8 +266,8 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
                           appointment: appointment,
                           photos: DirectoryRepository(widget.repo.api),
                           verifiedLabel: l10n.waitingVerifiedDoctor,
-                          trailing:
-                              StatusChip(_statusLabel(l10n, state.status))),
+                          trailing: StatusChip(
+                              waitingRoomStatusLabel(l10n, state.status))),
                       const SizedBox(height: 12),
                       if (state.status == 'COMPLETED')
                         Column(children: [
@@ -305,7 +305,7 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
                                   PatientTokens.cardRadius)),
                           child: Text(
                               l10n.waitingRoomTerminalBanner(
-                                  _statusLabel(l10n, state.status)
+                                  waitingRoomStatusLabel(l10n, state.status)
                                       .toLowerCase()),
                               style: const TextStyle(
                                   color: PatientTokens.textSub)),
@@ -492,17 +492,23 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
       ),
     );
   }
-
-  String _statusLabel(AppLocalizations l10n, String status) => switch (status) {
-        'CONFIRMED' => l10n.apptStatusConfirmed,
-        'WAITING' => l10n.apptStatusWaiting,
-        'IN_CONSULTATION' => l10n.apptStatusInConsultation,
-        'COMPLETED' => l10n.apptStatusCompleted,
-        'CANCELLED' => l10n.apptStatusCancelled,
-        'EXPIRED' => l10n.apptStatusExpired,
-        _ => status,
-      };
 }
+
+/// A consultation status in plain words. Covers every status the waiting
+/// room can end on (bug audit F11: two of them showed raw codes such as
+/// PREMATURE_TERMINATION).
+String waitingRoomStatusLabel(AppLocalizations l10n, String status) =>
+    switch (status) {
+      'CONFIRMED' => l10n.apptStatusConfirmed,
+      'WAITING' => l10n.apptStatusWaiting,
+      'IN_CONSULTATION' => l10n.apptStatusInConsultation,
+      'COMPLETED' => l10n.apptStatusCompleted,
+      'CANCELLED' => l10n.apptStatusCancelled,
+      'EXPIRED' => l10n.apptStatusExpired,
+      'PREMATURE_TERMINATION' => l10n.appointmentStatusPrematureTermination,
+      'DISPUTED' => l10n.appointmentStatusDisputed,
+      _ => status,
+    };
 
 /// Camera, microphone and internet readiness (waiting-room design). Camera
 /// and microphone show the real permission state once checked; tapping

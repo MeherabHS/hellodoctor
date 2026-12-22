@@ -1,6 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import 'notification_taps.dart';
+import '../../l10n/app_localizations.dart';
 import 'reminder_alarm.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
@@ -90,6 +91,37 @@ class NotificationChannels {
     sound: NotificationSounds.quick,
     enableVibration: true,
   );
+
+  /// The same channels, named and described in [t]'s language. Ids, sounds
+  /// and importance are unchanged (Android fixes those once a channel
+  /// exists; only its name and description can be updated). Bug audit B17:
+  /// the names in the phone's settings were English only.
+  static List<AndroidNotificationChannel> localized(AppLocalizations t) => [
+        _named(consultationReminders, t.channelRemindersName,
+            t.channelRemindersDesc),
+        _named(messages, t.channelMessagesName, t.channelMessagesDesc),
+        _named(
+            appointments, t.channelAppointmentsName, t.channelAppointmentsDesc),
+        _named(grievance, t.channelGrievanceName, t.channelGrievanceDesc),
+        _named(general, t.channelGeneralName, t.channelGeneralDesc),
+        _named(announcements, t.channelAnnouncementsName,
+            t.channelAnnouncementsDesc),
+      ];
+
+  static AndroidNotificationChannel _named(
+          AndroidNotificationChannel c, String name, String description) =>
+      AndroidNotificationChannel(c.id, name,
+          description: description,
+          groupId: c.groupId,
+          importance: c.importance,
+          playSound: c.playSound,
+          sound: c.sound,
+          enableVibration: c.enableVibration,
+          vibrationPattern: c.vibrationPattern,
+          showBadge: c.showBadge,
+          enableLights: c.enableLights,
+          ledColor: c.ledColor,
+          audioAttributesUsage: c.audioAttributesUsage);
 
   static const all = [
     consultationReminders,
@@ -211,10 +243,61 @@ class LocalNotificationService {
         // Already gone (or never created on this device).
       }
     }
+    // Only channels that do not exist yet: an existing channel keeps its
+    // name, which may already be translated (a background start-up for a
+    // push must not turn it back into English).
+    final existing = <String>{};
+    try {
+      for (final c in await androidImpl?.getNotificationChannels() ??
+          const <AndroidNotificationChannel>[]) {
+        existing.add(c.id);
+      }
+    } catch (_) {
+      // Unknown: create them all, as before.
+    }
     for (final channel in NotificationChannels.all) {
+      if (existing.contains(channel.id)) continue;
       await androidImpl?.createNotificationChannel(channel);
     }
     _initialized = true;
+  }
+
+  /// Whether a notification on [channelId] is a server notification that
+  /// must not stay on screen after sign-out (personal reminder alarms use
+  /// their own channel and are kept, like the reminders themselves).
+  static bool clearedAtSignOut(String? channelId) =>
+      NotificationChannels.all.any((c) => c.id == channelId);
+
+  /// Sign-out and session expiry: removes the server notifications still
+  /// showing in the shade, so the next person to pick up the phone does not
+  /// see them (bug audit B18). Best effort; reminders are kept.
+  static Future<void> clearShownServerNotifications() async {
+    try {
+      final androidImpl = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      final shown = await androidImpl?.getActiveNotifications() ??
+          const <ActiveNotification>[];
+      for (final n in shown) {
+        final id = n.id;
+        if (id == null || !clearedAtSignOut(n.channelId)) continue;
+        await _plugin.cancel(id, tag: n.tag);
+      }
+    } catch (_) {
+      // Not available (tests, other platforms): nothing to clear.
+    }
+  }
+
+  /// Names the channels in [t]'s language in the phone's settings.
+  static Future<void> relabelChannels(AppLocalizations t) async {
+    final androidImpl = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    for (final channel in NotificationChannels.localized(t)) {
+      try {
+        await androidImpl?.createNotificationChannel(channel);
+      } catch (_) {
+        // Best effort: an untranslated name is not worth an error.
+      }
+    }
   }
 
   /// Android 13+ (API 33) requires this runtime permission before any

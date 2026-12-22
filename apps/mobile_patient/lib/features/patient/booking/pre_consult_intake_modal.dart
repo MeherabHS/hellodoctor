@@ -94,6 +94,10 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
   /// still enforces the cap and the window on upload).
   List<IntakeUploadDto> _uploaded = const [];
   bool _editable = true;
+
+  /// Files can be added or removed only while no upload is running, so what
+  /// is uploaded is exactly what is listed (bug audit F7).
+  bool get _canChange => _editable && !_uploading;
   String? _removingId;
 
   int get _total => _uploaded.length + _files.length;
@@ -181,6 +185,7 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
     // for being over the per-consultation cap below.
     unawaited(deletePickedSourceFile(file.path));
     if (!mounted) return;
+    if (_uploading) return;
     setState(() {
       _error = null;
       if (_hasRoom) {
@@ -218,7 +223,7 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
     // file_picker's own temp/cache copy (if any was created for this pick)
     // is never needed again once `bytes` has been read into memory here.
     unawaited(cleanupFilePickerTemp());
-    if (file?.bytes == null) return;
+    if (file?.bytes == null || _uploading) return;
     setState(() {
       if (_hasRoom) {
         _files.add(_PickedFile(file!.name, 'application/pdf', file.bytes!));
@@ -229,7 +234,10 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
     });
   }
 
-  void _remove(int index) => setState(() => _files.removeAt(index));
+  void _remove(int index) {
+    if (_uploading) return;
+    setState(() => _files.removeAt(index));
+  }
 
   Future<void> _submit() async {
     if (_files.isEmpty || _uploading) return;
@@ -310,7 +318,7 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         InkWell(
-                          onTap: _editable ? _pickGallery : null,
+                          onTap: _canChange ? _pickGallery : null,
                           borderRadius:
                               BorderRadius.circular(PatientTokens.cardRadius),
                           child: Container(
@@ -343,7 +351,7 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
                         Row(children: [
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: _editable ? _pickCamera : null,
+                              onPressed: _canChange ? _pickCamera : null,
                               icon: const Icon(Icons.camera_alt_outlined,
                                   size: 16),
                               label: Text(l10n.cameraButton),
@@ -352,7 +360,7 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: _editable ? _pickPdf : null,
+                              onPressed: _canChange ? _pickPdf : null,
                               icon: const Icon(Icons.picture_as_pdf_outlined,
                                   size: 16),
                               label: Text(l10n.pdfButton),
@@ -452,7 +460,8 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
                                         style: const TextStyle(fontSize: 12)),
                                   ),
                                   IconButton(
-                                      onPressed: () => _remove(i),
+                                      onPressed:
+                                          _uploading ? null : () => _remove(i),
                                       icon: const Icon(Icons.close, size: 16),
                                       padding: EdgeInsets.zero,
                                       constraints: const BoxConstraints()),

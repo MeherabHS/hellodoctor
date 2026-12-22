@@ -44,6 +44,18 @@ Dio _server(List<int> answers) {
   return dio;
 }
 
+class _MemoryStore implements TokenStore {
+  final values = <String, String>{};
+  @override
+  Future<String?> read(String key) async => values[key];
+  @override
+  Future<void> write(String key, String value) async => values[key] = value;
+  @override
+  Future<void> delete(String key) async => values.remove(key);
+  @override
+  Future<void> clear() async => values.clear();
+}
+
 // B11 (bug audit 2026-12-22): a failed sign-in's error also showed on the
 // sign-up form and on the forgot-password page.
 void main() {
@@ -83,5 +95,32 @@ void main() {
     expect(find.text(arrival), findsNothing);
     // Let the countdown finish so no timer is left running.
     await tester.pump(const Duration(seconds: 61));
+  });
+
+  // B14 (bug audit 2026-12-22): a sign-out the server could not confirm set a
+  // notice that no screen showed.
+  testWidgets('an unconfirmed sign-out is explained on the sign-in screen',
+      (tester) async {
+    tester.view.physicalSize = const Size(411, 923);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = ApiClient(
+        dio: Dio(BaseOptions(baseUrl: 'http://127.0.0.1:1/api/v1')),
+        tokenStore: _MemoryStore());
+    final auth = AuthCubit(api);
+    addTearDown(auth.close);
+    await tester.runAsync(() async {
+      await api.saveTokens('access', 'refresh');
+      await auth.logout(); // the server cannot be reached
+    });
+    expect((auth.state as SignedOut).notice, isNotNull);
+    await tester.pumpWidget(MaterialApp(
+        theme: PatientTokens.theme(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: AuthEntryPage(auth: auth)));
+    await tester.pumpAndSettle();
+    final l = lookupAppLocalizations(const Locale('en'));
+    expect(find.text(l.authSignedOutUnconfirmed), findsOneWidget);
   });
 }

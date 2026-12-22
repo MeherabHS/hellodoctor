@@ -82,7 +82,14 @@ class RemindersCubit extends Cubit<RemindersState> {
   DateTime get now => _now();
 
   Future<void> load() async {
-    final items = await store.load(userId);
+    List<Reminder> items;
+    try {
+      items = await store.load(userId);
+    } catch (_) {
+      // Unreadable storage shows the empty list rather than a stuck spinner
+      // (bug audit F25: the error was unhandled).
+      items = const [];
+    }
     var exact = state.exactAlarmsAllowed;
     try {
       exact = await scheduler.exactAlarmsAllowed();
@@ -187,31 +194,49 @@ class RemindersCubit extends Cubit<RemindersState> {
     await _rearm();
   }
 
+  /// Changes run one at a time, each from the latest list, so two quick
+  /// toggles can never leave the stored list, the screen and the real alarms
+  /// disagreeing (bug audit F5).
+  Future<void> _changes = Future<void>.value();
+  Future<T> _oneAtATime<T>(Future<T> Function() change) {
+    final run = _changes.then((_) => change());
+    _changes = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
+  }
+
   Future<bool> add(Reminder reminder) =>
-      _commit([...state.items, reminder], reminder);
+      _oneAtATime(() => _commit([...state.items, reminder], reminder));
 
   /// Replaces the reminder with the same id (edit), rescheduling its alarm.
-  Future<bool> update(Reminder reminder) => _commit(
+  Future<bool> update(Reminder reminder) => _oneAtATime(() => _commit(
       [for (final r in state.items) r.id == reminder.id ? reminder : r],
-      reminder);
+      reminder));
 
   /// Switches a reminder's alarm on or off without deleting it.
-  Future<bool> setEnabled(String id, bool enabled) async {
-    final current = state.items.where((r) => r.id == id);
-    if (current.isEmpty) return false;
-    return update(current.first.copyWith(enabled: enabled));
-  }
+  Future<bool> setEnabled(String id, bool enabled) => _oneAtATime(() async {
+        final current = state.items.where((r) => r.id == id);
+        if (current.isEmpty) return false;
+        final changed = current.first.copyWith(enabled: enabled);
+        return _commit(
+            [for (final r in state.items) r.id == id ? changed : r], changed);
+      });
 
-  Future<void> remove(String id) async {
-    final next = state.items.where((r) => r.id != id).toList();
-    await store.save(userId, next);
-    try {
-      await scheduler.cancel(id);
-    } catch (_) {
-      // The reminder is gone from the list either way.
-    }
-    if (!isClosed) emit(state.copyWith(items: next));
-  }
+  /// Returns false if the list could not be saved (nothing changes then).
+  Future<bool> remove(String id) => _oneAtATime(() async {
+        final next = state.items.where((r) => r.id != id).toList();
+        try {
+          await store.save(userId, next);
+        } catch (_) {
+          return false; // bug audit F25: a storage error was unhandled
+        }
+        try {
+          await scheduler.cancel(id);
+        } catch (_) {
+          // The reminder is gone from the list either way.
+        }
+        if (!isClosed) emit(state.copyWith(items: next));
+        return true;
+      });
 }
 
 /// Keeps device alerts tied to the signed-in account.

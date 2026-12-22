@@ -9,6 +9,8 @@ import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_repo
 import 'package:hellodoctor_mobile_patient/features/patient/modules/patient_modules.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/peer/peer_pages.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/peer/peer_repository.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_cubit.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_repository.dart';
 import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
 
 class _Tokens implements TokenStore {
@@ -249,6 +251,33 @@ void main() {
     expect(find.text('My support requests'), findsNothing);
   });
 
+  // F10 (bug audit 2026-12-22): My requests sits on a pushed page outside
+  // the session's providers, so a chat opened from it lost the Book button
+  // on a doctor referral.
+  testWidgets('a chat opened from My requests can book a referred doctor',
+      (tester) async {
+    _tall(tester);
+    final repo = _ReferralRepo(requests: [_req('r2', 'ACCEPTED', chat: 'c2')]);
+    final family =
+        FamilyProfilesCubit(FamilyProfilesRepository(ApiClient(dio: Dio())));
+    addTearDown(family.close);
+    await tester.pumpWidget(_host(Scaffold(
+        body: ListView(children: [
+      PatientPeerRequestsSection(
+          repo: repo,
+          bookingRepo: BookingRepository(_api()),
+          myUserId: 'me',
+          familyProfilesCubit: family),
+    ]))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('peer-open-chat-r2')));
+    await tester.pumpAndSettle();
+    expect(find.text('Dr. Amina Hassan'), findsWidgets);
+    expect(find.text('Book Consultation'), findsOneWidget);
+    // Stop the chat poll.
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
       'peer chat matches the reference: header, banner, day chip, ticks, '
       'sending appends', (tester) async {
@@ -346,4 +375,26 @@ void main() {
     expect(find.text('Omba Msaada'), findsOneWidget);
     expect(find.textContaining('Kesho'), findsOneWidget);
   });
+}
+
+class _ReferralRepo extends _Repo {
+  _ReferralRepo({super.requests});
+  @override
+  Future<List<PeerChatMessageDto>> messages(String chatId) async => [
+        PeerChatMessageDto.fromJson({
+          'id': 'm1',
+          'sender_id': 'peer-user',
+          'content': 'Doctor referral: Dr. Amina Hassan',
+          'sent_at': DateTime.now().toUtc().toIso8601String(),
+          'referral': {
+            'id': 'f1',
+            'doctor_id': 'd1',
+            'doctor_name': 'Dr. Amina Hassan',
+            'doctor_specialty': 'General Practitioner',
+            'peer_name': 'Grace',
+            'recommended_within_days': 7,
+            'reason': 'Needs a medical assessment.',
+          },
+        }),
+      ];
 }

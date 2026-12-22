@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/notifications/local_notification_service.dart';
 import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -231,6 +232,7 @@ class AuthCubit extends Cubit<AuthState> {
       cache?.clear();
       unawaited(OfflineDocuments.clear());
       PersonPhotoCache.clear();
+      unawaited(LocalNotificationService.clearShownServerNotifications());
       if (!isClosed) emit(const SignedOut());
     };
   }
@@ -590,6 +592,7 @@ class AuthCubit extends Cubit<AuthState> {
       await cache?.clear();
       unawaited(OfflineDocuments.clear());
       PersonPhotoCache.clear();
+      unawaited(LocalNotificationService.clearShownServerNotifications());
       emit(SignedOut(notice: notice));
       _busy = false;
     }

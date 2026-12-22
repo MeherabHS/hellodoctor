@@ -180,10 +180,17 @@ class _PatientChatPageState extends State<PatientChatPage> {
 
   Future<void> _send() async {
     final text = _input.text;
-    if (text.trim().isEmpty || widget.conversation.isExpired) return;
+    // While a message is still sending, a second Send (the keyboard's key)
+    // waits; the text stays in the box (bug audit F2: it was cleared unsent).
+    if (text.trim().isEmpty ||
+        widget.conversation.isExpired ||
+        _cubit.state.sending) {
+      return;
+    }
     await _cubit.send(text);
     if (mounted && !_cubit.state.notSent) {
-      _input.clear();
+      // Only what was sent is cleared; anything typed meanwhile stays.
+      if (_input.text == text) _input.clear();
       // The success moment (premium layer A4).
       setState(() => _justSent = true);
       _sentTimer?.cancel();

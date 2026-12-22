@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/auth_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/profile/data_rights_page.dart';
@@ -25,7 +26,8 @@ void main() {
   late List<Map<String, dynamic>> posted;
   late List<String> opened;
 
-  Future<void> open(WidgetTester tester, {String type = 'ACCESS'}) async {
+  Future<void> open(WidgetTester tester,
+      {String type = 'ACCESS', Locale? locale}) async {
     stored = [];
     posted = [];
     opened = [];
@@ -62,6 +64,9 @@ void main() {
       BlocProvider.value(
         value: auth,
         child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: locale,
           home: DataRightsPage(
             initialType: type,
             onOpenPage: (page) => opened.add(page.path),
@@ -112,7 +117,7 @@ void main() {
       find.text('Request sent. You can follow it below.'),
       findsOneWidget,
     );
-    expect(find.text('Delete my account · SUBMITTED'), findsOneWidget);
+    expect(find.text('Delete my account · Submitted'), findsOneWidget);
   });
 
   testWidgets('other requests still need a description', (tester) async {
@@ -132,5 +137,17 @@ void main() {
     expect(posted, [
       {'request_type': 'ACCESS', 'details': 'Send me my records.'},
     ]);
+  });
+
+  // F8 (bug audit 2026-12-22): this page, including account deletion, was
+  // English only.
+  testWidgets('the page and its request statuses read in Kiswahili',
+      (tester) async {
+    await open(tester, type: 'DELETION', locale: const Locale('sw'));
+    expect(find.text('Sheria na data yako'), findsOneWidget);
+    expect(find.text('Omba kufutwa kwa akaunti'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('data-request-submit')));
+    await tester.pumpAndSettle();
+    expect(find.text('Futa akaunti yangu · Limetumwa'), findsOneWidget);
   });
 }

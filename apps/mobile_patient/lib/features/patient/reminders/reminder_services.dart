@@ -128,14 +128,11 @@ class LocalReminderScheduler implements ReminderScheduler {
     for (var slot = 0;
         slot < rings.length && slot < ReminderAlarm.maxSlots;
         slot++) {
-      // The instant is fixed in UTC from the device-local wall time. Repeats
-      // then match on the UTC clock components, which keeps the same local
-      // time wherever the device has no daylight-saving shift (Kenya).
       await _plugin.zonedSchedule(
         ReminderAlarm.slotIdFor(reminder.id, slot),
         reminder.title,
         reminder.note.isEmpty ? null : reminder.note,
-        tz.TZDateTime.from(rings[slot].toUtc(), tz.UTC),
+        reminderAlarmTime(rings[slot]),
         ReminderAlarm.details(
             channelName: text.channelName,
             doneLabel: text.doneLabel,
@@ -159,3 +156,11 @@ class LocalReminderScheduler implements ReminderScheduler {
     await _plugin.cancel(ReminderAlarm.snoozeIdFor(reminderId));
   }
 }
+
+/// A ring's alarm time in Nairobi time. Repeats match the clock and calendar
+/// parts of this time, so a monthly reminder at 01:00 on the 1st repeats on
+/// the 1st. In UTC it was 22:00 on the last day of the month before, and the
+/// repeat drifted across 30- and 31-day months (bug audit F12). Kenya has no
+/// daylight saving, so the time of day never shifts.
+tz.TZDateTime reminderAlarmTime(DateTime ring) =>
+    tz.TZDateTime.from(ring, tz.getLocation('Africa/Nairobi'));

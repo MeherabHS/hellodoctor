@@ -164,13 +164,18 @@ class BookingCubit extends Cubit<BookingState> {
     }
   }
 
+  // While a booking is being confirmed the choice is fixed (bug audit F3:
+  // a tap mid-confirm changed or cleared the slot being booked).
   void selectDate(DateTime date) {
-    if (state.selectedDate == date) return;
+    if (state.submitting || state.selectedDate == date) return;
     emit(state.copyWith(selectedDate: date, selectedSlotId: null));
   }
 
-  void selectSlot(String slotId) =>
-      emit(state.copyWith(selectedSlotId: slotId));
+  void selectSlot(String slotId) {
+    if (state.submitting) return;
+    emit(state.copyWith(selectedSlotId: slotId));
+  }
+
   void setChiefComplaint(String value) =>
       emit(state.copyWith(chiefComplaint: value));
 

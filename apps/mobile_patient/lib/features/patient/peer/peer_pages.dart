@@ -180,7 +180,7 @@ class _PeerNavigatorListPageState extends State<PeerNavigatorListPage> {
       nav: widget.nav,
       child: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: _pad, children: [
+        child: ListView(padding: clearBottomBar(context, _pad), children: [
           if (error != null)
             InlineError(l.peerLoadError, onRetry: _load)
           else if (peers == null)
@@ -420,7 +420,7 @@ class _BookPeerSupportPageState extends State<BookPeerSupportPage> {
     return AfyaModuleScaffold(
       title: l.peerBookTitle,
       nav: widget.nav,
-      child: ListView(padding: _pad, children: [
+      child: ListView(padding: clearBottomBar(context, _pad), children: [
         AfyaCard(
           color: PatientTokens.mintCard,
           shadow: false,
@@ -554,7 +554,7 @@ class PeerRequestSentPage extends StatelessWidget {
     return AfyaModuleScaffold(
       title: l.peerSentTitle,
       nav: nav,
-      child: ListView(padding: _pad, children: [
+      child: ListView(padding: clearBottomBar(context, _pad), children: [
         const SizedBox(height: 8),
         Center(
           child: Container(
@@ -696,10 +696,16 @@ class PatientPeerRequestsSection extends StatefulWidget {
       required this.repo,
       required this.bookingRepo,
       this.myUserId,
+      this.familyProfilesCubit,
       this.refreshToken = 0});
   final PatientPeerRepository repo;
   final BookingRepository bookingRepo;
   final String? myUserId;
+
+  /// Passed in because this section sits on a pushed page, outside the
+  /// signed-in session's providers; without it a referral card in the chat
+  /// had no Book button (bug audit F10).
+  final FamilyProfilesCubit? familyProfilesCubit;
 
   /// Bumped by the parent to reload (e.g. after a new request).
   final int refreshToken;
@@ -779,7 +785,8 @@ class _PatientPeerRequestsSectionState
           builder: (_) => PatientPeerChatPage(
               repo: widget.repo,
               bookingRepo: widget.bookingRepo,
-              familyProfilesCubit: maybeFamilyProfiles(context),
+              familyProfilesCubit:
+                  widget.familyProfilesCubit ?? maybeFamilyProfiles(context),
               chatId: r.conversationId!,
               requestId: r.id,
               peerName: r.peerName,

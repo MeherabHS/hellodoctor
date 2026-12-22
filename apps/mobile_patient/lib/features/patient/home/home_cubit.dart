@@ -179,11 +179,20 @@ class HomeCubit extends Cubit<HomeState> {
     if (_refreshInFlight) return;
     _refreshInFlight = true;
     unawaited(loadReminders());
-    final viewingSelf = _activeProfileId == null;
+    // The profile this load is for. A switch while it runs drops its results
+    // and loads the new profile when it ends (bug audit F4: Home showed the
+    // previous profile's consultation).
+    final profile = _activeProfileId;
+    bool stale() => profile != _activeProfileId;
+    final viewingSelf = profile == null;
     final List<AppointmentSummaryDto> cached = viewingSelf
         ? await repo.cachedUpcomingAppointments()
         : const <AppointmentSummaryDto>[];
     if (isClosed) return;
+    if (stale()) {
+      _refreshInFlight = false;
+      return load();
+    }
     if (cached.isNotEmpty) {
       emit(state.copyWith(
           loading: false,
@@ -201,20 +210,18 @@ class HomeCubit extends Cubit<HomeState> {
           upcoming: const []));
     }
     try {
-      final upcoming =
-          await repo.upcomingAppointments(profileId: _activeProfileId);
-      if (isClosed) return;
+      final upcoming = await repo.upcomingAppointments(profileId: profile);
+      if (isClosed || stale()) return;
       // Asked once per profile, and only while nothing is upcoming.
       bool? everBooked =
           upcoming.isNotEmpty || state.everBooked == true ? true : null;
       if (everBooked == null) {
         try {
-          everBooked =
-              await repo.hasPastAppointments(profileId: _activeProfileId);
+          everBooked = await repo.hasPastAppointments(profileId: profile);
         } catch (_) {
           // Unknown: the first-booking card stays hidden.
         }
-        if (isClosed) return;
+        if (isClosed || stale()) return;
       }
       emit(state.copyWith(
         loading: false,
@@ -227,7 +234,7 @@ class HomeCubit extends Cubit<HomeState> {
         everBooked: everBooked,
       ));
     } catch (e) {
-      if (isClosed) return;
+      if (isClosed || stale()) return;
       emit(state.copyWith(
         loading: false,
         refreshing: false,
@@ -238,6 +245,7 @@ class HomeCubit extends Cubit<HomeState> {
       ));
     } finally {
       _refreshInFlight = false;
+      if (!isClosed && stale()) unawaited(load());
     }
   }
 

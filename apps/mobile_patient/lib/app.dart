@@ -317,9 +317,22 @@ class _SignedInRootState extends State<_SignedInRoot>
         _initializeLocalNotifications().then((_) => _pushService.initialize()));
   }
 
+  LocaleController? _channelLanguage;
+  void _relabelChannels() {
+    final language = _channelLanguage;
+    if (language == null) return;
+    unawaited(LocalNotificationService.relabelChannels(
+        lookupAppLocalizations(language.locale)));
+  }
+
   Future<void> _initializeLocalNotifications() async {
     try {
       await LocalNotificationService.init();
+      // Channel names in the phone's settings follow the chosen language.
+      if (!mounted) return;
+      _channelLanguage = context.read<LocaleController>()
+        ..addListener(_relabelChannels);
+      _relabelChannels();
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,
           screen: 'Notifications', operation: 'local_init');
@@ -339,6 +352,7 @@ class _SignedInRootState extends State<_SignedInRoot>
 
   @override
   void dispose() {
+    _channelLanguage?.removeListener(_relabelChannels);
     WidgetsBinding.instance.removeObserver(this);
     _profileCubit.close();
     _homeCubit.close();

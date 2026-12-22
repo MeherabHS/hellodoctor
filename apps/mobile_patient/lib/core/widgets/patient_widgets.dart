@@ -49,12 +49,12 @@ class PatientPageHeader extends StatelessWidget {
   final VoidCallback? onRefresh;
   final List<Widget> actions;
   @override
+  // Sits on the frosted page like every other header (owner report
+  // 2026-12-23: the solid white band and its line on My consultations,
+  // Health Records and Articles broke the frosted look).
   Widget build(BuildContext context) => Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
-      decoration: const BoxDecoration(
-          color: PatientTokens.surface,
-          border: Border(bottom: BorderSide(color: PatientTokens.border))),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         // Shown only on a pushed route; a tab root has nothing to pop.
         if (Navigator.of(context).canPop())

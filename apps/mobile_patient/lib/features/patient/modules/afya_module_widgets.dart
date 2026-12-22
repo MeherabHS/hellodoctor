@@ -53,6 +53,13 @@ class AfyaModuleScaffold extends StatelessWidget {
       );
 }
 
+/// [base] plus the room the glass bottom bar takes. Module screens scroll
+/// under the bar (the scaffold's `extendBody` adds its height to the body's
+/// bottom padding); a list with its own fixed padding must add it too, or its
+/// last controls stay hidden under the bar (bug audit F1).
+EdgeInsets clearBottomBar(BuildContext context, EdgeInsets base) =>
+    base.copyWith(bottom: base.bottom + MediaQuery.paddingOf(context).bottom);
+
 /// Pill tabs. Equal-width switches (Active / Past) are one glass capsule
 /// like the bottom bar, the chosen side a green-tinted glass (premium layer
 /// M2, 2026-12-22). Content-width pills keep the solid green active pill on

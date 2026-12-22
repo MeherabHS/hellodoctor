@@ -69,4 +69,23 @@ void main() {
       File('$_out/patient-splash-light.png').writeAsBytesSync(bytes!);
     }
   });
+
+  // B19 (bug audit 2026-12-22): overflowed on a landscape phone with large text.
+  testWidgets('splash fits a landscape phone with doubled text',
+      (tester) async {
+    tester.view.physicalSize = const Size(800, 360);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!),
+        home: const PatientSplash()));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+    expect(find.text('AfyaMkononi'), findsOneWidget);
+  });
 }

@@ -73,6 +73,11 @@ class _PatientBookingPageState extends State<PatientBookingPage> {
 
   Future<void> _submit() async {
     final activeProfileId = widget.familyProfilesCubit.state.activeProfileId;
+    // The slot being booked, taken now: the confirmation shows this time
+    // whatever happens on screen meanwhile (bug audit F3).
+    final booking = _cubit.state.selectedSlotId;
+    final bookedSlots =
+        _cubit.state.slots.where((s) => s.id == booking).toList();
     final ok = await _cubit.submit(profileId: activeProfileId);
     if (!mounted || !ok) return;
     final result = _cubit.state.result!;
@@ -80,8 +85,8 @@ class _PatientBookingPageState extends State<PatientBookingPage> {
         .where((p) => p.isSelf)
         .toList();
     final myUserId = selfProfiles.isEmpty ? null : selfProfiles.first.userId;
-    final slot = _cubit.state.slots
-        .firstWhere((s) => s.id == _cubit.state.selectedSlotId);
+    if (bookedSlots.isEmpty) return;
+    final slot = bookedSlots.first;
     await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => ConsultationStatusPage(
               appointment: AppointmentSummaryDto(

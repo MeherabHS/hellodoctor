@@ -224,7 +224,8 @@ class _RemindersPageState extends State<RemindersPage>
             final now = _cubit!.now;
             final list = _tab == 0 ? state.upcoming(now) : state.past(now);
             return ListView(
-                padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
+                padding: clearBottomBar(
+                    context, const EdgeInsets.fromLTRB(20, 6, 20, 24)),
                 children: [
                   AfyaSegmentedTabs(
                       expand: true,

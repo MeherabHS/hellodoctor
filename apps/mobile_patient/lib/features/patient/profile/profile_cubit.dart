@@ -139,6 +139,7 @@ class ProfileCubit extends Cubit<ProfileState> {
     String? emergencyContactPhone,
     String? emergencyContactRelation,
     String? residentialAddress,
+    List<String> clear = const [],
   }) async {
     if (state.saving) return false;
     emit(state.copyWith(saving: true, error: null));
@@ -152,6 +153,7 @@ class ProfileCubit extends Cubit<ProfileState> {
         emergencyContactPhone: emergencyContactPhone,
         emergencyContactRelation: emergencyContactRelation,
         residentialAddress: residentialAddress,
+        clear: clear,
       );
       final profile = await repo.profile();
       if (isClosed) return true;

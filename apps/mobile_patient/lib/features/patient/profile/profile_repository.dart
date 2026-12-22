@@ -78,10 +78,14 @@ class ProfileRepository {
     String? emergencyContactPhone,
     String? emergencyContactRelation,
     String? residentialAddress,
+    List<String> clear = const [],
   }) async {
     try {
       requireOnline();
       await api.patch('/patients/me', data: {
+        // Optional fields the patient emptied; the server sets them to NULL
+        // (bug audit F9). A server without this ignores it, as before.
+        if (clear.isNotEmpty) 'clear': clear,
         if (fullName != null) 'full_name': fullName,
         if (dateOfBirth != null) 'date_of_birth': dateOfBirth,
         if (gender != null) 'gender': gender,

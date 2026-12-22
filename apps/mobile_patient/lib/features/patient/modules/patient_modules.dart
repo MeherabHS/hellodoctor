@@ -167,7 +167,8 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
                       connectivity: homeRepo.connectivity),
                   bookingRepo: BookingRepository(homeRepo.api,
                       connectivity: homeRepo.connectivity),
-                  myUserId: c.read<ProfileCubit>().state.profile?.userId));
+                  myUserId: c.read<ProfileCubit>().state.profile?.userId,
+                  familyProfilesCubit: c.read<FamilyProfilesCubit>()));
         }),
     PatientModule(
         icon: Icons.notifications_rounded,

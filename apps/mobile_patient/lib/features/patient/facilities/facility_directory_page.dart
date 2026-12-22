@@ -194,7 +194,8 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage>
         child: ListView(
           controller: _scroll,
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          padding:
+              clearBottomBar(context, const EdgeInsets.fromLTRB(20, 0, 20, 24)),
           children: [
             Text(l.facilitiesSubtitle,
                 style: const TextStyle(

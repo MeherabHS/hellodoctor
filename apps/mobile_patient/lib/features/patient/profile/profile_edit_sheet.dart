@@ -87,6 +87,22 @@ class _ProfileEditSheetState extends State<_ProfileEditSheet> {
     }
   }
 
+  /// The optional fields that had a value and are now empty, so the server
+  /// clears them (bug audit F9: emptying one was silently ignored).
+  List<String> _emptiedFields() {
+    final p = widget.profile;
+    bool emptied(TextEditingController c, String? had) =>
+        c.text.trim().isEmpty && (had ?? '').trim().isNotEmpty;
+    return [
+      if (emptied(_bloodGroupController, p.bloodGroup)) 'blood_group',
+      if (emptied(_weightController, p.weightKg)) 'weight_kg',
+      if (emptied(_emergencyPhoneController, p.emergencyContactPhone))
+        'emergency_contact_phone',
+      if (emptied(_emergencyRelationController, p.emergencyContactRelation))
+        'emergency_contact_relation',
+    ];
+  }
+
   Future<void> _submit() async {
     setState(() => _error = null);
     final address = _addressController.text.trim();
@@ -126,6 +142,7 @@ class _ProfileEditSheetState extends State<_ProfileEditSheet> {
                   ? null
                   : _emergencyRelationController.text.trim(),
           residentialAddress: address.isEmpty ? null : address,
+          clear: _emptiedFields(),
         );
     if (!mounted) return;
     if (ok) {

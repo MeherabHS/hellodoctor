@@ -13,6 +13,19 @@ import '../network/client_error_reporter.dart' show startupErrorReference;
 /// debug/profile build (internal pilot/field-test APKs) shows the exact
 /// technical reason, since the person holding that phone has no adb/logcat
 /// access and is usually the person who can act on it.
+/// Set once the app has drawn its first frame (lib/main.dart).
+bool appFirstFrameShown = false;
+
+/// What replaces a widget that failed to build. Before the first frame it is
+/// the full start-up error page, so a failed boot never shows nothing. After
+/// that, a broken piece leaves an empty space instead of the whole English
+/// "could not start" page squeezed into its slot (bug audit B16); the error
+/// is still reported (ClientErrorBoundaries).
+Widget appErrorWidget(FlutterErrorDetails details, {required bool started}) =>
+    started
+        ? const SizedBox.shrink()
+        : StartupErrorPage(error: details.exception);
+
 class StartupErrorPage extends StatelessWidget {
   const StartupErrorPage({super.key, required this.error, this.onRetry});
   final Object error;

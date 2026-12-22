@@ -166,6 +166,7 @@ class _HealthVaultPageState extends State<HealthVaultPage> {
                       kindFilter: _kindFilter,
                       openingIds: _openingIds,
                       onOpen: _open,
+                      onRetry: _cubit.load,
                     ),
                   );
                 },
@@ -229,8 +230,10 @@ class _VaultList extends StatelessWidget {
     required this.kindFilter,
     required this.openingIds,
     required this.onOpen,
+    required this.onRetry,
   });
   final VaultState state;
+  final VoidCallback onRetry;
   final Set<String> savedIds;
   final String kindFilter;
   final Set<String> openingIds;
@@ -249,7 +252,13 @@ class _VaultList extends StatelessWidget {
       );
     }
     if (state.error != null && state.documents.isEmpty) {
-      return ErrorPanel(state.error!);
+      // A Retry button, and scrollable so pull-to-refresh works too (bug
+      // audit F6: the error screen had no way out).
+      return ListView(children: [
+        Padding(
+            padding: const EdgeInsets.only(top: 60),
+            child: ErrorPanel(state.error!, onRetry: onRetry)),
+      ]);
     }
     final visible = kindFilter == 'all'
         ? state.documents

@@ -243,7 +243,10 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
                   // Step 1 shows only its own checks; a server reply
                   // belongs to step 2, where its fields are.
                   ? _registerScene(context, busy, step == 1 ? formError : error)
-                  : _loginScene(context, busy, error);
+                  : _loginScene(context, busy, error,
+                      note: state is SignedOut && state.notice != null
+                          ? authL10n(context).authSignedOutUnconfirmed
+                          : null);
             }),
       ));
 
@@ -267,8 +270,21 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
                   fontWeight: FontWeight.w600,
                   color: PatientTokens.danger)));
 
+  /// A neutral note (not an error), e.g. after a sign-out the server could
+  /// not confirm (bug audit B14: that notice was never shown).
+  Widget _note(String? message) => message == null
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Text(message,
+              style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: PatientTokens.textSub)));
+
   /// "Welcome back": frosted glass card over the clinic scene.
-  Widget _loginScene(BuildContext context, bool busy, String? error) {
+  Widget _loginScene(BuildContext context, bool busy, String? error,
+      {String? note}) {
     final l = authL10n(context);
     return AuthScene(
       name: 'login',
@@ -375,6 +391,7 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
                                   decoration: TextDecoration.underline,
                                   decorationColor: AuthColors.link)))),
                   _error(error),
+                  _note(error == null ? note : null),
                   const SizedBox(height: 12),
                   AuthPrimaryButton(
                       label: l.signInButton,

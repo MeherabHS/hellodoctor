@@ -80,7 +80,8 @@ class _EducationHubPageState extends State<EducationHubPage> {
       title: l.moduleHivPrevention,
       nav: widget.nav,
       appHeader: widget.appHeader,
-      child: ListView(padding: _pagePadding, children: [
+      child:
+          ListView(padding: clearBottomBar(context, _pagePadding), children: [
         AfyaSegmentedTabs(labels: [
           l.eduTabLearn,
           l.eduTabVideos,
@@ -218,7 +219,8 @@ class _SupportChatPageState extends State<SupportChatPage> {
     return AfyaModuleScaffold(
       title: l.moduleSupportChat,
       nav: widget.nav,
-      child: ListView(padding: _pagePadding, children: [
+      child:
+          ListView(padding: clearBottomBar(context, _pagePadding), children: [
         Container(
           padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
           decoration: BoxDecoration(
@@ -369,11 +371,16 @@ class PeerNavigatorPage extends StatefulWidget {
       required this.nav,
       required this.repo,
       required this.bookingRepo,
-      this.myUserId});
+      this.myUserId,
+      this.familyProfilesCubit});
   final PatientShellNav nav;
   final PatientPeerRepository repo;
   final BookingRepository bookingRepo;
   final String? myUserId;
+
+  /// Lets a referral card in a chat opened from My requests book the doctor
+  /// (bug audit F10).
+  final FamilyProfilesCubit? familyProfilesCubit;
   @override
   State<PeerNavigatorPage> createState() => _PeerNavigatorPageState();
 }
@@ -422,7 +429,8 @@ class _PeerNavigatorPageState extends State<PeerNavigatorPage> {
     return AfyaModuleScaffold(
       title: l.peerTitle,
       nav: nav,
-      child: ListView(padding: _pagePadding, children: [
+      child:
+          ListView(padding: clearBottomBar(context, _pagePadding), children: [
         const AfyaCharacterCard('peer_navigator_hero',
             background: PatientTokens.mintCard),
         const SizedBox(height: 14),
@@ -450,6 +458,7 @@ class _PeerNavigatorPageState extends State<PeerNavigatorPage> {
             repo: widget.repo,
             bookingRepo: widget.bookingRepo,
             myUserId: widget.myUserId,
+            familyProfilesCubit: widget.familyProfilesCubit,
             refreshToken: _refresh),
         const SizedBox(height: 16),
         feature(
@@ -559,7 +568,8 @@ class _HealthRecordsHubPageState extends State<HealthRecordsHubPage> {
     return AfyaModuleScaffold(
       title: l.moduleHealthRecords,
       nav: widget.nav,
-      child: ListView(padding: _pagePadding, children: [
+      child:
+          ListView(padding: clearBottomBar(context, _pagePadding), children: [
         row(Icons.verified_user_outlined, PatientTokens.tileGreen,
             PatientTokens.tileGreenBg, l.recordsAll, l.recordsAllDesc, 'all'),
         row(
@@ -613,7 +623,8 @@ class VideoConsultationPage extends StatelessWidget {
     return AfyaModuleScaffold(
       title: l.consultTitle,
       nav: nav,
-      child: ListView(padding: _pagePadding, children: [
+      child:
+          ListView(padding: clearBottomBar(context, _pagePadding), children: [
         const AfyaCharacterCard('doctor_consult_hero',
             background: PatientTokens.doctorCard,
             panel: PatientTokens.doctorPanel),
@@ -733,7 +744,8 @@ class PrivacySecurityPage extends StatelessWidget {
       title: l.privacyTitle,
       nav: nav,
       selectedTab: 3,
-      child: ListView(padding: _pagePadding, children: [
+      child:
+          ListView(padding: clearBottomBar(context, _pagePadding), children: [
         Container(
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
           decoration: BoxDecoration(

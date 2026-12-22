@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
@@ -92,4 +94,41 @@ void main() {
     expect(repo.calls, [null, 'dep-1', null]);
     expect(cubit.state.upcoming, isEmpty);
   });
+
+  // F4 (bug audit 2026-12-22): switching profile while a load was running
+  // left Home showing the previous profile's consultation.
+  test('a switch during a load shows the new profile, never the old one',
+      () async {
+    final slow = _SlowHomeRepository();
+    final home = HomeCubit(slow);
+    addTearDown(home.close);
+    final loading = home.load(); // self, held open
+    await Future<void>.delayed(Duration.zero);
+    home.setActiveProfile('dep-1');
+    slow.selfDone.complete(); // the self answer arrives late
+    await loading;
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(slow.calls, [null, 'dep-1']);
+    expect(home.state.upcoming.map((a) => a.id), ['dep-appointment']);
+  });
+}
+
+class _SlowHomeRepository extends FakeHomeRepository {
+  final selfDone = Completer<void>();
+  @override
+  Future<List<AppointmentSummaryDto>> upcomingAppointments(
+      {String? profileId}) async {
+    calls.add(profileId);
+    if (profileId == null) {
+      await selfDone.future;
+      return [AppointmentSummaryDto.fromJson(_appointmentJson)];
+    }
+    return [
+      AppointmentSummaryDto.fromJson(
+          {..._appointmentJson, 'id': 'dep-appointment'})
+    ];
+  }
+
+  @override
+  Future<bool> hasPastAppointments({String? profileId}) async => true;
 }
