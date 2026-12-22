@@ -22,16 +22,20 @@ export function Chat({ profile, appointments, selectedAppointment, focusAppointm
   const [now,setNow]=useState(Date.now());
   useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),10000);return()=>clearInterval(timer);},[]);
   useEffect(()=>{ if(list.data) setHasMore(list.data.length===100); },[list.data]);
+  // Opens the requested appointment's conversation once. Later list
+  // refreshes leave the doctor's own choice alone (bug audit D4: every
+  // refresh jumped back to this conversation).
+  const focusedFor=useRef<string|undefined>(undefined);
   useEffect(()=>{
-    if (!selectedAppointment) return;
+    if (!selectedAppointment || focusedFor.current===selectedAppointment) return;
     const found=list.data?.find(c=>c.appointment_id===selectedAppointment);
-    if (found) {setSelected(found); return;}
+    if (found) {focusedFor.current=selectedAppointment; setSelected(found); return;}
     const context=consultationContext(appointments,selectedAppointment,focusAppointment);
     if (!context) return;
     let cancelled=false;
     api<Conversation>(`appointments/${selectedAppointment}/conversation`).then(c=>{
-      if (!cancelled) setSelected({...c, patient_display_name:context.patient_display_name,
-        modality:context.modality, appointment_status:context.status});
+      if (!cancelled) { focusedFor.current=selectedAppointment; setSelected({...c, patient_display_name:context.patient_display_name,
+        modality:context.modality, appointment_status:context.status}); }
     }).catch(e=>{if(!cancelled)setMoreError(errorText(e));});
     return ()=>{cancelled=true;};
   },[selectedAppointment,list.data,appointments,focusAppointment]);
@@ -55,7 +59,7 @@ export function Chat({ profile, appointments, selectedAppointment, focusAppointm
           <div className="am-tabs" aria-label="Conversation filter">{[['all','All'],['active','Active'],['locked','Read-only']].map(([value,label])=><button key={value} className="am-tab" aria-pressed={filter===value} onClick={()=>setFilter(value)}>{label}<span className="am-tab-count">{(list.data??[]).filter(c=>value==='all'||(value==='active')!==chatLocked(c,now)).length}</span></button>)}</div>
         </div>
         <div className="am-scroll">
-          <State compact loading={list.loading} error={list.error||moreError} retry={()=>void list.refresh()}/>
+          <State compact loading={list.loading} error={list.error||moreError} retry={()=>{setMoreError('');void list.refresh();}}/>
           {!list.loading&&!list.error&&!filtered.length&&<State compact icon="chat" empty={!search&&filter==='all'?'No conversations yet':'No matching conversations'} hint="Consultation chats appear here once a patient books you."/>}
           {filtered.map(c=>{const context=appointments.find(a=>a.id===c.appointment_id);const locked=chatLocked(c,now);return <button className="am-convo" key={c.id} aria-pressed={current?.id===c.id} data-conversation-id={c.id} onClick={()=>setSelected(c)}>
             <Avatar name={c.patient_display_name}/>
@@ -68,12 +72,14 @@ export function Chat({ profile, appointments, selectedAppointment, focusAppointm
           {hasMore&&<div className="am-row" style={{justifyContent:'center',padding:10}}><button className="am-btn ghost sm" disabled={moreBusy} onClick={()=>void loadMore()}>{moreBusy?'Loading…':'Load more'}</button></div>}
         </div>
       </section>
-      <section className="am-card am-thread">{current?<ChatThread visible={visible} key={current.id} chat={current} profile={profile} appointment={appointment} onBack={()=>setSelected(null)} action={action} gap={gap}/>:<div style={{margin:'auto'}}><State icon="chat" empty="Select a conversation" hint="Choose a patient on the left to read and reply."/></div>}</section>
+      <section className="am-card am-thread">{current?<ChatThread visible={visible} key={current.id} chat={current} profile={profile} appointment={appointment} onBack={()=>setSelected(null)} action={action} gap={gap} onSent={at=>{const id=current.id;list.setData(rows=>rows?.map(c=>c.id===id?{...c,last_message_at:at}:c));}}/>:<div style={{margin:'auto'}}><State icon="chat" empty="Select a conversation" hint="Choose a patient on the left to read and reply."/></div>}</section>
     </div>
   </>;
 }
 
-export function ChatThread({ chat, profile, appointment, onBack, action, gap, visible=true, compact=false }: { chat:Conversation; profile:Profile; appointment?:Appointment; onBack:()=>void; action:ClinicalAction; gap:(message:string)=>void;visible?:boolean;compact?:boolean }) {
+export function ChatThread({ chat, profile, appointment, onBack, action, gap, visible=true, compact=false, onSent }: { chat:Conversation; profile:Profile; appointment?:Appointment; onBack:()=>void; action:ClinicalAction; gap:(message:string)=>void;visible?:boolean;compact?:boolean;
+  /** Tells the conversation list a message went out, so its row is current (bug audit D17). */
+  onSent?:(sentAt:string)=>void }) {
   const latest=useResource<Message[]>(`chat/${chat.id}/messages`);
   const [thread,setThread]=useState<Message[]>([]);
   const [hasOlder,setHasOlder]=useState(true);
@@ -121,11 +127,12 @@ export function ChatThread({ chat, profile, appointment, onBack, action, gap, vi
           after=next[next.length-1];
         }}
         lastRefreshFailed=false;
+        if(!stopped)setPollError('');
         const receipt=chatReceipts.get(chat.id);
         if(!stopped&&receipt)setReadUpTo(receipt);
         if(gotNew&&known.length)lastActivity.current=Date.now();
       }
-      catch(e){if(!stopped)setError(errorText(e));lastRefreshFailed=true;}finally{paging.current=false;}
+      catch(e){if(!stopped)setPollError(errorText(e));lastRefreshFailed=true;}finally{paging.current=false;}
     };
     const stop=startScheduleSync(refresh,{window,document,online:()=>navigator.onLine,every:(cb,ms)=>window.setInterval(cb,ms),cancel:id=>window.clearInterval(id as number)},10000,{hasError:()=>lastRefreshFailed,baseDelay:pollDelay});
     return()=>{stopped=true;stop();};
@@ -157,6 +164,8 @@ export function ChatThread({ chat, profile, appointment, onBack, action, gap, vi
   const [content,setContent]=useState('');
   const [sending,setSending]=useState(false);
   const [error,setError]=useState('');
+  // Background refresh failures clear themselves on the next good refresh (bug audit D13).
+  const [pollError,setPollError]=useState('');
   const [tick,setTick]=useState(Date.now());
   const [serverLocked,setServerLocked]=useState(false);
   const submission=useRef<{content:string;key:string}|null>(null);
@@ -179,7 +188,7 @@ export function ChatThread({ chat, profile, appointment, onBack, action, gap, vi
       if(!pendingImage.current)return;
       if(generation!==runtimeGeneration())throw new DOMException('Session changed','AbortError');
       const message=await post<Message>(`chat/${chat.id}/attachments`,pendingImage.current.body,pendingImage.current.key);
-      messages.setData(previous=>[...(previous??[]).filter(m=>m.id!==message.id),message]);pendingImage.current=null;
+      messages.setData(previous=>[...(previous??[]).filter(m=>m.id!==message.id),message]);pendingImage.current=null;onSent?.(message.sent_at);
     }catch(e){setError(errorText(e));}finally{uploadBusy.current=false;setUploading(false);}
   }
   const locked=serverLocked || chatLocked(chat,tick);
@@ -191,7 +200,7 @@ export function ChatThread({ chat, profile, appointment, onBack, action, gap, vi
     try {
       const message=await post<Message>(`chat/${chat.id}/messages`,{content:value},submission.current.key);
       lastActivity.current=Date.now();
-      messages.setData(previous=>[...(previous??[]).filter(m=>m.id!==message.id),message]);setContent('');submission.current=null;
+      messages.setData(previous=>[...(previous??[]).filter(m=>m.id!==message.id),message]);setContent('');submission.current=null;onSent?.(message.sent_at);
     } catch(e) { setError(errorText(e)); if(e instanceof Error && 'status' in e && (e.status===403 || e.status===409)) setServerLocked(true); }
     finally {busyRef.current=false;setSending(false);}
   }
@@ -212,7 +221,7 @@ export function ChatThread({ chat, profile, appointment, onBack, action, gap, vi
     </header>
     <div ref={feed} className="am-feed" id="dwChatMsgStream">
       {hasOlder&&thread.length>0&&<button className="am-btn ghost sm" style={{alignSelf:'center'}} disabled={loadingOlder} onClick={()=>void olderMessages()}>{loadingOlder?'Loading…':'Load earlier messages'}</button>}
-      <State compact loading={messages.loading&&!thread.length} error={messages.error||error} retry={()=>void messages.refresh()}/>
+      <State compact loading={messages.loading&&!thread.length} error={messages.error||pollError||error} retry={()=>{setError('');setPollError('');void messages.refresh();}}/>
       {messages.data?.map(m=>{const side=messageSide(m,profile.user_id);return <div key={m.id} data-message-id={m.id} data-incoming={m.sender_id!==profile.user_id} className={`am-bubble-row ${side}`} data-sender-side={side}>
         <Avatar name={side==='doctor'?profile.full_name:chat.patient_display_name} size="sm"/>
         <div className="am-bubble">{m.content&&<p className="am-pre">{m.content}</p>}{m.attachment_id&&<ClinicalAttachment conversation={chat.id} message={m.id} size={m.attachment?.size_bytes}/>}<time>{date(m.sent_at)} · {time(m.sent_at)}{side==='doctor'&&<span className="am-receipt" data-read={!!readUpTo&&Date.parse(m.sent_at)<=Date.parse(readUpTo)} aria-label={readUpTo&&Date.parse(m.sent_at)<=Date.parse(readUpTo)?'Read':'Sent'}>{readUpTo&&Date.parse(m.sent_at)<=Date.parse(readUpTo)?' ✓✓':' ✓'}</span>}</time></div>

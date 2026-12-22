@@ -8,7 +8,10 @@ import { State } from './Common';
 import { Icon } from './Icons';
 import { date, time } from './Queue';
 
-const openable = ['DAILY_CONSULTATION_SUMMARY', 'CONSULTATION_REMINDER_15M', 'REGISTRATION_VERIFIED', 'REGISTRATION_REJECTED', 'ARTICLE_STATUS_CHANGED'];
+// Every notice DoctorApplication.openNotice can route gets an Open button
+// (bug audit D9: chat messages and the Rx window closing had none).
+const openable = ['DAILY_CONSULTATION_SUMMARY', 'CONSULTATION_REMINDER_15M', 'REGISTRATION_VERIFIED', 'REGISTRATION_REJECTED', 'ARTICLE_STATUS_CHANGED', 'NEW_CHAT_MESSAGE', 'RX_WINDOW_CLOSING'];
+const canOpenNotice = (notice: Pick<DoctorNotification, 'notification_type' | 'related_entity_type'>) => openable.includes(notice.notification_type) || notice.related_entity_type === 'CHAT';
 export function Notifications({ onChanged, onOpen }: { onChanged: () => void; onOpen: (notice: DoctorNotification) => void }) {
   const inbox = useResource<DoctorNotification[]>('notifications?limit=25&offset=0');
   const [busy, setBusy] = useState(''); const [error, setError] = useState(''); const [more, setMore] = useState(true); const lock = useRef(false);
@@ -32,7 +35,7 @@ export function Notifications({ onChanged, onOpen }: { onChanged: () => void; on
         <strong className="am-strong" style={{ display: 'block' }}>{notice.title}</strong>
         <p className="am-pre am-muted" style={{ fontSize: 13.5, marginTop: 2 }}>{notice.body}</p>
         <div className="am-row between" style={{ marginTop: 8 }}><time className="am-faint">{date(notice.created_at)} · {time(notice.created_at)}</time>
-          <div className="am-row" style={{ gap: 6 }}>{!notice.read_at && <button className="am-btn ghost sm" disabled={!!busy} onClick={() => void mark(notice)}>{busy === notice.id ? 'Marking…' : 'Mark read'}</button>}{openable.includes(notice.notification_type) && <button className="am-btn soft sm" disabled={!!busy} onClick={() => void mark(notice, true)}>Open</button>}</div></div>
+          <div className="am-row" style={{ gap: 6 }}>{!notice.read_at && <button className="am-btn ghost sm" disabled={!!busy} onClick={() => void mark(notice)}>{busy === notice.id ? 'Marking…' : 'Mark read'}</button>}{canOpenNotice(notice) && <button className="am-btn soft sm" disabled={!!busy} onClick={() => void mark(notice, true)}>Open</button>}</div></div>
       </div>
     </article>)}
     {more && (inbox.data?.length ?? 0) >= 25 && <button className="am-btn ghost" disabled={!!busy} onClick={() => void loadMore()}>{busy === 'more' ? 'Loading…' : 'Load more'}</button>}

@@ -51,12 +51,16 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
   const [duty, setDuty] = useState<{ value?: boolean; busy: boolean; error: string }>({ busy: false, error: '' });
   const [rxByAppointment, setRx] = useState<Record<string, RxPage[]>>({});
   const [document, setDocument] = useState<{ appointmentId: string; document: RecordDto; current?: string } | null>(null);
-  const [offline, setOffline] = useState(false); const [suspended, setSuspended] = useState(false); const [revision, setRevision] = useState(0);
+  const [offline, setOffline] = useState(false); const [revision, setRevision] = useState(0);
+  // The completion dialog keeps the appointment it was opened for (bug audit D5), and a
+  // completed appointment shows as completed straight away, before the next refresh (D6).
+  const [completing, setCompleting] = useState<Appointment | null>(null); const [completedIds, setCompletedIds] = useState<string[]>([]);
   const [photo, setPhoto] = useState<string | undefined>(); const [photoVersion, setPhotoVersion] = useState(0);
   const channel = useRef<BroadcastChannel | null>(null); const pagesRef = useRef(rxByAppointment); pagesRef.current = rxByAppointment;
   const epoch = useRef(0); const dutyLock = useRef(false); const profileRef = useRef(profile); profileRef.current = profile;
   const [scheduleDate, setScheduleDate] = useState(''); const [settingsSection, setSettingsSection] = useState<SettingsSection>('profile');
-  const enabled = isProfessionallyVerified(profile) && !suspended && !offline;
+  // Stays on while offline or in a hidden tab: switching a hook off drops its data (bug audit D1/D2).
+  const enabled = isProfessionallyVerified(profile);
   const appointmentPage = ['dashboard', 'appointments', 'rx', 'patients', 'telehealth', 'schedule', 'chat'].includes(page);
   const queue = useAppointments(enabled && appointmentPage, page === 'schedule' || page === 'patients' || page === 'rx' ? 'all' : 'upcoming', ['dashboard', 'appointments', 'telehealth', 'rx'].includes(page) && dialog === null && document === null);
   const unread = useResource<{ unread_count: number }>(enabled ? 'notifications/unread-count' : null);
@@ -66,10 +70,10 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
   useEffect(() => {
     if (!profile) return;
     let url = ''; let cancelled = false;
-    fetch('/api/photo', { credentials: 'same-origin', cache: 'no-store' }).then(async res => { if (!res.ok || cancelled) return; url = URL.createObjectURL(await res.blob()); if (!cancelled) setPhoto(url); }).catch(() => {});
+    fetch('/api/photo', { credentials: 'same-origin', cache: 'no-store' }).then(async res => { if (!res.ok || cancelled) return; const blob = await res.blob(); if (cancelled) return; url = URL.createObjectURL(blob); setPhoto(url); }).catch(() => {}); // created only if still needed (bug audit D18)
     return () => { cancelled = true; if (url) URL.revokeObjectURL(url); setPhoto(undefined); };
   }, [profile?.id, photoVersion]);
-  const wipe = useCallback(() => { epoch.current++; clearRuntime(); setProfile(null); setActive(null); setDialog(null); setDocument(null); setPage(window.location.pathname === '/doctor/chats' ? 'chat' : 'dashboard'); setSearch(''); setSettingsSection('profile'); Object.values(pagesRef.current).flat().forEach(p => URL.revokeObjectURL(p.preview)); setRx({}); setDuty({ busy: false, error: '' }); }, []);
+  const wipe = useCallback(() => { epoch.current++; clearRuntime(); setProfile(null); setActive(null); setCompleting(null); setCompletedIds([]); setDialog(null); setDocument(null); setPage(window.location.pathname === '/doctor/chats' ? 'chat' : 'dashboard'); setSearch(''); setSettingsSection('profile'); Object.values(pagesRef.current).flat().forEach(p => URL.revokeObjectURL(p.preview)); setRx({}); setDuty({ busy: false, error: '' }); }, []);
   useEffect(() => {
     if (!window.history.state?.doctorWebPage) window.history.replaceState({ ...window.history.state, doctorWebPage: initialPage }, '', window.location.href);
     setPage(locationPage());
@@ -78,8 +82,10 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
   }, [initialPage]);
   // `silent` restores (visibility/online) still revalidate the session but never replace
   // the tree with a blocking spinner (which would destroy in-progress forms).
-  const restore = useCallback(async (trigger: RestoreTrigger = 'manual-retry') => { const silent = restoresSilently(trigger); const version = ++epoch.current; if (!silent) setRestoring(true); setAuthError(''); try { const data = await api<Profile>('doctor/profile'); if (version !== epoch.current) return; setProfile(data); const status = await api<{ is_on_duty: boolean }>('doctor/duty'); if (version !== epoch.current) return; setDuty({ value: status.is_on_duty, busy: false, error: '' }); setSuspended(false); } catch (e) { if (version !== epoch.current) return; if (e instanceof Error && 'status' in e && e.status === 401) { wipe(); setRestoring(false); } else if (!silent) { setAuthError(errorText(e)); setProfile(null); } } finally { if (version === epoch.current) setRestoring(false); } }, [wipe]);
-  useEffect(() => { void restore('mount'); const expired = () => { wipe(); setRestoring(false); setAuthError('Your session ended. Please sign in again.'); }; window.addEventListener('doctor-session-expired', expired); const browserError = (event: ErrorEvent) => diagnostic('browser-error', event.error), rejection = (event: PromiseRejectionEvent) => diagnostic('promise-rejection', event.reason); window.addEventListener('error', browserError); window.addEventListener('unhandledrejection', rejection); channel.current = new BroadcastChannel('hellodoctor-doctor-session'); channel.current.onmessage = () => { wipe(); setRestoring(false); setAuthError('The session changed in another tab. Sign in to continue.'); }; const onOffline = () => { setOffline(true); setSuspended(true); clearRuntime(); setDialog(null); setDocument(null); }, onOnline = () => { setOffline(false); if (profileRef.current) void restore('reconnected'); }; window.addEventListener('offline', onOffline); window.addEventListener('online', onOnline); const visibility = () => { if (window.document.hidden) { setSuspended(true); setDialog(null); setDocument(null); clearRuntime(); } else if (profileRef.current) { void restore('visibility-regained'); } }; window.document.addEventListener('visibilitychange', visibility); return () => { window.removeEventListener('doctor-session-expired', expired); window.removeEventListener('error', browserError); window.removeEventListener('unhandledrejection', rejection); window.removeEventListener('offline', onOffline); window.removeEventListener('online', onOnline); window.document.removeEventListener('visibilitychange', visibility); channel.current?.close(); }; }, [restore, wipe]);
+  const restore = useCallback(async (trigger: RestoreTrigger = 'manual-retry') => { const silent = restoresSilently(trigger); const version = ++epoch.current; if (!silent) setRestoring(true); setAuthError(''); try { const data = await api<Profile>('doctor/profile'); if (version !== epoch.current) return; setProfile(data); const status = await api<{ is_on_duty: boolean }>('doctor/duty'); if (version !== epoch.current) return; setDuty({ value: status.is_on_duty, busy: false, error: '' }); } catch (e) { if (version !== epoch.current) return; if (e instanceof Error && 'status' in e && e.status === 401) { wipe(); setRestoring(false); } else if (!silent) { setAuthError(errorText(e)); setProfile(null); } } finally { if (version === epoch.current) setRestoring(false); } }, [wipe]);
+  useEffect(() => { void restore('mount'); const expired = () => { wipe(); setRestoring(false); setAuthError('Your session ended. Please sign in again.'); }; window.addEventListener('doctor-session-expired', expired); const browserError = (event: ErrorEvent) => diagnostic('browser-error', event.error), rejection = (event: PromiseRejectionEvent) => diagnostic('promise-rejection', event.reason); window.addEventListener('error', browserError); window.addEventListener('unhandledrejection', rejection); channel.current = new BroadcastChannel('hellodoctor-doctor-session'); channel.current.onmessage = () => { wipe(); setRestoring(false); setAuthError('The session changed in another tab. Sign in to continue.'); }; // Hiding the tab or a short drop keeps the page, a live call, drafts and uploads as they are (bug audit D1/D2);
+    // the Shell shows an offline notice and the session is re-checked on return.
+    const onOffline = () => { setOffline(true); }, onOnline = () => { setOffline(false); if (profileRef.current) void restore('reconnected'); }; window.addEventListener('offline', onOffline); window.addEventListener('online', onOnline); const visibility = () => { if (!window.document.hidden && profileRef.current) void restore('visibility-regained'); }; window.document.addEventListener('visibilitychange', visibility); return () => { window.removeEventListener('doctor-session-expired', expired); window.removeEventListener('error', browserError); window.removeEventListener('unhandledrejection', rejection); window.removeEventListener('offline', onOffline); window.removeEventListener('online', onOnline); window.document.removeEventListener('visibilitychange', visibility); channel.current?.close(); }; }, [restore, wipe]);
   const close = useCallback(() => { setDialog(null); setDocument(null); }, []);
   useEffect(() => { setIncidentScreen(screens[page]); }, [page]);
   function gap(message: string) { setGap(message); setDialog('gap'); }
@@ -100,27 +106,30 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
 
   if (restoring) return <main style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center' }}><div className="am-stack" style={{ alignItems: 'center' }}><img src="/brand/afya_logo.png" alt="" width={56} height={56}/><State loading/></div></main>;
   if (!profile) return <Auth onSignedIn={() => void restore()} onBoundary={boundary} sessionError={authError} onRetry={() => void restore()}/>;
-  if (!isProfessionallyVerified(profile)) return <Verification profile={profile} onRefresh={() => void restore()} onLogout={() => void logout()} onUpdated={setProfile}/>;
+  if (!isProfessionallyVerified(profile)) return <Verification profile={profile} onRefresh={() => void restore()} onSubmitted={() => void restore('after-submit')} onLogout={() => void logout()} onUpdated={setProfile}/>;
 
   const renderGeneration = runtimeGeneration();
-  const liveQueue = queue.data.filter(a => a.queue_actionable === true);
-  const chosen = active ?? liveQueue[0] ?? queue.data[0] ?? null;
+  const done = (a: Appointment): Appointment => completedIds.includes(a.id) ? { ...a, status: 'COMPLETED', queue_actionable: false } : a;
+  const shown = completedIds.length ? { ...queue, data: queue.data.map(done) } : queue;
+  const current = active ? done(active) : null;
+  const liveQueue = shown.data.filter(a => a.queue_actionable === true);
+  const chosen = current ?? liveQueue[0] ?? shown.data[0] ?? null;
   function showDocument(appointmentId: string, doc: RecordDto, current?: string) { setDocument({ appointmentId, document: doc, current: current ?? chosen?.id }); }
+  function startCompletion() { if (!chosen) { gap('Select a consultation before completing it.'); return; } setCompleting(chosen); setDialog('completion'); }
   const openProfile = () => { setSettingsSection('professional'); go('settings'); };
   const openSettings = () => { setSettingsSection('profile'); go('settings'); };
   let view: React.ReactNode;
-  if (offline || suspended) view = <div className="am-card"><State error={offline ? 'You are offline. Reconnect to load patient information.' : 'Checking your session…'} retry={() => void restore()}/></div>;
-  else if (page === 'chat') view = <Chat profile={profile} appointments={queue.data} selectedAppointment={active?.id} focusAppointment={active ?? undefined} visible={dialog === null && document === null && !navOpen} action={action} gap={gap}/>;
-  else if (page === 'rx') view = <Rx profile={profile} appointments={rxCandidates(queue.data, active)} appointment={active} pages={active ? rxByAppointment[active.id] ?? [] : []} setPages={next => { if (active && renderGeneration === runtimeGeneration()) setRx(previous => ({ ...previous, [active.id]: next })); }} select={setActive} action={action} complete={() => setDialog('completion')} back={() => go('telehealth')} history={() => go('consultation-history')}/>;
-  else if (page === 'schedule') view = <Schedule key={revision} appointments={queue.data} action={action} addSlot={() => setDialog('slot')} gap={gap} initialDate={scheduleDate}/>;
+  if (page === 'chat') view = <Chat profile={profile} appointments={shown.data} selectedAppointment={current?.id} focusAppointment={current ?? undefined} visible={dialog === null && document === null && !navOpen} action={action} gap={gap}/>;
+  else if (page === 'rx') view = <Rx profile={profile} appointments={rxCandidates(shown.data, current)} appointment={current} pages={current ? rxByAppointment[current.id] ?? [] : []} setPages={next => { if (current && renderGeneration === runtimeGeneration()) setRx(previous => ({ ...previous, [current.id]: next })); }} select={setActive} action={action} complete={startCompletion} back={() => go('telehealth')} history={() => go('consultation-history')}/>;
+  else if (page === 'schedule') view = <Schedule key={revision} appointments={shown.data} action={action} addSlot={() => setDialog('slot')} gap={gap} initialDate={scheduleDate}/>;
   else if (page === 'qna') view = <Qna profile={profile} onChanged={() => void openQuestions.refresh()}/>;
-  else if (page === 'appointments') view = <Appointments queue={queue} action={action} search={search} setSearch={setSearch} addSlot={() => setDialog('slot')} schedule={() => go('schedule')}/>;
-  else if (page === 'dashboard') view = <Dashboard profile={profile} queue={queue} duty={duty} go={go} action={action} openQuestions={openQuestions} search={() => { go('appointments'); window.setTimeout(() => window.document.querySelector<HTMLInputElement>('.am-search input')?.focus(), 50); }}/>;
+  else if (page === 'appointments') view = <Appointments queue={shown} action={action} search={search} setSearch={setSearch} addSlot={() => setDialog('slot')} schedule={() => go('schedule')}/>;
+  else if (page === 'dashboard') view = <Dashboard profile={profile} queue={shown} duty={duty} go={go} action={action} openQuestions={openQuestions} search={() => { go('appointments'); window.setTimeout(() => window.document.querySelector<HTMLInputElement>('.am-search input')?.focus(), 50); }}/>;
   else if (page === 'consultation-history') view = <ConsultationHistory search={search} onDocument={showDocument} action={action}/>;
   else if (page === 'articles') view = <Articles specialty={profile.primary_specialty}/>;
   else if (page === 'settings') view = <Settings profile={profile} photo={photo} onPhotoChanged={() => setPhotoVersion(v => v + 1)} section={settingsSection} onSection={setSettingsSection} onUpdated={setProfile} duty={duty} onDuty={() => void toggleDuty()} onLogout={() => void logout()}/>;
-  else if (page === 'patients') view = <Patients queue={queue} action={action} search={search}/>;
-  else view = <Telehealth appointment={chosen} appointments={liveQueue} select={setActive} profile={profile} photo={photo} action={action} onDocument={showDocument} complete={() => chosen ? setDialog('completion') : gap('Select a consultation before completing it.')} gap={gap}/>;
+  else if (page === 'patients') view = <Patients queue={shown} action={action} search={search}/>;
+  else view = <Telehealth appointment={chosen} appointments={liveQueue} select={setActive} profile={profile} photo={photo} action={action} onDocument={showDocument} complete={startCompletion} gap={gap}/>;
   const pagedList = appointmentPage && page !== 'chat' && page !== 'telehealth' && queue.hasMore;
   const ready = liveQueue.find(a => consultationAction(a) !== null);
 
@@ -133,12 +142,12 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
     </Shell>
     {ready && page !== 'telehealth' && page !== 'chat' && !dialog && <ReadyToast appointment={ready} onStart={() => action(consultationAction(ready)!, ready)} onDetails={() => action('summary', ready)}/>}
     {dialog === 'notifications' && <Drawer title="Notifications" subtitle="Updates about your consultations and account" onClose={close}><Notifications onChanged={() => void unread.refresh()} onOpen={openNotice}/></Drawer>}
-    {dialog === 'summary' && chosen && <Drawer title={titles.summary} subtitle={chosen.appointment_number} onClose={close}><Summary appointment={chosen} history={() => setDialog('history')} documents={() => setDialog('documents')} complete={() => setDialog('completion')} action={action} onDocument={showDocument}/></Drawer>}
+    {dialog === 'summary' && chosen && <Drawer title={titles.summary} subtitle={chosen.appointment_number} onClose={close}><Summary appointment={chosen} history={() => setDialog('history')} documents={() => setDialog('documents')} complete={startCompletion} action={action} onDocument={showDocument}/></Drawer>}
     {dialog === 'history' && chosen && <Drawer title={titles.history} subtitle={`${chosen.patient_display_name} · access tied to ${chosen.appointment_number}`} onClose={close}><History appointment={chosen} onDocument={showDocument}/></Drawer>}
     {dialog === 'documents' && chosen && <Drawer title={titles.documents} subtitle={`${chosen.patient_display_name} · ${chosen.appointment_number}`} onClose={close}><Documents appointment={chosen} onDocument={showDocument}/></Drawer>}
     {dialog && !['notifications', 'summary', 'history', 'documents'].includes(dialog) && <Modal title={titles[dialog]} onClose={close} bare={dialog === 'completion'}>
-      {dialog === 'completion' && chosen && <Completion appointment={chosen} onCompleted={() => void queue.refresh()} onClose={close} onView={() => setDialog('summary')}/>}
-      {dialog === 'slot' && <SlotForm onClose={close} onCreated={date => { setScheduleDate(date); setPage('schedule'); setRevision(r => r + 1); void queue.refresh(); }}/>}
+      {dialog === 'completion' && completing && <Completion key={completing.id} appointment={completing} onCompleted={() => { const id = completing.id; setCompletedIds(ids => ids.includes(id) ? ids : [...ids, id]); void queue.refresh(); }} onClose={close} onView={() => { setActive(completing); setDialog('summary'); }}/>}
+      {dialog === 'slot' && <SlotForm onClose={close} onCreated={date => { setScheduleDate(date); if (page !== 'schedule') window.history.pushState({ doctorWebPage: 'schedule' }, '', '/'); setPage('schedule'); setRevision(r => r + 1); void queue.refresh(); }}/>}
       {dialog === 'gap' && <div className="am-callout blue"><Icon name="info"/><p>{gapMessage}</p></div>}
     </Modal>}
     {document?.current && <DocumentViewer current={document.current} appointmentId={document.appointmentId} document={document.document} onClose={() => setDocument(null)}/>}

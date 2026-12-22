@@ -366,6 +366,11 @@ img { max-width: 100%; }
 .am-controls { position: relative; z-index: 6; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 16px; background: linear-gradient(0deg, rgba(4,24,20,.85), rgba(4,24,20,0)); flex-wrap: wrap; }
 .am-ctrl { width: 50px; height: 50px; border-radius: 50%; border: 0; display: grid; place-items: center; background: rgba(255,255,255,.14); color: #fff; transition: background .15s; }
 .am-ctrl:hover:not(:disabled) { background: rgba(255,255,255,.24); }
+.am-device-panel { position: absolute; right: 16px; bottom: 86px; z-index: 7; width: min(320px, calc(100% - 32px)); display: grid; gap: 10px; padding: 16px; border-radius: 16px; background: #fff; color: var(--am-text); box-shadow: var(--am-shadow-lift); }
+.am-device-panel strong { color: var(--am-ink); font-size: 14px; }
+.am-device-panel label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 700; color: var(--am-ink); }
+.am-device-panel .am-select { width: 100%; }
+.am-device-note { margin: 0; font-size: 12px; color: var(--am-muted); }
 .am-ctrl[aria-pressed="true"] { background: #fff; color: var(--am-forest-2); }
 .am-ctrl.end { width: auto; padding: 0 22px; border-radius: 999px; background: #e0473d; font-weight: 800; gap: 8px; display: inline-flex; align-items: center; }
 .am-ctrl.end:hover:not(:disabled) { background: #c93a31; }
@@ -504,7 +509,8 @@ progress.am-meter { width: 100%; height: 8px; accent-color: var(--am-green); }
 }
 @media (max-width: 640px) {
   .am-grid.stats, .am-grid.three { grid-template-columns: minmax(0, 1fr); }
-  .am-search { display: none; }
+  /* Only the crowded top bar drops its search; page searches stay (bug audit D8). */
+  .am-topbar .am-search { display: none; }
   .am-hero { padding: 22px; }
   .am-details { grid-template-columns: minmax(0, 1fr); gap: 2px 0; }
   .am-details dd { margin-bottom: 10px; }

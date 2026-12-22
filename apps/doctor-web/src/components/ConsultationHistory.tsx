@@ -23,6 +23,9 @@ export function ConsultationHistory({ search, onDocument, action }: { search: st
   const history = useResource<Appointment[]>('doctor/appointments?view=history&limit=100&offset=0');
   const [more, setMore] = useState(true); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const [filter, setFilter] = useState<Filter>('all'); const [query, setQuery] = useState(search); const [from, setFrom] = useState(''); const [to, setTo] = useState('');
+  // Typing in the top-bar search updates this page's search too (bug audit D11).
+  const [seenSearch, setSeenSearch] = useState(search);
+  if (search !== seenSearch) { setSeenSearch(search); setQuery(search); }
   const [selectedId, setSelectedId] = useState<string | null>(null);
   async function loadMore() { if (busy || !history.data) return; setBusy(true); try { const next = await api<Appointment[]>(`doctor/appointments?view=history&limit=100&offset=${history.data.length}`); history.setData(old => [...(old ?? []), ...next]); setMore(next.length === 100); } catch (e) { setError(errorText(e)); } finally { setBusy(false); } }
   const all = useMemo(() => history.data ?? [], [history.data]);

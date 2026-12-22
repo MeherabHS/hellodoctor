@@ -24,3 +24,7 @@ test('the initial mount is allowed to block -- there is no existing view to disr
 test('an explicit user-initiated retry is allowed to block -- the user asked for it', () => {
   assert.equal(restoresSilently('manual-retry'), false);
 });
+
+test('the refresh after submitting documents is silent -- the confirmation stays (D12)', () => {
+  assert.equal(restoresSilently('after-submit'), true);
+});

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useResource } from '../lib/client';
 import { Appointment, Conversation, Profile, RecordDto, consultationAction, consultationIntent, rxDispatchAllowed } from '../lib/contracts';
 import { useAgoraCall } from '../lib/useAgoraCall';
+import { shownDevice, type DeviceKind, type DeviceLists } from '../lib/media-devices';
 import { callStatusText, callStatusTone } from '../lib/call-status';
 import { joinGate, lockedMessage, formatCountdown, eatDateTime, type JoinInfo } from '../lib/join-window';
 import { Avatar, Badge, PageHeader, State, appointmentStatus, demographics } from './Common';
@@ -15,6 +16,8 @@ import { ModalityBadge } from './Dashboard';
 import { ClinicalAction, date, time } from './Queue';
 
 type Tab = 'patient' | 'uploads' | 'chat' | 'history';
+/** Meet-style device choice in the consultation room (product owner, 2026-12-22). */
+const DEVICE_ROWS: [DeviceKind, string, Exclude<keyof DeviceLists, 'unlabelled'>][] = [['microphone', 'Microphone', 'microphones'], ['camera', 'Camera', 'cameras'], ['speaker', 'Speaker', 'speakers']];
 export function Telehealth({ appointment: a, appointments, select, profile, photo, action, onDocument, complete, gap }: {
   appointment: Appointment | null; appointments: Appointment[]; select: (a: Appointment) => void; profile: Profile; photo?: string; action: ClinicalAction;
   onDocument: (appointmentId: string, document: RecordDto, current?: string) => void; complete: () => void; gap: (message: string) => void;
@@ -53,6 +56,13 @@ export function Telehealth({ appointment: a, appointments, select, profile, phot
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
   useEffect(() => { if (call.state.phase === 'connected' && call.state.remotePresent) setConnectedAt(t => t ?? Date.now()); if (!callActive) setConnectedAt(null); }, [call.state.phase, call.state.remotePresent, callActive]);
   const stage = useRef<HTMLDivElement>(null);
+  // The open room is always one of the choices, so the switcher never names
+  // another patient while this one is open (bug audit D10).
+  const rooms = a && !appointments.some(row => row.id === a.id) ? [a, ...appointments] : appointments;
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  // Lists are read when the panel opens and again once a call starts (names appear after permission).
+  const refreshDevices = call.refreshDevices;
+  useEffect(() => { if (devicesOpen) void refreshDevices(); }, [devicesOpen, callActive, refreshDevices]);
   const tone = callStatusTone(call.state.phase, eligible);
   const files = consultationFiles(summary.data);
   const elapsed = connectedAt ? Math.floor((now - connectedAt) / 1000) : 0;
@@ -64,7 +74,7 @@ export function Telehealth({ appointment: a, appointments, select, profile, phot
   const status = appointmentStatus(a);
   return <>
     <PageHeader title="Consultation room" subtitle={<>{a.appointment_number} · {date(a.start_time)}, {time(a.start_time)} – {time(a.end_time)}</>}>
-      {appointments.length > 1 && <label><span className="am-sr">Switch consultation</span><select className="am-select" style={{ minWidth: 240 }} value={a.id} disabled={callActive} onChange={e => { const next = appointments.find(row => row.id === e.target.value); if (next) select(next); }}>{appointments.map(row => <option key={row.id} value={row.id}>{time(row.start_time)} · {row.patient_display_name}</option>)}</select></label>}
+      {rooms.length > 1 && <label><span className="am-sr">Switch consultation</span><select className="am-select" style={{ minWidth: 240 }} value={a.id} disabled={callActive} onChange={e => { const next = rooms.find(row => row.id === e.target.value); if (next) select(next); }}>{rooms.map(row => <option key={row.id} value={row.id}>{time(row.start_time)} · {row.patient_display_name}</option>)}</select></label>}
       <button className="am-btn soft" disabled={!rxDispatchAllowed(a)} title={rxDispatchAllowed(a) ? undefined : 'Available once the consultation has started'} onClick={() => action('rx', a)}><Icon name="rx" size={16}/>Prescription</button>
       <button className="am-btn primary" disabled={!['CONFIRMED', 'WAITING', 'IN_CONSULTATION'].includes(a.status)} onClick={() => { call.leave(); complete(); }}><Icon name="checkCircle" size={16}/>Complete</button>
     </PageHeader>
@@ -72,6 +82,7 @@ export function Telehealth({ appointment: a, appointments, select, profile, phot
       <div ref={stage} className="am-stage">
         <div className="am-stage-top">
           <span className={`am-glass ${tone}`}><i className="am-dot"/>{lockText ?? callStatusText(a, eligible, call.state.phase, call.state.remotePresent)}</span>
+          {callActive && call.state.notice && <span className="am-glass amber" role="status" style={{ maxWidth: 440 }}><i className="am-dot"/>{call.state.notice}</span>}
           {connectedAt && <span className="am-glass red"><i className="am-dot"/>{String(Math.floor(elapsed / 60)).padStart(2, '0')}:{String(elapsed % 60).padStart(2, '0')}</span>}
         </div>
         {call.state.phase === 'connected' && call.state.remotePresent && <div ref={call.remoteVideoRef} className="am-remote"/>}
@@ -84,15 +95,31 @@ export function Telehealth({ appointment: a, appointments, select, profile, phot
               {call.state.error && <p style={{ color: '#fecaca', fontWeight: 600 }}>{call.state.error}</p>}
               {call.state.diagnostic && <p data-testid="call-diagnostic" style={{ fontSize: 12 }}>Diagnostic: {call.state.diagnostic}</p>}
               <button className="am-btn lg" style={{ background: '#fff', color: 'var(--am-green-deep)' }} onClick={call.join}><Icon name="video"/>{call.state.phase === 'failed' ? 'Try joining again' : 'Join video consultation'}</button>
-              <p style={{ fontSize: 13 }}>Your camera and microphone will be requested when you join.</p>
+              <p style={{ fontSize: 13 }}>Your microphone, and your camera if you have one, will be requested when you join.</p>
             </div>
             : <p>{callStatusText(a, eligible, call.state.phase, call.state.remotePresent)}</p>}
         </div>}
         <div className="am-pip">{callActive ? <div ref={call.localVideoRef} className="am-pip-local"/> : <span className="am-avatar lg on-dark">{photo ? <img src={photo} alt=""/> : profile.full_name.trim().split(/\s+/).slice(0, 2).map(x => x[0]).join('').toUpperCase()}</span>}<span className="am-pip-label">You</span></div>
+        {devicesOpen && <div className="am-device-panel" role="group" aria-label="Call devices">
+          <strong>Devices</strong>
+          {DEVICE_ROWS.map(([kind, label, list]) => {
+            const options = call.devices[list];
+            if (kind === 'speaker' && !options.length) return <p key={kind} className="am-device-note">Sound plays on your system speaker; this browser cannot choose one.</p>;
+            return <label key={kind}><span>{label}</span>
+              <select className="am-select" value={shownDevice(options, callActive ? call.inUse[kind] : undefined, call.chosen[kind])} onChange={e => call.chooseDevice(kind, e.target.value)}>
+                <option value="">Browser default</option>
+                {options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+              </select>
+            </label>;
+          })}
+          {call.devices.unlabelled && <p className="am-device-note">Device names appear after you allow the microphone and camera.</p>}
+          <button className="am-btn soft sm" onClick={() => setDevicesOpen(false)}>Done</button>
+        </div>}
         <div className="am-controls">
           <button className="am-ctrl" disabled={!callActive} aria-pressed={!call.state.micEnabled} aria-label={call.state.micEnabled ? 'Mute microphone' : 'Unmute microphone'} title={call.state.micEnabled ? 'Mute' : 'Unmute'} onClick={call.toggleMic}><Icon name={call.state.micEnabled ? 'mic' : 'micOff'} size={21}/></button>
           <button className="am-ctrl" disabled={!callActive} aria-pressed={!call.state.cameraEnabled} aria-label={call.state.cameraEnabled ? 'Turn camera off' : 'Turn camera on'} title={call.state.cameraEnabled ? 'Camera off' : 'Camera on'} onClick={call.toggleCamera}><Icon name={call.state.cameraEnabled ? 'video' : 'videoOff'} size={21}/></button>
           <button className="am-ctrl" disabled={!callActive} aria-pressed={call.state.screenSharing} aria-label={call.state.screenSharing ? 'Stop sharing screen' : 'Share screen'} title="Share screen" onClick={call.toggleScreenShare}><Icon name="screen" size={21}/></button>
+          <button className="am-ctrl" aria-expanded={devicesOpen} aria-label="Choose microphone, camera and speaker" title="Devices" onClick={() => setDevicesOpen(open => !open)}><Icon name="settings" size={20}/></button>
           <button className="am-ctrl" aria-label="Full screen" title="Full screen" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); else void stage.current?.requestFullscreen?.(); }}><Icon name="fullscreen" size={20}/></button>
           <button className="am-ctrl end" disabled={!callActive} onClick={() => call.leave()}><Icon name="phoneOff" size={19}/>Leave call</button>
         </div>

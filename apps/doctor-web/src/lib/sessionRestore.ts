@@ -15,8 +15,10 @@
 // `/doctor/profile` 401 every time too. Only the initial mount and an
 // explicit user-initiated retry (the "Restore session" button) legitimately
 // have no existing view to preserve, so only those may block.
-export type RestoreTrigger = 'mount' | 'visibility-regained' | 'reconnected' | 'manual-retry';
+// A refresh right after the doctor submits documents is silent too, so the
+// "Documents submitted" confirmation stays on screen (bug audit D12).
+export type RestoreTrigger = 'mount' | 'visibility-regained' | 'reconnected' | 'manual-retry' | 'after-submit';
 
 export function restoresSilently(trigger: RestoreTrigger): boolean {
-  return trigger === 'visibility-regained' || trigger === 'reconnected';
+  return trigger === 'visibility-regained' || trigger === 'reconnected' || trigger === 'after-submit';
 }
