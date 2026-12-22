@@ -1454,6 +1454,15 @@ pub async fn run_rx_window_closing_pass(
 struct GreetingRecipient {
     user_id: UserId,
     language: String,
+}
+
+/// A daily greeting's recipient, with the name the greeting uses. Kept apart
+/// from [`GreetingRecipient`], which the holiday, new-article and
+/// health-education passes read without a `name` column.
+#[derive(Debug, sqlx::FromRow)]
+struct NamedRecipient {
+    user_id: UserId,
+    language: String,
     name: String,
 }
 
@@ -1482,7 +1491,7 @@ pub async fn run_greeting_pass(state: &AppState, now: DateTime<Utc>) -> Result<(
 
     // A blank name never happens for these profiles (all require one), but
     // a greeting must never read "Good morning, !": a friendly word instead.
-    let doctors: Vec<GreetingRecipient> = sqlx::query_as(
+    let doctors: Vec<NamedRecipient> = sqlx::query_as(
         "SELECT d.user_id, u.preferred_language AS language, \
                 COALESCE(NULLIF(regexp_replace(btrim(d.full_name), '^.*\\s', ''), ''), \
                          CASE WHEN u.preferred_language = 'sw' THEN 'rafiki' ELSE 'friend' END) AS name \
@@ -1524,7 +1533,7 @@ pub async fn run_greeting_pass(state: &AppState, now: DateTime<Utc>) -> Result<(
     // Self-profile, non-placeholder patients only — a dependent has no
     // login of their own to greet, and a still-placeholder profile belongs
     // to an account that never finished even the basic onboarding step.
-    let patients: Vec<GreetingRecipient> = sqlx::query_as(
+    let patients: Vec<NamedRecipient> = sqlx::query_as(
         "SELECT p.user_id, u.preferred_language AS language, \
                 COALESCE(NULLIF(split_part(btrim(p.full_name), ' ', 1), ''), \
                          CASE WHEN u.preferred_language = 'sw' THEN 'rafiki' ELSE 'friend' END) AS name \
@@ -1564,7 +1573,7 @@ pub async fn run_greeting_pass(state: &AppState, now: DateTime<Utc>) -> Result<(
     )
     .await?;
 
-    let peers: Vec<GreetingRecipient> = sqlx::query_as(
+    let peers: Vec<NamedRecipient> = sqlx::query_as(
         "SELECT r.user_id, u.preferred_language AS language, \
                 COALESCE(NULLIF(split_part(btrim(r.full_name), ' ', 1), ''), \
                          CASE WHEN u.preferred_language = 'sw' THEN 'rafiki' ELSE 'friend' END) AS name \
@@ -1600,7 +1609,7 @@ pub async fn run_greeting_pass(state: &AppState, now: DateTime<Utc>) -> Result<(
 /// Nairobi day. The fallback texts are used only if a template row is missing.
 async fn send_greetings(
     state: &AppState,
-    recipients: Vec<GreetingRecipient>,
+    recipients: Vec<NamedRecipient>,
     template_key: &str,
     notification_type: &str,
     fallback_title: &str,

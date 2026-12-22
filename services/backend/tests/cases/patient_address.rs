@@ -81,3 +81,100 @@ async fn patient_registration_requires_and_stores_residential_address(pool: PgPo
     .await;
     assert_eq!(too_short.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+/// Bug audit F9 (2026-12-22): emptying an optional field on the profile form
+/// was ignored, so a blood group, weight or emergency contact could never be
+/// removed. `clear` names the optional fields to empty; nothing else can be
+/// cleared, and a rejected request changes nothing.
+#[sqlx::test(migrations = "./migrations")]
+async fn patient_can_clear_optional_profile_fields(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let login = seed_patient_email_login(&app, &pool).await;
+    let token = login["access_token"].as_str().unwrap().to_string();
+    let patch = |body: serde_json::Value| {
+        let app = app.clone();
+        let token = token.clone();
+        async move {
+            send(
+                &app,
+                "PATCH",
+                "/api/v1/patients/me",
+                Some(&token),
+                Some(&body),
+                None,
+            )
+            .await
+            .status()
+        }
+    };
+
+    let filled = serde_json::json!({
+        "blood_group": "O+",
+        "weight_kg": "61.5",
+        "emergency_contact_phone": "+254711223344",
+        "emergency_contact_relation": "Sister"
+    });
+    assert_eq!(patch(filled).await, StatusCode::OK);
+    let me = json_body(get(&app, "/api/v1/patients/me", Some(&token)).await).await;
+    assert_eq!(me["data"]["blood_group"], "O+");
+    assert_eq!(me["data"]["emergency_contact_phone"], "+254711223344");
+    let name = me["data"]["full_name"].clone();
+    let profile_id = me["data"]["id"].as_str().unwrap().parse::<Uuid>().unwrap();
+
+    for bad in [
+        serde_json::json!({"clear": ["full_name"]}),
+        serde_json::json!({"clear": ["residential_address"]}),
+        serde_json::json!({"clear": ["date_of_birth"]}),
+        serde_json::json!({"blood_group": "A+", "clear": ["blood_group"]}),
+        serde_json::json!({"emergency_contact_relation": "Aunt", "clear": ["nonsense"]}),
+    ] {
+        assert_eq!(
+            patch(bad.clone()).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{bad} must be rejected"
+        );
+    }
+    let me = json_body(get(&app, "/api/v1/patients/me", Some(&token)).await).await;
+    assert_eq!(
+        me["data"]["blood_group"], "O+",
+        "a rejected request changes nothing"
+    );
+    assert_eq!(me["data"]["emergency_contact_relation"], "Sister");
+
+    let cleared = serde_json::json!({
+        "emergency_contact_relation": "Brother",
+        "clear": ["blood_group", "weight_kg", "emergency_contact_phone"]
+    });
+    assert_eq!(patch(cleared.clone()).await, StatusCode::OK);
+    // Sending the same request again is harmless.
+    assert_eq!(patch(cleared).await, StatusCode::OK);
+    let me = json_body(get(&app, "/api/v1/patients/me", Some(&token)).await).await;
+    assert!(me["data"]["blood_group"].is_null());
+    assert!(me["data"]["weight_kg"].is_null());
+    assert!(me["data"]["emergency_contact_phone"].is_null());
+    assert_eq!(me["data"]["emergency_contact_relation"], "Brother");
+    assert_eq!(
+        me["data"]["full_name"], name,
+        "required fields are untouched"
+    );
+
+    // The stored row agrees with what the API reports.
+    let stored: String = sqlx::query_scalar(
+        "SELECT concat_ws('|', COALESCE(blood_group, '-'), COALESCE(weight_kg::text, '-'), \
+         COALESCE(emergency_contact_phone, '-'), emergency_contact_relation) \
+         FROM patient_profiles WHERE id = $1",
+    )
+    .bind(profile_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, "-|-|-|Brother");
+
+    // A patch without `clear` (every app released before this fix) still
+    // leaves missing fields as they are.
+    let only_blood_group = serde_json::json!({"blood_group": "B-"});
+    assert_eq!(patch(only_blood_group).await, StatusCode::OK);
+    let me = json_body(get(&app, "/api/v1/patients/me", Some(&token)).await).await;
+    assert_eq!(me["data"]["blood_group"], "B-");
+    assert_eq!(me["data"]["emergency_contact_relation"], "Brother");
+}
