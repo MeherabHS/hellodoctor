@@ -110,4 +110,24 @@ void main() {
     expect(sent.single.containsKey('clear'), isFalse);
     expect(sent.single['blood_group'], 'O+');
   });
+
+  // F18 (bug audit 2026-12-22): a save that worked was reported as failed
+  // when reading the profile back failed.
+  test('a saved profile is not reported failed when the re-read fails',
+      () async {
+    final sent = <Map<String, dynamic>>[];
+    final cubit = ProfileCubit(_ReadFailsRepository(sent));
+    addTearDown(cubit.close);
+    expect(await cubit.save(bloodGroup: 'A+'), isTrue);
+    expect(sent.single['blood_group'], 'A+');
+    expect(cubit.state.saving, isFalse);
+    expect(cubit.state.error, isNull);
+  });
+}
+
+class _ReadFailsRepository extends _RecordingRepository {
+  _ReadFailsRepository(super.sent);
+  @override
+  Future<PatientProfileDto> profile() async =>
+      throw const ApiException(null, 'Network down');
 }

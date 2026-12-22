@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/l10n/app_words.dart';
 import 'dart:async';
 
 import 'package:flutter/widgets.dart' show WidgetsBinding, AppLifecycleState;
@@ -160,7 +161,10 @@ class NotificationCubit extends Cubit<NotificationState> {
       emit(state.copyWith(
         loading: false,
         refreshing: false,
-        error: _message(e, 'Unable to load notifications.'),
+        error: _message(
+            e,
+            say((t) => t.errNotificationsLoad,
+                'Unable to load notifications.')),
       ));
     } finally {
       _loadInFlight = false;
@@ -219,7 +223,10 @@ class NotificationCubit extends Cubit<NotificationState> {
     } catch (e) {
       if (!isClosed) {
         emit(state.copyWith(
-            error: _message(e, 'Unable to load earlier notifications.')));
+            error: _message(
+                e,
+                say((t) => t.errNotificationsLoadOlder,
+                    'Unable to load earlier notifications.'))));
       }
     } finally {
       _olderBusy = false;
@@ -364,7 +371,10 @@ class NotificationCubit extends Cubit<NotificationState> {
         busy: false,
         items: previousItems,
         unreadCount: previousUnread,
-        error: _message(e, 'Could not mark all notifications as read.'),
+        error: _message(
+            e,
+            say((t) => t.errNotificationsMarkAll,
+                'Could not mark all notifications as read.')),
       ));
     }
   }

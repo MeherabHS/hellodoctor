@@ -197,6 +197,18 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
     });
   }
 
+  /// Runs a picker. A refusal or plugin error (camera permission denied, no
+  /// camera, unreadable file) shows a message instead of failing silently
+  /// (bug audit F22).
+  Future<void> _pick(Future<void> Function() pick) async {
+    try {
+      await pick();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _error = AppLocalizations.of(context).intakePickFailed);
+    }
+  }
+
   Future<void> _pickGallery() async {
     final picked = await ImagePicker()
         .pickMultiImage(imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
@@ -318,7 +330,7 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         InkWell(
-                          onTap: _canChange ? _pickGallery : null,
+                          onTap: _canChange ? () => _pick(_pickGallery) : null,
                           borderRadius:
                               BorderRadius.circular(PatientTokens.cardRadius),
                           child: Container(
@@ -351,7 +363,8 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
                         Row(children: [
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: _canChange ? _pickCamera : null,
+                              onPressed:
+                                  _canChange ? () => _pick(_pickCamera) : null,
                               icon: const Icon(Icons.camera_alt_outlined,
                                   size: 16),
                               label: Text(l10n.cameraButton),
@@ -360,7 +373,8 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: _canChange ? _pickPdf : null,
+                              onPressed:
+                                  _canChange ? () => _pick(_pickPdf) : null,
                               icon: const Icon(Icons.picture_as_pdf_outlined,
                                   size: 16),
                               label: Text(l10n.pdfButton),

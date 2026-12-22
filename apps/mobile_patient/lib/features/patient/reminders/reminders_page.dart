@@ -118,11 +118,15 @@ class RemindersPage extends StatefulWidget {
       required this.nav,
       required this.userId,
       this.store,
-      this.scheduler});
+      this.scheduler,
+      this.clock});
   final PatientShellNav nav;
   final String userId;
   final ReminderStore? store;
   final ReminderScheduler? scheduler;
+
+  /// The time source (tests); the device clock by default.
+  final DateTime Function()? clock;
   @override
   State<RemindersPage> createState() => _RemindersPageState();
 }
@@ -132,10 +136,28 @@ class _RemindersPageState extends State<RemindersPage>
   RemindersCubit? _cubit;
   int _tab = 0;
 
+  /// Rebuilds at each minute boundary while the app is in front, so
+  /// "rings in ..." and the Upcoming/Past split follow the clock while the
+  /// screen stays open (bug audit F29: both froze at the last rebuild).
+  Timer? _minute;
+
+  void _tickEachMinute() {
+    _minute?.cancel();
+    final now = (widget.clock ?? DateTime.now)();
+    final toNext = const Duration(minutes: 1) -
+        Duration(seconds: now.second, milliseconds: now.millisecond);
+    _minute = Timer(toNext, () {
+      if (!mounted) return;
+      setState(() {});
+      _tickEachMinute();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _tickEachMinute();
   }
 
   /// Coming back from the system "Alarms & reminders" page: show the new
@@ -144,6 +166,10 @@ class _RemindersPageState extends State<RemindersPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_cubit?.refreshAlarmAccess());
+      setState(() {});
+      _tickEachMinute();
+    } else {
+      _minute?.cancel();
     }
   }
 
@@ -154,13 +180,15 @@ class _RemindersPageState extends State<RemindersPage>
         userId: widget.userId,
         store: widget.store ?? SecureReminderStore(),
         scheduler: widget.scheduler ?? LocalReminderScheduler(),
-        text: reminderAlertText(AppLocalizations.of(context)))
+        text: reminderAlertText(AppLocalizations.of(context)),
+        clock: widget.clock)
       ..load();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _minute?.cancel();
     _cubit?.close();
     super.dispose();
   }

@@ -20,7 +20,8 @@ class ProfileRepository {
   void requireOnline() {
     if (isOffline) {
       throw const ApiException(
-          null, 'Internet connection is required for this action.');
+          null, 'Internet connection is required for this action.',
+          clientKind: 'NEEDS_INTERNET');
     }
   }
 

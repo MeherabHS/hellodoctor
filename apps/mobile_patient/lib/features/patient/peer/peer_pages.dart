@@ -9,6 +9,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/network/screen_refresh.dart';
 import '../../../core/l10n/kenya_time.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/chat_live.dart';
@@ -1011,29 +1012,41 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
   /// The send button shows the success check for a moment (premium A4).
   bool _justSent = false;
   Timer? _sentTimer;
-  Timer? _poll;
+  late final ScreenRefresh _refresh;
   late final LiveChatHook _live;
+
+  /// New messages arrived while the chat was not on screen; they are marked
+  /// read once it is.
+  bool _readPending = false;
 
   @override
   void initState() {
     super.initState();
-    _load();
-    // Every 10 s, or every 30 s while live nudges arrive (a nudge for this
-    // chat fetches it at once).
-    _poll = Timer.periodic(const Duration(seconds: 10), (timer) {
-      if (_live.live && timer.tick % 3 != 0) return;
-      _load(quiet: true);
-    });
+    // A live nudge for this chat fetches it at once.
     _live = LiveChatHook(
         wants: (nudge) => nudge.concerns(widget.chatId),
-        onNudge: () => _load(quiet: true));
+        onNudge: () => unawaited(_refresh.run().catchError((Object _) {})));
+    // Every 10 s, or every 30 s while live nudges arrive, and only while
+    // this chat is on screen: behind another page or with the app in the
+    // background it neither polls nor marks messages read (bug audit F13).
+    _refresh = ScreenRefresh(() => _load(quiet: true),
+        interval: const Duration(seconds: 10),
+        intervalFor: () => _live.pollEvery(const Duration(seconds: 10)),
+        networkChanges: widget.repo.connectivity?.changes);
+    _load();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _refresh.attach(context);
   }
 
   @override
   void dispose() {
     _sentTimer?.cancel();
     _live.dispose();
-    _poll?.cancel();
+    _refresh.dispose();
     _text.dispose();
     _scroll.dispose();
     super.dispose();
@@ -1054,11 +1067,16 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
         _messages = list;
         _error = null;
       });
-      if (grew) {
-        _toBottom();
-        try {
-          await widget.repo.markRead(widget.chatId);
-        } catch (_) {}
+      if (grew) _toBottom();
+      if (grew || _readPending) {
+        if (_refresh.visible) {
+          _readPending = false;
+          try {
+            await widget.repo.markRead(widget.chatId);
+          } catch (_) {}
+        } else {
+          _readPending = true;
+        }
       }
     } catch (e) {
       if (mounted && !quiet) setState(() => _error = e);

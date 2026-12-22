@@ -24,7 +24,8 @@ class BookingRepository {
   void requireOnline() {
     if (isOffline) {
       throw const ApiException(
-          null, 'Internet connection is required for this action.');
+          null, 'Internet connection is required for this action.',
+          clientKind: 'NEEDS_INTERNET');
     }
   }
 
@@ -174,13 +175,17 @@ class BookingRepository {
 
   /// `GET /patients/me/appointments?status=…` — consultation history.
   /// [status] is `upcoming` or `past`; no caching (history drives routing).
+  /// One page of consultation history; a full page means there may be more.
+  static const historyPageSize = 100;
+
   Future<List<AppointmentSummaryDto>> myAppointments(String status,
-      {String? profileId}) async {
+      {String? profileId, int offset = 0}) async {
     try {
       requireOnline();
       final raw = _data(await api.get('/patients/me/appointments', query: {
         'status': status,
-        'limit': 100,
+        'limit': historyPageSize,
+        if (offset > 0) 'offset': offset,
         if (profileId != null) 'profile_id': profileId,
       }));
       return (raw as List)

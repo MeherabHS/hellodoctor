@@ -336,8 +336,10 @@ class _PatientChatPageState extends State<PatientChatPage> {
                                     ? null
                                     : _cubit.loadOlder,
                                 child: Text(state.loadingOlder
-                                    ? 'Loading history...'
-                                    : 'Load earlier messages'))
+                                    ? AppLocalizations.of(context)
+                                        .chatLoadingHistory
+                                    : AppLocalizations.of(context)
+                                        .chatLoadEarlier))
                             : const SizedBox.shrink();
                       }
                       final m = state.messages[state.messages.length - 1 - i];
@@ -466,7 +468,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
                       ),
                       const SizedBox(width: 8),
                       IconButton.filled(
-                          tooltip: 'Send message',
+                          tooltip: AppLocalizations.of(context).chatSendMessage,
                           onPressed: state.sending || _input.text.trim().isEmpty
                               ? null
                               : _send,
@@ -742,7 +744,8 @@ class _ChatBubble extends StatelessWidget {
                   Icon(Icons.description_outlined, color: text, size: 20),
                   const SizedBox(width: 8),
                   Flexible(
-                      child: Text('Clinical image',
+                      child: Text(
+                          AppLocalizations.of(context).clinicalImageTitle,
                           style: TextStyle(
                               color: text, fontWeight: FontWeight.w600))),
                 ]),
@@ -754,7 +757,8 @@ class _ChatBubble extends StatelessWidget {
                     onPressed: onViewAttachment,
                     style: TextButton.styleFrom(
                         foregroundColor: text, minimumSize: const Size(48, 48)),
-                    child: const Text('View image')),
+                    child:
+                        Text(AppLocalizations.of(context).clinicalImageView)),
               ],
               const SizedBox(height: 4),
               Row(mainAxisSize: MainAxisSize.min, children: [

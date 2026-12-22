@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/l10n/kenya_time.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -102,8 +103,10 @@ class _ConsultCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final start = appointment.startTime;
-    final time = formatTimeEat(start);
+    // Day, month and time all in Kenyan time (bug audit F26: the date came
+    // from the raw instant, so 00:00-02:59 EAT showed the day before).
+    final start = kenyaTime(appointment.startTime);
+    final time = formatTimeEat(appointment.startTime);
     return PatientCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (appointment.hasActiveConsultation)
@@ -117,16 +120,16 @@ class _ConsultCard extends StatelessWidget {
               child: Row(children: [
                 const Icon(Icons.videocam, color: Color(0xFF166534)),
                 const SizedBox(width: 8),
-                const Expanded(
-                    child: Text('Active Consultation',
-                        style: TextStyle(
+                Expanded(
+                    child: Text(l10n.homeActiveConsultation,
+                        style: const TextStyle(
                             color: Color(0xFF166534),
                             fontWeight: FontWeight.w800))),
                 FilledButton(
                     style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFF16A34A)),
                     onPressed: onOpen,
-                    child: const Text('Rejoin'))
+                    child: Text(l10n.homeRejoin))
               ])),
         Row(children: [
           DoctorPhotoAvatar(
@@ -170,11 +173,11 @@ class _ConsultCard extends StatelessWidget {
               child: Text(
                   appointment.doctorPresent == false &&
                           appointment.patientPresent == true
-                      ? 'Doctor is reconnecting. Your consultation remains active.'
+                      ? l10n.homeDoctorReconnecting
                       : appointment.doctorPresent == true &&
                               appointment.patientPresent == false
-                          ? 'You are disconnected. Rejoin to continue the consultation.'
-                          : 'The room is empty. Either participant can rejoin now.',
+                          ? l10n.homeYouDisconnected
+                          : l10n.homeRoomEmpty,
                   style: const TextStyle(
                       color: Color(0xFF166534),
                       fontSize: 11,

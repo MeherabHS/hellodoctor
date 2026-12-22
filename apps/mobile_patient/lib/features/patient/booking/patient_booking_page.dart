@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'package:intl/intl.dart';
 import '../../../core/network/availability_refresh.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -381,7 +382,6 @@ class _DateSlider extends StatelessWidget {
   const _DateSlider({required this.state, required this.cubit});
   final BookingState state;
   final BookingCubit cubit;
-  static const _days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
   @override
   Widget build(BuildContext context) => SizedBox(
@@ -393,7 +393,9 @@ class _DateSlider extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: _DateCard(
-                  label: _days[date.weekday % 7],
+                  label:
+                      DateFormat.E(Localizations.localeOf(context).toString())
+                          .format(date),
                   day: date.day,
                   selected: state.selectedDate == date,
                   onTap: () => cubit.selectDate(date),

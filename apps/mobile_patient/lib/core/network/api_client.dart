@@ -148,6 +148,7 @@ enum ApiText {
   offline,
   cancelled,
   sessionRenewed,
+  needsInternet,
 }
 
 class ApiException implements Exception {
@@ -216,6 +217,8 @@ class ApiException implements Exception {
             return _say(ApiText.cancelled, message);
           case 'UNREACHABLE':
             return _say(ApiText.unreachable, message);
+          case 'NEEDS_INTERNET':
+            return _say(ApiText.needsInternet, message);
         }
         return message.isNotEmpty
             ? message

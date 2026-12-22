@@ -19,4 +19,5 @@ String apiText(AppLocalizations t, ApiText text) => switch (text) {
       ApiText.offline => t.apiOffline,
       ApiText.cancelled => t.apiCancelled,
       ApiText.sessionRenewed => t.apiSessionRenewed,
+      ApiText.needsInternet => t.apiNeedsInternet,
     };

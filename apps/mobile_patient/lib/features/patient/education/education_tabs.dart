@@ -66,14 +66,21 @@ class _EduTabFeedState extends State<EduTabFeed> {
               child: Center(child: CircularProgressIndicator()));
         }
         if (_feed.failed && _feed.items.isEmpty) {
-          return EduErrorPanel(onRetry: () => _feed.load(language: _language!));
+          return EduErrorPanel(onRetry: _retryFailed);
         }
+        // Quizzes come from two requests; a failed standalone request is an
+        // error, not "no quizzes" (bug audit F16).
+        final standaloneFailed =
+            standalone != null && standalone.failed && standalone.items.isEmpty;
         final items = videos
             ? _feed.items.where((a) => a.isVideo).toList()
             : [
                 ...?standalone?.items.where((a) => a.quiz != null),
                 ..._feed.items.where((a) => a.quiz != null),
               ];
+        if (items.isEmpty && standaloneFailed) {
+          return EduErrorPanel(onRetry: _retryFailed);
+        }
         if (items.isEmpty && !_feed.hasMore) {
           return videos
               ? EduEmptyCard(
@@ -88,6 +95,14 @@ class _EduTabFeedState extends State<EduTabFeed> {
                   body: l.eduNoQuizzesBody);
         }
         return Column(children: [
+          if (standaloneFailed)
+            Row(key: const ValueKey('edu-quizzes-partial'), children: [
+              Expanded(
+                  child: Text(l.eduLoadError,
+                      style: const TextStyle(
+                          fontSize: 12.5, color: EduColors.meta))),
+              TextButton(onPressed: _retryFailed, child: Text(l.eduRetry)),
+            ]),
           const Divider(height: 1, color: EduColors.divider),
           for (final a in items)
             if (videos)
@@ -121,6 +136,13 @@ class _EduTabFeedState extends State<EduTabFeed> {
         ]);
       },
     );
+  }
+
+  /// Reloads whichever request failed.
+  void _retryFailed() {
+    final language = _language!;
+    if (_feed.failed) _feed.load(language: language);
+    if (_standalone?.failed ?? false) _standalone!.load(language: language);
   }
 
   String _art(String? topicKey) =>

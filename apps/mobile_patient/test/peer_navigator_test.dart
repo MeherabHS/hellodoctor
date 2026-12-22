@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile_patient/core/l10n/kenya_time.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
+import 'package:hellodoctor_mobile_patient/core/network/screen_refresh.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_repository.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/modules/patient_modules.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/peer/peer_pages.dart';
@@ -278,6 +280,46 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  // F13 (bug audit 2026-12-22): the peer chat polled every 10 s and marked
+  // messages read while another page covered it.
+  testWidgets('peer chat stops polling behind another page, resumes on return',
+      (tester) async {
+    final repo = _CountingRepo();
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+        navigatorKey: navigator,
+        navigatorObservers: [screenRouteObserver],
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: PatientPeerChatPage(
+            repo: repo,
+            bookingRepo: BookingRepository(_api()),
+            chatId: 'c2',
+            requestId: 'r2',
+            peerName: 'Neema K.',
+            requestStatus: 'ACCEPTED',
+            myUserId: 'me')));
+    await tester.pumpAndSettle();
+    expect(repo.loads, 1);
+    expect(repo.reads, 1);
+
+    unawaited(navigator.currentState!
+        .push(MaterialPageRoute<void>(builder: (_) => const Scaffold())));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 45));
+    expect(repo.loads, 1, reason: 'no polling while covered');
+    expect(repo.reads, 1, reason: 'nothing marked read while covered');
+
+    navigator.currentState!.pop();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
+    expect(repo.loads, greaterThan(1), reason: 'polls again once in front');
+    expect(repo.reads, greaterThan(1));
+    // Let the new rows' photo requests settle, then stop the poll.
+    await tester.pump(const Duration(milliseconds: 10));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
       'peer chat matches the reference: header, banner, day chip, ticks, '
       'sending appends', (tester) async {
@@ -397,4 +439,26 @@ class _ReferralRepo extends _Repo {
           },
         }),
       ];
+}
+
+/// Every load returns one more message, so each load counts as new.
+class _CountingRepo extends _Repo {
+  int loads = 0;
+  int reads = 0;
+  @override
+  Future<List<PeerChatMessageDto>> messages(String chatId) async {
+    loads++;
+    return [
+      for (var i = 0; i < loads; i++)
+        PeerChatMessageDto(
+            id: 'm$i',
+            senderId: 'peer-user',
+            content: 'Message $i',
+            sentAt: DateTime.now(),
+            hasImage: false),
+    ];
+  }
+
+  @override
+  Future<void> markRead(String chatId) async => reads++;
 }

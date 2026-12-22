@@ -1,5 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -179,11 +181,12 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
         description: l.moduleRemindersDesc,
         availableOffline: true,
         id: 'reminders',
-        open: (c) {
+        open: (c) async {
           // Reminders are stored per account, so the account id is required.
-          final userId = c.read<ProfileCubit>().state.profile?.userId;
-          if (userId == null || userId.isEmpty) return;
-          push(c, RemindersPage(nav: nav, userId: userId));
+          final userId = await profileUserId(c);
+          if (userId != null && c.mounted) {
+            push(c, RemindersPage(nav: nav, userId: userId));
+          }
         }),
     PatientModule(
         icon: Icons.description_rounded,
@@ -414,4 +417,28 @@ class AfyaModuleRow extends StatelessWidget {
           ]),
         ),
       );
+}
+
+/// The signed-in account's id, loading the profile first if it has not
+/// loaded yet (it reads its cache, so this works offline once it has loaded
+/// before). If it still cannot load, says so and returns null (bug audit
+/// F24: the Reminders tile silently did nothing).
+Future<String?> profileUserId(BuildContext context) async {
+  final profiles = context.read<ProfileCubit>();
+  String? idOf(ProfileState s) {
+    final id = s.profile?.userId;
+    return id == null || id.isEmpty ? null : id;
+  }
+
+  final now = idOf(profiles.state);
+  if (now != null) return now;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final notLoaded = AppLocalizations.of(context).profileNotLoadedYet;
+  final settled = profiles.stream
+      .firstWhere((s) => idOf(s) != null || (!s.loading && s.error != null))
+      .timeout(const Duration(seconds: 20), onTimeout: () => profiles.state);
+  unawaited(profiles.load());
+  final id = idOf(await settled);
+  if (id == null) messenger?.showSnackBar(SnackBar(content: Text(notLoaded)));
+  return id;
 }

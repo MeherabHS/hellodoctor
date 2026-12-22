@@ -207,7 +207,8 @@ class PatientPeerRepository {
   void _online() {
     if (connectivity?.isOffline == true) {
       throw const ApiException(
-          null, 'Internet connection is required for this action.');
+          null, 'Internet connection is required for this action.',
+          clientKind: 'NEEDS_INTERNET');
     }
   }
 

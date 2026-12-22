@@ -155,13 +155,6 @@ class ProfileCubit extends Cubit<ProfileState> {
         residentialAddress: residentialAddress,
         clear: clear,
       );
-      final profile = await repo.profile();
-      if (isClosed) return true;
-      emit(state.copyWith(
-          saving: false,
-          profile: profile,
-          lastUpdatedAt: DateTime.now().toUtc()));
-      return true;
     } catch (e) {
       if (isClosed) return false;
       emit(state.copyWith(
@@ -172,6 +165,20 @@ class ProfileCubit extends Cubit<ProfileState> {
                   'Unable to save your profile.'))));
       return false;
     }
+    // Saved. Reading it back is separate: if that fails, the save still
+    // succeeded and is not reported as a failure (bug audit F18); the next
+    // load shows the new values.
+    try {
+      final profile = await repo.profile();
+      if (isClosed) return true;
+      emit(state.copyWith(
+          saving: false,
+          profile: profile,
+          lastUpdatedAt: DateTime.now().toUtc()));
+    } catch (_) {
+      if (!isClosed) emit(state.copyWith(saving: false));
+    }
+    return true;
   }
 
   /// Loads (or reloads, e.g. after an upload/removal) the caller's own

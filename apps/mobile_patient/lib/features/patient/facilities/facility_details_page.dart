@@ -53,7 +53,9 @@ class _FacilityDetailsPageState extends State<FacilityDetailsPage> {
     } catch (_) {
       // Keep the list's copy; it is still published data.
     }
-    _schedule();
+    // Not after the page closed: that would leave a timer running for a
+    // page that is gone (bug audit F28).
+    if (mounted) _schedule();
   }
 
   void _schedule() {

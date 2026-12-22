@@ -42,6 +42,15 @@ class PatientDirectoryPage extends StatefulWidget {
 class _PatientDirectoryPageState extends State<PatientDirectoryPage> {
   late final DirectoryCubit _cubit;
 
+  /// Held so Reset filters also empties the visible search box (bug audit
+  /// F20: the search was reset but its text stayed).
+  final _search = TextEditingController();
+
+  void _resetFilters() {
+    _search.clear();
+    _cubit.resetFilters();
+  }
+
   static const specialties = [
     'all',
     'Internal Medicine',
@@ -66,6 +75,7 @@ class _PatientDirectoryPageState extends State<PatientDirectoryPage> {
 
   @override
   void dispose() {
+    _search.dispose();
     _cubit.close();
     super.dispose();
   }
@@ -119,6 +129,7 @@ class _PatientDirectoryPageState extends State<PatientDirectoryPage> {
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 20),
                           child: TextField(
+                              controller: _search,
                               onChanged: _cubit.setSearch,
                               decoration: InputDecoration(
                                   hintText: AppLocalizations.of(context)
@@ -176,7 +187,8 @@ class _PatientDirectoryPageState extends State<PatientDirectoryPage> {
                 children: specialties
                     .map((s) => ListTile(
                         title: Text(s == 'all'
-                            ? 'All specialties'
+                            ? AppLocalizations.of(context)
+                                .directoryAllSpecialties
                             : patientSpecialtyLabel(
                                 AppLocalizations.of(context), s)),
                         trailing: state.specialty == s
@@ -243,7 +255,7 @@ class _PatientDirectoryPageState extends State<PatientDirectoryPage> {
       return ErrorPanel(state.error!, onRetry: _cubit.load);
     }
     final visible = state.visible;
-    if (visible.isEmpty) return _DirectoryEmpty(onReset: _cubit.resetFilters);
+    if (visible.isEmpty) return _DirectoryEmpty(onReset: _resetFilters);
     return ListView(
         padding: const EdgeInsets.fromLTRB(20, 6, 20, 28),
         children: [
@@ -258,7 +270,7 @@ class _PatientDirectoryPageState extends State<PatientDirectoryPage> {
                 state.modalityTab != 'all' ||
                 state.onDutyOnly)
               TextButton(
-                  onPressed: _cubit.resetFilters,
+                  onPressed: _resetFilters,
                   child:
                       Text(AppLocalizations.of(context).discoveryResetFilters))
           ]),

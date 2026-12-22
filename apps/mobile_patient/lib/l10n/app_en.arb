@@ -3231,5 +3231,65 @@
   "dataRightsSubmit": "Submit request",
   "dataRightsTellUs": "Tell us what you need.",
   "dataRightsSent": "Request sent. You can follow it below.",
-  "dataRightsYourRequests": "Your requests"
+  "dataRightsYourRequests": "Your requests",
+  "apiNeedsInternet": "Internet connection is required for this action.",
+  "errNotificationsLoad": "Unable to load notifications.",
+  "errNotificationsLoadOlder": "Unable to load earlier notifications.",
+  "errNotificationsMarkAll": "Could not mark all notifications as read.",
+  "errSlotsLoad": "Unable to load available slots.",
+  "errBookingComplete": "Unable to complete this booking.",
+  "errChatLoadOlder": "Unable to load older messages.",
+  "errChatLoad": "Unable to load this conversation.",
+  "errDirectoryLoad": "Unable to load the specialist directory.",
+  "errHomeUpcomingLoad": "Unable to load your upcoming consultations.",
+  "errFamilyLoad": "Unable to load your family profiles.",
+  "errQnaLoad": "Unable to load the Q&A feed.",
+  "errQnaSubmit": "Unable to submit this question.",
+  "errVaultLoad": "Unable to load your Health Vault.",
+  "chatLoadingHistory": "Loading history...",
+  "chatLoadEarlier": "Load earlier messages",
+  "chatSendMessage": "Send message",
+  "clinicalImageTitle": "Clinical image",
+  "clinicalImageView": "View image",
+  "clinicalImageOpenError": "Unable to open this image.",
+  "homeActiveConsultation": "Active Consultation",
+  "homeRejoin": "Rejoin",
+  "homeDoctorReconnecting": "Doctor is reconnecting. Your consultation remains active.",
+  "homeYouDisconnected": "You are disconnected. Rejoin to continue the consultation.",
+  "homeRoomEmpty": "The room is empty. Either participant can rejoin now.",
+  "directoryAllSpecialties": "All specialties",
+  "joinCannotJoinNow": "This consultation cannot be joined right now.",
+  "countdownNow": "now",
+  "countdownHoursMinutes": "{hours}h {minutes}m",
+  "@countdownHoursMinutes": {
+    "placeholders": {
+      "hours": {
+        "type": "String"
+      },
+      "minutes": {
+        "type": "String"
+      }
+    }
+  },
+  "countdownMinutesSeconds": "{minutes}m {seconds}s",
+  "@countdownMinutesSeconds": {
+    "placeholders": {
+      "minutes": {
+        "type": "String"
+      },
+      "seconds": {
+        "type": "String"
+      }
+    }
+  },
+  "intakePickFailed": "Couldn't open the camera or your files. Check the app's permissions and try again.",
+  "emergencyDialFailed": "Couldn't open your phone app. Call {number} now.",
+  "@emergencyDialFailed": {
+    "placeholders": {
+      "number": {
+        "type": "String"
+      }
+    }
+  },
+  "profileNotLoadedYet": "Your account details haven't loaded yet. Check your connection and try again."
 }

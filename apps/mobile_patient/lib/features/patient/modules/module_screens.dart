@@ -604,6 +604,20 @@ class _HealthRecordsHubPageState extends State<HealthRecordsHubPage> {
 /// instant call; calls here are slot-booked and join-window gated, so the
 /// button reads "Book a Video Consultation" and opens doctor discovery. The
 /// urgent card dials the configured emergency number, not the panel's 11663.
+/// Opens the phone app with the emergency number. If none opens (a tablet,
+/// or a refusal) the number is shown so it can be dialled by hand (bug audit
+/// F23: the failure was ignored and the tap seemed to do nothing).
+Future<void> dialEmergency(BuildContext context) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final failed = AppLocalizations.of(context)
+      .emergencyDialFailed(EmergencyContact.kenyaNumber);
+  var opened = false;
+  try {
+    opened = await launchUrl(Uri.parse(EmergencyContact.kenyaTelUri));
+  } catch (_) {}
+  if (!opened) messenger?.showSnackBar(SnackBar(content: Text(failed)));
+}
+
 class VideoConsultationPage extends StatelessWidget {
   const VideoConsultationPage(
       {super.key,
@@ -674,7 +688,7 @@ class VideoConsultationPage extends StatelessWidget {
         AfyaCard(
           color: PatientTokens.urgentCard,
           shadow: false,
-          onTap: () => launchUrl(Uri.parse(EmergencyContact.kenyaTelUri)),
+          onTap: () => dialEmergency(context),
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
           child: Row(children: [
             const PulseOnce(

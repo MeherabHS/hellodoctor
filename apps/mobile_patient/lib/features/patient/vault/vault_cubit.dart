@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/l10n/app_words.dart';
 import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/network/api_client.dart';
@@ -120,7 +121,7 @@ class VaultCubit extends Cubit<VaultState> {
         offline: cached.isNotEmpty && e is ApiException && e.status == null,
         error: e is ApiException
             ? e.userMessage
-            : 'Unable to load your Health Vault.',
+            : say((t) => t.errVaultLoad, 'Unable to load your Health Vault.'),
       ));
     } finally {
       _refreshInFlight = false;

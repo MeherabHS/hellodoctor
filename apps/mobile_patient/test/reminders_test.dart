@@ -267,6 +267,29 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    // F29 (bug audit 2026-12-22): "Rings in ..." and the Upcoming/Past split
+    // froze while the screen stayed open.
+    testWidgets('the countdown follows the clock while the screen is open',
+        (tester) async {
+      var clock = DateTime(2026, 11, 13, 10);
+      final store = MemoryReminderStore()
+        ..data['user-a'] = [reminder('r1', DateTime(2026, 11, 13, 10, 5))];
+      await pump(
+          tester,
+          const Size(411, 923),
+          RemindersPage(
+              nav: nav,
+              userId: 'user-a',
+              store: store,
+              scheduler: FakeScheduler(),
+              clock: () => clock));
+      expect(find.text('Rings in 5 min'), findsOneWidget);
+      clock = DateTime(2026, 11, 13, 10, 3);
+      await tester.pump(const Duration(minutes: 1));
+      expect(find.text('Rings in 2 min'), findsOneWidget);
+      expect(find.text('Rings in 5 min'), findsNothing);
+    });
+
     for (final size in const [
       Size(320, 568),
       Size(411, 923),

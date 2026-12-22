@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_models.dart';
@@ -130,5 +131,26 @@ void main() {
     expect(parsed.documents, hasLength(1));
     expect(parsed.documents.single.pageNumber, 3);
     expect(parsed.documents.single.isPdf, isTrue);
+  });
+
+  // F22 (bug audit 2026-12-22): a picker error (camera permission denied)
+  // was unhandled and the tap seemed to do nothing.
+  testWidgets('a camera that cannot open shows a message', (tester) async {
+    const channel = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      throw PlatformException(code: 'camera_access_denied');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(_host(_FakeRepo(
+        const IntakeUploads(editable: true, documents: <IntakeUploadDto>[]))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Camera'));
+    await tester.pumpAndSettle();
+    expect(
+        find.text(
+            "Couldn't open the camera or your files. Check the app's permissions and try again."),
+        findsOneWidget);
   });
 }

@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/l10n/app_words.dart';
 import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/network/api_client.dart';
@@ -132,7 +133,8 @@ class DirectoryCubit extends Cubit<DirectoryState> {
         offline: cached.isNotEmpty && e is ApiException && e.status == null,
         error: e is ApiException
             ? e.userMessage
-            : 'Unable to load the specialist directory.',
+            : say((t) => t.errDirectoryLoad,
+                'Unable to load the specialist directory.'),
       ));
     } finally {
       _refreshInFlight = false;

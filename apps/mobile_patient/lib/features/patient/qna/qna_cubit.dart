@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/l10n/app_words.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/network/api_client.dart';
@@ -59,8 +60,9 @@ class QnaCubit extends Cubit<QnaState> {
       if (isClosed) return;
       emit(state.copyWith(
         loading: false,
-        error:
-            e is ApiException ? e.userMessage : 'Unable to load the Q&A feed.',
+        error: e is ApiException
+            ? e.userMessage
+            : say((t) => t.errQnaLoad, 'Unable to load the Q&A feed.'),
       ));
     }
   }
@@ -94,7 +96,7 @@ class QnaCubit extends Cubit<QnaState> {
         submitting: false,
         submitError: e is ApiException
             ? e.userMessage
-            : 'Unable to submit this question.',
+            : say((t) => t.errQnaSubmit, 'Unable to submit this question.'),
       ));
       return false;
     }

@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/l10n/app_words.dart';
 import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
@@ -186,7 +187,8 @@ class ChatCubit extends Cubit<ChatState> {
             loadingOlder: false,
             error: e is ApiException
                 ? e.userMessage
-                : 'Unable to load older messages.'));
+                : say((t) => t.errChatLoadOlder,
+                    'Unable to load older messages.')));
       }
     }
   }
@@ -230,7 +232,7 @@ class ChatCubit extends Cubit<ChatState> {
         loading: false,
         error: e is ApiException
             ? e.userMessage
-            : 'Unable to load this conversation.',
+            : say((t) => t.errChatLoad, 'Unable to load this conversation.'),
       ));
     } finally {
       _loadInFlight = false;
