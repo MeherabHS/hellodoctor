@@ -73,7 +73,8 @@ class TopicBanner extends StatelessWidget {
                   children: [
                     Text(topic.title(l),
                         style: const TextStyle(
-                            fontSize: 22,
+                            fontSize: 24,
+                            letterSpacing: -.3,
                             height: 1.15,
                             fontWeight: FontWeight.w800,
                             color: EduColors.heading)),

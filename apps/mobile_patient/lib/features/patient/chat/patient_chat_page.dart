@@ -26,6 +26,7 @@ import 'chat_cubit.dart';
 import 'chat_models.dart';
 import 'chat_repository.dart';
 import '../../../core/utils/initials.dart';
+import '../../../core/widgets/success_check.dart';
 
 /// `docs/design/prototype/index.html` view-6 — "Consultation Chat & Digital Rx". Scoped
 /// to plain-text messaging plus a real "Report Issue" grievance shortcut
@@ -53,6 +54,10 @@ class PatientChatPage extends StatefulWidget {
 class _PatientChatPageState extends State<PatientChatPage> {
   late final ChatCubit _cubit;
   final _input = TextEditingController();
+
+  /// The send button shows the success check for a moment after a send.
+  bool _justSent = false;
+  Timer? _sentTimer;
   late final ScreenRefresh _screenRefresh;
   final _acknowledged = <String>{};
   final _displayed = <String>{};
@@ -166,6 +171,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
     _live.dispose();
     _screenRefresh.dispose();
     _expiryTimer?.cancel();
+    _sentTimer?.cancel();
     _stateSubscription?.cancel();
     _cubit.close();
     _input.dispose();
@@ -176,7 +182,15 @@ class _PatientChatPageState extends State<PatientChatPage> {
     final text = _input.text;
     if (text.trim().isEmpty || widget.conversation.isExpired) return;
     await _cubit.send(text);
-    if (mounted && !_cubit.state.notSent) _input.clear();
+    if (mounted && !_cubit.state.notSent) {
+      _input.clear();
+      // The success moment (premium layer A4).
+      setState(() => _justSent = true);
+      _sentTimer?.cancel();
+      _sentTimer = Timer(const Duration(milliseconds: 1100), () {
+        if (mounted) setState(() => _justSent = false);
+      });
+    }
     // Sending makes the chat active: poll fast from now, not after the idle wait.
     _screenRefresh.reschedule();
   }
@@ -461,7 +475,9 @@ class _PatientChatPageState extends State<PatientChatPage> {
                                   height: 20,
                                   child: CircularProgressIndicator(
                                       strokeWidth: 2, color: Colors.white))
-                              : const Icon(Icons.send, size: 20)),
+                              : _justSent
+                                  ? const SuccessCheck.onGreen(size: 26)
+                                  : const Icon(Icons.send, size: 20)),
                     ]),
                   ]),
                 ),

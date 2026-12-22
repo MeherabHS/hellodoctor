@@ -29,6 +29,8 @@ import '../modules/afya_module_widgets.dart';
 import '../modules/patient_modules.dart';
 import '../video/agora_call_page.dart';
 import 'peer_repository.dart';
+import '../../../core/widgets/empty_art.dart';
+import '../../../core/widgets/success_check.dart';
 
 /// Peer Navigator workflow, patient journey (board
 /// `docs/design/peer-navigator/peer-workflow-patient-journey.jpeg`, panels
@@ -190,6 +192,7 @@ class _PeerNavigatorListPageState extends State<PeerNavigatorListPage> {
           else if (peers!.isEmpty)
             AfyaUnavailableNote(
                 icon: Icons.people_alt_rounded,
+                character: AfyaCharacter.peer,
                 title: l.peerNoneTitle,
                 body: l.peerNoneBody)
           else
@@ -997,6 +1000,10 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
   List<PeerChatMessageDto>? _messages;
   Object? _error;
   bool _sending = false;
+
+  /// The send button shows the success check for a moment (premium A4).
+  bool _justSent = false;
+  Timer? _sentTimer;
   Timer? _poll;
   late final LiveChatHook _live;
 
@@ -1017,6 +1024,7 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
 
   @override
   void dispose() {
+    _sentTimer?.cancel();
     _live.dispose();
     _poll?.cancel();
     _text.dispose();
@@ -1062,7 +1070,14 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
       final m = await widget.repo.send(widget.chatId, content);
       if (!mounted) return;
       _text.clear();
-      setState(() => _messages = [...?_messages, m]);
+      setState(() {
+        _messages = [...?_messages, m];
+        _justSent = true;
+      });
+      _sentTimer?.cancel();
+      _sentTimer = Timer(const Duration(milliseconds: 1100), () {
+        if (mounted) setState(() => _justSent = false);
+      });
       _toBottom();
     } catch (e) {
       if (mounted) _snack(e is ApiException ? e.userMessage : l.peerSendError);
@@ -1487,11 +1502,15 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
                   key: const ValueKey('peer-send'),
                   customBorder: const CircleBorder(),
                   onTap: _sending ? null : _send,
-                  child: const SizedBox(
+                  child: SizedBox(
                       width: 48,
                       height: 48,
-                      child: Icon(Icons.send_rounded,
-                          color: Colors.white, size: 24)),
+                      child: Center(
+                        child: _justSent
+                            ? const SuccessCheck.onGreen(size: 28)
+                            : const Icon(Icons.send_rounded,
+                                color: Colors.white, size: 24),
+                      )),
                 ),
               ),
             ),

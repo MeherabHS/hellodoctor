@@ -178,6 +178,21 @@ void main() {
       expect(cubit.state.items.every((n) => !n.isRead), isTrue);
       expect(cubit.state.error, isNotNull);
     });
+
+    // B7 (bug audit 2026-12-22): after a failed Mark all as read, the next
+    // reload still showed everything read and none could be marked alone.
+    test(
+        'after a failure, a reload still shows them unread and each can be marked',
+        () async {
+      await cubit.load();
+      repo.failMarkAllRead = true;
+      await cubit.markAllRead();
+      await cubit.load();
+      expect(cubit.state.items.every((n) => !n.isRead), isTrue);
+      await cubit.markRead('a');
+      expect(repo.markedReadIds, ['a']);
+      expect(cubit.state.items.firstWhere((n) => n.id == 'a').isRead, isTrue);
+    });
   });
 }
 

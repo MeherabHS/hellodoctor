@@ -49,7 +49,14 @@ class _HomeApi extends ApiClient {
       final Object data = switch (path) {
         '/patients/me' => _self,
         '/patients/me/profiles' => [_self],
-        '/patients/me/appointments' => const [],
+        // Booked before, nothing due: Home without a "next step" card,
+        // the layout this test measures (home_next_step_test covers the
+        // card).
+        '/patients/me/appointments' => o.uri.queryParameters['status'] == 'past'
+            ? const [
+                {'id': 'old-1'}
+              ]
+            : const [],
         '/notifications/unread-count' => const {'unread_count': 0},
         '/notifications' => const [],
         _ => const <String, dynamic>{},

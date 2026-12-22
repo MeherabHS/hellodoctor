@@ -5,6 +5,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/legal/legal_links.dart';
 import '../../../core/network/api_client.dart';
 import '../../auth/auth_cubit.dart';
+import '../../../core/theme/tokens.dart';
+import '../../../core/widgets/afya_widgets.dart';
+import '../../../core/widgets/glass.dart';
 
 /// The request types `POST /patients/me/data-requests` accepts, in the words
 /// a patient reads.
@@ -195,6 +198,41 @@ class _DataRightsPageState extends State<DataRightsPage> {
               subtitle: Text(r['details'].toString()),
               isThreeLine: true,
             ),
+          // Deleting the account lives here, one level below Profile: easy
+          // to find (Google Play), hard to tap by accident (premium layer
+          // P3, 2026-12-22). It opens this form with deletion chosen.
+          if (!_deletion) ...[
+            const Divider(height: 40),
+            GlassCard(
+              key: const ValueKey('privacy-delete-account'),
+              tint: PatientTokens.urgentCard.withValues(alpha: .8),
+              radius: 16,
+              padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+              onTap: () => Navigator.of(context).pushReplacement(
+                  MaterialPageRoute(
+                      builder: (_) => DataRightsPage(
+                          initialType: 'DELETION',
+                          onOpenPage: widget.onOpenPage))),
+              child: Row(children: [
+                const AfyaIconTile(
+                    icon: Icons.delete_outline_rounded,
+                    color: PatientTokens.urgentIcon,
+                    background: PatientTokens.urgentCard,
+                    size: 42,
+                    square: true),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(dataRequestTypes['DELETION']!,
+                      style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: PatientTokens.roseText)),
+                ),
+                const Icon(Icons.chevron_right_rounded,
+                    color: PatientTokens.navInactive),
+              ]),
+            ),
+          ],
         ],
       ),
     );

@@ -21,14 +21,16 @@ import '../profile/family_profiles_cubit.dart';
 import '../profile/profile_cubit.dart';
 import 'chat_repository.dart';
 import 'consultation_status_page.dart';
+import '../../../core/widgets/empty_art.dart';
 
 /// The Messages tab body. `context` must sit under `_SignedInRoot`'s
 /// providers (it is called from `PatientShell.build`).
-Widget buildPatientMessagesTab(BuildContext context) {
+Widget buildPatientMessagesTab(BuildContext context, {bool active = true}) {
   final home = context.read<HomeCubit>().repo;
   final family = context.read<FamilyProfilesCubit>();
   final userId = context.read<ProfileCubit>().state.profile?.userId;
   return PatientChatListPage(
+      active: active,
       repo: ChatRepository(home.api, connectivity: home.connectivity),
       peerRepo:
           PatientPeerRepository(home.api, connectivity: home.connectivity),
@@ -52,8 +54,12 @@ class PatientChatListPage extends StatefulWidget {
       required this.familyProfilesCubit,
       required this.onBook,
       this.peerRepo,
-      this.myUserId});
+      this.myUserId,
+      this.active = true});
   final ChatRepository repo;
+
+  /// False while the shell shows another tab (this one stays alive there).
+  final bool active;
 
   /// Peer Navigator chats, listed with the doctor chats (they never close,
   /// so they always sit under Active).
@@ -98,7 +104,7 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
         interval: const Duration(seconds: 30),
         networkChanges: widget.repo.connectivity?.changes,
         hasError: () => error != null,
-        enabled: () => !past);
+        enabled: () => widget.active && !past);
     // New messages update the list (unread state, order) at once.
     _live = LiveChatHook(
         wants: (nudge) => nudge.isResync || nudge.kind == 'CHAT',
@@ -120,6 +126,19 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
         refresh();
       }
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant PatientChatListPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active == widget.active) return;
+    // The shell keeps this tab alive; while another tab shows, it lets go of
+    // the live socket and stops polling, and catches up when shown again.
+    _live.setHeld(widget.active);
+    if (widget.active) {
+      unawaited(_screenRefresh.run().catchError((Object _) {}));
+      _screenRefresh.reschedule();
+    }
   }
 
   @override
@@ -324,7 +343,8 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
                     children: [
                       Text(l.navMessages,
                           style: const TextStyle(
-                              fontSize: 22,
+                              fontSize: 24,
+                              letterSpacing: -.3,
                               fontWeight: FontWeight.w800,
                               color: PatientTokens.text)),
                       const SizedBox(height: 2),
@@ -358,6 +378,7 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
                           !hasMore)
                         AfyaUnavailableNote(
                             icon: Icons.chat_bubble_outline_rounded,
+                            character: AfyaCharacter.doctor,
                             title: l.messagesEmptyTitle,
                             body: l.messagesEmptyBody),
                       if (!past)

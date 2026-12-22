@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/l10n/app_words.dart';
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -118,7 +119,8 @@ class ProfileCubit extends Cubit<ProfileState> {
         loading: false,
         refreshing: false,
         offline: cached != null && _isOfflineError(e),
-        error: _message(e, 'Unable to load your profile.'),
+        error: _message(
+            e, say((t) => t.profileLoadFailed, 'Unable to load your profile.')),
       ));
     } finally {
       _refreshInFlight = false;
@@ -161,7 +163,11 @@ class ProfileCubit extends Cubit<ProfileState> {
     } catch (e) {
       if (isClosed) return false;
       emit(state.copyWith(
-          saving: false, error: _message(e, 'Unable to save your profile.')));
+          saving: false,
+          error: _message(
+              e,
+              say((t) => t.authUnableToSaveProfile,
+                  'Unable to save your profile.'))));
       return false;
     }
   }
@@ -200,7 +206,10 @@ class ProfileCubit extends Cubit<ProfileState> {
       if (isClosed) return false;
       emit(state.copyWith(
           photoSaving: false,
-          photoError: _message(e, 'Unable to upload your photo.')));
+          photoError: _message(
+              e,
+              say((t) => t.profilePhotoUploadError,
+                  'Unable to upload your photo.'))));
       return false;
     }
   }
@@ -216,7 +225,10 @@ class ProfileCubit extends Cubit<ProfileState> {
       if (isClosed) return false;
       emit(state.copyWith(
           photoSaving: false,
-          photoError: _message(e, 'Unable to remove your photo.')));
+          photoError: _message(
+              e,
+              say((t) => t.profilePhotoRemoveError,
+                  'Unable to remove your photo.'))));
       return false;
     }
   }

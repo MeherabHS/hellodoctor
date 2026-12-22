@@ -64,6 +64,10 @@ const sessionSecureStorage = FlutterSecureStorage(
 /// when sign-out clears the session.
 const onboardingSeenKey = 'onboarding_seen_v1';
 
+/// The app language chosen on this phone. A device setting, so sign-out and
+/// session expiry keep it too (bug audit B3: it was deleted with the session).
+const localeStorageKey = 'patient_locale_v1';
+
 class SecureTokenStore implements TokenStore {
   SecureTokenStore([FlutterSecureStorage? storage])
       : storage = storage ?? sessionSecureStorage;
@@ -82,7 +86,8 @@ class SecureTokenStore implements TokenStore {
       kept = {
         for (final e in (await storage.readAll()).entries)
           if (e.key == onboardingSeenKey ||
-              e.key.startsWith('$onboardingSeenKey:'))
+              e.key.startsWith('$onboardingSeenKey:') ||
+              e.key == localeStorageKey)
             e.key: e.value
       };
     } catch (_) {/* cleared with the rest; onboarding shows once more */}
@@ -119,43 +124,103 @@ String? transportFailureKind(DioException e) {
   };
 }
 
+/// A session refresh got an answer that is not the API's JSON. Says nothing
+/// about the session, so callers keep it (bug audit B2).
+class UnexpectedRefreshResponse implements Exception {
+  const UnexpectedRefreshResponse();
+  @override
+  String toString() => 'UnexpectedRefreshResponse';
+}
+
+/// The app's own words for common failures, so they can be shown in the
+/// patient's language (bug audit B9/B10: they were English only).
+enum ApiText {
+  serverError,
+  sessionExpired,
+  forbidden,
+  notFound,
+  conflict,
+  fileTooLarge,
+  checkInput,
+  tooManyAttempts,
+  unreachable,
+  timedOut,
+  offline,
+  cancelled,
+  sessionRenewed,
+}
+
 class ApiException implements Exception {
-  const ApiException(this.status, this.message, {this.requestId, this.code});
+  const ApiException(this.status, this.message,
+      {this.requestId, this.code, this.retryAfter, this.clientKind});
+
+  /// Set by the app to word [userMessage] in the chosen language; null
+  /// (tests, very early start-up) keeps the English below.
+  static String? Function(ApiText text)? translate;
+  static String _say(ApiText text, String english) =>
+      translate?.call(text) ?? english;
+
+  /// Why no answer came back, when none did: `TIMEOUT`, `OFFLINE`,
+  /// `CANCELLED` or `UNREACHABLE`. Separate from the server's [code].
+  final String? clientKind;
   final int? status;
   final String message;
   final String? requestId;
+
+  /// How long the server asked the app to wait (`Retry-After`, on 429).
+  final Duration? retryAfter;
 
   /// The backend's stable machine-readable error code (e.g. `NOT_YET_OPEN`),
   /// when the response carried one. Decide behaviour from this, never from
   /// the human `message`.
   final String? code;
   String get userMessage {
+    if (code == 'SESSION_RENEWED') {
+      return _say(ApiText.sessionRenewed,
+          'Your session was renewed. Please retry this action.');
+    }
     if (status != null && status! >= 500) {
-      return kNetworkErrorMessage;
+      return _say(ApiText.serverError, kNetworkErrorMessage);
     }
     switch (status) {
       case 401:
-        return 'Your session expired. Please sign in again.';
+        return _say(ApiText.sessionExpired,
+            'Your session expired. Please sign in again.');
       case 403:
-        return 'You do not have permission to perform this action.';
+        return _say(ApiText.forbidden,
+            'You do not have permission to perform this action.');
       case 404:
-        return 'This record is no longer available.';
+        return _say(ApiText.notFound, 'This record is no longer available.');
       case 409:
         return message.isNotEmpty
             ? message
-            : 'This action conflicts with the current server state.';
+            : _say(ApiText.conflict,
+                'This action conflicts with the current server state.');
       case 413:
-        return 'The selected file exceeds the upload size limit.';
+        return _say(ApiText.fileTooLarge,
+            'The selected file exceeds the upload size limit.');
       case 422:
         return message.isNotEmpty
             ? message
-            : 'Please check the entered information.';
+            : _say(ApiText.checkInput, 'Please check the entered information.');
       case 429:
-        return 'Too many attempts. Please try again shortly.';
+        return _say(ApiText.tooManyAttempts,
+            'Too many attempts. Please try again shortly.');
       case null:
+        switch (clientKind) {
+          case 'TIMEOUT':
+            return _say(ApiText.timedOut, message);
+          case 'OFFLINE':
+            return _say(ApiText.offline, message);
+          case 'CANCELLED':
+            return _say(ApiText.cancelled, message);
+          case 'UNREACHABLE':
+            return _say(ApiText.unreachable, message);
+        }
         return message.isNotEmpty
             ? message
-            : 'Unable to reach AfyaMkononi. Check your connection and retry.';
+            : _say(ApiText.unreachable,
+                'Unable to reach AfyaMkononi. Check your connection and retry.');
       default:
         return message;
     }
@@ -444,6 +509,7 @@ class ApiClient {
                     statusCode: 409,
                     data: {
                       'error': {
+                        'code': 'SESSION_RENEWED',
                         'message':
                             'Your session was renewed. Please retry this action.',
                       },
@@ -454,7 +520,16 @@ class ApiClient {
             }
             options.headers['Authorization'] = 'Bearer $token';
             options.extra['retried'] = true;
-            handler.resolve(await _dio.fetch<dynamic>(options));
+            final Response<dynamic> retried;
+            try {
+              retried = await _dio.fetch<dynamic>(options);
+            } on DioException catch (retryError) {
+              // The session was renewed; this is the retry's own failure
+              // (offline, server error), not an expired session (bug audit
+              // B8: the original 401 was reported as "session expired").
+              return handler.next(retryError);
+            }
+            handler.resolve(retried);
           } catch (_) {
             handler.next(error);
           }
@@ -597,7 +672,16 @@ class ApiClient {
         '/auth/refresh',
         data: {'refresh_token': refresh},
       );
-      final data = response.data['data'] as Map;
+      final body = response.data;
+      final data =
+          body is Map && body['data'] is Map ? body['data'] as Map : null;
+      if (data == null ||
+          data['access_token'] is! String ||
+          data['refresh_token'] is! String) {
+        // Not the API's answer (a Wi-Fi sign-in page, a proxy error page):
+        // the session was not rejected, so nothing is cleared (bug audit B2).
+        throw const UnexpectedRefreshResponse();
+      }
       await _serializeSessionStorage(() async {
         if (_sessionGeneration != generation) {
           throw const ApiException(401, 'The account session changed.');
@@ -793,7 +877,26 @@ class ApiClient {
     final code = body is Map && body['error'] is Map
         ? body['error']['code']?.toString()
         : null;
-    return ApiException(status, message, requestId: requestId, code: code);
+    final retrySeconds =
+        int.tryParse(e.response?.headers.value('retry-after') ?? '');
+    final clientKind = status != null || (body is Map && body['error'] is Map)
+        ? null
+        : switch (e.type) {
+            DioExceptionType.connectionTimeout ||
+            DioExceptionType.receiveTimeout ||
+            DioExceptionType.sendTimeout =>
+              'TIMEOUT',
+            DioExceptionType.connectionError => 'OFFLINE',
+            DioExceptionType.cancel => 'CANCELLED',
+            _ => 'UNREACHABLE',
+          };
+    return ApiException(status, message,
+        requestId: requestId,
+        code: code,
+        clientKind: clientKind,
+        retryAfter: retrySeconds == null || retrySeconds < 0
+            ? null
+            : Duration(seconds: retrySeconds));
   }
 
   Future<void> saveTokens(String access, String refresh) async {

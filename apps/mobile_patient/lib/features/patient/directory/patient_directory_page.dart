@@ -312,7 +312,7 @@ class _DirectoryHeader extends StatelessWidget {
                       children: [
                         Text(title,
                             style: const TextStyle(
-                                fontSize: 27,
+                                fontSize: 24,
                                 height: 1.12,
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: -.4,
@@ -372,7 +372,7 @@ class _DirectoryEmpty extends StatelessWidget {
                     Text(l.discoveryEmptyTitle,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
-                            fontSize: 22,
+                            fontSize: 17,
                             fontWeight: FontWeight.w800,
                             color: PatientTokens.navy)),
                     const SizedBox(height: 8),

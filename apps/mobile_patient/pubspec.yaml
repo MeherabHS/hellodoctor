@@ -46,6 +46,9 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  # On-device end-to-end tests against the throwaway server (deploy/e2e).
+  integration_test:
+    sdk: flutter
   bloc_test: ^9.1.7
   flutter_lints: ^4.0.0
 

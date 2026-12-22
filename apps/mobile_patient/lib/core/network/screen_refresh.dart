@@ -124,7 +124,21 @@ class ScreenRefresh with WidgetsBindingObserver, RouteAware {
     });
   }
 
+  /// The screen is in front, whatever its own [enabled] says.
+  bool get _onScreen =>
+      !_disposed &&
+      (_route == null || _route!.isCurrent) &&
+      (WidgetsBinding.instance.lifecycleState == null ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
+
   void _recover() {
+    // In front but switched off for now (for example the Messages list on
+    // its Past tab): keep a timer, so polling resumes once it is switched
+    // back on (bug audit B5: it stopped for good after a route or resume).
+    if (_onScreen && !visible) {
+      if (_timer == null) _arm(currentInterval);
+      return;
+    }
     if (!visible || _recovering) return;
     if (_inFlight != null) {
       if (_timer == null) _arm(currentInterval);

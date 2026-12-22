@@ -339,7 +339,12 @@ class NotificationCubit extends Cubit<NotificationState> {
     final previousUnread = state.unreadCount;
     final now = DateTime.now().toUtc();
     _readGeneration++;
-    _readLocally.addAll(state.items.map((n) => n.id));
+    // Only the ids this attempt marks, so a failure can undo exactly them
+    // (bug audit B7: they stayed "read" after a failed Mark all as read).
+    final marked = {
+      for (final n in state.items)
+        if (!n.isRead && _readLocally.add(n.id)) n.id
+    };
     emit(state.copyWith(
         busy: true,
         error: null,
@@ -353,6 +358,7 @@ class NotificationCubit extends Cubit<NotificationState> {
       emit(state.copyWith(busy: false));
       await _refreshUnreadCount();
     } catch (e) {
+      _readLocally.removeAll(marked);
       if (isClosed) return;
       emit(state.copyWith(
         busy: false,

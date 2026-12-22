@@ -28,7 +28,7 @@ import '../network/api_client.dart';
 class LocaleController extends ChangeNotifier {
   LocaleController(this._store);
 
-  static const _storageKey = 'patient_locale_v1';
+  static const _storageKey = localeStorageKey;
   static const supportedLanguageCodes = {'en', 'sw'};
 
   final TokenStore _store;

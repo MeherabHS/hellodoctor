@@ -1,6 +1,8 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import 'package:flutter/material.dart';
+
+import 'patient_glass.dart';
 import 'page_transitions.dart';
 
 /// Shared Patient visual system. Keep screen styling in these tokens.
@@ -8,7 +10,10 @@ abstract final class PatientTokens {
   // Values below marked "ref" were sampled from
   // docs/design/afyamkononi-patient-ui-reference.jpeg (a 1214 x 1295 JPEG,
   // about 216 px per phone), so they are close estimates, not exact specs.
-  static const bg = Colors.white; // ref: phone body #FEFEFC
+  /// Screens are see-through: the frosted page and beadwork ring behind
+  /// them come from the screen transition (FrostBackdrop, premium layer
+  /// 2026-12-22).
+  static const bg = Colors.transparent;
   static const surface = Colors.white;
   static const surfaceSubtle = Color(0xFFF1F5F3);
   static const surfaceAlt = Color(0xFFEEF4F1);
@@ -68,6 +73,12 @@ abstract final class PatientTokens {
   static const tilePurpleBg = Color(0xFFF0E6FB);
   static const tileSlateBlue = Color(0xFF3866AB);
   static const tileSlateBlueBg = Color(0xFFE6F1F9);
+  // Frosted look approved for the apps on 22 Dec 2026; the splash uses it.
+  static const frostPage = Color(0xFFE9F1ED);
+  static const ringStrong = Color(0x38009A73); // primary at 22%
+  static const capsule = Color(0x4DFFFFFF); // white at 30%
+  static const capsuleLine = Color(0x2E009A73); // primary at 18%
+
   static const softShadow = [
     BoxShadow(color: Color(0x14102A43), blurRadius: 14, offset: Offset(0, 3)),
   ];
@@ -77,6 +88,8 @@ abstract final class PatientTokens {
   static const navHeight = 60.0;
   static const inputHeight = 52.0;
   static const pad = 20.0;
+
+  static const _tabular = [FontFeature.tabularFigures()];
 
   static ThemeData theme() {
     final scheme = ColorScheme.fromSeed(
@@ -92,38 +105,53 @@ abstract final class PatientTokens {
           onSurface: text,
           outline: border),
       fontFamily: 'Plus Jakarta Sans',
+      // One type scale (premium layer A5, 2026-12-22): 24 screen titles,
+      // 17 headings, 15 body, 13 small; headings a touch tighter; digits
+      // evenly spaced wherever text inherits these styles (times, counts).
       textTheme: const TextTheme(
         headlineSmall: TextStyle(
-            fontSize: 27,
+            fontSize: 24,
             height: 1.15,
-            fontWeight: FontWeight.w700,
+            letterSpacing: -.3,
+            fontWeight: FontWeight.w800,
+            fontFeatures: _tabular,
             color: text),
         titleLarge: TextStyle(
-            fontSize: 20,
-            height: 1.2,
+            fontSize: 17,
+            height: 1.25,
+            letterSpacing: -.2,
             fontWeight: FontWeight.w700,
+            fontFeatures: _tabular,
             color: text),
         titleMedium: TextStyle(
-            fontSize: 16,
+            fontSize: 15,
             height: 1.3,
             fontWeight: FontWeight.w600,
+            fontFeatures: _tabular,
             color: text),
-        bodyLarge: TextStyle(fontSize: 16, height: 1.45, color: text),
-        bodyMedium: TextStyle(fontSize: 14, height: 1.45, color: textSub),
+        bodyLarge: TextStyle(
+            fontSize: 15, height: 1.45, fontFeatures: _tabular, color: text),
+        bodyMedium: TextStyle(
+            fontSize: 14, height: 1.45, fontFeatures: _tabular, color: textSub),
         labelLarge: TextStyle(
             fontFamily: 'Plus Jakarta Sans',
             fontSize: 15,
             fontWeight: FontWeight.w600),
       ),
+      extensions: const [PatientGlass.light],
       appBarTheme: const AppBarTheme(
           backgroundColor: bg,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
           foregroundColor: text,
           elevation: 0,
           centerTitle: false,
+          // The same 17 as the module headers (type scale, A5).
           titleTextStyle: TextStyle(
               fontFamily: 'Plus Jakarta Sans',
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
+              fontSize: 17,
+              letterSpacing: -.2,
+              fontWeight: FontWeight.w800,
               color: text)),
       bottomSheetTheme: const BottomSheetThemeData(
           backgroundColor: surface, surfaceTintColor: surface),

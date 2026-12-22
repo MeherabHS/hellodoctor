@@ -132,6 +132,7 @@ void main() {
         if (registration) {
           await tester.tap(find.text('Create an account'));
           await tester.pumpAndSettle();
+          // Step 1: about you.
           await tester.enterText(field('Full name'), 'Patient Y');
           await tester.ensureVisible(field('Date of birth'));
           await tester.pumpAndSettle();
@@ -139,10 +140,17 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.text('OK'));
           await tester.pumpAndSettle();
-          await tester.enterText(field('Phone number'), '0712345678');
           await tester.ensureVisible(field('Address'));
           await tester.enterText(field('Address'), 'Kilimani, Nairobi');
-          // The documents are ticked on the Create account form.
+          FocusManager.instance.primaryFocus?.unfocus();
+          await tester.pumpAndSettle();
+          final next = find.byKey(const ValueKey('register-continue'));
+          await tester.ensureVisible(next);
+          await tester.pumpAndSettle();
+          await tester.tap(next);
+          await tester.pumpAndSettle();
+          // Step 2: the account, and the documents ticked beside it.
+          await tester.enterText(field('Phone number'), '0712345678');
           for (final type in documentTypes) {
             final tick = find.byKey(ValueKey('patient-legal-$type'));
             await tester.ensureVisible(tick);
@@ -174,10 +182,12 @@ void main() {
         expect(requests.where((r) => r.path.startsWith('/patients/')), isEmpty);
         // Nothing to tick on the code screen.
         expect(find.byType(Checkbox), findsNothing);
-        await tester.enterText(field('Verification code'), '123456');
-        final verify = find.widgetWithText(FilledButton, 'Verify and continue');
-        await tester.ensureVisible(verify);
-        await tester.tap(verify);
+        // The sixth digit sends the code by itself.
+        await tester.enterText(
+            find.byKey(const ValueKey('otp-input')), '123456');
+        await tester.pumpAndSettle();
+        // The right code's green moment (or a wrong code's pour) plays first.
+        await tester.pump(const Duration(seconds: 2));
         await tester.pumpAndSettle();
         final verification =
             requests.singleWhere((r) => r.path == '/auth/patient/verify-otp');
@@ -190,14 +200,22 @@ void main() {
         }
         if (!acceptedOtp) {
           expect(find.byType(EmailOtpVerifyPage), findsOneWidget);
-          expect(find.text('The verification code is invalid or expired.'),
-              findsWidgets);
+          expect(
+              find.text("That code didn't match. Try again."), findsOneWidget);
+          // The boxes cleared for another try.
+          expect(
+              tester
+                  .widget<TextField>(find.byKey(const ValueKey('otp-input')))
+                  .controller!
+                  .text,
+              isEmpty);
           expect(find.byType(PatientShell), findsNothing);
           expect(await api.read('access_token'), isNull);
           expect(
               requests.where((r) => r.path.startsWith('/patients/')), isEmpty);
         } else {
-          // No app restart, manual back navigation or local success substitute.
+          // No app restart, manual back navigation or local success
+          // substitute: Home opens by itself once the green moment ends.
           expect(await api.read('access_token'), 'patient-y-access');
           expect(find.byType(PatientShell), findsOneWidget);
           expect(find.byType(PatientBottomNav), findsOneWidget);

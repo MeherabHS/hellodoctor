@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../features/patient/booking/booking_models.dart';
+import '../network/client_error_reporter.dart';
 import 'agora_engine.dart';
 
 /// What the call screen is currently showing — every state the user's own
@@ -62,6 +63,12 @@ class CallController extends ChangeNotifier {
   bool audioMuted = false;
   bool videoEnabled = true;
   String? errorMessage;
+
+  /// Stable code for the failure, so the screen can word it in the patient's
+  /// language (bug audit B6: [errorMessage] is English): a backend code such
+  /// as `NOT_YET_OPEN`, or `NETWORK`, `VIDEO_SERVICE`, `CONNECTION_LOST`.
+  String? failureReason;
+  DateTime? failureOpensAt;
 
   /// Sanitized stage/reason line (never tokens or clinical data) for support.
   String? diagnostic;
@@ -156,18 +163,22 @@ class CallController extends ChangeNotifier {
         // review / offline / service) with wording already derived from its
         // stable code — never reported as an Agora or generic failure.
         errorMessage = error.userMessage;
+        failureReason = error.reason;
+        failureOpensAt = error.opensAt;
         retryable = error.retryable;
         diagnostic = 'stage=token reason=${error.reason}';
       } else if (stage == 'token') {
         errorMessage =
             'Network unavailable. Check your connection and try again.';
-        diagnostic = 'stage=token type=${error.runtimeType}';
+        failureReason = 'NETWORK';
+        diagnostic = 'stage=token type=${clientErrorKind(error)}';
       } else {
         // An actual video-service (Agora) failure after authorization.
         // Sanitized by construction: stage and exception type only.
         errorMessage =
             'The video service could not be started or reached. Please try again.';
-        diagnostic = 'stage=$stage type=${error.runtimeType}';
+        failureReason = 'VIDEO_SERVICE';
+        diagnostic = 'stage=$stage type=${clientErrorKind(error)}';
       }
       _setState(CallScreenState.failed);
     }
@@ -215,6 +226,7 @@ class CallController extends ChangeNotifier {
         if (_joinedAtLeastOnce) _queueTelemetry('DISCONNECTED');
         errorMessage =
             'The connection was lost and could not be recovered. Please try again.';
+        failureReason = 'CONNECTION_LOST';
         _setState(CallScreenState.failed);
         break;
       case CallConnectionState.left:
@@ -247,11 +259,14 @@ class CallController extends ChangeNotifier {
   void _onEngineError(String reason) {
     if (_disposed) return;
     errorMessage = reason;
+    failureReason = 'VIDEO_SERVICE';
     _setState(CallScreenState.failed);
   }
 
   Future<void> retry() async {
     errorMessage = null;
+    failureReason = null;
+    failureOpensAt = null;
     remoteUid = null;
     await engine.release();
     await start();
@@ -337,13 +352,16 @@ class CallController extends ChangeNotifier {
 /// error `code` to [userMessage] and [reason] (never the human message text).
 class CallAuthorizationException implements Exception {
   const CallAuthorizationException(this.reason, this.userMessage,
-      {this.retryable = false});
+      {this.retryable = false, this.opensAt});
 
   /// Stable backend code (`NOT_YET_OPEN`, `WINDOW_CLOSED`, `INVALID_STATE`,
   /// `NEEDS_REVIEW`, ...) or `NETWORK` / `SERVICE`.
   final String reason;
   final String userMessage;
   final bool retryable;
+
+  /// For `NOT_YET_OPEN`: when the room opens, if the server said.
+  final DateTime? opensAt;
 
   @override
   String toString() => 'CallAuthorizationException($reason)';

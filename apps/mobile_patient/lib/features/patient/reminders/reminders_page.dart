@@ -14,6 +14,8 @@ import '../modules/patient_modules.dart';
 import 'reminder_models.dart';
 import 'reminder_services.dart';
 import 'reminders_cubit.dart';
+import '../../../core/widgets/empty_art.dart';
+import '../../../core/widgets/success_check.dart';
 
 /// Icon, tint and localized copy for a reminder category.
 class ReminderCategoryStyle {
@@ -164,14 +166,29 @@ class _RemindersPageState extends State<RemindersPage>
   }
 
   Future<void> _create() async {
-    await Navigator.of(context).push(
+    final saved = await Navigator.of(context).push<bool>(
         MaterialPageRoute(builder: (_) => CreateReminderPage(cubit: _cubit!)));
     if (mounted) setState(() => _tab = 0);
+    if (saved == true) _saved();
   }
 
   Future<void> _edit(Reminder r) async {
-    await Navigator.of(context).push(MaterialPageRoute(
+    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => CreateReminderPage(cubit: _cubit!, existing: r)));
+    if (saved == true) _saved();
+  }
+
+  /// The success moment (premium layer A4).
+  void _saved() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+        content: Row(children: [
+          const SuccessCheck(size: 28, ring: Color(0xFF7FD3A8)),
+          const SizedBox(width: 10),
+          Expanded(child: Text(AppLocalizations.of(context).reminderSavedNote)),
+        ])));
   }
 
   Future<void> _delete(Reminder r) async {
@@ -258,6 +275,7 @@ class _RemindersPageState extends State<RemindersPage>
                   else if (list.isEmpty)
                     AfyaUnavailableNote(
                         icon: Icons.notifications_none_rounded,
+                        character: AfyaCharacter.girl,
                         title: _tab == 0
                             ? l.remindersEmptyUpcomingTitle
                             : l.remindersEmptyPastTitle,
@@ -585,7 +603,7 @@ class _CreateReminderPageState extends State<CreateReminderPage> {
             enabled: true));
     if (!mounted) return;
     if (ok) {
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(true);
     } else {
       setState(() {
         _saving = false;
@@ -803,7 +821,7 @@ class _Header extends StatelessWidget {
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(title,
                   style: const TextStyle(
-                      fontSize: 23,
+                      fontSize: 24,
                       height: 1.15,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -.3,

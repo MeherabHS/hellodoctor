@@ -2688,5 +2688,510 @@
     }
   },
   "peerReferralConsultation": "Consultation: Video or Chat",
-  "peerReferralBook": "Book Consultation"
+  "peerReferralBook": "Book Consultation",
+  "signInWelcome": "Welcome back",
+  "@signInWelcome": {
+    "description": "Log-in screen title."
+  },
+  "signInSubtitle": "Access your healthcare account.",
+  "@signInSubtitle": {
+    "description": "Under the log-in title."
+  },
+  "authEmailLabel": "Email address",
+  "@authEmailLabel": {
+    "description": "Email field label on the auth screens."
+  },
+  "authPasswordLabel": "Password",
+  "@authPasswordLabel": {
+    "description": "Password field label on log in."
+  },
+  "signInPasswordHint": "Enter your password",
+  "@signInPasswordHint": {
+    "description": "Password field hint on log in."
+  },
+  "signInForgotPassword": "Forgot password?",
+  "@signInForgotPassword": {
+    "description": "Link to password reset."
+  },
+  "signInButton": "Log in",
+  "@signInButton": {
+    "description": "Log-in button and link."
+  },
+  "signInNewHere": "New to AfyaMkononi? ",
+  "@signInNewHere": {
+    "description": "Before the Create an account link (keep the trailing space)."
+  },
+  "signInCreateAccount": "Create an account",
+  "@signInCreateAccount": {
+    "description": "Link from log in to sign-up."
+  },
+  "authShowPassword": "Show password",
+  "@authShowPassword": {
+    "description": "Eye button tooltip."
+  },
+  "authHidePassword": "Hide password",
+  "@authHidePassword": {
+    "description": "Eye button tooltip."
+  },
+  "authBackToLogin": "Back to log in",
+  "@authBackToLogin": {
+    "description": "Back from sign-up or password reset."
+  },
+  "signUpTitle": "Create your AfyaMkononi account",
+  "@signUpTitle": {
+    "description": "Sign-up title."
+  },
+  "signUpFullNameHint": "Enter your full name",
+  "@signUpFullNameHint": {
+    "description": "Sign-up hint."
+  },
+  "signUpAddressHint": "Estate / street, town",
+  "@signUpAddressHint": {
+    "description": "Sign-up address hint."
+  },
+  "signUpPasswordLabel": "Create password",
+  "@signUpPasswordLabel": {
+    "description": "Sign-up password label."
+  },
+  "signUpPasswordHint": "Enter a strong password",
+  "@signUpPasswordHint": {
+    "description": "Sign-up password hint."
+  },
+  "signUpPasswordRule": "Use at least 8 characters, with upper and lower case letters, a number and a symbol.",
+  "@signUpPasswordRule": {
+    "description": "Password rule under the field."
+  },
+  "signUpConfirmLabel": "Confirm password",
+  "@signUpConfirmLabel": {
+    "description": "Sign-up confirm label."
+  },
+  "signUpConfirmHint": "Re-enter your password",
+  "@signUpConfirmHint": {
+    "description": "Sign-up confirm hint."
+  },
+  "signUpButton": "Create account",
+  "@signUpButton": {
+    "description": "Sign-up button."
+  },
+  "signUpHaveAccount": "Already have an account? ",
+  "@signUpHaveAccount": {
+    "description": "Before the Log in link (keep the trailing space)."
+  },
+  "signUpConfirmMissing": "Confirm your password.",
+  "@signUpConfirmMissing": {
+    "description": "Sign-up check."
+  },
+  "authPasswordsDiffer": "Passwords do not match.",
+  "@authPasswordsDiffer": {
+    "description": "The two passwords differ."
+  },
+  "signUpLegalUnavailable": "The terms and consent documents could not be loaded. Check your connection and retry.",
+  "@signUpLegalUnavailable": {
+    "description": "Sign-up check."
+  },
+  "signUpTickDocuments": "Tick each document under Terms and consent to continue.",
+  "@signUpTickDocuments": {
+    "description": "Sign-up check."
+  },
+  "legalClose": "Close",
+  "@legalClose": {
+    "description": "Closes a legal document."
+  },
+  "legalTermsTitle": "Terms and consent",
+  "@legalTermsTitle": {
+    "description": "Sign-up legal section title."
+  },
+  "legalReadDocument": "Read {title}",
+  "@legalReadDocument": {
+    "description": "Spoken name of the Read button.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "legalRead": "Read",
+  "@legalRead": {
+    "description": "Opens a legal document."
+  },
+  "legalAgreeLead": "I have read and agree to the ",
+  "@legalAgreeLead": {
+    "description": "Before a document title (keep the trailing space)."
+  },
+  "otpScreenTitle": "Verify your email",
+  "@otpScreenTitle": {
+    "description": "Code screen app bar."
+  },
+  "otpTitle": "Check your inbox",
+  "@otpTitle": {
+    "description": "Code screen title."
+  },
+  "otpBody": "Enter the six-digit code sent to your email address.",
+  "@otpBody": {
+    "description": "Code screen body."
+  },
+  "otpExpiresIn": "Code expires in {time}",
+  "@otpExpiresIn": {
+    "description": "Code countdown; {time} like 4:57.",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "otpExpired": "Code expired. Start again.",
+  "@otpExpired": {
+    "description": "Code expired."
+  },
+  "otpVerifyButton": "Verify and continue",
+  "@otpVerifyButton": {
+    "description": "Code screen button."
+  },
+  "resetTitle": "Forgot your password?",
+  "@resetTitle": {
+    "description": "Reset screen title."
+  },
+  "resetBody": "No worries. Enter your email address and we'll send you a code to reset your password.",
+  "@resetBody": {
+    "description": "Reset screen body."
+  },
+  "resetPasswordButton": "Reset password",
+  "@resetPasswordButton": {
+    "description": "Reset button."
+  },
+  "resetDoneTitle": "Password reset successful",
+  "@resetDoneTitle": {
+    "description": "Reset done title."
+  },
+  "resetDoneBody": "Your password has been changed. For your security, you have been signed out of every device and must sign in again with your new password.",
+  "@resetDoneBody": {
+    "description": "Reset done body."
+  },
+  "resetDoneButton": "Continue to sign in",
+  "@resetDoneButton": {
+    "description": "Reset done button."
+  },
+  "newPasswordScreenTitle": "Create a new password",
+  "@newPasswordScreenTitle": {
+    "description": "New password app bar."
+  },
+  "newPasswordTitle": "Choose a new password",
+  "@newPasswordTitle": {
+    "description": "New password title."
+  },
+  "newPasswordRule": "Use at least 8 characters, with an uppercase letter, a lowercase letter, a digit and a special character.",
+  "@newPasswordRule": {
+    "description": "New password rule."
+  },
+  "newPasswordLabel": "New password",
+  "@newPasswordLabel": {
+    "description": "New password label."
+  },
+  "newPasswordHint": "Enter a new password",
+  "@newPasswordHint": {
+    "description": "New password hint."
+  },
+  "newPasswordConfirmLabel": "Confirm new password",
+  "@newPasswordConfirmLabel": {
+    "description": "Confirm label."
+  },
+  "newPasswordConfirmHint": "Re-enter the new password",
+  "@newPasswordConfirmHint": {
+    "description": "Confirm hint."
+  },
+  "resetOtpScreenTitle": "Check your email",
+  "@resetOtpScreenTitle": {
+    "description": "Reset code app bar."
+  },
+  "resetOtpTitle": "Enter your verification code",
+  "@resetOtpTitle": {
+    "description": "Reset code title."
+  },
+  "resetOtpBody": "If an account exists for {email}, we sent a 6-digit code to that address.",
+  "@resetOtpBody": {
+    "description": "Reset code body.",
+    "placeholders": {
+      "email": {
+        "type": "String"
+      }
+    }
+  },
+  "resetOtpMayHaveExpired": "Code may have expired. You can still try, or request a new one.",
+  "@resetOtpMayHaveExpired": {
+    "description": "Reset code expired."
+  },
+  "resetOtpVerifyButton": "Verify code",
+  "@resetOtpVerifyButton": {
+    "description": "Reset code button."
+  },
+  "authErrWrongCredentials": "Email or password is incorrect.",
+  "@authErrWrongCredentials": {
+    "description": "Auth error."
+  },
+  "authErrWrongCode": "The verification code is invalid or expired.",
+  "@authErrWrongCode": {
+    "description": "Auth error."
+  },
+  "authErrSixDigits": "Enter the 6-digit verification code.",
+  "@authErrSixDigits": {
+    "description": "Auth error."
+  },
+  "authErrInvalidPhone": "Enter a valid Kenyan phone number.",
+  "@authErrInvalidPhone": {
+    "description": "Auth error."
+  },
+  "authErrInvalidEmail": "Enter a valid email address.",
+  "@authErrInvalidEmail": {
+    "description": "Auth error."
+  },
+  "authErrFullNameRequired": "Full name is required.",
+  "@authErrFullNameRequired": {
+    "description": "Auth error."
+  },
+  "authErrPhoneRequired": "Phone number is required.",
+  "@authErrPhoneRequired": {
+    "description": "Auth error."
+  },
+  "authErrEmailRequired": "Email address is required.",
+  "@authErrEmailRequired": {
+    "description": "Auth error."
+  },
+  "authErrDateOfBirthRequired": "Date of birth is required.",
+  "@authErrDateOfBirthRequired": {
+    "description": "Auth error."
+  },
+  "authErrAddressRequired": "Address is required.",
+  "@authErrAddressRequired": {
+    "description": "Auth error."
+  },
+  "authErrPasswordRequired": "Password is required.",
+  "@authErrPasswordRequired": {
+    "description": "Auth error."
+  },
+  "authErrStrongerPassword": "Choose a stronger password.",
+  "@authErrStrongerPassword": {
+    "description": "Auth error."
+  },
+  "authErrStartSignIn": "Unable to start sign in. Please retry.",
+  "@authErrStartSignIn": {
+    "description": "Auth error."
+  },
+  "authErrStartRegistration": "Unable to start registration. Please retry.",
+  "@authErrStartRegistration": {
+    "description": "Auth error."
+  },
+  "authErrVerify": "Unable to verify this code. Please retry.",
+  "@authErrVerify": {
+    "description": "Auth error."
+  },
+  "authErrResetRequest": "Unable to request a password reset. Please retry.",
+  "@authErrResetRequest": {
+    "description": "Auth error."
+  },
+  "authErrReset": "Unable to reset the password. Please retry.",
+  "@authErrReset": {
+    "description": "Auth error."
+  },
+  "authErrOffline": "You appear to be offline. Check your connection and retry.",
+  "@authErrOffline": {
+    "description": "Auth error."
+  },
+  "authErrServer": "Network error. Please check your connection and try again.",
+  "@authErrServer": {
+    "description": "Auth error."
+  },
+  "authWaitCodeSent": "A code was sent less than a minute ago. Please wait {time}, then try again.",
+  "@authWaitCodeSent": {
+    "description": "The server sends one code per minute; {time} counts down, e.g. 0:42.",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "authWaitGeneric": "For your security, please wait {time} before trying again.",
+  "@authWaitGeneric": {
+    "description": "The server asked the app to wait; {time} counts down, e.g. 0:42.",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "authWaitOver": "You can try again now.",
+  "@authWaitOver": {
+    "description": "The wait is over."
+  },
+  "resetOtpStartOver": "Didn't get a code? Start over",
+  "@resetOtpStartOver": {
+    "description": "Leaves the reset code screen."
+  },
+  "signUpLegalLoadError": "Unable to load the terms and consent documents.",
+  "@signUpLegalLoadError": {
+    "description": "Shown in the Terms and consent section when its documents fail to load."
+  },
+  "signUpStepOf": "Step {step} of 2",
+  "@signUpStepOf": {
+    "description": "Sign-up progress.",
+    "placeholders": {
+      "step": {
+        "type": "int"
+      }
+    }
+  },
+  "signUpAboutTitle": "Tell us about you",
+  "@signUpAboutTitle": {
+    "description": "Sign-up step 1 title."
+  },
+  "signUpAboutBody": "Just the basics, so your care team knows who they're helping.",
+  "@signUpAboutBody": {
+    "description": "Sign-up step 1 line."
+  },
+  "signUpAccountTitle": "Almost there!",
+  "@signUpAccountTitle": {
+    "description": "Sign-up step 2 title."
+  },
+  "signUpAccountBody": "Add how we can reach you and pick a password to keep your account safe.",
+  "@signUpAccountBody": {
+    "description": "Sign-up step 2 line."
+  },
+  "signUpEmailNote": "We'll send a 6-digit code here to confirm it's you.",
+  "@signUpEmailNote": {
+    "description": "Under the sign-up email field."
+  },
+  "authBack": "Back",
+  "@authBack": {
+    "description": "Back to the previous sign-up step or screen."
+  },
+  "otpCheckTitle": "Check your email",
+  "@otpCheckTitle": {
+    "description": "Code screen title."
+  },
+  "otpSentTo": "We sent a 6-digit code to {email}",
+  "@otpSentTo": {
+    "description": "Code screen line; {email} is shown bold.",
+    "placeholders": {
+      "email": {
+        "type": "String"
+      }
+    }
+  },
+  "otpChecking": "Checking your code…",
+  "@otpChecking": {
+    "description": "While the code is checked."
+  },
+  "otpVerified": "Email verified. Welcome to AfyaMkononi!",
+  "@otpVerified": {
+    "description": "The code was right."
+  },
+  "otpWrong": "That code didn't match. Try again.",
+  "@otpWrong": {
+    "description": "The code was wrong."
+  },
+  "homeGreetMorning": "Good morning, {name}",
+  "@homeGreetMorning": {
+    "description": "Home greeting by time of day (Kenya time).",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "homeGreetAfternoon": "Good afternoon, {name}",
+  "@homeGreetAfternoon": {
+    "description": "Home greeting by time of day (Kenya time).",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "homeGreetEvening": "Good evening, {name}",
+  "@homeGreetEvening": {
+    "description": "Home greeting by time of day (Kenya time).",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "homeGreetMorningPlain": "Good morning",
+  "@homeGreetMorningPlain": {
+    "description": "Home greeting by time of day (Kenya time)."
+  },
+  "homeGreetAfternoonPlain": "Good afternoon",
+  "@homeGreetAfternoonPlain": {
+    "description": "Home greeting by time of day (Kenya time)."
+  },
+  "homeGreetEveningPlain": "Good evening",
+  "@homeGreetEveningPlain": {
+    "description": "Home greeting by time of day (Kenya time)."
+  },
+  "homeNextStep": "Your next step",
+  "@homeNextStep": {
+    "description": "Heading of the one Home card that says what to do now."
+  },
+  "homeReminderDueToday": "Due today",
+  "@homeReminderDueToday": {
+    "description": "Badge on the Home card for a reminder that rings later today."
+  },
+  "homeReminderTodayAt": "Today at {time}",
+  "@homeReminderTodayAt": {
+    "description": "When today's reminder rings.",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "homeOpenReminders": "Open Reminders",
+  "@homeOpenReminders": {
+    "description": "Button on the Home reminder card."
+  },
+  "homeFirstConsultTitle": "Book your first consultation",
+  "@homeFirstConsultTitle": {
+    "description": "Home card for a patient who has never booked."
+  },
+  "homeFirstConsultBody": "Talk to a verified doctor by video or chat, from your phone.",
+  "@homeFirstConsultBody": {
+    "description": "Home card for a patient who has never booked."
+  },
+  "servicesGroupCare": "Care",
+  "@servicesGroupCare": {
+    "description": "Group heading on the Services tab."
+  },
+  "servicesGroupLearn": "Learn",
+  "@servicesGroupLearn": {
+    "description": "Group heading on the Services tab."
+  },
+  "servicesGroupSupport": "Support",
+  "@servicesGroupSupport": {
+    "description": "Group heading on the Services tab."
+  },
+  "reminderSavedNote": "Reminder saved",
+  "@reminderSavedNote": {
+    "description": "Shown with the success check after saving."
+  },
+  "callNotYetOpen": "Your consultation room is not open yet.",
+  "callInvalidState": "This appointment can no longer be joined because it is not in an active state.",
+  "callNotVideo": "Video access is only available for video consultations.",
+  "callNeedsReview": "This consultation needs review before it can be rejoined.",
+  "callAlreadyLive": "You are already live in another consultation.",
+  "callSessionExpired": "Your session expired. Please sign in again.",
+  "callForbidden": "You are not authorized to join this consultation.",
+  "callNetworkUnavailable": "Network unavailable. Check your connection and try again.",
+  "callVideoServiceFailed": "The video service could not be started or reached. Please try again.",
+  "callDenied": "This consultation could not be joined right now.",
+  "apiForbidden": "You do not have permission to perform this action.",
+  "apiNotFound": "This record is no longer available.",
+  "apiConflict": "This action conflicts with the current server state.",
+  "apiFileTooLarge": "The selected file exceeds the upload size limit.",
+  "apiCheckInput": "Please check the entered information.",
+  "apiTooManyAttempts": "Too many attempts. Please try again shortly.",
+  "apiUnreachable": "Unable to reach AfyaMkononi. Check your connection and retry.",
+  "apiTimedOut": "The request timed out. Please retry.",
+  "apiOffline": "You appear to be offline. Check your connection and retry.",
+  "apiCancelled": "The request was cancelled.",
+  "apiSessionRenewed": "Your session was renewed. Please retry this action.",
+  "profileLoadFailed": "Unable to load your profile."
 }

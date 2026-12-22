@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile_patient/core/theme/page_transitions.dart';
@@ -14,7 +13,8 @@ void main() {
     );
     expect(
       builders[TargetPlatform.iOS],
-      isA<CupertinoPageTransitionsBuilder>(),
+      // Cupertino's slide and swipe-back, over the frosted page.
+      isA<FrostCupertinoPageTransitionsBuilder>(),
     );
   });
 

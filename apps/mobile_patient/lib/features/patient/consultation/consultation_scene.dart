@@ -11,6 +11,7 @@ import '../../../l10n/app_localizations.dart';
 import '../directory/directory_repository.dart';
 import '../directory/doctor_photo_avatar.dart';
 import '../home/home_models.dart';
+import '../../../core/widgets/success_check.dart';
 
 /// Illustrated banner shared by the consultation screens (confirmed, waiting
 /// room, completed): sky wash, back arrow and brand lockup, a native heading
@@ -69,16 +70,15 @@ class ConsultationHeader extends StatelessWidget {
                               children: [
                                 if (showCheck) ...[
                                   const Padding(
-                                    padding: EdgeInsets.only(top: 2),
-                                    child: Icon(Icons.check_circle_rounded,
-                                        size: 28, color: PatientTokens.primary),
+                                    padding: EdgeInsets.only(top: 0),
+                                    child: SuccessCheck(size: 34),
                                   ),
-                                  const SizedBox(width: 8),
+                                  const SizedBox(width: 6),
                                 ],
                                 Expanded(
                                   child: Text(title ?? '',
                                       style: const TextStyle(
-                                          fontSize: 23,
+                                          fontSize: 24,
                                           height: 1.15,
                                           fontWeight: FontWeight.w800,
                                           letterSpacing: -.3,

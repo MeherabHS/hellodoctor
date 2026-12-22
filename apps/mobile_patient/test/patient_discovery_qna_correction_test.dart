@@ -569,4 +569,37 @@ void main() {
     expect(await first, true);
     expect(cubit.state.questions.length, 1);
   });
+
+  // Reported by the product owner (2026-12-22): the Q&A screen opened from
+  // Support & chat had no back arrow.
+  testWidgets('the Q&A screen has a back arrow when opened as its own screen',
+      (tester) async {
+    await tester.pumpWidget(host(Builder(
+        builder: (context) => Scaffold(
+            body: Center(
+                child: TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (inner) => Scaffold(
+                                body: QnaFeed(
+                                    state: const QnaState(),
+                                    onBack: () => Navigator.maybePop(inner),
+                                    onAsk: () {},
+                                    onRefresh: () async {})))),
+                    child: const Text('open')))))));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    final back = find.byIcon(Icons.arrow_back_rounded);
+    expect(back.hitTestable(), findsOneWidget);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.text('open'), findsOneWidget);
+
+    // Without a way back to offer (embedded), no arrow.
+    await tester.pumpWidget(host(Scaffold(
+        body: QnaFeed(
+            state: const QnaState(), onAsk: () {}, onRefresh: () async {}))));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
+  });
 }

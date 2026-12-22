@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
 import 'package:hellodoctor_mobile_patient/core/theme/tokens.dart';
+import 'package:hellodoctor_mobile_patient/core/widgets/patient_widgets.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/auth_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/auth_entry_page.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/forgot_password_page.dart';
@@ -41,6 +42,38 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> openSignUp(WidgetTester tester) async {
+    final link = find.text('Create an account');
+    await tester.ensureVisible(link);
+    await tester.pumpAndSettle();
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+  }
+
+  Finder field(String label) => find.descendant(
+      of: find.byWidgetPredicate((w) => w is PatientField && w.label == label),
+      matching: find.byType(TextField));
+
+  /// Sign-up step 1, then Continue to step 2.
+  Future<void> fillAboutYou(WidgetTester tester) async {
+    await tester.enterText(field('Full name'), 'Patient Q');
+    await tester.ensureVisible(field('Date of birth'));
+    await tester.pumpAndSettle();
+    await tester.tap(field('Date of birth'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(field('Address'));
+    await tester.enterText(field('Address'), 'Kilimani, Nairobi');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final next = find.byKey(const ValueKey('register-continue'));
+    await tester.ensureVisible(next);
+    await tester.pumpAndSettle();
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+  }
+
   Future<void> expectReachable(WidgetTester tester, String label) async {
     final button = find.widgetWithText(FilledButton, label);
     expect(button, findsOneWidget);
@@ -71,15 +104,15 @@ void main() {
         await expectReachable(tester, 'Log in');
       });
 
-      testWidgets('create account fits: $where', (tester) async {
+      testWidgets('create account, both steps fit: $where', (tester) async {
         await pump(tester, entry.value, scale, (a) => AuthEntryPage(auth: a));
-        final link = find.text('Create an account');
-        await tester.ensureVisible(link);
-        await tester.pumpAndSettle();
-        await tester.tap(link);
-        await tester.pumpAndSettle();
+        await openSignUp(tester);
         expect(tester.takeException(), isNull);
-        expect(find.text('Create your AfyaMkononi account'), findsOneWidget);
+        expect(find.text('Tell us about you'), findsOneWidget);
+        await expectReachable(tester, 'Continue');
+        await fillAboutYou(tester);
+        expect(tester.takeException(), isNull);
+        expect(find.text('Almost there!'), findsOneWidget);
         await expectReachable(tester, 'Create account');
       });
 
@@ -101,6 +134,39 @@ void main() {
         keyboard: 290);
     expect(tester.takeException(), isNull);
     await expectReachable(tester, 'Log in');
+  });
+
+  // Reported by the product owner (2026-12-22): sign-up had no way back at
+  // the top, and the phone's back closed the app (sign-up is a scene of the
+  // log-in screen, not a route).
+  testWidgets('sign-up has a way back: its button and the phone back',
+      (tester) async {
+    await pump(
+        tester, const Size(411, 923), 1.0, (a) => AuthEntryPage(auth: a));
+    await openSignUp(tester);
+    expect(find.text('Tell us about you'), findsOneWidget);
+    final back = find.byKey(const ValueKey('register-back-to-login'));
+    expect(back.hitTestable(), findsOneWidget);
+    expect(tester.getSize(back).height, greaterThanOrEqualTo(40));
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.text('Welcome back'), findsOneWidget);
+
+    // On step 2, the phone's back returns to step 1 with what was typed.
+    await openSignUp(tester);
+    await fillAboutYou(tester);
+    expect(find.text('Almost there!'), findsOneWidget);
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('Tell us about you'), findsOneWidget);
+    expect(tester.widget<TextField>(field('Full name')).controller!.text,
+        'Patient Q');
+    // On step 1, it returns to log in; handled, so the app stays open.
+    final handled = await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(handled, isTrue);
+    expect(find.text('Welcome back'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 

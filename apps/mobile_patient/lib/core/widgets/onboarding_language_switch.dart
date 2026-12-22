@@ -32,7 +32,10 @@ class OnboardingLanguageSwitch extends StatelessWidget {
     } on ProviderNotFoundException {
       controller = null; // Widget tests without the app's provider.
     }
-    final l = AppLocalizations.of(context);
+    // English when shown outside the app's localizations (the log-in card
+    // in widget tests), as the auth screens do.
+    final l = Localizations.of<AppLocalizations>(context, AppLocalizations) ??
+        lookupAppLocalizations(const Locale('en'));
     final current = controller?.locale.languageCode ??
         Localizations.localeOf(context).languageCode;
     Widget side(String code, String label, String name) {

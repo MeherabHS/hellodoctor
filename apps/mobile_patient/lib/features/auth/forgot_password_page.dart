@@ -3,8 +3,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/widgets/patient_widgets.dart';
-import '../../l10n/app_localizations.dart';
 import 'auth_cubit.dart';
+import 'auth_messages.dart';
 import 'auth_scene.dart';
 import 'reset_otp_verify_page.dart';
 
@@ -20,9 +20,19 @@ class ForgotPasswordPage extends StatefulWidget {
   State<ForgotPasswordPage> createState() => _ForgotPasswordPageState();
 }
 
-class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
+class _ForgotPasswordPageState extends State<ForgotPasswordPage>
+    with AuthWaitCountdown {
   final email = TextEditingController();
   bool navigated = false;
+
+  /// Failures show only after this page asked for a code (bug audit B11: a
+  /// failed sign-in's error showed here on arrival).
+  bool asked = false;
+
+  void _ask() {
+    setState(() => asked = true);
+    widget.auth.requestPasswordReset(email.text);
+  }
 
   @override
   void dispose() {
@@ -41,8 +51,9 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
         backgroundColor: AuthColors.cream,
         body: BlocConsumer<AuthCubit, AuthState>(
           bloc: widget.auth,
-          listenWhen: (_, s) => s is PasswordResetOtpSent,
+          listenWhen: (_, s) => s is PasswordResetOtpSent || s is AuthFailure,
           listener: (context, state) {
+            watchWait(state);
             if (state is PasswordResetOtpSent && !navigated) {
               navigated = true;
               Navigator.of(context)
@@ -54,6 +65,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
           },
           builder: (context, state) {
             final busy = state is AuthBusy;
+            final l = authL10n(context);
             return AuthScene(
               name: 'forgot',
               headerRows: 600,
@@ -70,26 +82,24 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Text('Forgot your password?',
+                      Text(l.resetTitle,
                           textAlign: TextAlign.center,
-                          style: TextStyle(
+                          style: const TextStyle(
                               fontSize: 26,
                               height: 1.2,
                               fontWeight: FontWeight.w800,
                               letterSpacing: -.3,
                               color: Colors.white)),
                       const SizedBox(height: 10),
-                      const Text(
-                          "No worries. Enter your email address and we'll "
-                          'send you a code to reset your password.',
+                      Text(l.resetBody,
                           textAlign: TextAlign.center,
-                          style: TextStyle(
+                          style: const TextStyle(
                               fontSize: 14.5,
                               height: 1.45,
                               color: Colors.white)),
                       const SizedBox(height: 22),
                       PatientField(
-                          label: 'Email address',
+                          label: l.authEmailLabel,
                           controller: email,
                           hint: 'you@example.com',
                           keyboardType: TextInputType.emailAddress,
@@ -99,14 +109,14 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                           fillColor: Colors.white,
                           borderColor: Colors.white,
                           borderRadius: 16),
-                      if (state is AuthFailure ||
+                      if ((state is AuthFailure && asked) ||
                           state is PasswordResetUnavailable) ...[
                         const SizedBox(height: 10),
                         Text(
                             state is AuthFailure
-                                ? state.message
-                                : AppLocalizations.of(context)
-                                    .passwordResetUnavailable,
+                                ? authFailureText(l, state,
+                                    remaining: waitRemaining)
+                                : l.passwordResetUnavailable,
                             textAlign: TextAlign.center,
                             style: const TextStyle(
                                 fontSize: 13,
@@ -115,22 +125,20 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                       ],
                       const SizedBox(height: 18),
                       AuthPrimaryButton(
-                          label: 'Reset password',
+                          label: l.resetPasswordButton,
                           trailingIcon: Icons.arrow_forward_rounded,
                           busy: busy,
                           color: AuthColors.resetButton,
-                          onPressed: busy
-                              ? null
-                              : () =>
-                                  widget.auth.requestPasswordReset(email.text)),
+                          // No new try while a server-requested wait runs.
+                          onPressed: busy || waiting ? null : _ask),
                       const SizedBox(height: 10),
                       TextButton.icon(
                         onPressed:
                             busy ? null : () => Navigator.of(context).pop(),
                         icon: const Icon(Icons.arrow_back_rounded,
                             size: 20, color: Colors.white),
-                        label: const Text('Back to log in',
-                            style: TextStyle(
+                        label: Text(l.authBackToLogin,
+                            style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w600,
                                 color: Colors.white)),

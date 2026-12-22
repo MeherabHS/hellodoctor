@@ -21,6 +21,25 @@ class MemoryStore implements TokenStore {
   Future<void> clear() async => values.clear();
 }
 
+/// Secure storage on a slow phone: the first read creates the storage key.
+/// [hang] makes reads never answer.
+class SlowStore extends MemoryStore {
+  SlowStore({this.delay = Duration.zero, this.hang = false});
+  final Duration delay;
+  final bool hang;
+  var _first = true;
+
+  @override
+  Future<String?> read(String key) async {
+    if (hang) await Completer<void>().future;
+    if (_first) {
+      _first = false;
+      await Future<void>.delayed(delay);
+    }
+    return values[key];
+  }
+}
+
 void main() {
   test('refresh never automatically replays a clinical mutation', () async {
     final store = MemoryStore();
@@ -179,4 +198,163 @@ void main() {
     await auth.close();
     api.dispose();
   }, timeout: const Timeout(Duration(seconds: 30)));
+
+  // Found on the emulator (2026-12-22): a first launch whose storage read took
+  // over 4 seconds counted as signed in, and a new patient saw the signed-in
+  // tour without an account.
+  test('a slow first storage read with no session ends signed out', () async {
+    final store = SlowStore(delay: const Duration(milliseconds: 4500));
+    final api = ApiClient(
+        dio: Dio(BaseOptions(baseUrl: 'http://127.0.0.1:1')),
+        tokenStore: store);
+    final auth = AuthCubit(api);
+    await auth.restore();
+    expect(auth.state, isA<SignedOut>());
+    await auth.close();
+    api.dispose();
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  test('a slow first storage read still restores a stored session', () async {
+    final store = SlowStore(delay: const Duration(milliseconds: 4500));
+    final api = ApiClient(
+        dio: Dio(BaseOptions(baseUrl: 'http://127.0.0.1:1')),
+        refreshDio: Dio(BaseOptions(baseUrl: 'http://127.0.0.1:1')),
+        tokenStore: store);
+    await api.saveTokens('access', 'refresh');
+    final auth = AuthCubit(api);
+    await auth.restore();
+    // Offline: the stored session is kept, as before.
+    expect(auth.state, isA<SignedIn>());
+    await auth.close();
+    api.dispose();
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  test('storage that never answers shows sign-in and deletes nothing',
+      () async {
+    final store = SlowStore(hang: true)
+      ..values['access_token'] = 'access'
+      ..values['refresh_token'] = 'refresh';
+    final api = ApiClient(dio: Dio(), tokenStore: store);
+    final auth =
+        AuthCubit(api, storageReadLimit: const Duration(milliseconds: 100));
+    await auth.restore();
+    expect(auth.state, isA<SignedOut>());
+    expect(
+        store.values, {'access_token': 'access', 'refresh_token': 'refresh'});
+    await auth.close();
+    api.dispose();
+  });
+
+  // B8 (bug audit 2026-12-22): when the retry after a good refresh failed
+  // (offline, server error), the patient was told the session had expired.
+  test('a failed retry after a good refresh reports its own error', () async {
+    final store = MemoryStore();
+    final dio = Dio(BaseOptions(baseUrl: 'http://localhost/api/v1'));
+    final refreshDio = Dio(dio.options.copyWith());
+    final api = ApiClient(dio: dio, refreshDio: refreshDio, tokenStore: store);
+    var expired = false;
+    api.onSessionExpired = () => expired = true;
+    await api.saveTokens('patient-A', 'refresh-A');
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (request, handler) {
+      final retry = request.extra['retried'] == true;
+      handler.reject(
+        DioException(
+          requestOptions: request,
+          response:
+              Response(requestOptions: request, statusCode: retry ? 503 : 401),
+          type: DioExceptionType.badResponse,
+        ),
+        true,
+      );
+    }));
+    refreshDio.interceptors
+        .add(InterceptorsWrapper(onRequest: (request, handler) {
+      handler.resolve(Response(requestOptions: request, data: {
+        'data': {'access_token': 'renewed', 'refresh_token': 'renewed-refresh'}
+      }));
+    }));
+    await expectLater(
+      api.get('/notifications'),
+      throwsA(isA<ApiException>().having((e) => e.status, 'status', 503)),
+    );
+    expect(expired, isFalse);
+    expect(await api.read('access_token'), 'renewed');
+    api.dispose();
+  });
+
+  // B2 (bug audit 2026-12-22): at start-up a server error, rate limiting, a
+  // redirect or a Wi-Fi sign-in page signed a valid session out and wiped the
+  // cache. Only a rejection may do that.
+  group('start-up refresh answers', () {
+    Future<(AuthState, String?, bool)> restoreWith(
+        void Function(RequestOptions, RequestInterceptorHandler) answer) async {
+      final store = MemoryStore();
+      final refreshDio = Dio(BaseOptions(baseUrl: 'http://refresh.test'));
+      refreshDio.interceptors
+          .add(InterceptorsWrapper(onRequest: (o, h) => answer(o, h)));
+      final api = ApiClient(
+          dio: Dio(BaseOptions(baseUrl: 'http://refresh.test')),
+          refreshDio: refreshDio,
+          tokenStore: store);
+      await api.saveTokens('access', 'refresh');
+      final auth = AuthCubit(api);
+      var expired = false;
+      final previous = api.onSessionExpired;
+      api.onSessionExpired = () {
+        expired = true;
+        previous?.call();
+      };
+      await auth.restore();
+      final result = (auth.state, await api.read('refresh_token'), expired);
+      await auth.close();
+      api.dispose();
+      return result;
+    }
+
+    void Function(RequestOptions, RequestInterceptorHandler) status(int code) =>
+        (o, h) => h.reject(DioException(
+            requestOptions: o,
+            response: Response(requestOptions: o, statusCode: code),
+            type: DioExceptionType.badResponse));
+
+    for (final code in [500, 502, 503, 429, 302]) {
+      test('$code keeps the session and its tokens', () async {
+        final (state, refresh, expired) = await restoreWith(status(code));
+        expect(state, isA<SignedIn>());
+        expect(refresh, 'refresh');
+        expect(expired, isFalse);
+      });
+    }
+
+    test('an HTML page (Wi-Fi sign-in) keeps the session and its tokens',
+        () async {
+      final (state, refresh, expired) = await restoreWith((o, h) => h.resolve(
+          Response(
+              requestOptions: o,
+              statusCode: 200,
+              data: '<html>Sign in to the Wi-Fi</html>')));
+      expect(state, isA<SignedIn>());
+      expect(refresh, 'refresh');
+      expect(expired, isFalse);
+    });
+
+    for (final code in [401, 403]) {
+      test('$code still signs out and removes the tokens', () async {
+        final (state, refresh, expired) = await restoreWith(status(code));
+        expect(state, isA<SignedOut>());
+        expect(refresh, isNull);
+        expect(expired, isTrue);
+      });
+    }
+
+    test('a good answer stores the new tokens once', () async {
+      final (state, refresh, _) = await restoreWith((o, h) =>
+          h.resolve(Response(requestOptions: o, statusCode: 200, data: {
+            'success': true,
+            'data': {'access_token': 'access-2', 'refresh_token': 'refresh-2'}
+          })));
+      expect(state, isA<SignedIn>());
+      expect(refresh, 'refresh-2');
+    });
+  });
 }

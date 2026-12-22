@@ -30,6 +30,7 @@ import '../vault/health_vault_page.dart';
 import '../vault/vault_repository.dart';
 import 'afya_module_widgets.dart';
 import 'patient_modules.dart';
+import '../../../core/widgets/glass.dart';
 
 const _pagePadding = EdgeInsets.fromLTRB(20, 6, 20, 24);
 
@@ -636,16 +637,19 @@ class VideoConsultationPage extends StatelessWidget {
             icon: Icons.videocam_rounded,
             onPressed: () => onFindDoctor('video')),
         const SizedBox(height: 10),
-        OutlinedButton.icon(
-            onPressed: () => onFindDoctor('chat'),
-            icon: const Icon(Icons.chat_bubble_outline_rounded),
-            label: Text(l.consultCtaChat),
-            style: OutlinedButton.styleFrom(
-                foregroundColor: PatientTokens.primaryDark,
-                side: const BorderSide(
-                    color: PatientTokens.primaryDark, width: 1.5),
-                minimumSize: const Size.fromHeight(52),
-                shape: const StadiumBorder())),
+        Pressable(
+          child: OutlinedButton.icon(
+              onPressed: () => onFindDoctor('chat'),
+              icon: const Icon(Icons.chat_bubble_outline_rounded),
+              label: Text(l.consultCtaChat),
+              style: OutlinedButton.styleFrom(
+                  foregroundColor: PatientTokens.primaryDark,
+                  backgroundColor: Colors.white.withValues(alpha: .45),
+                  side: const BorderSide(
+                      color: PatientTokens.primaryDark, width: 1.5),
+                  minimumSize: const Size.fromHeight(52),
+                  shape: const StadiumBorder())),
+        ),
         if (onHistory != null)
           Align(
             alignment: Alignment.center,
@@ -662,11 +666,14 @@ class VideoConsultationPage extends StatelessWidget {
           onTap: () => launchUrl(Uri.parse(EmergencyContact.kenyaTelUri)),
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
           child: Row(children: [
-            const AfyaIconTile(
-                icon: Icons.phone_rounded,
-                color: Colors.white,
-                background: PatientTokens.urgentIcon,
-                size: 46),
+            const PulseOnce(
+              color: PatientTokens.urgentIcon,
+              child: AfyaIconTile(
+                  icon: Icons.phone_rounded,
+                  color: Colors.white,
+                  background: PatientTokens.urgentIcon,
+                  size: 46),
+            ),
             const SizedBox(width: 16),
             Expanded(
               child: Column(

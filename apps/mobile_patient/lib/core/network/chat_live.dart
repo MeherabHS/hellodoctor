@@ -190,11 +190,18 @@ class ChatLive with WidgetsBindingObserver {
   void _schedule() {
     if (!_wanted) return;
     _retry?.cancel();
-    final seconds = _failures == 0 ? 1 : math.min(60, 1 << _failures);
+    final seconds = reconnectDelaySeconds(_failures);
     final jitter = _random.nextInt(1000);
     _retry = Timer(Duration(milliseconds: seconds * 1000 + jitter),
         () => unawaited(_connect()));
   }
+
+  /// 1 s after a normal close, then 2, 4 ... capped at 60 s. The exponent is
+  /// capped too: `1 << n` wraps to 0 or below after 62 failures, which made
+  /// the app reconnect about every second (bug audit B4).
+  @visibleForTesting
+  static int reconnectDelaySeconds(int failures) =>
+      failures <= 0 ? 1 : math.min(60, 1 << math.min(failures, 6));
 
   @visibleForTesting
   int get failures => _failures;
@@ -202,6 +209,9 @@ class ChatLive with WidgetsBindingObserver {
   /// For tests: behave as if a chat screen were open.
   @visibleForTesting
   void holdForTest() => _acquire();
+
+  @visibleForTesting
+  int get holders => _holders;
 }
 
 /// What a chat screen holds: runs [onNudge] for nudges it [wants], and
@@ -215,6 +225,7 @@ class LiveChatHook {
   })  : _live = ChatLive.current,
         _onConnectionChange = onConnectionChange {
     _live?._acquire();
+    _held = true;
     _subscription = _live?.nudges.listen((nudge) {
       if (wants(nudge)) onNudge();
     });
@@ -226,6 +237,20 @@ class LiveChatHook {
   final ChatLive? _live;
   final void Function()? _onConnectionChange;
   StreamSubscription<ChatNudge>? _subscription;
+  bool _held = false;
+
+  /// A screen kept alive off-screen (the Messages tab in the shell) lets go
+  /// of the socket while hidden and takes it again when shown, so the socket
+  /// is not kept open all session (bug audit B4).
+  void setHeld(bool held) {
+    if (held == _held) return;
+    _held = held;
+    if (held) {
+      _live?._acquire();
+    } else {
+      _live?._release();
+    }
+  }
 
   /// True while nudges are arriving, so polling can be slow.
   bool get live => _live?.connected.value ?? false;
@@ -235,7 +260,8 @@ class LiveChatHook {
       live && normal < ChatLive.fallbackPoll ? ChatLive.fallbackPoll : normal;
 
   void dispose() {
-    _live?._release();
+    if (_held) _live?._release();
+    _held = false;
     unawaited(_subscription?.cancel());
     final listener = _onConnectionChange;
     if (listener != null) _live?.connected.removeListener(listener);
