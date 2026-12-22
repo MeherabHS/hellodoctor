@@ -630,7 +630,7 @@ pub async fn user_notification_preferences<'e, E: PgExecutor<'e>>(
                 COALESCE(np.quiet_hours_enabled, FALSE) AS quiet_hours_enabled, \
                 COALESCE(np.quiet_hours_start_local, TIME '22:00') AS quiet_hours_start_local, \
                 COALESCE(np.quiet_hours_end_local, TIME '07:00') AS quiet_hours_end_local, \
-                COALESCE(np.greeting_notifications_enabled, u.role <> 'PATIENT') AS greeting_notifications_enabled, \
+                COALESCE(np.greeting_notifications_enabled, TRUE) AS greeting_notifications_enabled, \
                 COALESCE(np.religious_greetings_enabled, FALSE) AS religious_greetings_enabled \
            FROM users u \
            LEFT JOIN notification_preferences np ON np.user_id = u.id \

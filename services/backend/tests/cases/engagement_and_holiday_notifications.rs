@@ -158,22 +158,18 @@ impl NotificationTransport for ScriptedTransport {
     }
 }
 
-/// Patients default to greetings OFF, Doctors default ON — the stricter,
-/// separate opt-in axis from `engagement_enabled` (role-aware default with
-/// no preference row yet). `DOCTOR_GREETING`/`PATIENT_GREETING` only fire
-/// on a Nairobi-local Monday at/after the configured time, and the gate
-/// decides per-recipient from each one's own actual preference state.
+/// Good-morning greeting (product owner, 2026-12-23): every Nairobi-local
+/// morning, by name, to Patients, Doctors and Peer Navigators, on by default
+/// for all of them; week-start wording on Mondays; at most one per person per
+/// day however many ticks run; an explicit opt-out still suppresses the push.
 #[sqlx::test(migrations = "./migrations")]
-async fn test_greeting_defaults_doctor_on_patient_off_and_weekly_dedup(pool: PgPool) {
+async fn test_greeting_daily_by_name_on_by_default_once_a_day(pool: PgPool) {
     let (app, pool, mut state) = test_app_and_state(pool).await;
     let doctor_token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
     let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
 
-    // The seeded fixture patient happens to use the exact OTP-login
-    // placeholder shape (`full_name: "Patient User"`, `date_of_birth:
-    // 1995-01-01`) as its own test data — give it a real completed profile
-    // first so this test exercises "non-placeholder Patient defaults
-    // greetings off", not the separate placeholder-exclusion rule.
+    // The seeded fixture patient uses the OTP-login placeholder shape; give
+    // it a real completed profile so it is greeted (placeholders are not).
     sqlx::query(
         "UPDATE patient_profiles SET full_name = 'Wanjiku Kamau', date_of_birth = '1988-05-20', gender = 'FEMALE' WHERE id = $1",
     )
@@ -181,6 +177,14 @@ async fn test_greeting_defaults_doctor_on_patient_off_and_weekly_dedup(pool: PgP
     .execute(&pool)
     .await
     .unwrap();
+    super::peer_navigators::approved_peer_with_slots(
+        &app,
+        &pool,
+        "neema.greeting@example.test",
+        "+254711220099",
+        0,
+    )
+    .await;
 
     for (token, push_token) in [
         (&doctor_token, "greeting-doctor-token"),
@@ -206,12 +210,12 @@ async fn test_greeting_defaults_doctor_on_patient_off_and_weekly_dedup(pool: PgP
     outcomes.insert(
         "greeting-patient-token".to_string(),
         PushOutcome::SentToProvider {
-            provider_message_id: Some("patient-greeting-should-never-be-sent".into()),
+            provider_message_id: Some("patient-greeting-sent".into()),
         },
     );
     state.notification_transport = Arc::new(ScriptedTransport { outcomes });
 
-    // A Monday at/after the configured 08:00 Nairobi-local greeting time.
+    // Monday 09:30 Nairobi time: the week-start wording, by name.
     let monday_morning = DateTime::parse_from_rfc3339("2026-11-02T06:30:00Z")
         .unwrap()
         .with_timezone(&Utc);
@@ -222,66 +226,184 @@ async fn test_greeting_defaults_doctor_on_patient_off_and_weekly_dedup(pool: PgP
         .await
         .unwrap();
 
-    let (doctor_status,): (String,) = sqlx::query_as(
-        "SELECT delivery_status FROM notifications WHERE user_id = $1 AND type = 'DOCTOR_GREETING'",
+    let (doctor_status, doctor_title): (String, String) = sqlx::query_as(
+        "SELECT delivery_status, title FROM notifications WHERE user_id = $1 AND type = 'DOCTOR_GREETING'",
     )
     .bind(uid(DOCTOR1_USER_ID))
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(
-        doctor_status, "SENT_TO_PROVIDER",
-        "Doctors default to greetings on"
+    assert_eq!(doctor_status, "SENT_TO_PROVIDER");
+    assert!(
+        doctor_title.starts_with("Happy new week, Dr. "),
+        "{doctor_title}"
     );
 
-    let (patient_status, patient_error): (String, Option<String>) = sqlx::query_as(
-        "SELECT delivery_status, last_delivery_error FROM notifications WHERE user_id = $1 AND type = 'PATIENT_GREETING'",
+    let (patient_status, patient_title): (String, String) = sqlx::query_as(
+        "SELECT delivery_status, title FROM notifications WHERE user_id = $1 AND type = 'PATIENT_GREETING'",
     )
     .bind(uid(PATIENT_USER_ID))
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(patient_status, "SUPPRESSED");
-    assert!(
-        patient_error.unwrap().contains("greeting"),
-        "Patients default to greetings off"
+    assert_eq!(
+        patient_status, "SENT_TO_PROVIDER",
+        "Patients are greeted by default now"
     );
+    assert_eq!(patient_title, "Happy new week, Wanjiku");
 
-    // Re-running the same pass for the SAME week must never create a
-    // second row (dedup_key is keyed by ISO week, not by tick).
+    let (peer_title,): (String,) =
+        sqlx::query_as("SELECT title FROM notifications WHERE type = 'PEER_GREETING'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(peer_title, "Happy new week, Neema");
+
+    // Later ticks the same day never add a second greeting.
     notification_scheduler::run_greeting_pass(&state, monday_morning + chrono::Duration::hours(2))
         .await
         .unwrap();
-    let (doctor_row_count,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND type = 'DOCTOR_GREETING'",
-    )
-    .bind(uid(DOCTOR1_USER_ID))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        doctor_row_count, 1,
-        "at most one greeting per ISO week, even across multiple ticks"
-    );
+    let patient_greetings = |pool: PgPool| async move {
+        let (count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND type = 'PATIENT_GREETING'",
+        )
+        .bind(uid(PATIENT_USER_ID))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        count
+    };
+    assert_eq!(patient_greetings(pool.clone()).await, 1, "one a day");
 
-    // A Tuesday must never fire a greeting at all.
+    // Thursday 07:00 is before the 08:00 greeting time: nothing yet.
+    let before_eight = DateTime::parse_from_rfc3339("2026-11-05T04:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    notification_scheduler::run_greeting_pass(&state, before_eight)
+        .await
+        .unwrap();
+    assert_eq!(patient_greetings(pool.clone()).await, 1);
+
+    // Tuesday: a new day, the everyday wording.
     let tuesday = DateTime::parse_from_rfc3339("2026-11-03T06:30:00Z")
         .unwrap()
         .with_timezone(&Utc);
     notification_scheduler::run_greeting_pass(&state, tuesday)
         .await
         .unwrap();
-    let (still_one,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND type = 'DOCTOR_GREETING'",
+    assert_eq!(patient_greetings(pool.clone()).await, 2);
+    let (tuesday_title,): (String,) = sqlx::query_as(
+        "SELECT title FROM notifications WHERE user_id = $1 AND type = 'PATIENT_GREETING' ORDER BY created_at DESC LIMIT 1",
     )
-    .bind(uid(DOCTOR1_USER_ID))
+    .bind(uid(PATIENT_USER_ID))
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(
-        still_one, 1,
-        "only Monday triggers the good-morning greeting"
+    assert_eq!(tuesday_title, "Good morning, Wanjiku");
+
+    // A patient who turns greetings off still gets the inbox row, never the push.
+    let opt_out = put(
+        &app,
+        "/api/v1/notifications/preferences",
+        Some(&patient_token),
+        &serde_json::json!({
+            "operational_enabled": true,
+            "engagement_enabled": true,
+            "quiet_hours_enabled": false,
+            "quiet_hours_start_local": "22:00",
+            "quiet_hours_end_local": "07:00",
+            "greeting_notifications_enabled": false,
+            "religious_greetings_enabled": false
+        }),
+    )
+    .await;
+    assert_eq!(opt_out.status(), StatusCode::OK);
+    let wednesday = DateTime::parse_from_rfc3339("2026-11-04T06:30:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    notification_scheduler::run_greeting_pass(&state, wednesday)
+        .await
+        .unwrap();
+    notification_scheduler::run_push_delivery_pass(&state)
+        .await
+        .unwrap();
+    let (opted_out_status, opted_out_error): (String, Option<String>) = sqlx::query_as(
+        "SELECT delivery_status, last_delivery_error FROM notifications WHERE user_id = $1 AND type = 'PATIENT_GREETING' ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(uid(PATIENT_USER_ID))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(opted_out_status, "SUPPRESSED");
+    assert!(opted_out_error.unwrap().contains("greeting"));
+}
+
+/// One uplifting message a day per person (product owner, 2026-12-23), from
+/// the approved pool, at a time between 09:00 and 22:59 Nairobi time: never
+/// before 09:00, never from 23:00 on, and its push expires by 23:00.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_positive_message_once_a_day_between_nine_and_eleven(pool: PgPool) {
+    let (_app, pool, state) = test_app_and_state(pool).await;
+    sqlx::query(
+        "UPDATE patient_profiles SET full_name = 'Wanjiku Kamau', date_of_birth = '1988-05-20', gender = 'FEMALE' WHERE id = $1",
+    )
+    .bind(uid(PATIENT_PROFILE_ID))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let positive_count = |pool: PgPool, user: &'static str| async move {
+        let (count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND type = 'POSITIVE_MESSAGE'",
+        )
+        .bind(uid(user))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        count
+    };
+
+    // 08:30 Nairobi time: too early for anyone.
+    let early = DateTime::parse_from_rfc3339("2026-11-04T05:30:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    notification_scheduler::run_positive_message_pass(&state, early)
+        .await
+        .unwrap();
+    assert_eq!(positive_count(pool.clone(), PATIENT_USER_ID).await, 0);
+
+    // 22:59: every person's time has come, once.
+    let last_minute = DateTime::parse_from_rfc3339("2026-11-04T19:59:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    for _ in 0..2 {
+        notification_scheduler::run_positive_message_pass(&state, last_minute)
+            .await
+            .unwrap();
+    }
+    assert_eq!(positive_count(pool.clone(), PATIENT_USER_ID).await, 1);
+    assert_eq!(positive_count(pool.clone(), DOCTOR1_USER_ID).await, 1);
+
+    let (body, ttl): (String, Option<i32>) = sqlx::query_as(
+        "SELECT body, ttl_seconds FROM notifications WHERE user_id = $1 AND type = 'POSITIVE_MESSAGE'",
+    )
+    .bind(uid(PATIENT_USER_ID))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        notification_scheduler::POSITIVE_MESSAGES_EN.contains(&body.as_str()),
+        "{body}"
     );
+    assert!(ttl.unwrap() <= 60, "the push expires by 23:00");
+
+    // 23:30 the next day: past 11 pm, nothing new.
+    let after_eleven = DateTime::parse_from_rfc3339("2026-11-05T20:30:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    notification_scheduler::run_positive_message_pass(&state, after_eleven)
+        .await
+        .unwrap();
+    assert_eq!(positive_count(pool.clone(), PATIENT_USER_ID).await, 1);
 }
 
 /// A Patient who explicitly opts into greetings receives `BIRTHDAY_GREETING`

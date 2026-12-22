@@ -124,6 +124,9 @@ pub fn start(state: AppState) {
             if let Err(e) = run_greeting_pass(&state, now).await {
                 tracing::error!(error = ?e, "notification scheduler: good-morning greeting pass failed");
             }
+            if let Err(e) = run_positive_message_pass(&state, now).await {
+                tracing::error!(error = ?e, "notification scheduler: positive message pass failed");
+            }
             if let Err(e) = run_health_education_pass(&state, now).await {
                 tracing::error!(error = ?e, "notification scheduler: health-education pass failed");
             }
@@ -354,16 +357,19 @@ enum DeliveryGate {
     LostClaim,
 }
 
-/// The four recurring "greeting"-style types (Milestones 4/5), gated by the
-/// separate, stricter-by-default `greeting_notifications_enabled`
-/// preference instead of the general `operational_enabled`/
-/// `engagement_enabled` toggle those types would otherwise fall under by
-/// category — see that preference's own doc comment in `notification_repo`.
-const GREETING_TYPES: [&str; 4] = [
+/// The recurring "greeting"-style types, gated by the separate
+/// `greeting_notifications_enabled` preference instead of the general
+/// `operational_enabled`/`engagement_enabled` toggle those types would
+/// otherwise fall under by category — see that preference's own doc comment
+/// in `notification_repo`. The daily uplifting message goes with them, so
+/// one switch turns all of them off.
+const GREETING_TYPES: [&str; 6] = [
     "PATIENT_GREETING",
     "DOCTOR_GREETING",
+    "PEER_GREETING",
     "BIRTHDAY_GREETING",
     "HOLIDAY_GREETING",
+    "POSITIVE_MESSAGE",
 ];
 
 /// Decides whether a claimed `OPERATIONAL`/`ENGAGEMENT` row should actually
@@ -1448,137 +1454,344 @@ pub async fn run_rx_window_closing_pass(
 struct GreetingRecipient {
     user_id: UserId,
     language: String,
+    name: String,
 }
 
-/// Milestone 4 good-morning engagement greeting — Doctor and Patient, once
-/// per Nairobi-local ISO week (Monday, at/after
-/// `AppConfig::engagement_greeting_time_local`), never more often
-/// ("avoid repetitive daily greetings"). Gated at delivery time by the
-/// separate `greeting_notifications_enabled` preference (role-aware
-/// default: Doctors on, Patients off — see that preference's own doc
-/// comment), not here — this pass always creates the inbox row; only the
-/// push decision is gated later.
+/// Recipients handled per tick by each greeting query. Measured live at
+/// ~3.5 s per 1,000 recipients; a larger backlog is picked up on the
+/// following ticks, because each query's `NOT EXISTS` dedup filter already
+/// is the resume position (no cursor needed).
+const GREETING_PASS_BATCH: i64 = 1000;
+
+/// Good-morning greeting (product owner, 2026-12-23): every Nairobi-local
+/// morning at/after `AppConfig::engagement_greeting_time_local`, by name, to
+/// Patients (first name), Doctors (Dr. + surname) and Peer Navigators (first
+/// name). On Mondays it wishes a good week instead. At most one per person
+/// per day (`greeting:{user_id}:{YYYY-MM-DD}`) however many ticks run.
+/// Gated at delivery time by `greeting_notifications_enabled` (on by default
+/// for every role since migration 20261223000001), not here: this pass
+/// always creates the inbox row; only the push is gated later.
 pub async fn run_greeting_pass(state: &AppState, now: DateTime<Utc>) -> Result<(), sqlx::Error> {
     let configured = parse_hhmm(&state.config.engagement_greeting_time_local).unwrap_or((8, 0));
     let local_now = now.with_timezone(&nairobi_offset());
-    if local_now.weekday() != chrono::Weekday::Mon
-        || (local_now.hour(), local_now.minute()) < configured
-    {
+    if (local_now.hour(), local_now.minute()) < configured {
         return Ok(());
     }
-    let iso_week = local_now.date_naive().iso_week();
-    let week_key = format!("{}-W{:02}", iso_week.year(), iso_week.week());
+    let day_key = local_now.date_naive().format("%Y-%m-%d").to_string();
+    let week_start = local_now.weekday() == chrono::Weekday::Mon;
 
-    // Milestone 8 Phase 6 (2026-11-02): this pass is only meant to greet
-    // once per ISO week, but its day/time gate above ("is it Monday, past
-    // the configured hour") stays open for the rest of that day -- nothing
-    // previously stopped it from re-fetching every verified Doctor/
-    // non-placeholder Patient and re-rendering their greeting on every
-    // single 60-second tick for the remainder of Monday, every week,
-    // forever. Only the terminal `insert_if_new_with_ttl` dedup key
-    // (`greeting:{user_id}:{week_key}`) stopped a duplicate ROW from being
-    // written -- it did nothing to stop the wasted query/render work before
-    // that. Caught live: this was found still firing at ~10,000 calls/tick
-    // while investigating an unrelated scheduler pass, on a real Monday.
-    // Same fix shape as run_hold_notification_pass immediately above: an
-    // index-backed (notifications_dedup_key_unique) NOT EXISTS filter
-    // applied directly in each SELECT, since -- unlike that function -- no
-    // other concern in this pass needs the already-greeted rows once the
-    // week's greeting exists.
-    //
-    // GREETING_PASS_BATCH bounds the *first* eligible tick's own burst too:
-    // measured live at 3,513ms per 1,000 recipients (10,000 recipients ->
-    // 35.1s) once the NOT EXISTS fix above was in place. Every other
-    // scheduler pass (hold notifications, hold-expiry sweep, T-15 reminders)
-    // runs sequentially AFTER this one returns, in the same tokio task --
-    // yielding partway through would not help them run any sooner, since
-    // this function would still have to finish before control returns to
-    // that sequential chain either way. A LIMIT here is what actually fixes
-    // it: it bounds this tick's own share of the 60s budget, and the same
-    // NOT EXISTS filter above means the remaining backlog is picked up
-    // automatically on the next tick (and the one after, etc.) -- a 10,000
-    // backlog clears over roughly ten ticks (~10 minutes) of small, bounded
-    // bursts instead of one 35-second blocking one. No new state/cursor is
-    // needed: "not yet NOT-EXISTS-excluded" already IS the resume position.
-    const GREETING_PASS_BATCH: i64 = 1000;
+    // A blank name never happens for these profiles (all require one), but
+    // a greeting must never read "Good morning, !": a friendly word instead.
     let doctors: Vec<GreetingRecipient> = sqlx::query_as(
-        "SELECT d.user_id, u.preferred_language AS language FROM doctor_profiles d \
-         JOIN users u ON u.id = d.user_id \
-         WHERE d.professional_verification_status = 'VERIFIED' \
-           AND u.is_active = TRUE AND u.deleted_at IS NULL \
-           AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedup_key = 'greeting:' || d.user_id::text || ':' || $1) \
-         LIMIT $2",
+        "SELECT d.user_id, u.preferred_language AS language, \
+                COALESCE(NULLIF(regexp_replace(btrim(d.full_name), '^.*\\s', ''), ''), \
+                         CASE WHEN u.preferred_language = 'sw' THEN 'rafiki' ELSE 'friend' END) AS name \
+           FROM doctor_profiles d \
+           JOIN users u ON u.id = d.user_id \
+          WHERE d.professional_verification_status = 'VERIFIED' \
+            AND u.is_active = TRUE AND u.deleted_at IS NULL \
+            AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedup_key = 'greeting:' || d.user_id::text || ':' || $1) \
+          LIMIT $2",
     )
-    .bind(&week_key)
+    .bind(&day_key)
     .bind(GREETING_PASS_BATCH)
     .fetch_all(&state.system_db)
     .await?;
-    for doctor in doctors {
-        let (title, body) = crate::services::NotificationService::render(
-            &state.system_db,
+    let (key, title, body) = if week_start {
+        (
+            "doctor_week_greeting",
+            "Happy new week, Dr. {name}",
+            "Good morning, Dr. {name}! Wishing you a productive week ahead.",
+        )
+    } else {
+        (
             "doctor_greeting",
-            &doctor.language,
-            &[],
-            "Good morning, Doctor",
-            "Good morning! Wishing you a productive week ahead with AfyaMkononi.",
+            "Good morning, Dr. {name}",
+            "Good morning, Dr. {name}! Wishing you a good day.",
         )
-        .await?;
-        notification_repo::insert_if_new_with_ttl(
-            &state.system_db,
-            Uuid::new_v4(),
-            doctor.user_id,
-            "DOCTOR_GREETING",
-            &title,
-            &body,
-            None,
-            None,
-            None,
-            &format!("greeting:{}:{week_key}", doctor.user_id),
-            None,
-            Some(86_400),
-        )
-        .await?;
-    }
+    };
+    send_greetings(
+        state,
+        doctors,
+        key,
+        "DOCTOR_GREETING",
+        title,
+        body,
+        &day_key,
+    )
+    .await?;
 
     // Self-profile, non-placeholder patients only — a dependent has no
     // login of their own to greet, and a still-placeholder profile belongs
     // to an account that never finished even the basic onboarding step.
     let patients: Vec<GreetingRecipient> = sqlx::query_as(
-        "SELECT p.user_id, u.preferred_language AS language FROM patient_profiles p \
-         JOIN users u ON u.id = p.user_id \
-         WHERE p.user_id IS NOT NULL AND u.is_active = TRUE AND u.deleted_at IS NULL \
-           AND NOT (p.full_name = 'Patient User' AND p.date_of_birth = DATE '1995-01-01' \
-                    AND p.gender = 'OTHER') \
-           AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedup_key = 'greeting:' || p.user_id::text || ':' || $1) \
-         LIMIT $2",
+        "SELECT p.user_id, u.preferred_language AS language, \
+                COALESCE(NULLIF(split_part(btrim(p.full_name), ' ', 1), ''), \
+                         CASE WHEN u.preferred_language = 'sw' THEN 'rafiki' ELSE 'friend' END) AS name \
+           FROM patient_profiles p \
+           JOIN users u ON u.id = p.user_id \
+          WHERE p.user_id IS NOT NULL AND u.is_active = TRUE AND u.deleted_at IS NULL \
+            AND NOT (p.full_name = 'Patient User' AND p.date_of_birth = DATE '1995-01-01' \
+                     AND p.gender = 'OTHER') \
+            AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedup_key = 'greeting:' || p.user_id::text || ':' || $1) \
+          LIMIT $2",
     )
-    .bind(&week_key)
+    .bind(&day_key)
     .bind(GREETING_PASS_BATCH)
     .fetch_all(&state.system_db)
     .await?;
-    for patient in patients {
+    let (key, title, body) = if week_start {
+        (
+            "patient_week_greeting",
+            "Happy new week, {name}",
+            "Good morning, {name}! Wishing you a wonderful week ahead.",
+        )
+    } else {
+        (
+            "patient_greeting",
+            "Good morning, {name}",
+            "Good morning, {name}! Wishing you a lovely day.",
+        )
+    };
+    send_greetings(
+        state,
+        patients,
+        key,
+        "PATIENT_GREETING",
+        title,
+        body,
+        &day_key,
+    )
+    .await?;
+
+    let peers: Vec<GreetingRecipient> = sqlx::query_as(
+        "SELECT r.user_id, u.preferred_language AS language, \
+                COALESCE(NULLIF(split_part(btrim(r.full_name), ' ', 1), ''), \
+                         CASE WHEN u.preferred_language = 'sw' THEN 'rafiki' ELSE 'friend' END) AS name \
+           FROM peer_profiles r \
+           JOIN users u ON u.id = r.user_id \
+          WHERE r.approval_status = 'APPROVED' \
+            AND u.is_active = TRUE AND u.deleted_at IS NULL \
+            AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedup_key = 'greeting:' || r.user_id::text || ':' || $1) \
+          LIMIT $2",
+    )
+    .bind(&day_key)
+    .bind(GREETING_PASS_BATCH)
+    .fetch_all(&state.system_db)
+    .await?;
+    let (key, title, body) = if week_start {
+        (
+            "peer_week_greeting",
+            "Happy new week, {name}",
+            "Good morning, {name}! Wishing you a wonderful week ahead.",
+        )
+    } else {
+        (
+            "peer_greeting",
+            "Good morning, {name}",
+            "Good morning, {name}! Thank you for the support you give others.",
+        )
+    };
+    send_greetings(state, peers, key, "PEER_GREETING", title, body, &day_key).await?;
+    Ok(())
+}
+
+/// Renders and stores one greeting per recipient, at most one per person per
+/// Nairobi day. The fallback texts are used only if a template row is missing.
+async fn send_greetings(
+    state: &AppState,
+    recipients: Vec<GreetingRecipient>,
+    template_key: &str,
+    notification_type: &str,
+    fallback_title: &str,
+    fallback_body: &str,
+    day_key: &str,
+) -> Result<(), sqlx::Error> {
+    for person in recipients {
         let (title, body) = crate::services::NotificationService::render(
             &state.system_db,
-            "patient_greeting",
-            &patient.language,
-            &[],
-            "Good morning",
-            "Good morning! Wishing you a healthy week ahead with AfyaMkononi.",
+            template_key,
+            &person.language,
+            &[("name", person.name.as_str())],
+            &fallback_title.replace("{name}", &person.name),
+            &fallback_body.replace("{name}", &person.name),
         )
         .await?;
         notification_repo::insert_if_new_with_ttl(
             &state.system_db,
             Uuid::new_v4(),
-            patient.user_id,
-            "PATIENT_GREETING",
+            person.user_id,
+            notification_type,
             &title,
             &body,
             None,
             None,
             None,
-            &format!("greeting:{}:{week_key}", patient.user_id),
+            &format!("greeting:{}:{day_key}", person.user_id),
             None,
             Some(86_400),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct PositiveRecipient {
+    user_id: UserId,
+    language: String,
+    pick: i32,
+}
+
+/// Uplifting messages go out from 09:00 up to, not including, 23:00 Nairobi
+/// time, so one never arrives after 11 pm (product owner, 2026-12-23).
+const POSITIVE_FROM_MINUTE: i32 = 9 * 60;
+const POSITIVE_UNTIL_MINUTE: i32 = 23 * 60;
+
+/// English fallback texts for the `positive_message_NN` templates (migration
+/// 20261223000001), used only if a template row is missing. Mood lifters,
+/// motivation and Kenyan sayings; never health content.
+pub const POSITIVE_MESSAGES_EN: [&str; 64] = [
+    "You are capable of more than you know.",
+    "Small steps every day add up to big things.",
+    "Your kindness makes a difference to someone today.",
+    "Be proud of how far you have come.",
+    "Today is a good day to start something new.",
+    "Your smile can brighten someone's day.",
+    "Believe in yourself. You have got this.",
+    "Every day brings a fresh chance to shine.",
+    "You matter, and your story matters.",
+    "Take a moment to enjoy something you love today.",
+    "Good things are on their way to you.",
+    "Your effort today builds your tomorrow.",
+    "Keep going. You are doing better than you think.",
+    "A kind word to yourself goes a long way.",
+    "You bring something special to the world.",
+    "Dream big and take one small step today.",
+    "Laughter is a gift. Share some today.",
+    "You are stronger than the challenges in front of you.",
+    "Celebrate the small wins. They count.",
+    "The best is yet to come.",
+    "Sending you a big smile today.",
+    "You make the world a little brighter.",
+    "Someone is grateful you are in their life.",
+    "Today, choose joy in the little things.",
+    "You have a good heart. Never let anyone change that.",
+    "Enjoy the sunshine and the good people around you.",
+    "A little music and a little dancing can make any day better.",
+    "Your presence is a gift to the people who know you.",
+    "Start where you are. Use what you have. Do what you can.",
+    "It always seems impossible until it is done.",
+    "Do not watch the clock. Keep going.",
+    "Great things take time. Keep building.",
+    "Every expert was once a beginner.",
+    "Mistakes are proof that you are trying.",
+    "Your only limit is the one you set for yourself.",
+    "Focus on progress, not perfection.",
+    "Hard work beats talent when talent does not work hard.",
+    "Be the energy you want to attract.",
+    "Today's effort is tomorrow's success.",
+    "You do not have to be great to start, but you have to start to be great.",
+    "Courage is taking one more step.",
+    "Your dreams are worth your effort.",
+    "Turn your 'I wish' into 'I will'.",
+    "One good decision today can change your whole week.",
+    "Haba na haba hujaza kibaba: little by little, the measure fills up. Keep at it!",
+    "Pole pole ndio mwendo: steady steps get you there.",
+    "Penye nia pana njia: where there is a will, there is a way.",
+    "Mvumilivu hula mbivu: the patient one enjoys the ripe fruit.",
+    "Umoja ni nguvu: together we are strong.",
+    "Kidole kimoja hakivunji chawa: we go further together.",
+    "Ukiona vyaelea, vimeundwa: great things are built with effort.",
+    "Bandu bandu huisha gogo: bit by bit, the big task gets done.",
+    "Mchumia juani hulia kivulini: work hard in the sun, enjoy the shade later.",
+    "Usipoziba ufa utajenga ukuta: small efforts today save big work tomorrow.",
+    "Dalili ya mvua ni mawingu: good signs are showing. Keep going!",
+    "Kawia ufike: arriving late is better than not arriving at all.",
+    "Harambee! Let us pull together and make today great.",
+    "Hakuna matata! Smile, today is yours.",
+    "Mambo ni mazuri! Have a great one.",
+    "Sawa sawa! You are doing great.",
+    "Tuko pamoja! We are in this together.",
+    "Poa sana! Keep shining.",
+    "Kila la heri! Wishing you all the best today.",
+    "Asante kwa kuwa wewe: thank you for being you.",
+];
+
+/// One short uplifting message a day per person (product owner,
+/// 2026-12-23): positive and general, never health content, for Patients,
+/// Doctors and Peer Navigators. Each person's time and message come from a
+/// hash of who they are and the Nairobi date, so times spread across
+/// 09:00-22:59, differ from day to day and stay the same across ticks and
+/// restarts. At most one per person per day (`positive:{user_id}:{date}`).
+/// Its push expires at 23:00, so even a delayed push never arrives after
+/// 11 pm. Delivery is gated like the greetings (`GREETING_TYPES`).
+pub async fn run_positive_message_pass(
+    state: &AppState,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let local_now = now.with_timezone(&nairobi_offset());
+    let minute = (local_now.hour() * 60 + local_now.minute()) as i32;
+    if !(POSITIVE_FROM_MINUTE..POSITIVE_UNTIL_MINUTE).contains(&minute) {
+        return Ok(());
+    }
+    let day_key = local_now.date_naive().format("%Y-%m-%d").to_string();
+    let pool = POSITIVE_MESSAGES_EN.len() as i32;
+    let recipients: Vec<PositiveRecipient> = sqlx::query_as(
+        "WITH people AS ( \
+             SELECT p.user_id FROM patient_profiles p JOIN users u ON u.id = p.user_id \
+              WHERE p.user_id IS NOT NULL AND u.is_active = TRUE AND u.deleted_at IS NULL \
+                AND NOT (p.full_name = 'Patient User' AND p.date_of_birth = DATE '1995-01-01' \
+                         AND p.gender = 'OTHER') \
+             UNION \
+             SELECT d.user_id FROM doctor_profiles d JOIN users u ON u.id = d.user_id \
+              WHERE d.professional_verification_status = 'VERIFIED' \
+                AND u.is_active = TRUE AND u.deleted_at IS NULL \
+             UNION \
+             SELECT r.user_id FROM peer_profiles r JOIN users u ON u.id = r.user_id \
+              WHERE r.approval_status = 'APPROVED' \
+                AND u.is_active = TRUE AND u.deleted_at IS NULL) \
+         SELECT people.user_id, u.preferred_language AS language, \
+                (((hashtext(people.user_id::text || ':' || $1 || ':m')::bigint % $5) + $5) % $5)::int4 AS pick \
+           FROM people \
+           JOIN users u ON u.id = people.user_id \
+          WHERE $3 + (((hashtext(people.user_id::text || ':' || $1 || ':t')::bigint % ($4 - $3)) + ($4 - $3)) % ($4 - $3)) <= $2 \
+            AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedup_key = 'positive:' || people.user_id::text || ':' || $1) \
+          LIMIT $6",
+    )
+    .bind(&day_key)
+    .bind(minute)
+    .bind(POSITIVE_FROM_MINUTE)
+    .bind(POSITIVE_UNTIL_MINUTE)
+    .bind(pool)
+    .bind(GREETING_PASS_BATCH)
+    .fetch_all(&state.system_db)
+    .await?;
+    let until_eleven = (POSITIVE_UNTIL_MINUTE - minute) * 60;
+    for person in recipients {
+        let index = person.pick.rem_euclid(pool) as usize;
+        let (title, body) = crate::services::NotificationService::render(
+            &state.system_db,
+            &format!("positive_message_{:02}", index + 1),
+            &person.language,
+            &[],
+            "A little something for you",
+            POSITIVE_MESSAGES_EN[index],
+        )
+        .await?;
+        notification_repo::insert_if_new_with_ttl(
+            &state.system_db,
+            Uuid::new_v4(),
+            person.user_id,
+            "POSITIVE_MESSAGE",
+            &title,
+            &body,
+            None,
+            None,
+            None,
+            &format!("positive:{}:{day_key}", person.user_id),
+            None,
+            Some(until_eleven),
         )
         .await?;
     }

@@ -274,9 +274,10 @@ pub struct AppConfig {
     /// changing the delivery time is an env var, not a code change. See
     /// `notification_scheduler.rs`.
     pub doctor_daily_summary_time_local: String,
-    /// Kenya-local time of day, `HH:MM`, at which the weekly good-morning
-    /// engagement greeting (`DOCTOR_GREETING`/`PATIENT_GREETING`) and the
-    /// weekly `HEALTH_EDUCATION` nudge are generated (Milestones 4/5).
+    /// Kenya-local time of day, `HH:MM`, at which the daily good-morning
+    /// greeting (`PATIENT_GREETING`/`DOCTOR_GREETING`/`PEER_GREETING`, by
+    /// name, week-start wording on Mondays) and the weekly `HEALTH_EDUCATION`
+    /// nudge are generated.
     /// Mirrors `doctor_daily_summary_time_local`'s own config-not-code
     /// rationale.
     pub engagement_greeting_time_local: String,
