@@ -458,4 +458,7 @@ class AppLocalizationsSw extends AppLocalizations {
 
   @override
   String get appearanceDark => 'Giza';
+
+  @override
+  String get splashRestoring => 'Inarejesha kipindi chako salama…';
 }

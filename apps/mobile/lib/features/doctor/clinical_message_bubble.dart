@@ -116,7 +116,9 @@ class ReceiptTick extends StatelessWidget {
         ),
       MessageReceipt.read => (
           Icons.done_all_rounded,
-          context.care.pick(const Color(0xFFB9F6CA), CareDark.highlightLine),
+          // Light mint on the green bubble in both themes (dark mode used a
+          // dark green: 1.8:1, bug audit Care L4; now 4.1:1).
+          const Color(0xFFB9F6CA),
           l10n?.chatReceiptRead ?? 'Read'
         ),
     };

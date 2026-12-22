@@ -298,6 +298,9 @@ class CallController extends ChangeNotifier {
   Future<void> retry() async {
     errorMessage = null;
     remoteUid = null;
+    // A retry is a new join: its first connection is not a reconnect (bug
+    // audit Care L5: it was reported as RECONNECTED).
+    _hasReachedConnectedBefore = false;
     await engine.release();
     await start();
   }
@@ -328,11 +331,14 @@ class CallController extends ChangeNotifier {
     if (_left) return;
     _left = true;
     _tokenRenewalGuard?.cancel();
-    await engine.release();
+    // Recorded and sent before the engine is released: the call screen
+    // disposes this controller right after starting leave(), and an event
+    // queued after that was dropped (bug audit Care L5).
     if (_joinedAtLeastOnce) {
       _queueTelemetry('DISCONNECTED');
       _flushTelemetry();
     }
+    await engine.release();
     if (_disposed) return;
     _setState(CallScreenState.left);
   }

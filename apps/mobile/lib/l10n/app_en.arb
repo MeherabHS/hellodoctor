@@ -401,5 +401,6 @@
   "appearanceDark": "Dark",
   "@appearanceDark": {
     "description": "Spoken name of the moon segment of the appearance switch."
-  }
+  },
+  "splashRestoring": "Restoring your secure session…"
 }

@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/network/api_client.dart';
 import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -59,12 +60,40 @@ class _CallCloseOutPageState extends State<CallCloseOutPage> {
       await cubit.loadAll();
       if (mounted) _closed(done);
     } catch (e) {
+      if (!mounted) return;
+      // A real conflict usually means the decision is already on the server
+      // (recorded on another device, or by an attempt whose answer was
+      // lost). Then nothing is left to do here and the page closes; before,
+      // it could not be left at all (bug audit Care H5).
+      if (e is ApiException && e.isConflict && await _alreadyClosed(cubit)) {
+        if (mounted) {
+          _closed('A decision is already recorded for this consultation.');
+        }
+        return;
+      }
       if (mounted) {
         showError(context, e,
             conflict: 'A decision is already recorded for this consultation.');
       }
     } finally {
       if (mounted) setState(() => busy = false);
+    }
+  }
+
+  /// Whether the server shows this consultation as completed, from the
+  /// reloaded queue or, if it is not there, its own summary.
+  Future<bool> _alreadyClosed(DoctorCubit cubit) async {
+    try {
+      await cubit.loadAll();
+    } catch (_) {}
+    for (final q in cubit.state.queue) {
+      if (q is AppointmentDto && q.id == a.id) return q.status == 'COMPLETED';
+    }
+    try {
+      final summary = await cubit.repo.summary(a.id);
+      return summary['status'] == 'COMPLETED';
+    } catch (_) {
+      return false;
     }
   }
 

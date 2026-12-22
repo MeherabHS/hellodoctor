@@ -112,6 +112,8 @@ class DoctorCubit extends Cubit<DoctorState> {
   bool get isOffline => connectivity?.isOffline ?? repo.isOffline;
 
   void _applyCached(CachedDoctorSnapshot cached, {bool refreshing = true}) {
+    final saved = cached.chats?.length ?? 0;
+    _chatPageDepth = saved == 0 ? 1 : (saved / 100).ceil();
     emit(state.copyWith(
       loading: false,
       refreshing: refreshing,
@@ -127,12 +129,21 @@ class DoctorCubit extends Cubit<DoctorState> {
     ));
   }
 
+  /// The server's own data has loaded in this session. From then on a
+  /// refresh keeps it on screen: the cached copy marks every consultation
+  /// not actionable, so showing it during each 30 s refresh switched
+  /// Start/Join off, and kept them off when a refresh failed (bug audit
+  /// Care M2).
+  bool _live = false;
+
   Future<void> loadQueue() async {
     if (_refreshInFlight) return;
     _refreshInFlight = true;
     final cached = await repo.cachedSnapshot();
     if (isClosed) return;
-    if (cached.queue != null || cached.duty != null) {
+    if (_live) {
+      emit(state.copyWith(refreshing: true, offline: false, error: null));
+    } else if (cached.queue != null || cached.duty != null) {
       emit(state.copyWith(
           queue: cached.queue ?? state.queue,
           duty: cached.duty ?? state.duty,
@@ -156,6 +167,7 @@ class DoctorCubit extends Cubit<DoctorState> {
         queue: List<dynamic>.from(results[0] as List<AppointmentDto>),
         duty: (results[1] as Json)['is_on_duty'] == true,
       ));
+      _live = true;
     } catch (e) {
       if (isClosed) return;
       emit(state.copyWith(
@@ -175,7 +187,9 @@ class DoctorCubit extends Cubit<DoctorState> {
     _refreshInFlight = true;
     final cached = await repo.cachedSnapshot();
     if (isClosed) return;
-    if (cached.hasAny) {
+    if (_live) {
+      emit(state.copyWith(refreshing: true, offline: false, error: null));
+    } else if (cached.hasAny) {
       _applyCached(cached);
     } else {
       emit(state.copyWith(
@@ -213,6 +227,11 @@ class DoctorCubit extends Cubit<DoctorState> {
         duty: (r[4] as Json)['is_on_duty'] == true,
         profile: profile,
       ));
+      _live = true;
+      // The list is back to its first page: "Load more" continues from page
+      // 2 (bug audit Care L10: it continued after the deepest page loaded
+      // earlier, skipping everything in between).
+      _chatPageDepth = 1;
     } catch (e) {
       if (isClosed) return;
       emit(state.copyWith(

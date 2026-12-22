@@ -156,7 +156,10 @@ class _ConsultationState extends State<ConsultationPage> {
     if (loading) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    if (error != null) {
+    // The full error page only when nothing is saved: saved details stay
+    // on screen with the error above them, which is what makes them useful
+    // offline (bug audit Care L2: any error hid them).
+    if (error != null && summary == null) {
       return Scaffold(
           appBar: AppBar(title: const Text('Consultation Notes')),
           body: ErrorPanel(error!, onRetry: load));

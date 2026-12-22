@@ -29,8 +29,13 @@ class AuthBusy extends AuthState {
 }
 
 class MfaRequired extends AuthState {
-  const MfaRequired(this.challenge);
+  const MfaRequired(this.challenge, {this.error});
   final String challenge;
+
+  /// Why the last code was not accepted. The code step stays on screen with
+  /// it (bug audit Care M1: a wrong or empty code brought back the email and
+  /// password form).
+  final String? error;
 }
 
 class SignedIn extends AuthState {
@@ -140,18 +145,53 @@ class AuthCubit extends Cubit<AuthState> {
         await cache?.clear();
         emit(const SignedOut());
       }
+    } on TimeoutException {
+      // A slow network at start is treated like no network (above): the
+      // stored session is kept and used, and the next request refreshes it.
+      // Before, this showed the sign-in screen but kept the session on the
+      // phone (bug audit Care M4).
+      await _keepStoredSession();
     } catch (_) {
-      emit(const SignedOut());
+      await _signOutLocally();
     } finally {
       _busy = false;
     }
   }
 
+  Future<void> _keepStoredSession() async {
+    String? access;
+    try {
+      access =
+          await api.read('access_token').timeout(const Duration(seconds: 4));
+    } catch (_) {}
+    if (access == null) return _signOutLocally();
+    emit(SignedIn(role: roleFromAccessToken(access)));
+  }
+
+  /// Signed out on screen means signed out on the phone too: the stored
+  /// session and cached data are cleared (a refresh still running is
+  /// discarded by the session generation).
+  Future<void> _signOutLocally() async {
+    try {
+      await api.clearSession();
+    } catch (_) {}
+    try {
+      await cache?.clear();
+    } catch (_) {}
+    emit(const SignedOut());
+  }
+
   void restartLogin() {
     if (_busy) return;
     _challenge = null;
+    _codeStep = false;
     emit(const SignedOut());
   }
+
+  /// The code step is on screen: it stays there while a code is checked and
+  /// after one is refused.
+  bool _codeStep = false;
+  bool get inCodeStep => _codeStep;
 
   Future<void> login(String email, String password) async {
     if (_busy) return;
@@ -160,6 +200,7 @@ class AuthCubit extends Cubit<AuthState> {
       return;
     }
     _busy = true;
+    _codeStep = false;
     emit(const AuthBusy());
     try {
       // One sign-in for doctors and peer navigators; the account's role
@@ -175,6 +216,7 @@ class AuthCubit extends Cubit<AuthState> {
               flag: const bool.fromEnvironment('DEV_AUTH_OTP_ENABLED'))) {
         await _completeVerification(debugOtp);
       } else {
+        _codeStep = true;
         emit(MfaRequired(_challenge!));
       }
     } on ApiException catch (e) {
@@ -265,7 +307,7 @@ class AuthCubit extends Cubit<AuthState> {
   Future<void> verify(String otp) async {
     if (_busy || _challenge == null) return;
     if (otp.trim().isEmpty) {
-      emit(const AuthFailure('Enter the verification code.'));
+      emit(MfaRequired(_challenge!, error: 'Enter the verification code.'));
       return;
     }
     _busy = true;
@@ -286,20 +328,37 @@ class AuthCubit extends Cubit<AuthState> {
       final data = response.data['data'];
       await api.saveTokens(
           data['access_token'] as String, data['refresh_token'] as String);
+      // The background check posts only what arrives from now on. With no
+      // starting point (sign-out clears it) it re-posted the latest 25
+      // notifications at every sign-in (bug audit Care M5).
+      try {
+        await api.writeSessionValue(backgroundSyncLastSeenCreatedAtKey,
+            DateTime.now().toUtc().toIso8601String());
+      } catch (_) {}
       // A new interactive login is an explicit session/account boundary.
       await cache?.clear();
       await cache?.initializeScope(data['access_token'] as String);
       _challenge = null;
+      _codeStep = false;
       emit(SignedIn(
           role: (data['user'] as Map?)?['role']?.toString() ??
               roleFromAccessToken(data['access_token'] as String)));
     } on ApiException catch (e) {
-      emit(AuthFailure(e.status == 401
+      _refuse(e.status == 401
           ? 'The verification code is invalid or the challenge expired. Retry or sign in again.'
-          : e.userMessage));
+          : e.userMessage);
     } catch (_) {
-      emit(const AuthFailure('Unable to verify this session. Please retry.'));
+      _refuse('Unable to verify this session. Please retry.');
     }
+  }
+
+  /// A refused code: on the code step it stays there with [message]; on the
+  /// automatic development path the sign-in form shows it.
+  void _refuse(String message) {
+    final challenge = _challenge;
+    emit(_codeStep && challenge != null
+        ? MfaRequired(challenge, error: message)
+        : AuthFailure(message));
   }
 
   // ---------------- Phase 2: Secure Email OTP Password Recovery ----------------

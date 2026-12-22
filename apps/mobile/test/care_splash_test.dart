@@ -11,6 +11,7 @@ import 'package:hellodoctor_mobile/core/theme/care_glass.dart';
 import 'package:hellodoctor_mobile/core/theme/tokens.dart';
 import 'package:hellodoctor_mobile/core/widgets/care_splash.dart';
 import 'package:hellodoctor_mobile/core/widgets/kenyan_ring.dart';
+import 'package:hellodoctor_mobile/l10n/app_localizations.dart';
 
 final _out = Platform.environment['THEME_SHOTS'];
 
@@ -72,4 +73,16 @@ void main() {
       }
     });
   }
+
+  // Bug audit Care L13 (2026-12-22): the splash line was English only.
+  testWidgets('the splash reads in Kiswahili', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        locale: const Locale('sw'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: DoctorTokens.theme(),
+        home: const CareSplash()));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Inarejesha kipindi chako salama…'), findsOneWidget);
+  });
 }

@@ -101,6 +101,13 @@ class _RegistrationState extends State<RegistrationPage> {
   @override
   void initState() {
     super.initState();
+    // A finished registration (or another screen's error) left in the
+    // shared sign-in state must not greet a new registration (bug audit
+    // Care L8: the form opened on the last registration's "submitted").
+    final state = widget.auth.state;
+    if (state is RegistrationSubmitted || state is AuthFailure) {
+      widget.auth.restartLogin();
+    }
     _loadDocuments();
   }
 
@@ -344,8 +351,10 @@ class _RegistrationState extends State<RegistrationPage> {
               bloc: widget.auth,
               builder: (_, state) {
                 if (state is RegistrationSubmitted) {
-                  return RegistrationSubmittedView(
-                      onDone: () => Navigator.pop(context));
+                  return RegistrationSubmittedView(onDone: () {
+                    widget.auth.restartLogin();
+                    Navigator.pop(context);
+                  });
                 }
                 final busy = state is AuthBusy;
                 return Center(

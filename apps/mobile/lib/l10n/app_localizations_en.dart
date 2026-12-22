@@ -458,4 +458,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get appearanceDark => 'Dark';
+
+  @override
+  String get splashRestoring => 'Restoring your secure session…';
 }

@@ -557,4 +557,20 @@ void main() {
     expect(find.text('Unblock Slot'), findsOneWidget);
     expect(find.text('Block'), findsNothing);
   });
+
+  // Bug audit Care L14 (2026-12-22): saved data can be days old, but the
+  // label showed only a time, which read as today's.
+  testWidgets('saved data from another day shows its date', (tester) async {
+    final yesterday = DateTime.now().toUtc().subtract(const Duration(days: 1));
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: CacheStatusBar(
+                offline: true, refreshing: false, lastUpdated: yesterday))));
+    final label = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data ?? '')
+        .firstWhere((t) => t.contains(':'), orElse: () => '');
+    final shownDay = kenyaTime(yesterday).day.toString();
+    expect(label, contains('$shownDay '), reason: label);
+  });
 }

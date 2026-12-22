@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/care_glass.dart';
@@ -50,7 +51,13 @@ class CareSplash extends StatelessWidget {
                                 strokeWidth: 2, color: g.selectedText)),
                         const SizedBox(width: 10),
                         Flexible(
-                            child: Text('Restoring your secure session…',
+                            // In the app's language (bug audit Care L13);
+                            // English where no translations are loaded.
+                            child: Text(
+                                Localizations.of<AppLocalizations>(
+                                            context, AppLocalizations)
+                                        ?.splashRestoring ??
+                                    'Restoring your secure session…',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                     fontSize: 13,

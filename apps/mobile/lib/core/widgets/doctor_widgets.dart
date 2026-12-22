@@ -158,6 +158,11 @@ class InlineError extends StatelessWidget {
       );
 }
 
+const _months = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
 class CacheStatusBar extends StatelessWidget {
   const CacheStatusBar(
       {super.key,
@@ -171,7 +176,16 @@ class CacheStatusBar extends StatelessWidget {
   Widget build(BuildContext context) {
     // Kenya time (EAT), not the device's timezone.
     final updated = lastUpdated == null ? null : kenyaTime(lastUpdated!);
-    final time = updated == null ? null : formatTime12h(updated);
+    final today = kenyaTime(DateTime.now());
+    // With the day when it is not today: saved data can be days old, and a
+    // bare time read as today's (bug audit Care L14).
+    final time = updated == null
+        ? null
+        : updated.year == today.year &&
+                updated.month == today.month &&
+                updated.day == today.day
+            ? formatTime12h(updated)
+            : '${updated.day} ${_months[updated.month - 1]}, ${formatTime12h(updated)}';
     return Column(children: [
       if (refreshing) const LinearProgressIndicator(minHeight: 2),
       if (offline)

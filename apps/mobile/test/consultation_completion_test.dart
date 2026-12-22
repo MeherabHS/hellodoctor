@@ -70,4 +70,34 @@ void main() {
     expect(find.text('Complete without Rx'), findsOneWidget);
     expect(find.text('Complete with Rx'), findsOneWidget);
   });
+
+  // Bug audit Care L2 (2026-12-22): any error replaced the page, so the
+  // saved consultation details never showed offline.
+  testWidgets('saved details stay on screen when the refresh fails',
+      (tester) async {
+    final api = ApiClient(dio: Dio(), tokenStore: _MemoryTokenStore());
+    final cubit = DoctorCubit(_OfflineRepo(api));
+    addTearDown(cubit.close);
+    final appointment = AppointmentDto.fromJson({
+      'id': 'apt-1',
+      'status': 'COMPLETED',
+      'doctor_lifecycle': 'COMPLETED',
+      'patient_display_name': 'Saved patient',
+    });
+    await tester.pumpWidget(BlocProvider.value(
+        value: cubit,
+        child: MaterialApp(home: ConsultationPage(appointment: appointment))));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved patient'), findsOneWidget);
+  });
+}
+
+class _OfflineRepo extends DoctorRepository {
+  _OfflineRepo(super.api);
+  @override
+  Future<Json?> cachedSummary(String id) async =>
+      {'appointment_id': id, 'status': 'COMPLETED'};
+  @override
+  Future<Json> summary(String id) async =>
+      throw const ApiException(null, 'You appear to be offline.');
 }

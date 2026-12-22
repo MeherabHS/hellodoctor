@@ -402,4 +402,23 @@ void main() {
         findsOneWidget);
     expect(adapter.registrations, isEmpty);
   });
+
+  // Bug audit Care L8 (2026-12-22): opening registration again showed the
+  // last registration's "submitted" screen instead of a new form.
+  testWidgets('a new registration starts from the form', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    await tester.binding.setSurfaceSize(const Size(800, 3000));
+    final auth = AuthCubit(ApiClient(
+        dio: Dio()..httpClientAdapter = _FakeAdapter(),
+        tokenStore: _MemoryTokenStore()));
+    addTearDown(auth.close);
+    auth.emit(const RegistrationSubmitted('doctor-earlier'));
+    await tester.pumpWidget(
+        MaterialApp(home: RegistrationPage(auth: auth, onOpenPage: (_) {})));
+    await tester.pumpAndSettle();
+    // The form (its title and its button), not the "submitted" screen.
+    expect(find.text('Create Doctor Account'), findsWidgets);
+    expect(find.byType(RegistrationSubmittedView), findsNothing);
+  });
 }

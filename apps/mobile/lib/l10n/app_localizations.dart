@@ -901,6 +901,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Dark'**
   String get appearanceDark;
+
+  /// No description provided for @splashRestoring.
+  ///
+  /// In en, this message translates to:
+  /// **'Restoring your secure session…'**
+  String get splashRestoring;
 }
 
 class _AppLocalizationsDelegate

@@ -227,6 +227,32 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
 
   /// Consultations dispatched from this screen instance.
   final Set<String> _dispatched = {};
+
+  /// Pages of the open consultation already on the server, from an earlier
+  /// visit that ended before the dispatch finished (the app was closed, or
+  /// the doctor left). They are dispatched with "Finish Dispatch" instead of
+  /// being photographed again (bug audit Care H2).
+  int _onServer = 0;
+
+  /// Asks the server what is already uploaded for [a]; best effort.
+  Future<void> _loadServerPages(AppointmentDto a) async {
+    try {
+      final count =
+          await context.read<DoctorCubit>().repo.uploadedRxPages(a.id);
+      if (mounted && appointment?.id == a.id) {
+        setState(() => _onServer = count);
+      }
+    } catch (_) {}
+  }
+
+  void _open(AppointmentDto a) {
+    appointment = a;
+    _onServer = 0;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_loadServerPages(a));
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -234,8 +260,8 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     if (initial != null && !rxDispatchAllowed(initial)) {
       decidedNotice = true;
       _ineligibleReason = rxBlockedReason(initial);
-    } else {
-      appointment = initial;
+    } else if (initial != null) {
+      _open(initial);
     }
     WidgetsBinding.instance.addObserver(this);
     // The list keeps itself current: deadlines tick, and consultations that
@@ -371,7 +397,7 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
 
   Future<void> dispatch() async {
     if (dispatching) return;
-    if (pages.isEmpty) {
+    if (pages.isEmpty && _onServer == 0) {
       showMessage(context, 'Capture or attach a prescription page first.');
       return;
     }
@@ -434,7 +460,8 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
   /// Some pages are on the server but the prescription is not dispatched:
   /// the server cannot list them back, so leaving loses track of them.
   bool get _partlySent =>
-      appointment != null && pages.any((p) => p.status == _PageStatus.done);
+      appointment != null &&
+      (_onServer > 0 || pages.any((p) => p.status == _PageStatus.done));
 
   /// Back from the capture step: wait while sending, confirm before leaving
   /// pages that are sent but not dispatched, else leave as before.
@@ -496,7 +523,7 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     final a = appointment!;
     final receipt = _RxReceipt(
         patient: a.patientName ?? 'the patient',
-        pages: pages.length,
+        pages: _onServer + pages.length,
         at: DateTime.now(),
         lateRx: a.status == 'COMPLETED',
         outcome: a.clinicalOutcome);
@@ -730,7 +757,7 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
             onPressed: candidate == null
                 ? null
                 : () => setState(() {
-                      appointment = candidate;
+                      _open(candidate);
                       decidedNotice = false;
                     }),
             style: FilledButton.styleFrom(
@@ -802,6 +829,17 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
                         icon: Icons.warning_amber_rounded,
                         tone: _RxNoteTone.warning,
                         text: 'Changing consultation clears pages and notes.'),
+                    // Pages from an earlier visit that did not finish.
+                    if (_onServer > 0) ...[
+                      const SizedBox(height: 10),
+                      _RxNote(
+                          key: const ValueKey('rx-on-server'),
+                          icon: Icons.cloud_done_outlined,
+                          tone: _RxNoteTone.brand,
+                          text: _onServer == 1
+                              ? '1 page is already sent for this consultation. Tap Finish Dispatch to send it to the patient, or add more pages.'
+                              : '$_onServer pages are already sent for this consultation. Tap Finish Dispatch to send them to the patient, or add more pages.'),
+                    ],
                     const SizedBox(height: 18),
                     Row(children: [
                       Expanded(
@@ -943,8 +981,9 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
   Widget _dispatchButton() {
     final failedCount =
         pages.where((p) => p.status == _PageStatus.failed).length;
-    final allDone =
-        pages.isNotEmpty && pages.every((p) => p.status == _PageStatus.done);
+    final allDone = pages.isEmpty
+        ? _onServer > 0
+        : pages.every((p) => p.status == _PageStatus.done);
     // allDone means every page is stored but completion did not go through
     // yet (the screen resets on success).
     final (IconData icon, String label) = allDone
@@ -1154,7 +1193,8 @@ class _RxHero extends StatelessWidget {
 enum _RxNoteTone { brand, warning, info, neutral, plain }
 
 class _RxNote extends StatelessWidget {
-  const _RxNote({required this.icon, required this.text, required this.tone});
+  const _RxNote(
+      {super.key, required this.icon, required this.text, required this.tone});
   final IconData icon;
   final String text;
   final _RxNoteTone tone;

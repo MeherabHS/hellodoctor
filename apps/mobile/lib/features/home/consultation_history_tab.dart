@@ -332,8 +332,9 @@ class _OutlineAction extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
           onTap: onTap,
-          child: SizedBox(
-              height: height,
+          // At least [height]; taller with large text (bug audit Care L12).
+          child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: height),
               child:
                   Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                 Icon(icon, size: fontSize + 4, color: context.care.historyInk),
@@ -360,9 +361,10 @@ class HistoryCard extends StatelessWidget {
   final int previousCount;
   final VoidCallback onOpen;
 
-  /// A fixed-height line of the card, as measured on the reference.
-  static Widget _line(double height, Widget child) => SizedBox(
-      height: height,
+  /// A line of the card, at least as tall as measured on the reference and
+  /// taller with large text (bug audit Care L12: fixed heights clipped it).
+  static Widget _line(double height, Widget child) => ConstrainedBox(
+      constraints: BoxConstraints(minHeight: height),
       child: Align(alignment: Alignment.centerLeft, child: child));
 
   Widget _detail(BuildContext context, IconData icon, String text) => _line(
@@ -418,19 +420,25 @@ class HistoryCard extends StatelessWidget {
                                 decoration: BoxDecoration(
                                     color: context.care.initialsBg,
                                     shape: BoxShape.circle),
-                                child: Text(personInitials(name),
-                                    style: TextStyle(
-                                        fontSize: 23,
-                                        fontWeight: FontWeight.w800,
-                                        color: context.care.pick(
-                                            const Color(0xFF1C6A45),
-                                            CareDark.primaryText))))),
+                                // Shrinks to fit the circle at large
+                                // text sizes.
+                                child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(personInitials(name),
+                                        maxLines: 1,
+                                        style: TextStyle(
+                                            fontSize: 23,
+                                            fontWeight: FontWeight.w800,
+                                            color: context.care.pick(
+                                                const Color(0xFF1C6A45),
+                                                CareDark.primaryText)))))),
                         Column(children: [
                           Padding(
                               padding: const EdgeInsets.only(left: 70),
                               child: Column(children: [
-                                SizedBox(
-                                    height: 23,
+                                ConstrainedBox(
+                                    constraints:
+                                        const BoxConstraints(minHeight: 23),
                                     child: Row(children: [
                                       Expanded(
                                           child: Text(name,
@@ -490,7 +498,7 @@ class _CompletedPill extends StatelessWidget {
   const _CompletedPill();
   @override
   Widget build(BuildContext context) => Container(
-      height: 23,
+      constraints: const BoxConstraints(minHeight: 23),
       padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
           color: context.care.completedBg,

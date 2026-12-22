@@ -282,8 +282,9 @@ class _LoginState extends State<LoginPage> {
                         constraints: const BoxConstraints(maxWidth: 460),
                         child:
                             BlocBuilder<AuthCubit, AuthState>(builder: (_, s) {
-                          final m = s is MfaRequired;
                           final busy = s is AuthBusy;
+                          final m = s is MfaRequired ||
+                              (busy && widget.auth.inCodeStep);
                           return Column(children: [
                             // Built to
                             // docs/design/afyamkononi-doctor-signin-reference.png;
@@ -366,6 +367,8 @@ class _LoginState extends State<LoginPage> {
                                     AfyaFormError(s.notice!),
                                   if (s is AuthFailure)
                                     AfyaFormError(s.message),
+                                  if (s is MfaRequired && s.error != null)
+                                    AfyaFormError(s.error!),
                                 ])),
                             const SizedBox(height: 20),
                             const Padding(
@@ -616,12 +619,13 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
   /// calling it again on every shell mount harmless, so no "have we done
   /// this already" flag is needed here.
   Future<void> _initLocalNotificationDelivery() async {
+    final doctors = context.read<DoctorCubit>();
     try {
       await LocalNotificationService.init();
       await registerBackgroundSync();
       // Not on top of a first-login onboarding: wait until it is done.
       if (widget.onboardingStore != null) {
-        await AccountOnboardingGate.whenHidden();
+        await notificationSetupMayStart(doctors);
       }
       // Notification permission, then the battery exemption, each after a
       // short explanation (2026-11-20); re-asked on a later launch.
@@ -733,4 +737,19 @@ class DoctorBottomNav extends StatelessWidget {
       activeColor: context.glass.selectedText,
       activeFill: context.glass.selected,
       inactiveColor: context.glass.secondary);
+}
+
+/// When the Care app may ask for notification permission and register for
+/// push: once a first-login onboarding is out of the way, or as soon as the
+/// account shows as still under review. That onboarding only shows for
+/// approved accounts, so a doctor under review waited forever and never
+/// registered, missing even the approval notice (bug audit Care M6).
+@visibleForTesting
+Future<void> notificationSetupMayStart(DoctorCubit cubit) {
+  bool underReview(DoctorState s) => s.profile != null && !s.profile!.verified;
+  if (underReview(cubit.state)) return Future<void>.value();
+  return Future.any([
+    AccountOnboardingGate.whenHidden(),
+    cubit.stream.firstWhere(underReview).then((_) {}),
+  ]);
 }

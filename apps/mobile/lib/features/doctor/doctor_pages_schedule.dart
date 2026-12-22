@@ -257,9 +257,13 @@ class _ScheduleState extends State<SchedulePage> {
     setState(() => busy = true);
     try {
       await cubit.repo.createSlot(start, end);
-      await cubit.refreshSlots(day: selectedDate);
+      // Load the day the slot is on, which the page then shows (bug audit
+      // Care L1: it loaded the day shown before, then switched to the new
+      // day with the old day's slots).
+      final day = _calendarDate(date);
+      await cubit.refreshSlots(day: day);
       if (mounted) {
-        setState(() => selectedDate = _calendarDate(date));
+        setState(() => selectedDate = day);
       }
     } catch (e) {
       if (mounted) {
@@ -770,7 +774,9 @@ class _ScheduleSlotCard extends StatelessWidget {
                         c.care.pick(const Color(0xFFF4F9FE), CareDark.subtle),
                         c.care.pick(
                             const Color(0xFFD9EBFE), CareDark.infoContainer),
-                        const Color(0xFF1D4ED8)
+                        // Light blue on the dark pill (was 2.4:1; bug audit
+                        // Care L4).
+                        c.care.pick(const Color(0xFF1D4ED8), CareDark.onInfo)
                       );
     final minutes = slot.start != null && slot.end != null
         ? slot.end!.difference(slot.start!).inMinutes

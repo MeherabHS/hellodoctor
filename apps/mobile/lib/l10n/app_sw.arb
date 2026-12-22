@@ -147,5 +147,6 @@
   "appearanceAuto": "Otomatiki",
   "appearanceAutoLabel": "Fuata mpangilio wa simu",
   "appearanceLight": "Mwanga",
-  "appearanceDark": "Giza"
+  "appearanceDark": "Giza",
+  "splashRestoring": "Inarejesha kipindi chako salama…"
 }

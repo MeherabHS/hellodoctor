@@ -21,11 +21,41 @@ import 'doctor_cubit_test.dart' show StubDoctorRepository;
 class _Repo extends StubDoctorRepository {
   final noRx = <String, String>{};
   final completed = <String, String>{};
+
+  /// The server already holds a decision for a1 (recorded elsewhere).
+  bool alreadyDecided = false;
+
+  /// Rx pages already uploaded for a1 (an earlier visit that did not finish).
+  int serverPages = 0;
+  int uploads = 0;
+  @override
+  Future<int> uploadedRxPages(String id) async => serverPages;
+  @override
+  Future<dynamic> uploadPrescription(
+      String id, String base64Photo, String? notes,
+      {String? mimeType, void Function(int, int)? onSendProgress}) async {
+    uploads++;
+    return {'id': 'p${uploads + serverPages}'};
+  }
+
   @override
   Future<Json> completeNoRx(String id, String reason) async {
+    if (alreadyDecided) throw const ApiException(409, 'Already completed.');
     noRx[id] = reason;
     return {};
   }
+
+  @override
+  Future<List<AppointmentDto>> queue({int limit = 25, int offset = 0}) async =>
+      alreadyDecided
+          ? const [
+              AppointmentDto(
+                  id: 'a1',
+                  status: 'COMPLETED',
+                  lifecycle: 'COMPLETED',
+                  clinicalOutcome: 'COMPLETED_NO_RX')
+            ]
+          : super.queue(limit: limit, offset: offset);
 
   @override
   Future<Json> complete(String id, String outcome) async {
@@ -54,12 +84,13 @@ AppointmentDto _apt(
         completedAt: completed?.toIso8601String(),
         end: completed);
 
-Future<_Repo> _pump(WidgetTester tester, Widget home) async {
+Future<_Repo> _pump(WidgetTester tester, Widget home,
+    {int serverPages = 0}) async {
   tester.view.physicalSize = const Size(412, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final repo = _Repo();
+  final repo = _Repo()..serverPages = serverPages;
   final cubit = DoctorCubit(repo);
   addTearDown(cubit.close);
   final notifications =
@@ -157,6 +188,26 @@ void main() {
     expect(find.text('origin'), findsOneWidget);
   });
 
+  // Bug audit Care H5 (2026-12-22): after a real conflict (the decision was
+  // already recorded elsewhere) the close-out page could not be left.
+  testWidgets('a decision already on the server closes the page',
+      (tester) async {
+    final repo = await _pump(tester, CallCloseOutPage(appointment: _apt()));
+    repo.alreadyDecided = true;
+    await tester.tap(find.text('No prescription needed'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(noRxFollowUpReason).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CallCloseOutPage), findsNothing);
+    expect(find.text('origin'), findsOneWidget);
+    expect(find.text('A decision is already recorded for this consultation.'),
+        findsOneWidget);
+  });
+
   testWidgets('Other reason must be explained', (tester) async {
     final repo = await _pump(tester, CallCloseOutPage(appointment: _apt()));
     await tester.tap(find.text('No prescription needed'));
@@ -219,5 +270,21 @@ void main() {
             'Sending the prescription. Stay on this screen until it finishes.'),
         findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  // Bug audit Care H2, the remaining gap: after the app was closed mid-
+  // dispatch, the pages already on the server were invisible and sent
+  // again. Now they are shown and dispatched without uploading.
+  testWidgets('pages already on the server are finished, not sent again',
+      (tester) async {
+    final repo = await _pump(tester, ScannerPage(initialAppointment: _apt()),
+        serverPages: 2);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('rx-on-server')), findsOneWidget);
+    expect(find.textContaining('2 pages are already sent'), findsOneWidget);
+    await tester.tap(find.text('Finish Dispatch'));
+    await tester.pumpAndSettle();
+    expect(repo.uploads, 0);
+    expect(repo.completed['a1'], 'COMPLETED_WITH_RX');
   });
 }

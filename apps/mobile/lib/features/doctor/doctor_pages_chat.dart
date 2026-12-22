@@ -717,10 +717,13 @@ class _ChatThreadState extends State<ChatThreadPage> {
               inCall: widget.inCall),
           if (chat.expiresAt != null || chat.isClosed)
             _ChatExpiryBar(chat: chat),
+          // The spinner and the error page only while nothing is shown yet;
+          // a reload (after every send) keeps the conversation on screen
+          // (bug audit Care L3: it flickered to a spinner after each send).
           Expanded(
-              child: loading
+              child: loading && messages.isEmpty
                   ? const Center(child: CircularProgressIndicator())
-                  : error != null
+                  : error != null && messages.isEmpty
                       ? ErrorPanel(error!, onRetry: load)
                       : messages.isEmpty
                           ? Center(
