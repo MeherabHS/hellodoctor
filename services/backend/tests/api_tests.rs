@@ -3362,6 +3362,75 @@ async fn test_health_check_rejects_redis_loss_without_touching_shared_services(p
     assert_eq!(body["redis"], "unreachable");
 }
 
+// Bug audit backend 2 (2026-12-23): anyone could block every sign-in code.
+// Patient sign-up had no per-address limit, and each sign-up with a made-up
+// email took one of the 30 codes a minute shared by every account.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_signup_flood_leaves_sign_in_codes_for_existing_accounts(pool: PgPool) {
+    use hellodoctor_backend::rate_limit::REGISTRATION_OTP_DELIVERIES_PER_MIN;
+    use hellodoctor_backend::services::auth_service::abuse;
+
+    let (app, _pool, state) = test_app_and_state(pool).await;
+    let mut accepted = 0;
+    for n in 0..30 {
+        let response = patient_email_registration(
+            &app,
+            &format!("signup-flood-{n}@example.invalid"),
+            &format!("+25470001{n:04}"),
+        )
+        .await;
+        match response.status() {
+            StatusCode::OK => accepted += 1,
+            StatusCode::TOO_MANY_REQUESTS => {}
+            status => panic!("unexpected sign-up answer: {status}"),
+        }
+    }
+    assert_eq!(accepted, REGISTRATION_OTP_DELIVERIES_PER_MIN);
+    // A code for an existing account still goes out.
+    abuse::otp_delivery(&state, "existing-patient@example.invalid")
+        .await
+        .expect("sign-ups must not use every sign-in code");
+}
+
+// Bug audit backend 2: one address is capped at
+// PATIENT_REGISTRATIONS_PER_IP_PER_15_MIN sign-ups, whatever the emails.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_patient_signups_are_capped_per_address(pool: PgPool) {
+    use hellodoctor_backend::rate_limit::PATIENT_REGISTRATIONS_PER_IP_PER_15_MIN;
+
+    let (app, _pool) = test_app(pool).await;
+    let address: SocketAddr = "203.0.113.41:40000".parse().unwrap();
+    let mut statuses = Vec::new();
+    for n in 0..=PATIENT_REGISTRATIONS_PER_IP_PER_15_MIN {
+        // Invalid on purpose (no password): the address cap comes first and
+        // no code is spent.
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/auth/patient/register")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "full_name": "Synthetic Patient",
+                    "date_of_birth": "1990-05-01",
+                    "gender": "FEMALE",
+                    "email": format!("same-address-{n}@example.invalid"),
+                    "phone_number": format!("+25470002{n:04}"),
+                    "password": ""
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        request.extensions_mut().insert(ConnectInfo(address));
+        statuses.push(app.clone().oneshot(request).await.unwrap().status());
+    }
+    let last = statuses.pop().unwrap();
+    assert!(
+        statuses.iter().all(|s| *s != StatusCode::TOO_MANY_REQUESTS),
+        "{statuses:?}"
+    );
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn test_otp_delivery_reservation_is_atomic_and_denials_preserve_other_budgets(pool: PgPool) {
     use hellodoctor_backend::error::AppError;

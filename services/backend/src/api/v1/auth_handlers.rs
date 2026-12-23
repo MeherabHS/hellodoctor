@@ -255,8 +255,18 @@ pub struct ApiResponse<T> {
 
 pub async fn patient_register(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Json(payload): Json<PatientRegistrationRequest>,
 ) -> Result<impl IntoResponse, AppError> {
+    // Per address as well as per email (bug audit backend 2): made-up emails
+    // are free, the address is not.
+    rate_limit::check_and_increment(
+        &state.redis,
+        &format!("ratelimit:patient-registration-ip:{}", addr.ip()),
+        rate_limit::PATIENT_REGISTRATIONS_PER_IP_PER_15_MIN,
+        900,
+    )
+    .await?;
     rate_limit::check_and_increment(
         &state.redis,
         &format!(

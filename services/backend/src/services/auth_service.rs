@@ -199,7 +199,11 @@ impl AuthService {
                 "Email OTP delivery is not configured.".into(),
             ));
         }
-        abuse::otp_delivery(state, &email).await?;
+        if register {
+            abuse::registration_otp_delivery(state, &email).await?;
+        } else {
+            abuse::otp_delivery(state, &email).await?;
+        }
         let code = review_code
             .clone()
             .unwrap_or_else(|| crypto::generate_numeric_code(6));

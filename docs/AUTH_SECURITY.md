@@ -242,6 +242,10 @@ To prevent brute force, denial of wallet attacks, and resource exhaustion, Hello
 ├─────────────────────────┼──────────────────────────────┼────────────────────┤
 │ Patient OTP Request     │ 3 requests / 10 min / phone  │ 429 (Cooldown 60s) │
 ├─────────────────────────┼──────────────────────────────┼────────────────────┤
+│ Patient Sign-up         │ 20 sign-ups / 15 min / IP    │ 429 Too Many Req   │
+├─────────────────────────┼──────────────────────────────┼────────────────────┤
+│ Sign-up Email Codes     │ 15 / min of the 30 / min     │ 429; sign-in kept  │
+├─────────────────────────┼──────────────────────────────┼────────────────────┤
 │ Doctor Password Auth    │ 5 attempts / 15 min / IP     │ Temporary Lockout  │
 ├─────────────────────────┼──────────────────────────────┼────────────────────┤
 │ Appointment Booking     │ 10 bookings / hour / user    │ 429 Slot Throttled │
