@@ -3,6 +3,7 @@
 import 'local_notification_service.dart';
 import 'notification_ids.dart';
 import 'notification_taps.dart';
+import 'push_registration.dart';
 import 'dart:async';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -24,6 +25,7 @@ class PushNotificationService {
   StreamSubscription<String>? _tokenSubscription;
   StreamSubscription<RemoteMessage>? _foregroundSubscription;
   StreamSubscription<RemoteMessage>? _openedSubscription;
+  PushRegistration? _registration;
   bool _started = false;
   bool _disposed = false;
 
@@ -39,8 +41,7 @@ class PushNotificationService {
       // operators rather than silently invisible forever, so it goes through
       // the same sanitized client-diagnostics pipeline as any other
       // unexpected client error.
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Notifications', operation: 'push_init');
+      _report(error, stack);
     }
     try {
       if (_disposed) return;
@@ -53,40 +54,50 @@ class PushNotificationService {
           FirebaseMessaging.onMessageOpenedApp.listen((message) {
         unawaited(handleOpenedMessage(message.data));
       });
+      _registration = PushRegistration(
+        allowed: () async {
+          final settings = await messaging.getNotificationSettings();
+          return settings.authorizationStatus != AuthorizationStatus.denied;
+        },
+        token: messaging.getToken,
+        send: (token) async => repository.registerDevice(
+          platform: NotificationRepository.currentPlatformLabel(),
+          pushToken: token,
+          deviceId: await repository.deviceId(),
+        ),
+        onError: _report,
+      );
+      _tokenSubscription = messaging.onTokenRefresh.listen((_) {
+        unawaited(_registration?.attempt());
+      });
       final initial = await messaging.getInitialMessage();
       if (initial != null) await handleOpenedMessage(initial.data);
       if (_disposed) return;
-      final settings = await messaging.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-        provisional: true,
-      );
-      if (_disposed) return;
-      if (settings.authorizationStatus == AuthorizationStatus.denied) return;
-      final deviceId = await repository.deviceId();
-      final token = await messaging.getToken();
-      if (_disposed) return;
-      if (token != null && token.isNotEmpty) {
-        await repository.registerDevice(
-          platform: NotificationRepository.currentPlatformLabel(),
-          pushToken: token,
-          deviceId: deviceId,
+      try {
+        await messaging.requestPermission(
+          alert: true,
+          badge: true,
+          sound: true,
+          provisional: true,
         );
+      } catch (error, stack) {
+        // Home may be showing the same dialog at this moment, and Android
+        // refuses a second one. The registration below goes on regardless.
+        _report(error, stack);
       }
-      if (_disposed) return;
-      _tokenSubscription = messaging.onTokenRefresh.listen((nextToken) {
-        if (nextToken.isEmpty) return;
-        unawaited(_registerToken(nextToken, deviceId));
-      });
+      await _registration?.attempt();
     } catch (error, stack) {
       // FCM is optional until native project configuration and APNs setup are
       // supplied; the existing inbox remains the fallback delivery channel —
       // but, as above, the failure is still captured through sanitized
       // diagnostics instead of silently disappearing.
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Notifications', operation: 'push_init');
+      _report(error, stack);
     }
+  }
+
+  void _report(Object error, StackTrace stack) {
+    ClientErrorReporter.observe(error, stack,
+        screen: 'Notifications', operation: 'push_init');
   }
 
   /// Shows a push that arrives while the app is open, with its own title and
@@ -122,19 +133,9 @@ class PushNotificationService {
     await onNotificationReceived();
   }
 
-  Future<void> _registerToken(String token, String deviceId) async {
-    if (_disposed) return;
-    try {
-      await repository.registerDevice(
-        platform: NotificationRepository.currentPlatformLabel(),
-        pushToken: token,
-        deviceId: deviceId,
-      );
-    } catch (_) {}
-  }
-
   Future<void> dispose() async {
     _disposed = true;
+    _registration?.close();
     await _tokenSubscription?.cancel();
     await _foregroundSubscription?.cancel();
     await _openedSubscription?.cancel();

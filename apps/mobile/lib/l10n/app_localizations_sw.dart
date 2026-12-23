@@ -185,18 +185,18 @@ class AppLocalizationsSw extends AppLocalizations {
       'Hali ya makala na arifa nyingine za shughuli';
 
   @override
-  String get settingsAnnouncements => 'Matangazo';
+  String get settingsAnnouncements => 'Vidokezo na taarifa mpya';
 
   @override
   String get settingsAnnouncementsHelp =>
-      'Arifa za hiari za ushiriki na matangazo';
+      'Arifa za hiari kama vidokezo vya afya na makala mpya. Matangazo ya AfyaMkononi hukufikia kila wakati.';
 
   @override
   String get settingsQuietHours => 'Saa za utulivu';
 
   @override
   String get settingsQuietHoursHelp =>
-      'Subirisha arifa zisizo za dharura katika kipindi hiki. Vikumbusho vya ushauri na arifa za muda maalumu havitacheleweshwa.';
+      'Subirisha arifa zisizo za dharura katika kipindi hiki. Vikumbusho vya ushauri, matangazo ya AfyaMkononi na arifa za muda maalumu havitacheleweshwa.';
 
   @override
   String get settingsStartsAt => 'Huanza saa';

@@ -171,6 +171,14 @@ async fn doctor_happy_path_changes_password_and_revokes_the_old_session(pool: Pg
             .status(),
         StatusCode::OK
     );
+    let phone = post(
+        &app,
+        "/api/v1/notifications/devices",
+        Some(&pre_reset_access),
+        &serde_json::json!({"platform": "android", "push_token": "phone-before-reset"}),
+    )
+    .await;
+    assert_eq!(phone.status(), StatusCode::CREATED);
 
     reset_owned_redis(&redis).await;
 
@@ -190,6 +198,16 @@ async fn doctor_happy_path_changes_password_and_revokes_the_old_session(pool: Pg
 
     let completed = complete_reset(&app, &authorization, "Str0ng!NewPassw0rd").await;
     assert_eq!(completed.status(), StatusCode::OK);
+    let phone_enabled: bool = sqlx::query_scalar(
+        "SELECT enabled FROM notification_device_tokens WHERE push_token='phone-before-reset'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        !phone_enabled,
+        "a phone signed out by the reset gets no more pushes"
+    );
 
     // Old password no longer works; new password does.
     let old_login = post(

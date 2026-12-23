@@ -882,6 +882,9 @@ pub async fn change_password(
         session_id,
     )
     .await?;
+    // The phones just signed out must stop showing this account's messages.
+    crate::repository::notification_repo::device_tokens::disable_signed_out(&mut *tx, ctx.user_id)
+        .await?;
     crate::services::AuditService::log_in_tx(
         &mut *tx,
         crate::services::AuditLogEntry::new(

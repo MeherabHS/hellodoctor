@@ -27,7 +27,8 @@ use crate::email_delivery::{self, OtpEmailKind, TransactionalEmailKind};
 use crate::error::{AppError, Refusal};
 use crate::ip_jail;
 use crate::repository::{
-    doctor_repo, password_reset_repo, patient_repo, session_repo, user_repo, AppState,
+    doctor_repo, notification_repo, password_reset_repo, patient_repo, session_repo, user_repo,
+    AppState,
 };
 use chrono::{Duration, Utc};
 use uuid::Uuid;
@@ -311,6 +312,13 @@ impl PasswordResetService {
         // `tx`, committed or rolled back together.
         password_reset_repo::invalidate_all_for_user(&mut *tx, user.id).await?;
         let revoked = session_repo::revoke_all_sessions_for_user(&mut *tx, user.id).await?;
+        // Every phone is signed out now, so none may keep showing this
+        // account's messages. Row security needs the account named first.
+        sqlx::query("SELECT set_config('app.current_user_id', $1, true)")
+            .bind(user.id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        notification_repo::device_tokens::disable_signed_out(&mut *tx, user.id).await?;
         tx.commit().await?;
 
         tracing::info!(

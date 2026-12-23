@@ -58,6 +58,18 @@ pub async fn lock_family(
     Ok(())
 }
 
+/// The login lineage a session belongs to. Unlike the session id, it does not
+/// change when the refresh token rotates.
+pub async fn family_of<'e, E: PgExecutor<'e>>(
+    executor: E,
+    session_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar("SELECT token_family_id FROM auth_sessions WHERE id = $1")
+        .bind(session_id)
+        .fetch_optional(executor)
+        .await
+}
+
 pub async fn revoke_family<'e, E: PgExecutor<'e>>(
     executor: E,
     token_family_id: Uuid,

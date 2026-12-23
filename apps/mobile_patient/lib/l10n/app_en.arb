@@ -1686,11 +1686,11 @@
   "@notificationSettingsRoutineSubtitle": {
     "description": "Toggle description for OPERATIONAL-category notifications."
   },
-  "notificationSettingsAnnouncementsTitle": "Announcements",
+  "notificationSettingsAnnouncementsTitle": "Tips and updates",
   "@notificationSettingsAnnouncementsTitle": {
     "description": "Toggle label for ENGAGEMENT-category notifications."
   },
-  "notificationSettingsAnnouncementsSubtitle": "Optional engagement and announcement notices",
+  "notificationSettingsAnnouncementsSubtitle": "Optional notices such as health tips and new articles. Announcements from AfyaMkononi always reach you.",
   "@notificationSettingsAnnouncementsSubtitle": {
     "description": "Toggle description for ENGAGEMENT-category notifications."
   },
@@ -1698,7 +1698,7 @@
   "@notificationSettingsQuietHoursTitle": {
     "description": "Quiet hours toggle label."
   },
-  "notificationSettingsQuietHoursSubtitle": "Hold non-urgent notifications during this window. Consultation reminders and time-sensitive alerts are never delayed.",
+  "notificationSettingsQuietHoursSubtitle": "Hold non-urgent notifications during this window. Consultation reminders, AfyaMkononi announcements and time-sensitive alerts are never delayed.",
   "@notificationSettingsQuietHoursSubtitle": {
     "description": "Quiet hours toggle description."
   },
