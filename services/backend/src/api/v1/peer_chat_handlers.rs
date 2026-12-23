@@ -282,6 +282,7 @@ pub async fn refer(
     Json(body): Json<SendReferral>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::PeerSelf)?;
+    crate::api::v1::peer_handlers::require_active_peer(&state, &ctx).await?;
     crate::rate_limit::check_chat_message_limit(&state.redis, &ctx.user_id.to_string()).await?;
     let reason =
         crate::domain::validation::validate_text_field(&body.reason, "Referral reason", 250)?;
@@ -514,6 +515,7 @@ pub async fn send(
     Json(body): Json<SendPeerMessage>,
 ) -> Result<impl IntoResponse, AppError> {
     require_party_role(&ctx)?;
+    crate::api::v1::peer_handlers::require_active_peer(&state, &ctx).await?;
     crate::rate_limit::check_chat_message_limit(&state.redis, &ctx.user_id.to_string()).await?;
     let content = crate::domain::validation::validate_text_field(&body.content, "Message", 2000)?;
     if content.is_empty() {
@@ -549,6 +551,7 @@ pub async fn upload_image(
     Json(body): Json<PeerImage>,
 ) -> Result<impl IntoResponse, AppError> {
     require_party_role(&ctx)?;
+    crate::api::v1::peer_handlers::require_active_peer(&state, &ctx).await?;
     // Photos only: no PDFs or other files between a patient and a peer.
     if !matches!(body.mime_type.as_str(), "image/jpeg" | "image/png") {
         return Err(AppError::UnprocessableEntity(
@@ -683,6 +686,7 @@ pub async fn call_token(
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, AppError> {
     require_party_role(&ctx)?;
+    crate::api::v1::peer_handlers::require_active_peer(&state, &ctx).await?;
     let token =
         crate::services::peer_call_service::PeerCallService::mint_token(&state, &ctx, id).await?;
     // Same response shape as the doctor consultation token.

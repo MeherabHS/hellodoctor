@@ -2470,3 +2470,74 @@ async fn programme_kpis_record_missed_sessions_and_explicit_referrals(pool: PgPo
         .to_string()
         .contains("Only the scheduler"));
 }
+
+// Bug audit backend 7 (2026-12-23): a suspended Peer Navigator could still
+// message, send photos, refer, complete a session and join its call.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let (peer, peer_id, slots) =
+        approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220051", 1).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let request = json_body(request_slot(&app, &patient, &slots[0]).await).await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    post(
+        &app,
+        &format!("/api/v1/peer/requests/{request}/accept"),
+        Some(&peer),
+        &serde_json::json!({}),
+    )
+    .await;
+    let mine = json_body(get(&app, "/api/v1/peer-requests", Some(&patient)).await).await;
+    let chat = mine["data"][0]["conversation_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let messages = format!("/api/v1/peer-chats/{chat}/messages");
+    let msg = serde_json::json!({"content": "Hello, I am here to help."});
+    let before = send(&app, "POST", &messages, Some(&peer), Some(&msg), Some("s-1")).await;
+    assert_eq!(before.status(), StatusCode::CREATED);
+
+    let suspended = post(
+        &app,
+        &format!("/api/v1/admin/peers/{peer_id}/suspend"),
+        Some(&admin),
+        &serde_json::json!({"note": "Paused pending refresher training."}),
+    )
+    .await;
+    assert_eq!(suspended.status(), StatusCode::OK);
+
+    let photo = serde_json::json!({"mime_type": "image/png", "base64_content": tiny_png_base64()});
+    let referral = serde_json::json!({
+        "doctor_id": DOCTOR1_PROFILE_ID,
+        "reason": "Persistent symptoms, needs medical assessment."
+    });
+    let attempts = [
+        (format!("/api/v1/peer-chats/{chat}/attachments"), photo),
+        (format!("/api/v1/peer-chats/{chat}/referrals"), referral),
+        (
+            format!("/api/v1/peer/requests/{request}/complete"),
+            serde_json::json!({}),
+        ),
+        (
+            format!("/api/v1/peer-requests/{request}/rtc-token"),
+            serde_json::json!({}),
+        ),
+    ];
+    let message = send(&app, "POST", &messages, Some(&peer), Some(&msg), Some("s-2")).await;
+    assert_eq!(message.status(), StatusCode::FORBIDDEN, "message");
+    for (uri, body) in attempts {
+        let status = post(&app, &uri, Some(&peer), &body).await.status();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    let stored: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM peer_messages WHERE conversation_id = $1::uuid")
+            .bind(&chat)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, 1, "nothing was stored after the suspension");
+}
