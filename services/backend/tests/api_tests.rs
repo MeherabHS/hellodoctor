@@ -17655,6 +17655,7 @@ async fn test_milestone_deduplicated_errors_preserve_each_consultation_request(p
                 appointment: Some(appointment),
                 conversation: None,
                 retention_days: 5,
+                token_user: None,
             })),
             incident_reported: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
