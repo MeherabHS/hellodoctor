@@ -66,14 +66,16 @@ class _TopicArticlesPageState extends State<TopicArticlesPage> {
           listenable: _feed,
           builder: (context, _) => ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+            padding: clearBottomBar(
+                context, const EdgeInsets.fromLTRB(16, 6, 16, 24)),
             children: [
               TopicBanner(topic: topic),
               const SizedBox(height: 22),
               if (_feed.loaded || _feed.items.isNotEmpty)
                 Text(l.eduArticlesCount(_feed.items.length),
                     style: const TextStyle(
-                        fontSize: 22,
+                        fontSize: 24,
+                        letterSpacing: -.3,
                         fontWeight: FontWeight.w800,
                         color: EduColors.heading)),
               const SizedBox(height: 12),

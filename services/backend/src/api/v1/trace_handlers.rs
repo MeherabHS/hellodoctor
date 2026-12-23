@@ -410,6 +410,7 @@ pub async fn reschedule(
                 &dedup_key,
             )
             .await?;
+            email_outbox_repo::supersede_pending_reschedules(&mut *tx, id, &dedup_key).await?;
             email_outbox_repo::enqueue_transactional(
                 &mut *tx,
                 outbox_id,
@@ -426,6 +427,13 @@ pub async fn reschedule(
             None
         };
     tx.commit().await?;
+
+    // The chat window follows the new slot (bug audit backend services S-4).
+    // Only the system worker may change it, so this runs after the reschedule
+    // commits; if it fails, opening the chat repairs it.
+    if let Err(error) = crate::services::AppointmentService::move_chat_window(&state, id).await {
+        tracing::warn!(%error, appointment_id = %id, "chat window not moved after reschedule");
+    }
 
     // Fire-and-forget, after commit (never awaited — must not delay this
     // already-committed response). The durable fallback is the periodic

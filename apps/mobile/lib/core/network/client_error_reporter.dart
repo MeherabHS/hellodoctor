@@ -182,19 +182,7 @@ Map<String, dynamic> clientIncidentPayload(Object error, StackTrace stack,
     String appVersion = clientAppVersion,
     String buildNumber = clientBuildNumber,
     String? platform}) {
-  final kind = error.runtimeType.toString();
-  const kinds = {
-    'TypeError',
-    'StateError',
-    'FormatException',
-    'NoSuchMethodError',
-    'RangeError',
-    'AssertionError',
-    'PlatformException',
-    'Exception',
-    'Error'
-  };
-  final safeKind = kinds.contains(kind) ? kind : 'Exception';
+  final safeKind = clientErrorKind(error);
   final payload = <String, dynamic>{
     'client': 'DOCTOR_FLUTTER', 'error_type': safeKind,
     // Never call error.toString(): it can contain PHI or a raw request body.
@@ -209,6 +197,22 @@ Map<String, dynamic> clientIncidentPayload(Object error, StackTrace stack,
     if (startup) 'startup_reference': startupErrorReference(error),
   };
   return payload;
+}
+
+/// The reported error family. Uses type checks, not type names, so it stays
+/// correct in obfuscated release builds (where type names are scrambled).
+String clientErrorKind(Object error) {
+  if (error.runtimeType == Error) return 'Error';
+  return switch (error) {
+    TypeError() => 'TypeError',
+    StateError() => 'StateError',
+    FormatException() => 'FormatException',
+    NoSuchMethodError() => 'NoSuchMethodError',
+    RangeError() => 'RangeError',
+    AssertionError() => 'AssertionError',
+    PlatformException() => 'PlatformException',
+    _ => 'Exception',
+  };
 }
 
 String startupErrorReference(Object error) {

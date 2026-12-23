@@ -21,6 +21,8 @@ import { api, recordCallTelemetry } from './client';
 import { callFailureDiagnostic, describeCallFailure, type CallStage } from './call-failure';
 import type { RtcTokenData } from './contracts';
 import { validateJoinArgs } from './join-args';
+import { AUDIO_ONLY_NOTICE, CAMERA_STILL_UNAVAILABLE, DEVICE_SWITCH_FAILED, openLocalMedia } from './local-media';
+import type { DeviceKind, DevicePrefs } from './media-devices';
 
 export type CallPhase = 'connecting' | 'waiting-for-remote' | 'connected' | 'reconnecting' | 'failed' | 'ended';
 
@@ -33,6 +35,22 @@ export interface AgoraCallHandlers {
   onError: (message: string) => void;
   /** Sanitized stage/code line (never tokens or clinical data) for support. */
   onDiagnostic?: (diagnostic: string) => void;
+  /** A non-blocking note during the call (for example, audio only); '' clears it. */
+  onNotice?: (message: string) => void;
+  /** The microphone, camera and speaker in use, after joining or a switch. */
+  onDevicesChange?: (inUse: DevicePrefs) => void;
+}
+
+/** Microphones, cameras and speakers, without turning any of them on. Until
+ *  the browser has been allowed the microphone and camera, names (and on some
+ *  browsers ids) are hidden; media-devices.ts names them "Microphone 1" etc. */
+export async function listMediaDevices(): Promise<{ microphones: MediaDeviceInfo[]; cameras: MediaDeviceInfo[]; speakers: MediaDeviceInfo[] }> {
+  const { default: AgoraRTC } = await import('agora-rtc-sdk-ng');
+  const none = (): MediaDeviceInfo[] => [];
+  const [microphones, cameras, speakers] = await Promise.all([
+    AgoraRTC.getMicrophones(true).catch(none), AgoraRTC.getCameras(true).catch(none), AgoraRTC.getPlaybackDevices(true).catch(none),
+  ]);
+  return { microphones, cameras, speakers };
 }
 
 /** The SDK's join can hang forever when its gateway requests are blocked (CSP,
@@ -66,8 +84,40 @@ export class AgoraCallSession {
   private renewing = false;
   /** Server-supplied room-open instant, used only to word a too-early denial. */
   opensAt: string | undefined;
+  /** Devices the doctor chose (Meet-style); empty means the browser default. */
+  private prefs: DevicePrefs = {};
+  private notice = '';
 
   constructor(private readonly appointmentId: string, private readonly handlers: AgoraCallHandlers) {}
+
+  setDevicePrefs(prefs: DevicePrefs): void { this.prefs = { ...prefs }; }
+
+  private notify(message: string): void { this.notice = message; this.handlers.onNotice?.(message); }
+
+  /** Devices actually in use: ids from the live tracks; the speaker is the chosen one. */
+  devicesInUse(): DevicePrefs {
+    const id = (track: { getMediaStreamTrack(): MediaStreamTrack } | null) => {
+      try { return track?.getMediaStreamTrack().getSettings().deviceId || undefined; } catch { return undefined; }
+    };
+    return { microphone: id(this.micTrack), camera: id(this.cameraTrack), speaker: this.prefs.speaker };
+  }
+
+  /** Switches a device during the call, or remembers it for joining. */
+  async chooseDevice(kind: DeviceKind, deviceId: string): Promise<void> {
+    this.prefs = { ...this.prefs, [kind]: deviceId || undefined };
+    if (!deviceId) return;
+    try {
+      if (kind === 'microphone') await this.micTrack?.setDevice(deviceId);
+      else if (kind === 'camera') {
+        if (this.cameraTrack) await this.cameraTrack.setDevice(deviceId);
+        else if (this.joined) await this.setCameraEnabled(true);
+      } else await this.remoteUser?.audioTrack?.setPlaybackDevice(deviceId);
+      if (this.notice === DEVICE_SWITCH_FAILED) this.notify('');
+    } catch {
+      this.notify(DEVICE_SWITCH_FAILED);
+    }
+    this.handlers.onDevicesChange?.(this.devicesInUse());
+  }
 
   setLocalVideoElement(el: HTMLElement | null): void {
     this.localVideoEl = el;
@@ -115,16 +165,19 @@ export class AgoraCallSession {
       await withTimeout(client.join(session.app_id, session.channel_name, session.token, session.uid), JOIN_TIMEOUT_MS);
       if (this.destroyed) { await client.leave().catch(() => undefined); return; }
       stage = 'media_devices';
-      const [micTrack, cameraTrack] = await AgoraRTC.createMicrophoneAndCameraTracks();
-      if (this.destroyed) { micTrack.close(); cameraTrack.close(); await client.leave().catch(() => undefined); return; }
-      this.micTrack = micTrack;
-      this.cameraTrack = cameraTrack;
-      if (this.localVideoEl) cameraTrack.play(this.localVideoEl);
+      // The camera is optional: without one the doctor joins with audio only.
+      const { mic, camera } = await openLocalMedia(AgoraRTC, this.prefs);
+      if (this.destroyed) { mic.close(); camera?.close(); await client.leave().catch(() => undefined); return; }
+      this.micTrack = mic;
+      this.cameraTrack = camera;
+      if (this.localVideoEl && camera) camera.play(this.localVideoEl);
       stage = 'publish';
-      await client.publish([micTrack, cameraTrack]);
+      await client.publish(camera ? [mic, camera] : [mic]);
       this.joined = true;
       this.handlers.onMicStateChange(true);
-      this.handlers.onCameraStateChange(true);
+      this.handlers.onCameraStateChange(camera !== null);
+      this.notify(camera ? '' : AUDIO_ONLY_NOTICE);
+      this.handlers.onDevicesChange?.(this.devicesInUse());
       this.handlers.onPhaseChange(this.remoteUser ? 'connected' : 'waiting-for-remote');
       void recordCallTelemetry(this.appointmentId, 'CALL_INITIATED');
     } catch (error) {
@@ -162,7 +215,10 @@ export class AgoraCallSession {
       try { await client.subscribe(user, mediaType); } catch { return; }
       this.remoteUser = user;
       if (mediaType === 'video' && user.videoTrack && this.remoteVideoEl) user.videoTrack.play(this.remoteVideoEl);
-      if (mediaType === 'audio') user.audioTrack?.play();
+      if (mediaType === 'audio') {
+        user.audioTrack?.play();
+        if (this.prefs.speaker) void user.audioTrack?.setPlaybackDevice(this.prefs.speaker).catch(() => undefined);
+      }
       this.handlers.onRemoteUserChange(true);
       if (this.joined) this.handlers.onPhaseChange('connected');
     });
@@ -194,13 +250,37 @@ export class AgoraCallSession {
   }
 
   async setCameraEnabled(enabled: boolean): Promise<void> {
-    if (!this.cameraTrack) return;
+    if (!this.cameraTrack) {
+      // Joined without a camera: turning it on tries again (a webcam plugged
+      // in, or allowed in the browser, after joining).
+      if (!enabled || !this.client || !this.joined) return;
+      try {
+        const { default: AgoraRTC } = await import('agora-rtc-sdk-ng');
+        const chosen = this.prefs.camera;
+        const camera = chosen
+          ? await AgoraRTC.createCameraVideoTrack({ cameraId: chosen }).catch(() => AgoraRTC.createCameraVideoTrack())
+          : await AgoraRTC.createCameraVideoTrack();
+        if (this.destroyed || !this.client) { camera.close(); return; }
+        this.cameraTrack = camera;
+        if (!this.screenSharing) {
+          await this.client.publish(camera);
+          if (this.localVideoEl) camera.play(this.localVideoEl);
+        }
+        this.handlers.onCameraStateChange(true);
+        this.notify('');
+        this.handlers.onDevicesChange?.(this.devicesInUse());
+      } catch {
+        this.notify(CAMERA_STILL_UNAVAILABLE);
+      }
+      return;
+    }
     await this.cameraTrack.setEnabled(enabled);
     this.handlers.onCameraStateChange(enabled);
   }
 
   async toggleScreenShare(): Promise<void> {
-    if (!this.client || !this.cameraTrack) return;
+    // Screen sharing works with or without a camera.
+    if (!this.client) return;
     const { default: AgoraRTC } = await import('agora-rtc-sdk-ng');
     if (this.screenSharing) {
       if (this.screenTrack) {
@@ -208,8 +288,10 @@ export class AgoraCallSession {
         this.screenTrack.close();
         this.screenTrack = null;
       }
-      await this.client.publish(this.cameraTrack);
-      if (this.localVideoEl) this.cameraTrack.play(this.localVideoEl);
+      if (this.cameraTrack) {
+        await this.client.publish(this.cameraTrack);
+        if (this.localVideoEl) this.cameraTrack.play(this.localVideoEl);
+      }
       this.screenSharing = false;
       this.handlers.onScreenShareChange(false);
       return;
@@ -217,7 +299,7 @@ export class AgoraCallSession {
     try {
       const track = await AgoraRTC.createScreenVideoTrack({ encoderConfig: '1080p_1' }, 'disable');
       track.on('track-ended', () => { void this.toggleScreenShare(); });
-      await this.client.unpublish(this.cameraTrack);
+      if (this.cameraTrack) await this.client.unpublish(this.cameraTrack);
       await this.client.publish(track);
       if (this.localVideoEl) track.play(this.localVideoEl);
       this.screenTrack = track;

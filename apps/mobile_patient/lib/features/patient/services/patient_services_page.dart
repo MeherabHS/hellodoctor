@@ -6,9 +6,11 @@ import '../../../core/theme/tokens.dart';
 import '../../../l10n/app_localizations.dart';
 import '../modules/patient_modules.dart';
 
-/// Services tab: a directory of the nine approved modules, in the approved
-/// order. Entries and destinations come from [patientModules], the same list
-/// the Home grid renders.
+/// Services tab: a directory of the nine approved modules. Entries and
+/// destinations come from [patientModules], the same list the Home grid
+/// renders. Grouped under Care, Learn and Support (premium layer S2,
+/// 2026-12-22); within a group the rows keep the approved order, and More
+/// comes last. The Home grid keeps the approved order.
 class PatientServicesPage extends StatelessWidget {
   const PatientServicesPage({super.key, required this.nav});
   final PatientShellNav nav;
@@ -25,7 +27,8 @@ class PatientServicesPage extends StatelessWidget {
           children: [
             Text(l10n.navServices,
                 style: const TextStyle(
-                    fontSize: 22,
+                    fontSize: 24,
+                    letterSpacing: -.3,
                     fontWeight: FontWeight.w800,
                     color: PatientTokens.text)),
             const SizedBox(height: 2),
@@ -33,17 +36,38 @@ class PatientServicesPage extends StatelessWidget {
                 style: const TextStyle(
                     fontSize: 13, color: PatientTokens.greetingSub)),
             const SizedBox(height: 16),
-            for (final m in modules)
-              AfyaModuleRow(
-                  icon: m.icon,
-                  color: m.color,
-                  background: m.background,
-                  title: m.label,
-                  subtitle: m.description,
-                  onTap: () => m.open(context)),
+            for (final group in [...ServiceGroup.values, null]) ...[
+              if (group != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(2, 6, 2, 10),
+                  child: Semantics(
+                    header: true,
+                    child: Text(_heading(l10n, group).toUpperCase(),
+                        style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1,
+                            color: PatientTokens.primaryDark)),
+                  ),
+                ),
+              for (final m in modules.where((m) => m.group == group))
+                AfyaModuleRow(
+                    icon: m.icon,
+                    color: m.color,
+                    background: m.background,
+                    title: m.label,
+                    subtitle: m.description,
+                    onTap: () => m.open(context)),
+            ],
           ],
         ),
       ),
     );
   }
+
+  static String _heading(AppLocalizations l, ServiceGroup g) => switch (g) {
+        ServiceGroup.care => l.servicesGroupCare,
+        ServiceGroup.learn => l.servicesGroupLearn,
+        ServiceGroup.support => l.servicesGroupSupport,
+      };
 }

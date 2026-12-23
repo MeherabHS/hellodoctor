@@ -232,4 +232,28 @@ void main() {
     expect(sent.single.data.toString(), isNot(contains('Jane Test')));
     expect(sent.single.data.toString(), isNot(contains('private')));
   });
+
+  test(
+      'error families come from type checks, so obfuscation cannot change them',
+      () {
+    Object typeError;
+    try {
+      ((const <Object>['x'] as dynamic) as List<int>).first;
+      typeError = StateError('unreachable');
+    } catch (e) {
+      typeError = e;
+    }
+    expect(clientErrorKind(typeError), 'TypeError');
+    expect(clientErrorKind(StateError('x')), 'StateError');
+    expect(clientErrorKind(const FormatException('x')), 'FormatException');
+    expect(clientErrorKind(RangeError('x')), 'RangeError');
+    expect(clientErrorKind(PlatformException(code: 'x')), 'PlatformException');
+    expect(clientErrorKind(Error()), 'Error');
+    expect(clientErrorKind(Exception('x')), 'Exception');
+    expect(clientErrorKind(ArgumentError('x')), 'Exception');
+    expect(
+        clientIncidentPayload(StateError('private'), StackTrace.empty,
+            screen: 'Application', operation: 'x')['error_type'],
+        'StateError');
+  });
 }

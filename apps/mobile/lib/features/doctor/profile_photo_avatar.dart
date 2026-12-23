@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -8,7 +9,6 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 
-import '../../core/theme/tokens.dart';
 import 'doctor_cubit.dart';
 
 /// Best-effort deletion of image_picker's own on-disk cache copy — same
@@ -125,10 +125,9 @@ class _ProfilePhotoAvatarState extends State<ProfilePhotoAvatar> {
             ),
             if (hasPhoto)
               ListTile(
-                leading: const Icon(Icons.delete_outline,
-                    color: DoctorTokens.danger),
-                title: const Text('Remove Photo',
-                    style: TextStyle(color: DoctorTokens.danger)),
+                leading: Icon(Icons.delete_outline, color: context.care.danger),
+                title: Text('Remove Photo',
+                    style: TextStyle(color: context.care.danger)),
                 onTap: () {
                   Navigator.of(sheetContext).pop();
                   _remove();
@@ -156,7 +155,7 @@ class _ProfilePhotoAvatarState extends State<ProfilePhotoAvatar> {
             children: [
               CircleAvatar(
                 radius: widget.radius,
-                backgroundColor: DoctorTokens.primaryLight,
+                backgroundColor: context.care.primaryLight,
                 backgroundImage: state.photoBytes != null
                     ? MemoryImage(state.photoBytes!)
                     : null,
@@ -169,7 +168,7 @@ class _ProfilePhotoAvatarState extends State<ProfilePhotoAvatar> {
                             child:
                                 const CircularProgressIndicator(strokeWidth: 2))
                         : Icon(Icons.person,
-                            size: iconSize, color: DoctorTokens.primaryDark),
+                            size: iconSize, color: context.care.primaryDark),
               ),
               if (state.photoSaving)
                 Positioned.fill(
@@ -188,11 +187,11 @@ class _ProfilePhotoAvatarState extends State<ProfilePhotoAvatar> {
                 right: -2,
                 child: Container(
                   padding: const EdgeInsets.all(3),
-                  decoration: const BoxDecoration(
-                      color: Colors.white, shape: BoxShape.circle),
+                  decoration: BoxDecoration(
+                      color: context.care.surface, shape: BoxShape.circle),
                   child: Icon(Icons.camera_alt,
                       size: widget.radius * 0.5,
-                      color: DoctorTokens.primaryDark),
+                      color: context.care.primaryDark),
                 ),
               ),
             ],

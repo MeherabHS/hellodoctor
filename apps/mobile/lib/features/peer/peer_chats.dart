@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -67,8 +68,8 @@ class _PeerChatsTabState extends State<PeerChatsTab> {
                 ListTile(
                     title: Text(label),
                     trailing: mode == value
-                        ? const Icon(Icons.check_rounded,
-                            color: PeerTokens.green)
+                        ? Icon(Icons.check_rounded,
+                            color: context.care.peerGreenInk)
                         : null,
                     onTap: () => Navigator.pop(c, value)),
             ])));
@@ -146,11 +147,11 @@ class _PeerChatsTabState extends State<PeerChatsTab> {
                                 hintText: 'Search conversations',
                                 prefixIcon: const Icon(Icons.search_rounded),
                                 filled: true,
-                                fillColor: Colors.white,
+                                fillColor: context.care.surface,
                                 border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(24),
-                                    borderSide: const BorderSide(
-                                        color: PeerTokens.line))))),
+                                    borderSide: BorderSide(
+                                        color: context.care.line))))),
                   PeerPillTabs(
                       labels: const ['All Chats', 'Active', 'Archived'],
                       selected: tab,
@@ -183,7 +184,7 @@ class _PeerChatsTabState extends State<PeerChatsTab> {
                                     ? 'Conversations move here when you mark a session complete. They stay open.'
                                     : 'No active conversations.',
                             textAlign: TextAlign.center,
-                            style: const TextStyle(color: PeerTokens.grey)))
+                            style: TextStyle(color: context.care.grey)))
                   else
                     for (final c in shown)
                       Padding(
@@ -206,8 +207,10 @@ class _ChatRow extends StatelessWidget {
     final unread = chat.unread > 0;
     final card = PeerCard(
         key: ValueKey('peer-chat-${chat.id}'),
-        color: unread ? PeerTokens.mintSoft : Colors.white,
-        border: unread ? const Color(0xFFD7EFDF) : PeerTokens.line,
+        color: unread ? context.care.mintSoft : context.care.surface,
+        border: unread
+            ? context.care.pick(const Color(0xFFD7EFDF), CareDark.highlight)
+            : context.care.line,
         radius: 22,
         onTap: onTap,
         padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
@@ -222,31 +225,32 @@ class _ChatRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                 Text(chat.name,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w800,
-                        color: PeerTokens.navy)),
+                        color: context.care.navy)),
                 const SizedBox(height: 4),
                 Text(chat.lastMessage ?? 'No messages yet',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 14.5, color: PeerTokens.grey)),
+                    style: TextStyle(fontSize: 14.5, color: context.care.grey)),
               ])),
           const SizedBox(width: 8),
           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
             Text(peerListTime(chat.lastMessageAt ?? chat.start),
                 style: TextStyle(
                     fontSize: 13,
-                    color: unread ? PeerTokens.green : PeerTokens.grey)),
+                    color: unread
+                        ? context.care.peerGreenInk
+                        : context.care.grey)),
             if (unread) ...[
               const SizedBox(height: 8),
               Container(
                   width: 26,
                   height: 26,
                   alignment: Alignment.center,
-                  decoration: const BoxDecoration(
-                      color: PeerTokens.green, shape: BoxShape.circle),
+                  decoration: BoxDecoration(
+                      color: context.care.peerGreen, shape: BoxShape.circle),
                   child: Text('${chat.unread}',
                       style: const TextStyle(
                           color: Colors.white,
@@ -266,7 +270,7 @@ class _ChatRow extends StatelessWidget {
           child: Container(
               width: 3,
               decoration: BoxDecoration(
-                  color: PeerTokens.green,
+                  color: context.care.peerGreen,
                   borderRadius: BorderRadius.circular(2)))),
     ]);
   }
@@ -416,12 +420,12 @@ class _PeerChatPageState extends State<PeerChatPage> {
             child: Padding(
                 padding: const EdgeInsets.all(6),
                 child: Material(
-                    color: highlight ? PeerTokens.mintSoft : PeerTokens.field,
+                    color: highlight ? c.care.mintSoft : c.care.field,
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
                         side: BorderSide(
                             color: highlight
-                                ? PeerTokens.green
+                                ? c.care.peerGreenInk
                                 : Colors.transparent)),
                     child: InkWell(
                         key: key,
@@ -432,14 +436,15 @@ class _PeerChatPageState extends State<PeerChatPage> {
                             child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Icon(icon, size: 30, color: PeerTokens.green),
+                                  Icon(icon,
+                                      size: 30, color: c.care.peerGreenInk),
                                   const SizedBox(height: 8),
                                   Text(label,
                                       textAlign: TextAlign.center,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           fontSize: 13,
                                           fontWeight: FontWeight.w700,
-                                          color: PeerTokens.navy)),
+                                          color: c.care.navy)),
                                 ]))))));
     final choice = await showModalBottomSheet<String>(
         context: context,
@@ -512,7 +517,7 @@ class _PeerChatPageState extends State<PeerChatPage> {
   Widget build(BuildContext context) {
     final messages = _messages;
     return Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: context.care.surface,
         body: SafeArea(
             child: Column(children: [
           // Header: back, avatar, name, status.
@@ -538,20 +543,21 @@ class _PeerChatPageState extends State<PeerChatPage> {
                       Text(widget.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                               fontSize: 21,
                               fontWeight: FontWeight.w800,
-                              color: PeerTokens.navy)),
-                      const Text('Peer Support Chat',
-                          style:
-                              TextStyle(fontSize: 14, color: PeerTokens.grey)),
+                              color: context.care.navy)),
+                      Text('Peer Support Chat',
+                          style: TextStyle(
+                              fontSize: 14, color: context.care.grey)),
                     ])),
                 PeerStatusPill(widget.status),
               ])),
           Padding(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
               child: PeerCard(
-                  color: const Color(0xFFEAF6EF),
+                  color: context.care
+                      .pick(const Color(0xFFEAF6EF), CareDark.highlightSoft),
                   wave: true,
                   padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
                   child: IntrinsicHeight(
@@ -559,30 +565,32 @@ class _PeerChatPageState extends State<PeerChatPage> {
                     Container(
                         width: 46,
                         height: 46,
-                        decoration: const BoxDecoration(
-                            color: Color(0xFFD5F0E0), shape: BoxShape.circle),
-                        child: const Icon(Icons.chat_outlined,
-                            color: PeerTokens.green)),
+                        decoration: BoxDecoration(
+                            color: context.care.pick(
+                                const Color(0xFFD5F0E0), CareDark.highlight),
+                            shape: BoxShape.circle),
+                        child: Icon(Icons.chat_outlined,
+                            color: context.care.peerGreenInk)),
                     const SizedBox(width: 10),
-                    const VerticalDivider(
-                        width: 1, thickness: 1.2, color: PeerTokens.mintLine),
+                    VerticalDivider(
+                        width: 1, thickness: 1.2, color: context.care.mintLine),
                     const SizedBox(width: 12),
                     Expanded(
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                          const Text('Peer support conversation active.',
+                          Text('Peer support conversation active.',
                               style: TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w800,
-                                  color: PeerTokens.navy)),
+                                  color: context.care.navy)),
                           const SizedBox(height: 3),
                           Text(
                               'You\'re connected with ${widget.name} for peer support, guidance, and follow-up.',
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 13.5,
                                   height: 1.35,
-                                  color: PeerTokens.grey)),
+                                  color: context.care.grey)),
                         ])),
                   ])))),
           Expanded(
@@ -592,9 +600,9 @@ class _PeerChatPageState extends State<PeerChatPage> {
                   : messages == null
                       ? const Center(child: CircularProgressIndicator())
                       : messages.isEmpty
-                          ? const Center(
+                          ? Center(
                               child: Text('No messages yet. Say hello.',
-                                  style: TextStyle(color: PeerTokens.grey)))
+                                  style: TextStyle(color: context.care.grey)))
                           : ListView(
                               reverse: true,
                               padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
@@ -627,13 +635,15 @@ class _PeerChatPageState extends State<PeerChatPage> {
                     child: OutlinedButton.icon(
                         key: const ValueKey('peer-chat-call'),
                         style: OutlinedButton.styleFrom(
-                            foregroundColor: PeerTokens.green,
+                            foregroundColor: context.care.peerGreenInk,
                             minimumSize: const Size(270, 52),
-                            side: const BorderSide(
-                                color: PeerTokens.green, width: 1.4),
+                            side: BorderSide(
+                                color: context.care.peerGreenInk, width: 1.4),
                             shape: const StadiumBorder(),
                             textStyle: const TextStyle(
-                                fontSize: 17, fontWeight: FontWeight.w800)),
+                                fontFamily: 'Plus Jakarta Sans',
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800)),
                         onPressed: () => openPeerCall(
                             context, widget.repo, widget.requestId,
                             // The same chat over the call, without its own
@@ -653,20 +663,23 @@ class _PeerChatPageState extends State<PeerChatPage> {
                 Expanded(
                     child: Container(
                         decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: context.care.surface,
                             borderRadius: BorderRadius.circular(28),
-                            border: Border.all(color: const Color(0xFFD5DADF))),
+                            border: Border.all(
+                                color: context.care.pick(
+                                    const Color(0xFFD5DADF), CareDark.border))),
                         child: Row(children: [
                           IconButton(
                               key: const ValueKey('peer-attach'),
                               tooltip: 'Chat options',
                               onPressed: _sending ? null : _attach,
-                              icon: const Icon(Icons.add_circle_outline_rounded,
-                                  color: PeerTokens.green)),
+                              icon: Icon(Icons.add_circle_outline_rounded,
+                                  color: context.care.peerGreenInk)),
                           Container(
                               width: 1,
                               height: 26,
-                              color: const Color(0xFFD5DADF)),
+                              color: context.care.pick(
+                                  const Color(0xFFD5DADF), CareDark.border)),
                           const SizedBox(width: 10),
                           Expanded(
                               child: TextField(
@@ -685,7 +698,7 @@ class _PeerChatPageState extends State<PeerChatPage> {
                         ]))),
                 const SizedBox(width: 10),
                 Material(
-                    color: PeerTokens.green,
+                    color: context.care.peerGreen,
                     shape: const CircleBorder(),
                     child: InkWell(
                         key: const ValueKey('peer-send'),
@@ -724,7 +737,9 @@ class _Bubble extends StatelessWidget {
         margin: const EdgeInsets.symmetric(vertical: 6),
         padding: const EdgeInsets.fromLTRB(16, 12, 14, 10),
         decoration: BoxDecoration(
-            color: mine ? const Color(0xFFDDF3E5) : const Color(0xFFF1F2F5),
+            color: mine
+                ? context.care.pick(const Color(0xFFDDF3E5), CareDark.highlight)
+                : context.care.pick(const Color(0xFFF1F2F5), CareDark.subtle),
             borderRadius: BorderRadius.circular(20)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
           Align(
@@ -733,25 +748,27 @@ class _Bubble extends StatelessWidget {
                   ? TextButton.icon(
                       key: ValueKey('peer-view-image-${message.id}'),
                       style: TextButton.styleFrom(
-                          foregroundColor: PeerTokens.navy,
+                          foregroundColor: context.care.navy,
                           padding: EdgeInsets.zero),
                       onPressed: onView,
                       icon: const Icon(Icons.image_outlined),
                       label: const Text('Photo · View image'))
                   : Text(message.content,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 15.5,
                           height: 1.4,
-                          color: PeerTokens.navy))),
+                          color: context.care.navy))),
           const SizedBox(height: 6),
           Row(mainAxisSize: MainAxisSize.min, children: [
             Text(peerTime(message.sentAt),
-                style: const TextStyle(fontSize: 12.5, color: PeerTokens.grey)),
+                style: TextStyle(fontSize: 12.5, color: context.care.grey)),
             if (mine) ...[
               const SizedBox(width: 6),
               Icon(message.isRead ? Icons.done_all_rounded : Icons.done_rounded,
                   size: 18,
-                  color: message.isRead ? PeerTokens.green : PeerTokens.grey),
+                  color: message.isRead
+                      ? context.care.peerGreenInk
+                      : context.care.grey),
             ],
           ]),
         ]));

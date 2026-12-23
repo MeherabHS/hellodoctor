@@ -34,8 +34,9 @@
 //!
 //! One incident row per request: when something in this request already
 //! reported an incident (a log line, a security alert), that more specific
-//! row is kept and no generic row is added. `system_error_logs.trace_id` is
-//! unique, so the second insert would fail anyway.
+//! row is kept and no generic row is added. (`system_error_logs.trace_id`
+//! is unique; a second incident under a taken request id is stored under a
+//! suffixed trace id, so a reused `X-Request-Id` cannot hide incidents.)
 
 use crate::domain::models::ErrorSeverity;
 use crate::error::{ErrorResponseInfo, IncidentDisposition};

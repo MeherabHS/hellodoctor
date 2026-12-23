@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../l10n/app_localizations.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:pdfx/pdfx.dart';
@@ -44,7 +45,13 @@ class _ClinicalPdfViewerState extends State<ClinicalPdfViewer> {
     _controller = _newController();
   }
 
+  /// Which controller is current: a document that opens for an older one
+  /// (after a retry) or after the viewer closed is closed at once, so its
+  /// native handle is not left open (bug audit F28).
+  int _generation = 0;
+
   PdfController _newController() {
+    final generation = ++_generation;
     final documentFuture = PdfDocument.openData(widget.load());
     // Fire-and-forget capture of the resolved document purely so dispose()
     // can close it; a failed open leaves this null and there is nothing to
@@ -52,7 +59,11 @@ class _ClinicalPdfViewerState extends State<ClinicalPdfViewer> {
     // warning — the real error still surfaces to the UI via
     // PdfView.onDocumentError.
     documentFuture.then((doc) {
-      _openDocument = doc;
+      if (!mounted || generation != _generation) {
+        doc.close();
+      } else {
+        _openDocument = doc;
+      }
     }).catchError((_) {});
     return PdfController(document: documentFuture);
   }
@@ -84,7 +95,8 @@ class _ClinicalPdfViewerState extends State<ClinicalPdfViewer> {
         const SizedBox(height: 8),
         TextButton(
             onPressed: _retry,
-            child: const Text('Retry', style: TextStyle(color: Colors.white)))
+            child: Text(AppLocalizations.of(context).retryButton,
+                style: const TextStyle(color: Colors.white)))
       ]));
 
   @override
@@ -102,8 +114,8 @@ class _ClinicalPdfViewerState extends State<ClinicalPdfViewer> {
                   controller: _controller,
                   onDocumentError: (_) {
                     if (!mounted) return;
-                    setState(
-                        () => _documentError = 'Unable to open this document.');
+                    setState(() => _documentError =
+                        AppLocalizations.of(context).vaultOpenError);
                   },
                   builders: PdfViewBuilders<DefaultBuilderOptions>(
                     options: const DefaultBuilderOptions(),
@@ -112,7 +124,7 @@ class _ClinicalPdfViewerState extends State<ClinicalPdfViewer> {
                     pageLoaderBuilder: (_) => const Center(
                         child: CircularProgressIndicator(color: Colors.white)),
                     errorBuilder: (_, __) =>
-                        _errorView('Unable to open this document.'),
+                        _errorView(AppLocalizations.of(context).vaultOpenError),
                   ),
                 )));
 }

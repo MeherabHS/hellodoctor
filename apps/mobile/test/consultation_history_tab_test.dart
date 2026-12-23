@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_cubit.dart';
@@ -112,5 +113,32 @@ void main() {
         find.text('Previous consultations with this patient'), findsOneWidget);
     expect(find.textContaining('Chat consultation · Nov 10'), findsOneWidget);
     expect(find.textContaining('Video consultation · Nov 1 '), findsOneWidget);
+  });
+
+  // Bug audit Care L12 (2026-12-22): fixed line heights clipped the history
+  // card's text at large text sizes.
+  testWidgets('history card text is not clipped at double text size',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: Builder(
+            builder: (context) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(2)),
+                child: Scaffold(
+                    body: SingleChildScrollView(
+                        child: HistoryCard(
+                            appointment: _a('a1', 'p1', 'Amina Otieno', 'VIDEO',
+                                DateTime.utc(2026, 12, 1, 9)),
+                            previousCount: 2,
+                            onOpen: () {})))))));
+    await tester.pumpAndSettle();
+    for (final element in find.byType(RichText).evaluate()) {
+      final paragraph = element.renderObject! as RenderParagraph;
+      expect(
+          paragraph.size.height,
+          greaterThanOrEqualTo(
+              paragraph.getMaxIntrinsicHeight(paragraph.size.width) - 0.5),
+          reason: paragraph.text.toPlainText());
+    }
   });
 }

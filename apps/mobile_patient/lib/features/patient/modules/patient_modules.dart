@@ -1,10 +1,13 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../../core/widgets/afya_widgets.dart';
+import '../../../core/widgets/glass.dart';
 import '../../../l10n/app_localizations.dart';
 import '../blogs/blogs_repository.dart';
 import '../booking/booking_repository.dart';
@@ -46,7 +49,9 @@ class PatientModule {
       required this.label,
       required this.description,
       required this.open,
-      this.availableOffline = false});
+      this.availableOffline = false,
+      this.id,
+      this.group});
   final IconData icon;
   final Color color, background;
   final String label, description;
@@ -55,7 +60,21 @@ class PatientModule {
   /// Works without a connection: Reminders are stored on the device and
   /// Health Records has an offline cache.
   final bool availableOffline;
+
+  /// Set on modules other screens open directly ([openModule]).
+  final String? id;
+
+  /// Its heading on the Services tab; `null` for More, listed last.
+  final ServiceGroup? group;
 }
+
+/// Headings on the Services tab (premium layer S2, 2026-12-22), in order.
+enum ServiceGroup { care, learn, support }
+
+/// Opens a module by its [PatientModule.id] from a tab context, exactly as
+/// its tile does (the Home "next step" card).
+void openModule(BuildContext context, PatientShellNav nav, String id) =>
+    patientModules(context, nav).firstWhere((m) => m.id == id).open(context);
 
 /// The single source of the nine modules and where each one leads. Home and
 /// Services both render this list, so a module has exactly one entry point.
@@ -73,6 +92,7 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
         color: PatientTokens.tileGreen,
         background: PatientTokens.tileGreenBg,
         label: l.moduleHivPrevention,
+        group: ServiceGroup.learn,
         description: l.moduleHivPreventionDesc,
         open: (c) => openEducation(c, nav)),
     PatientModule(
@@ -80,6 +100,7 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
         color: PatientTokens.tileBlue,
         background: PatientTokens.tileBlueBg,
         label: l.moduleSupportChat,
+        group: ServiceGroup.support,
         description: l.moduleSupportChatDesc,
         open: (c) => push(
             c,
@@ -92,7 +113,9 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
         color: PatientTokens.tileRed,
         background: PatientTokens.tileRedBg,
         label: l.moduleBookConsultation,
+        group: ServiceGroup.care,
         description: l.moduleBookConsultationDesc,
+        id: 'book',
         open: (c) {
           final homeRepo = c.read<HomeCubit>().repo;
           final family = c.read<FamilyProfilesCubit>();
@@ -134,6 +157,7 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
         color: PatientTokens.tileGreen,
         background: PatientTokens.tileGreenBg,
         label: l.modulePeerNavigator,
+        group: ServiceGroup.support,
         description: l.modulePeerNavigatorDesc,
         open: (c) {
           final homeRepo = c.read<HomeCubit>().repo;
@@ -145,26 +169,31 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
                       connectivity: homeRepo.connectivity),
                   bookingRepo: BookingRepository(homeRepo.api,
                       connectivity: homeRepo.connectivity),
-                  myUserId: c.read<ProfileCubit>().state.profile?.userId));
+                  myUserId: c.read<ProfileCubit>().state.profile?.userId,
+                  familyProfilesCubit: c.read<FamilyProfilesCubit>()));
         }),
     PatientModule(
         icon: Icons.notifications_rounded,
         color: PatientTokens.tileAmber,
         background: PatientTokens.tileAmberBg,
         label: l.moduleReminders,
+        group: ServiceGroup.care,
         description: l.moduleRemindersDesc,
         availableOffline: true,
-        open: (c) {
+        id: 'reminders',
+        open: (c) async {
           // Reminders are stored per account, so the account id is required.
-          final userId = c.read<ProfileCubit>().state.profile?.userId;
-          if (userId == null || userId.isEmpty) return;
-          push(c, RemindersPage(nav: nav, userId: userId));
+          final userId = await profileUserId(c);
+          if (userId != null && c.mounted) {
+            push(c, RemindersPage(nav: nav, userId: userId));
+          }
         }),
     PatientModule(
         icon: Icons.description_rounded,
         color: PatientTokens.tilePurple,
         background: PatientTokens.tilePurpleBg,
         label: l.moduleHealthRecords,
+        group: ServiceGroup.care,
         description: l.moduleHealthRecordsDesc,
         availableOffline: true,
         open: (c) {
@@ -183,6 +212,7 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
         color: PatientTokens.tilePurple,
         background: PatientTokens.tilePurpleBg,
         label: l.moduleVideosQuizzes,
+        group: ServiceGroup.learn,
         description: l.moduleVideosQuizzesDesc,
         open: (c) => openEducation(c, nav, initialTab: 1)),
     PatientModule(
@@ -190,6 +220,7 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
         color: PatientTokens.tileGreen,
         background: PatientTokens.tileGreenBg,
         label: l.moduleFacilities,
+        group: ServiceGroup.care,
         description: l.moduleFacilitiesDesc,
         open: (c) => push(
             c,
@@ -350,51 +381,64 @@ class AfyaModuleRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
-        child: Container(
-          decoration: BoxDecoration(
-              color: PatientTokens.surface,
-              borderRadius: BorderRadius.circular(14),
-              boxShadow: PatientTokens.softShadow),
-          child: Material(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(14),
-            child: InkWell(
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(14),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
-                child: Row(children: [
-                  AfyaIconTile(
-                      icon: icon,
-                      color: color,
-                      background: background,
-                      size: 44),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(title.replaceAll('\n', ' '),
-                              style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: PatientTokens.text)),
-                          if (subtitle != null) ...[
-                            const SizedBox(height: 2),
-                            Text(subtitle!,
-                                style: const TextStyle(
-                                    fontSize: 12,
-                                    height: 1.35,
-                                    color: PatientTokens.textSub)),
-                          ],
-                        ]),
-                  ),
-                  const Icon(Icons.chevron_right_rounded,
-                      color: PatientTokens.navInactive),
-                ]),
-              ),
+        child: GlassCard(
+          radius: 18,
+          padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
+          onTap: onTap,
+          child: Row(children: [
+            AfyaIconTile(
+                icon: icon,
+                color: color,
+                background: background,
+                size: 44,
+                square: true),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title.replaceAll('\n', ' '),
+                        style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: PatientTokens.text)),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(subtitle!,
+                          style: const TextStyle(
+                              fontSize: 12,
+                              height: 1.35,
+                              color: PatientTokens.textSub)),
+                    ],
+                  ]),
             ),
-          ),
+            Icon(Icons.chevron_right_rounded,
+                color: PatientTokens.navInactive.withValues(alpha: .55)),
+          ]),
         ),
       );
+}
+
+/// The signed-in account's id, loading the profile first if it has not
+/// loaded yet (it reads its cache, so this works offline once it has loaded
+/// before). If it still cannot load, says so and returns null (bug audit
+/// F24: the Reminders tile silently did nothing).
+Future<String?> profileUserId(BuildContext context) async {
+  final profiles = context.read<ProfileCubit>();
+  String? idOf(ProfileState s) {
+    final id = s.profile?.userId;
+    return id == null || id.isEmpty ? null : id;
+  }
+
+  final now = idOf(profiles.state);
+  if (now != null) return now;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final notLoaded = AppLocalizations.of(context).profileNotLoadedYet;
+  final settled = profiles.stream
+      .firstWhere((s) => idOf(s) != null || (!s.loading && s.error != null))
+      .timeout(const Duration(seconds: 20), onTimeout: () => profiles.state);
+  unawaited(profiles.load());
+  final id = idOf(await settled);
+  if (id == null) messenger?.showSnackBar(SnackBar(content: Text(notLoaded)));
+  return id;
 }

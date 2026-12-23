@@ -10,6 +10,7 @@ import 'qna_ask_sheet.dart';
 import 'qna_cubit.dart';
 import 'qna_models.dart';
 import 'qna_repository.dart';
+import '../../../core/widgets/empty_art.dart';
 
 class QnaPage extends StatefulWidget {
   const QnaPage(
@@ -42,6 +43,9 @@ class _QnaPageState extends State<QnaPage> {
                 bloc: _cubit,
                 builder: (context, state) => QnaFeed(
                     state: state,
+                    onBack: Navigator.of(context).canPop()
+                        ? () => Navigator.maybePop(context)
+                        : null,
                     onRefresh: _cubit.load,
                     onAsk: () => showAskQuestionSheet(context,
                         cubit: _cubit,
@@ -54,8 +58,12 @@ class QnaFeed extends StatelessWidget {
       {super.key,
       required this.state,
       required this.onRefresh,
-      required this.onAsk});
+      required this.onAsk,
+      this.onBack});
   final QnaState state;
+
+  /// Shown as a back arrow before the title when the feed is its own screen.
+  final VoidCallback? onBack;
   final Future<void> Function() onRefresh;
   final VoidCallback onAsk;
   @override
@@ -70,6 +78,15 @@ class QnaFeed extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
           children: [
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (onBack != null)
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: IconButton(
+                      onPressed: onBack,
+                      tooltip:
+                          MaterialLocalizations.of(context).backButtonTooltip,
+                      icon: const Icon(Icons.arrow_back_rounded)),
+                ),
               Expanded(
                   child: Text(l.qnaScreenTitle,
                       style: Theme.of(context).textTheme.headlineSmall)),
@@ -95,6 +112,7 @@ class QnaFeed extends StatelessWidget {
             if (!state.loading && questions.isEmpty && state.error == null)
               EmptyState(
                   icon: Icons.forum_outlined,
+                  character: AfyaCharacter.doctor,
                   title: l.qnaEmptyTitle,
                   message: l.qnaEmptyBody),
             for (final q in questions) QuestionArticle(question: q),

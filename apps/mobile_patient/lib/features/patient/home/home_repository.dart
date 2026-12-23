@@ -17,7 +17,8 @@ class HomeRepository {
   void requireOnline() {
     if (isOffline) {
       throw const ApiException(
-          null, 'Internet connection is required for this action.');
+          null, 'Internet connection is required for this action.',
+          clientKind: 'NEEDS_INTERNET');
     }
   }
 
@@ -63,6 +64,20 @@ class HomeRepository {
           screen: 'Home', operation: 'load');
       rethrow;
     }
+  }
+
+  /// Whether this profile has any past consultation (one row is enough):
+  /// the Home "next step" card offers a first booking only to someone who
+  /// has none.
+  Future<bool> hasPastAppointments({String? profileId}) async {
+    requireOnline();
+    final raw =
+        _listData(_data(await api.get('/patients/me/appointments', query: {
+      'status': 'past',
+      'limit': 1,
+      if (profileId != null) 'profile_id': profileId,
+    })));
+    return raw.isNotEmpty;
   }
 
   /// Only ever returns the self profile's cached appointments — see

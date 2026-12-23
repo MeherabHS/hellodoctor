@@ -9,6 +9,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/network/screen_refresh.dart';
 import '../../../core/l10n/kenya_time.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/chat_live.dart';
@@ -29,6 +30,8 @@ import '../modules/afya_module_widgets.dart';
 import '../modules/patient_modules.dart';
 import '../video/agora_call_page.dart';
 import 'peer_repository.dart';
+import '../../../core/widgets/empty_art.dart';
+import '../../../core/widgets/success_check.dart';
 
 /// Peer Navigator workflow, patient journey (board
 /// `docs/design/peer-navigator/peer-workflow-patient-journey.jpeg`, panels
@@ -178,7 +181,7 @@ class _PeerNavigatorListPageState extends State<PeerNavigatorListPage> {
       nav: widget.nav,
       child: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: _pad, children: [
+        child: ListView(padding: clearBottomBar(context, _pad), children: [
           if (error != null)
             InlineError(l.peerLoadError, onRetry: _load)
           else if (peers == null)
@@ -190,6 +193,7 @@ class _PeerNavigatorListPageState extends State<PeerNavigatorListPage> {
           else if (peers!.isEmpty)
             AfyaUnavailableNote(
                 icon: Icons.people_alt_rounded,
+                character: AfyaCharacter.peer,
                 title: l.peerNoneTitle,
                 body: l.peerNoneBody)
           else
@@ -417,7 +421,7 @@ class _BookPeerSupportPageState extends State<BookPeerSupportPage> {
     return AfyaModuleScaffold(
       title: l.peerBookTitle,
       nav: widget.nav,
-      child: ListView(padding: _pad, children: [
+      child: ListView(padding: clearBottomBar(context, _pad), children: [
         AfyaCard(
           color: PatientTokens.mintCard,
           shadow: false,
@@ -551,7 +555,7 @@ class PeerRequestSentPage extends StatelessWidget {
     return AfyaModuleScaffold(
       title: l.peerSentTitle,
       nav: nav,
-      child: ListView(padding: _pad, children: [
+      child: ListView(padding: clearBottomBar(context, _pad), children: [
         const SizedBox(height: 8),
         Center(
           child: Container(
@@ -693,10 +697,16 @@ class PatientPeerRequestsSection extends StatefulWidget {
       required this.repo,
       required this.bookingRepo,
       this.myUserId,
+      this.familyProfilesCubit,
       this.refreshToken = 0});
   final PatientPeerRepository repo;
   final BookingRepository bookingRepo;
   final String? myUserId;
+
+  /// Passed in because this section sits on a pushed page, outside the
+  /// signed-in session's providers; without it a referral card in the chat
+  /// had no Book button (bug audit F10).
+  final FamilyProfilesCubit? familyProfilesCubit;
 
   /// Bumped by the parent to reload (e.g. after a new request).
   final int refreshToken;
@@ -776,7 +786,8 @@ class _PatientPeerRequestsSectionState
           builder: (_) => PatientPeerChatPage(
               repo: widget.repo,
               bookingRepo: widget.bookingRepo,
-              familyProfilesCubit: maybeFamilyProfiles(context),
+              familyProfilesCubit:
+                  widget.familyProfilesCubit ?? maybeFamilyProfiles(context),
               chatId: r.conversationId!,
               requestId: r.id,
               peerName: r.peerName,
@@ -997,28 +1008,45 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
   List<PeerChatMessageDto>? _messages;
   Object? _error;
   bool _sending = false;
-  Timer? _poll;
+
+  /// The send button shows the success check for a moment (premium A4).
+  bool _justSent = false;
+  Timer? _sentTimer;
+  late final ScreenRefresh _refresh;
   late final LiveChatHook _live;
+
+  /// New messages arrived while the chat was not on screen; they are marked
+  /// read once it is.
+  bool _readPending = false;
 
   @override
   void initState() {
     super.initState();
-    _load();
-    // Every 10 s, or every 30 s while live nudges arrive (a nudge for this
-    // chat fetches it at once).
-    _poll = Timer.periodic(const Duration(seconds: 10), (timer) {
-      if (_live.live && timer.tick % 3 != 0) return;
-      _load(quiet: true);
-    });
+    // A live nudge for this chat fetches it at once.
     _live = LiveChatHook(
         wants: (nudge) => nudge.concerns(widget.chatId),
-        onNudge: () => _load(quiet: true));
+        onNudge: () => unawaited(_refresh.run().catchError((Object _) {})));
+    // Every 10 s, or every 30 s while live nudges arrive, and only while
+    // this chat is on screen: behind another page or with the app in the
+    // background it neither polls nor marks messages read (bug audit F13).
+    _refresh = ScreenRefresh(() => _load(quiet: true),
+        interval: const Duration(seconds: 10),
+        intervalFor: () => _live.pollEvery(const Duration(seconds: 10)),
+        networkChanges: widget.repo.connectivity?.changes);
+    _load();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _refresh.attach(context);
   }
 
   @override
   void dispose() {
+    _sentTimer?.cancel();
     _live.dispose();
-    _poll?.cancel();
+    _refresh.dispose();
     _text.dispose();
     _scroll.dispose();
     super.dispose();
@@ -1039,11 +1067,16 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
         _messages = list;
         _error = null;
       });
-      if (grew) {
-        _toBottom();
-        try {
-          await widget.repo.markRead(widget.chatId);
-        } catch (_) {}
+      if (grew) _toBottom();
+      if (grew || _readPending) {
+        if (_refresh.visible) {
+          _readPending = false;
+          try {
+            await widget.repo.markRead(widget.chatId);
+          } catch (_) {}
+        } else {
+          _readPending = true;
+        }
       }
     } catch (e) {
       if (mounted && !quiet) setState(() => _error = e);
@@ -1062,7 +1095,14 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
       final m = await widget.repo.send(widget.chatId, content);
       if (!mounted) return;
       _text.clear();
-      setState(() => _messages = [...?_messages, m]);
+      setState(() {
+        _messages = [...?_messages, m];
+        _justSent = true;
+      });
+      _sentTimer?.cancel();
+      _sentTimer = Timer(const Duration(milliseconds: 1100), () {
+        if (mounted) setState(() => _justSent = false);
+      });
       _toBottom();
     } catch (e) {
       if (mounted) _snack(e is ApiException ? e.userMessage : l.peerSendError);
@@ -1487,11 +1527,15 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
                   key: const ValueKey('peer-send'),
                   customBorder: const CircleBorder(),
                   onTap: _sending ? null : _send,
-                  child: const SizedBox(
+                  child: SizedBox(
                       width: 48,
                       height: 48,
-                      child: Icon(Icons.send_rounded,
-                          color: Colors.white, size: 24)),
+                      child: Center(
+                        child: _justSent
+                            ? const SuccessCheck.onGreen(size: 28)
+                            : const Icon(Icons.send_rounded,
+                                color: Colors.white, size: 24),
+                      )),
                 ),
               ),
             ),

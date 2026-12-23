@@ -139,5 +139,14 @@
   "deliveryFix": "Washa",
   "onboardingLanguage": "Lugha",
   "onboardingLanguageEnglish": "Kiingereza",
-  "onboardingLanguageSwahili": "Kiswahili"
+  "onboardingLanguageSwahili": "Kiswahili",
+  "appearanceTitle": "Mwonekano",
+  "appearanceSubtitle": "Otomatiki hufuata simu yako",
+  "appearanceAlwaysLight": "Mwanga kila wakati",
+  "appearanceAlwaysDark": "Giza kila wakati",
+  "appearanceAuto": "Otomatiki",
+  "appearanceAutoLabel": "Fuata mpangilio wa simu",
+  "appearanceLight": "Mwanga",
+  "appearanceDark": "Giza",
+  "splashRestoring": "Inarejesha kipindi chako salama…"
 }

@@ -43,6 +43,7 @@ const ACTION_TITLE: Record<string, string> = {
   PATIENT_RECORD_VIEWED: 'Patient record viewed',
   DOCTOR_RECORD_VIEWED: 'Doctor record viewed',
   DOCTOR_DOCUMENT_VIEWED: 'Doctor verification document viewed',
+  COMPLIANCE_ALERTS_VIEWED: 'Flagged prescriptions viewed',
   ADMIN_RECORD_VIEWED: 'Record details viewed',
   ADMIN_ACTION: 'Admin action',
   DATA_RIGHTS_ERASURE_REQUESTED: 'Account deletion requested',

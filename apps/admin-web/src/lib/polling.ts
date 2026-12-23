@@ -91,3 +91,11 @@ export function startScheduleSync(refresh: () => Promise<void>, browser: {
     browser.document.removeEventListener('visibilitychange', onChange);
   };
 }
+
+/** A refresh after an action must read what the action wrote. A round that
+ *  was already running started before the action and may return older data,
+ *  so wait for it and then run a round of our own (bug audit AW-5). */
+export async function refreshAfterInFlight<T>(inFlight: Promise<unknown> | null, run: () => Promise<T>): Promise<T> {
+  if (inFlight) await inFlight;
+  return run();
+}

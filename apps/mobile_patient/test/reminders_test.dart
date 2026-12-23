@@ -142,6 +142,45 @@ void main() {
       await c.close();
     });
 
+    // F5 (bug audit 2026-12-22): two quick toggles interleaved, and the real
+    // alarm could end up off while the list said on.
+    test('two quick toggles end with the alarm matching the list', () async {
+      final slow = _SlowScheduler();
+      final c = RemindersCubit(
+          userId: 'user-a',
+          store: store,
+          scheduler: slow,
+          text: _text,
+          clock: () => now);
+      await c.load();
+      await c.add(reminder('r1', DateTime(2026, 11, 13, 20)));
+      slow.ops.clear();
+      final off = c.setEnabled('r1', false);
+      final on = c.setEnabled('r1', true);
+      await Future.wait([off, on]);
+      expect(store.data['user-a']!.single.enabled, isTrue);
+      expect(c.state.items.single.enabled, isTrue);
+      expect(slow.ops.last, 'schedule r1', reason: 'the alarm is armed last');
+      await c.close();
+    });
+
+    // F25 (bug audit 2026-12-22): storage errors were unhandled.
+    test(
+        'unreadable storage shows an empty list; a failed delete reports false',
+        () async {
+      final broken = _BrokenStore();
+      final c = RemindersCubit(
+          userId: 'user-a',
+          store: broken,
+          scheduler: scheduler,
+          text: _text,
+          clock: () => now);
+      await c.load();
+      expect(c.state.loading, isFalse);
+      expect(await c.remove('r1'), isFalse);
+      await c.close();
+    });
+
     test('reminders never appear in another account', () async {
       final a = cubit('user-a');
       await a.load();
@@ -227,6 +266,29 @@ void main() {
           home: home));
       await tester.pumpAndSettle();
     }
+
+    // F29 (bug audit 2026-12-22): "Rings in ..." and the Upcoming/Past split
+    // froze while the screen stayed open.
+    testWidgets('the countdown follows the clock while the screen is open',
+        (tester) async {
+      var clock = DateTime(2026, 11, 13, 10);
+      final store = MemoryReminderStore()
+        ..data['user-a'] = [reminder('r1', DateTime(2026, 11, 13, 10, 5))];
+      await pump(
+          tester,
+          const Size(411, 923),
+          RemindersPage(
+              nav: nav,
+              userId: 'user-a',
+              store: store,
+              scheduler: FakeScheduler(),
+              clock: () => clock));
+      expect(find.text('Rings in 5 min'), findsOneWidget);
+      clock = DateTime(2026, 11, 13, 10, 3);
+      await tester.pump(const Duration(minutes: 1));
+      expect(find.text('Rings in 2 min'), findsOneWidget);
+      expect(find.text('Rings in 5 min'), findsNothing);
+    });
 
     for (final size in const [
       Size(320, 568),
@@ -590,4 +652,31 @@ void main() {
       expect(scheduler.scheduled, ['a', 'a']);
     });
   });
+}
+
+/// Cancelling is slow and scheduling is quick, so unserialized toggles would
+/// finish in the wrong order.
+class _SlowScheduler extends FakeScheduler {
+  final ops = <String>[];
+  @override
+  Future<void> schedule(Reminder reminder,
+      {required ReminderAlertText text, required DateTime now}) async {
+    await Future<void>.delayed(const Duration(milliseconds: 1));
+    if (reminder.enabled) ops.add('schedule ${reminder.id}');
+  }
+
+  @override
+  Future<void> cancel(String reminderId) async {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    ops.add('cancel $reminderId');
+  }
+}
+
+class _BrokenStore implements ReminderStore {
+  @override
+  Future<List<Reminder>> load(String userId) async =>
+      throw StateError('storage unreadable');
+  @override
+  Future<void> save(String userId, List<Reminder> reminders) async =>
+      throw StateError('disk full');
 }

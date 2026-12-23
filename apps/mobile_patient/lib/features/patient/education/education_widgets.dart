@@ -73,7 +73,8 @@ class TopicBanner extends StatelessWidget {
                   children: [
                     Text(topic.title(l),
                         style: const TextStyle(
-                            fontSize: 22,
+                            fontSize: 24,
+                            letterSpacing: -.3,
                             height: 1.15,
                             fontWeight: FontWeight.w800,
                             color: EduColors.heading)),
@@ -186,10 +187,23 @@ class _EduThumbState extends State<EduThumb> {
   @override
   void initState() {
     super.initState();
-    if (widget.article.hasCover) {
-      _bytes = widget.repo.cover(widget.article.id);
+    _bytes = _load();
+  }
+
+  /// A list can reuse this widget for another article, or the article can
+  /// get a new cover: load again then, rather than keep showing the previous
+  /// cover (bug audit F17).
+  @override
+  void didUpdateWidget(EduThumb old) {
+    super.didUpdateWidget(old);
+    if (old.article.id != widget.article.id ||
+        old.article.coverImageId != widget.article.coverImageId) {
+      _bytes = _load();
     }
   }
+
+  Future<List<int>>? _load() =>
+      widget.article.hasCover ? widget.repo.cover(widget.article.id) : null;
 
   @override
   Widget build(BuildContext context) {
@@ -395,6 +409,16 @@ class EduFeedController extends ChangeNotifier {
   bool loading = false, failed = false, loaded = false;
   bool get hasMore => _next != null;
 
+  /// A load can end after the tab is gone; it must not notify then (bug
+  /// audit F28: notifying a disposed controller throws).
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
   Future<void> load({required String language, bool more = false}) async {
     if (loading) return;
     loading = true;
@@ -419,7 +443,7 @@ class EduFeedController extends ChangeNotifier {
       failed = true;
     } finally {
       loading = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 }

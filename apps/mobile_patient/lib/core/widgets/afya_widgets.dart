@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme/tokens.dart';
+import 'glass.dart';
 import '../utils/initials.dart';
 
 /// The AfyaMkononi heart-and-figures mark from the reference image, redrawn
@@ -96,17 +97,29 @@ class AfyaIconTile extends StatelessWidget {
       required this.color,
       required this.background,
       this.size = 50,
-      this.iconSize});
+      this.iconSize,
+      this.square = false});
   final IconData icon;
   final Color color, background;
   final double size;
   final double? iconSize;
+
+  /// A rounded square (list rows) instead of a circle (tiles).
+  final bool square;
   @override
   Widget build(BuildContext context) => Container(
         width: size,
         height: size,
         alignment: Alignment.center,
-        decoration: BoxDecoration(color: background, shape: BoxShape.circle),
+        decoration: BoxDecoration(
+          // Softly graded: lighter at the top-left (premium layer).
+          gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color.lerp(background, Colors.white, .55)!, background]),
+          shape: square ? BoxShape.rectangle : BoxShape.circle,
+          borderRadius: square ? BorderRadius.circular(size * .3) : null,
+        ),
         child: Icon(icon, color: color, size: iconSize ?? size * .62),
       );
 }
@@ -146,74 +159,66 @@ class AfyaServiceTile extends StatelessWidget {
   /// Small pill under the label, e.g. "Available offline".
   final String? badge;
   @override
-  Widget build(BuildContext context) => Container(
-        decoration: BoxDecoration(
-            color: badge != null
-                ? const Color(0xFFEAF8F0)
-                : enabled
-                    ? PatientTokens.surface
-                    : const Color(0xFFF4F6F7),
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: enabled ? PatientTokens.softShadow : null),
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(14),
-            child: height != null && badge == null
-                ? _compact(context, height!)
-                : Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 14, 4, 12),
-                    child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      AfyaIconTile(
-                          icon: icon,
-                          color: enabled ? color : const Color(0xFFA9B1B6),
-                          background:
-                              enabled ? background : const Color(0xFFE6E9EB),
-                          size: 52),
-                      const SizedBox(height: 9),
-                      // Up to three lines, never splitting a word: longer Swahili
-                      // labels and large system text shrink to fit.
-                      AfyaFitText(label,
-                          maxLines: 3,
-                          maxWidth: labelWidth,
-                          style: TextStyle(
-                              fontSize: 13,
-                              height: 1.25,
-                              fontWeight: FontWeight.w600,
-                              color: enabled
-                                  ? PatientTokens.ink
-                                  : const Color(0xFF98A2A8))),
-                      if (badge != null) ...[
-                        const SizedBox(height: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 3),
-                          decoration: BoxDecoration(
-                              color: const Color(0xFFCDEEDB),
-                              borderRadius: BorderRadius.circular(12)),
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child:
-                                Row(mainAxisSize: MainAxisSize.min, children: [
-                              const Icon(Icons.download_done_rounded,
-                                  size: 13, color: PatientTokens.primaryDark),
-                              const SizedBox(width: 3),
-                              Text(badge!,
-                                  maxLines: 1,
-                                  style: const TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: PatientTokens.primaryDark)),
-                            ]),
-                          ),
-                        ),
-                      ],
-                    ]),
-                  ),
-          ),
-        ),
+  Widget build(BuildContext context) => GlassCard(
+        radius: 18,
+        padding: EdgeInsets.zero,
+        // The offline design: available tiles tinted green, others grey.
+        tint: badge != null
+            ? const Color(0xA6EAF8F0)
+            : enabled
+                ? null
+                : const Color(0x8CF4F6F7),
+        onTap: onTap,
+        child: height != null && badge == null
+            ? _compact(context, height!)
+            : Padding(
+                padding: const EdgeInsets.fromLTRB(4, 14, 4, 12),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  AfyaIconTile(
+                      icon: icon,
+                      color: enabled ? color : const Color(0xFFA9B1B6),
+                      background:
+                          enabled ? background : const Color(0xFFE6E9EB),
+                      size: 52),
+                  const SizedBox(height: 9),
+                  // Up to three lines, never splitting a word: longer Swahili
+                  // labels and large system text shrink to fit.
+                  AfyaFitText(label,
+                      maxLines: 3,
+                      maxWidth: labelWidth,
+                      style: TextStyle(
+                          fontSize: 13,
+                          height: 1.25,
+                          fontWeight: FontWeight.w600,
+                          color: enabled
+                              ? PatientTokens.ink
+                              : const Color(0xFF98A2A8))),
+                  if (badge != null) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 3),
+                      decoration: BoxDecoration(
+                          color: const Color(0xFFCDEEDB),
+                          borderRadius: BorderRadius.circular(12)),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.download_done_rounded,
+                              size: 13, color: PatientTokens.primaryDark),
+                          const SizedBox(width: 3),
+                          Text(badge!,
+                              maxLines: 1,
+                              style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: PatientTokens.primaryDark)),
+                        ]),
+                      ),
+                    ),
+                  ],
+                ]),
+              ),
       );
 
   static const _minIcon = 32.0, _maxIcon = 52.0, _gap = 7.0, _minPad = 8.0;

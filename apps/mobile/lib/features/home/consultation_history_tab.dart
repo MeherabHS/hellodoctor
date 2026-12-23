@@ -1,8 +1,8 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import '../../core/theme/tokens.dart';
 import '../../core/time/kenya_time.dart';
 import '../../core/widgets/doctor_widgets.dart';
 import '../doctor/doctor_cubit.dart';
@@ -30,6 +30,16 @@ const _outline = Color(0xFF7E8A85); // button outline, sampled
 const _pillOutline = Color(0xFF89A498); // Video / Chat pill outline
 const _subtitle = Color(0xFF5F6175);
 const _meta = Color(0xFF3B3E4C);
+
+/// Dark counterparts of this file's own colours (light values unchanged).
+extension on CareColors {
+  Color get historyInk => pick(historyGreen, CareDark.primaryText);
+  Color get completedBg => pick(_completedBg, CareDark.highlight);
+  Color get initialsBg => pick(_initialsBg, CareDark.highlight);
+  Color get cardBorder => pick(_cardBorder, CareDark.border);
+  Color get subtitle => pick(_subtitle, CareDark.secondary);
+  Color get meta => pick(_meta, CareDark.body);
+}
 
 const _months = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
@@ -113,7 +123,7 @@ class _ConsultationHistoryTabState extends State<ConsultationHistoryTab> {
       context,
       MaterialPageRoute(
           builder: (_) => ColoredBox(
-              color: DoctorTokens.screen,
+              color: context.care.screen,
               child: EncounterHistoryPage(
                   appointment: a,
                   previous: _completed
@@ -130,16 +140,17 @@ class _ConsultationHistoryTabState extends State<ConsultationHistoryTab> {
         .where((a) => filter == 0 || (filter == 2) == a.isChat)
         .toList();
     return Scaffold(
-        backgroundColor: DoctorTokens.screen,
+        backgroundColor: context.care.screen,
         body: SafeArea(
             bottom: false,
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               _TitleBar(onBack: widget.onBack),
-              const Padding(
-                  padding: EdgeInsets.fromLTRB(17.5, 2, 17.5, 0),
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(17.5, 2, 17.5, 0),
                   child: Text('Review completed patient consultations',
-                      style: TextStyle(fontSize: 14.5, color: _subtitle))),
+                      style: TextStyle(
+                          fontSize: 14.5, color: context.care.subtitle))),
               Padding(
                   padding: const EdgeInsets.fromLTRB(15, 16, 15, 0),
                   child: Row(children: [
@@ -168,7 +179,9 @@ class _ConsultationHistoryTabState extends State<ConsultationHistoryTab> {
                   child: RefreshIndicator(
                       onRefresh: () => _load(reset: true),
                       child: ListView(
-                          padding: const EdgeInsets.fromLTRB(10, 0, 11, 24),
+                          // Ends above the floating bottom bar.
+                          padding: EdgeInsets.fromLTRB(10, 0, 11,
+                              24 + MediaQuery.paddingOf(context).bottom),
                           children: [
                             if (error != null && items.isEmpty)
                               ErrorPanel(error!,
@@ -208,8 +221,9 @@ class _ConsultationHistoryTabState extends State<ConsultationHistoryTab> {
                                 items.isNotEmpty)
                               TextButton(
                                   onPressed: () => _load(),
-                                  child: const Text('Load more history',
-                                      style: TextStyle(color: historyGreen))),
+                                  child: Text('Load more history',
+                                      style: TextStyle(
+                                          color: context.care.historyInk))),
                           ])))
             ])));
   }
@@ -224,8 +238,8 @@ class _TitleBar extends StatelessWidget {
       width: double.infinity,
       height: 48,
       child: Stack(alignment: Alignment.center, children: [
-        const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 56),
+        Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 56),
             child: FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text('Consultation History',
@@ -233,14 +247,14 @@ class _TitleBar extends StatelessWidget {
                     style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.w800,
-                        color: DoctorTokens.navy)))),
+                        color: context.care.navy)))),
         Positioned(
             left: 6,
             child: IconButton(
                 onPressed: onBack,
                 tooltip: 'Back',
-                icon: const Icon(Icons.arrow_back,
-                    size: 26, color: DoctorTokens.navy))),
+                icon: Icon(Icons.arrow_back,
+                    size: 26, color: context.care.navy))),
       ]));
 }
 
@@ -258,12 +272,12 @@ class _FilterPill extends StatelessWidget {
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) {
-    final fg = active ? Colors.white : historyGreen;
+    final fg = active ? Colors.white : context.care.historyInk;
     return Semantics(
         button: true,
         selected: active,
         child: Material(
-            color: active ? historyGreen : Colors.white,
+            color: active ? historyGreen : context.care.surface,
             shape: StadiumBorder(
                 side: BorderSide(
                     color: active ? historyGreen : _pillOutline, width: 1)),
@@ -293,10 +307,10 @@ class _FilterPill extends StatelessWidget {
   }
 }
 
-BoxDecoration get _cardDecoration => BoxDecoration(
-    color: Colors.white,
+BoxDecoration _cardDecoration(BuildContext context) => BoxDecoration(
+    color: context.care.surface,
     borderRadius: BorderRadius.circular(12),
-    border: Border.all(color: _cardBorder));
+    border: Border.all(color: context.care.cardBorder));
 
 /// Full-width outlined button used in the cards (34 dp) and the empty
 /// state (43 dp).
@@ -313,16 +327,17 @@ class _OutlineAction extends StatelessWidget {
   final double height, fontSize;
   @override
   Widget build(BuildContext context) => Material(
-      color: Colors.white,
+      color: context.care.surface,
       shape: const StadiumBorder(side: BorderSide(color: _outline)),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
           onTap: onTap,
-          child: SizedBox(
-              height: height,
+          // At least [height]; taller with large text (bug audit Care L12).
+          child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: height),
               child:
                   Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                Icon(icon, size: fontSize + 4, color: historyGreen),
+                Icon(icon, size: fontSize + 4, color: context.care.historyInk),
                 const SizedBox(width: 10),
                 Flexible(
                     child: Text(label,
@@ -331,7 +346,7 @@ class _OutlineAction extends StatelessWidget {
                         style: TextStyle(
                             fontSize: fontSize,
                             fontWeight: FontWeight.w600,
-                            color: historyGreen))),
+                            color: context.care.historyInk))),
               ]))));
 }
 
@@ -346,28 +361,30 @@ class HistoryCard extends StatelessWidget {
   final int previousCount;
   final VoidCallback onOpen;
 
-  /// A fixed-height line of the card, as measured on the reference.
-  static Widget _line(double height, Widget child) => SizedBox(
-      height: height,
+  /// A line of the card, at least as tall as measured on the reference and
+  /// taller with large text (bug audit Care L12: fixed heights clipped it).
+  static Widget _line(double height, Widget child) => ConstrainedBox(
+      constraints: BoxConstraints(minHeight: height),
       child: Align(alignment: Alignment.centerLeft, child: child));
 
-  Widget _detail(IconData icon, String text) => _line(
+  Widget _detail(BuildContext context, IconData icon, String text) => _line(
       20,
       Row(children: [
         icon == Icons.attach_file
             // The reference's paperclip leans diagonally.
             ? Transform.rotate(
-                angle: 0.785, child: Icon(icon, size: 15, color: _meta))
-            : Icon(icon, size: 15, color: _meta),
+                angle: 0.785,
+                child: Icon(icon, size: 15, color: context.care.meta))
+            : Icon(icon, size: 15, color: context.care.meta),
         const SizedBox(width: 6),
         Expanded(
             child: Text(text,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w500,
-                    color: _meta))),
+                    color: context.care.meta))),
       ]));
 
   // Positions inside the card, in dp from the reference (card 1):
@@ -379,11 +396,11 @@ class HistoryCard extends StatelessWidget {
     final a = appointment;
     final name = a.patientName ?? 'Patient';
     final kind = a.isChat ? 'Chat consultation' : 'Video consultation';
-    const meta =
-        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: _meta);
+    final meta = TextStyle(
+        fontSize: 12.5, fontWeight: FontWeight.w500, color: context.care.meta);
     return Container(
         margin: const EdgeInsets.only(bottom: 13.5),
-        decoration: _cardDecoration,
+        decoration: _cardDecoration(context),
         child: Material(
             color: Colors.transparent,
             child: InkWell(
@@ -400,28 +417,37 @@ class HistoryCard extends StatelessWidget {
                                 width: 54,
                                 height: 54,
                                 alignment: Alignment.center,
-                                decoration: const BoxDecoration(
-                                    color: _initialsBg, shape: BoxShape.circle),
-                                child: Text(personInitials(name),
-                                    style: const TextStyle(
-                                        fontSize: 23,
-                                        fontWeight: FontWeight.w800,
-                                        color: Color(0xFF1C6A45))))),
+                                decoration: BoxDecoration(
+                                    color: context.care.initialsBg,
+                                    shape: BoxShape.circle),
+                                // Shrinks to fit the circle at large
+                                // text sizes.
+                                child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(personInitials(name),
+                                        maxLines: 1,
+                                        style: TextStyle(
+                                            fontSize: 23,
+                                            fontWeight: FontWeight.w800,
+                                            color: context.care.pick(
+                                                const Color(0xFF1C6A45),
+                                                CareDark.primaryText)))))),
                         Column(children: [
                           Padding(
                               padding: const EdgeInsets.only(left: 70),
                               child: Column(children: [
-                                SizedBox(
-                                    height: 23,
+                                ConstrainedBox(
+                                    constraints:
+                                        const BoxConstraints(minHeight: 23),
                                     child: Row(children: [
                                       Expanded(
                                           child: Text(name,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                   fontSize: 16.5,
                                                   fontWeight: FontWeight.w800,
-                                                  color: DoctorTokens.navy))),
+                                                  color: context.care.navy))),
                                       const SizedBox(width: 6),
                                       const _CompletedPill(),
                                     ])),
@@ -434,7 +460,7 @@ class HistoryCard extends StatelessWidget {
                                               ? Icons.forum_outlined
                                               : Icons.videocam_outlined,
                                           size: 16,
-                                          color: historyGreen),
+                                          color: context.care.historyInk),
                                       const SizedBox(width: 6),
                                       Expanded(
                                           child: Text('$kind · Completed',
@@ -449,11 +475,11 @@ class HistoryCard extends StatelessWidget {
                           Padding(
                               padding: const EdgeInsets.only(left: 65.5),
                               child: Column(children: [
-                                _detail(Icons.attach_file,
+                                _detail(context, Icons.attach_file,
                                     'Clinical attachments and prescriptions'),
                                 if (previousCount > 0) ...[
                                   const SizedBox(height: 2),
-                                  _detail(Icons.history,
+                                  _detail(context, Icons.history,
                                       'Previous consultations: $previousCount'),
                                 ],
                               ])),
@@ -472,18 +498,23 @@ class _CompletedPill extends StatelessWidget {
   const _CompletedPill();
   @override
   Widget build(BuildContext context) => Container(
-      height: 23,
+      constraints: const BoxConstraints(minHeight: 23),
       padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
-          color: _completedBg, borderRadius: BorderRadius.circular(7)),
-      child: const Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.check_circle_outline, size: 14, color: Color(0xFF1C6A45)),
-        SizedBox(width: 5),
+          color: context.care.completedBg,
+          borderRadius: BorderRadius.circular(7)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.check_circle_outline,
+            size: 14,
+            color: context.care
+                .pick(const Color(0xFF1C6A45), CareDark.primaryText)),
+        const SizedBox(width: 5),
         Text('Completed',
             style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
-                color: Color(0xFF1C6A45))),
+                color: context.care
+                    .pick(const Color(0xFF1C6A45), CareDark.primaryText))),
       ]));
 }
 
@@ -495,23 +526,28 @@ class _EmptyHistory extends StatelessWidget {
   final VoidCallback onOpenAppointments;
   @override
   Widget build(BuildContext context) => Container(
-      decoration: _cardDecoration,
+      decoration: _cardDecoration(context),
       padding: const EdgeInsets.fromLTRB(20, 49, 20, 42),
       child: Column(children: [
-        Image.asset('assets/history/history_empty_clipboard.webp',
-            width: 265, height: 214, fit: BoxFit.contain),
+        Image.asset(
+            context.care
+                .illustration('assets/history/history_empty_clipboard.webp'),
+            width: 265,
+            height: 214,
+            fit: BoxFit.contain),
         const SizedBox(height: 22),
         Text(title,
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
                 fontSize: 23,
                 fontWeight: FontWeight.w800,
-                color: DoctorTokens.navy)),
+                color: context.care.navy)),
         const SizedBox(height: 12),
-        const Text(
+        Text(
             'Completed consultations will appear here once you finish a session.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 16.5, height: 1.4, color: _subtitle)),
+            style: TextStyle(
+                fontSize: 16.5, height: 1.4, color: context.care.subtitle)),
         const SizedBox(height: 30),
         Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),

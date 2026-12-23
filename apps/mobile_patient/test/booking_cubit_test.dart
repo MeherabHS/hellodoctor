@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
@@ -213,4 +215,54 @@ void main() {
       expect(cubit.state.uploadedCount, 1);
     });
   });
+
+  // F3 (bug audit 2026-12-22): a date or slot tap while Confirm was in
+  // flight changed or cleared the slot being booked.
+  test('the choice is fixed while a booking is being confirmed', () async {
+    final slow = _SlowBookingRepository()
+      ..slotsResult = [
+        DoctorSlotDto.fromJson(_slotJsonDay1Morning),
+        DoctorSlotDto.fromJson(_slotJsonDay1Afternoon),
+        DoctorSlotDto.fromJson(_slotJsonDay2),
+      ]
+      ..bookResult = const BookingResultDto(
+        appointmentId: 'apt-1',
+        appointmentNumber: 'APT-20261102-ABC12345',
+        status: 'CONFIRMED',
+      );
+    final booking = BookingCubit(slow, doctorId: 'doc-1', modality: 'VIDEO');
+    addTearDown(booking.close);
+    await booking.loadSlots();
+    booking.selectSlot('slot-1');
+    final confirming = booking.submit();
+    await Future<void>.delayed(Duration.zero);
+    expect(booking.state.submitting, isTrue);
+    booking.selectSlot('slot-2');
+    booking.selectDate(booking.state.availableDates.last);
+    expect(booking.state.selectedSlotId, 'slot-1');
+    slow.release.complete();
+    expect(await confirming, isTrue);
+    expect(booking.state.selectedSlotId, 'slot-1');
+    expect(slow.lastBookArgs?['slotId'], 'slot-1');
+  });
+}
+
+class _SlowBookingRepository extends FakeBookingRepository {
+  final release = Completer<void>();
+  @override
+  Future<BookingResultDto> book({
+    required String doctorId,
+    required String slotId,
+    required String modality,
+    String? chiefComplaint,
+    String? profileId,
+  }) async {
+    await release.future;
+    return super.book(
+        doctorId: doctorId,
+        slotId: slotId,
+        modality: modality,
+        chiefComplaint: chiefComplaint,
+        profileId: profileId);
+  }
 }

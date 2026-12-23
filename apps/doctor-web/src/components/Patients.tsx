@@ -23,6 +23,9 @@ function group(appointments: Appointment[], now: number): PatientRow[] {
 
 export function Patients({ queue, action, search }: { queue: QueueState; action: ClinicalAction; search: string }) {
   const [query, setQuery] = useState(search); const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Typing in the top-bar search updates this page's search too (bug audit D11).
+  const [seenSearch, setSeenSearch] = useState(search);
+  if (search !== seenSearch) { setSeenSearch(search); setQuery(search); }
   const now = Date.now();
   const patients = useMemo(() => group(queue.data, now), [queue.data]);
   const term = query.trim().toLowerCase();

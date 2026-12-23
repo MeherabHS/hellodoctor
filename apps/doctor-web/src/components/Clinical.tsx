@@ -148,7 +148,7 @@ export function History({ appointment: a, onDocument }: { appointment: Appointme
   if (episode) return <div className="am-stack"><button className="am-crumb" onClick={() => setEpisode(null)}><Icon name="arrowLeft" size={15}/>All encounters</button><Episode key={episode} appointment={a} episode={episode} onDocument={onDocument}/></div>;
   return <div className="am-stack">
     <div className="am-callout"><Icon name="shield"/><span>You can see this history because of your consultation {a.appointment_number}. Access ends when that consultation&apos;s window closes.</span></div>
-    <State loading={history.loading} error={history.error || error} retry={() => void history.refresh()} empty={!history.loading && !history.error && history.data?.length === 0 ? 'No previous encounters' : undefined} icon="history"/>
+    <State loading={history.loading} error={history.error || error} retry={() => { setError(''); void history.refresh(); }} empty={!history.loading && !history.error && history.data?.length === 0 ? 'No previous encounters' : undefined} icon="history"/>
     {!!history.data?.length && <div className="am-timeline">{history.data.map(row => <article key={String(row.historical_appointment_id)} className="am-timeline-item am-card pad" style={{ padding: 16 }}>
       <div className="am-row between"><strong className="am-strong">{date(row.date as string)}</strong><Badge tone="green">{String(row.status).replaceAll('_', ' ').toLowerCase()}</Badge></div>
       <p className="am-faint" style={{ margin: '2px 0 8px' }}>{String(row.doctor_name)}{row.specialty ? ` · ${String(row.specialty)}` : ''}</p>
@@ -183,9 +183,11 @@ export function Documents({ appointment: a, onDocument }: { appointment: Appoint
 
 export function DocumentViewer({ current, appointmentId, document, onClose }: { current: string; appointmentId: string; document: RecordDto; onClose: () => void }) {
   const [url, setUrl] = useState(''); const [mime, setMime] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(true); const blob = useRef('');
+  // Every load gets its own one-minute expiry, a Retry included (bug audit D16).
+  const expiry = useRef<ReturnType<typeof setTimeout> | null>(null);
   const revoke = useCallback(() => { if (blob.current) URL.revokeObjectURL(blob.current); blob.current = ''; setUrl(''); }, []);
-  const load = useCallback(async () => { revoke(); setBusy(true); setError(''); try { const file = await authorizedDocument(`/api/document/${appointmentId}/${String(document.id)}?current_appointment_id=${current}`); setMime(file.type); blob.current = URL.createObjectURL(file); setUrl(blob.current); } catch (e) { if (!(e instanceof DOMException && e.name === 'AbortError')) setError(errorText(e)); } finally { setBusy(false); } }, [appointmentId, document.id, current, revoke]);
-  useEffect(() => { void load(); const timer = setTimeout(() => { revoke(); setError('Secure access expired. Open the document again to view it.'); }, 60000); return () => { clearTimeout(timer); if (blob.current) URL.revokeObjectURL(blob.current); }; }, [load, revoke]);
+  const load = useCallback(async () => { revoke(); if (expiry.current) clearTimeout(expiry.current); setBusy(true); setError(''); try { const file = await authorizedDocument(`/api/document/${appointmentId}/${String(document.id)}?current_appointment_id=${current}`); setMime(file.type); blob.current = URL.createObjectURL(file); setUrl(blob.current); expiry.current = setTimeout(() => { revoke(); setError('Secure access expired. Open the document again to view it.'); }, 60000); } catch (e) { if (!(e instanceof DOMException && e.name === 'AbortError')) setError(errorText(e)); } finally { setBusy(false); } }, [appointmentId, document.id, current, revoke]);
+  useEffect(() => { void load(); return () => { if (expiry.current) clearTimeout(expiry.current); if (blob.current) URL.revokeObjectURL(blob.current); }; }, [load]);
   return <Modal title="Secure document viewer" onClose={onClose} wide><div className="am-stack">
     <State loading={busy} error={error} retry={() => void load()}/>
     {url && <>{mime.startsWith('image/') ? <img src={url} alt="Clinical document" style={{ width: '100%', maxHeight: '64dvh', objectFit: 'contain', borderRadius: 14, background: 'var(--am-head)' }}/> : <div className="am-callout"><Icon name="file"/><span>This is a PDF document. Open it with your browser&apos;s PDF viewer.</span></div>}

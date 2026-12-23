@@ -339,14 +339,24 @@ void main() {
   // showed "This doctor hasn't set up consultation booking yet." because the
   // doctor_profile_page guard required a positive consultation fee, and
   Future<void> pumpProfile(WidgetTester tester,
-      {Map<String, dynamic> doctor = const {}}) async {
+      {Map<String, dynamic> doctor = const {},
+      int failSlotLoads = 0,
+      bool openSlot = true}) async {
     await viewport(tester, 320);
     final connectivity = ConnectivityService();
     addTearDown(connectivity.dispose);
     final dio = Dio();
     final api = ApiClient(dio: dio, tokenStore: MemoryTokens());
     addTearDown(api.dispose);
+    var slotLoads = 0;
     dio.interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
+      if (o.path.endsWith('/slots') && slotLoads++ < failSlotLoads) {
+        h.reject(DioException(
+            requestOptions: o,
+            response: Response(
+                requestOptions: o, statusCode: 503, data: {'success': false})));
+        return;
+      }
       final dynamic data = o.path.endsWith('/slots')
           ? [
               {
@@ -373,9 +383,57 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Availability'));
     await tester.pumpAndSettle();
+    if (!openSlot) return;
     await tester.tap(find.byIcon(Icons.chevron_right).first);
     await tester.pumpAndSettle();
   }
+
+  // F20 (bug audit 2026-12-22): Reset filters cleared the search but left
+  // its text in the box.
+  testWidgets('Reset filters also empties the search box', (tester) async {
+    await viewport(tester, 412);
+    final connectivity = ConnectivityService();
+    addTearDown(connectivity.dispose);
+    final dio = Dio();
+    final api = ApiClient(dio: dio, tokenStore: MemoryTokens());
+    addTearDown(api.dispose);
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
+      h.resolve(Response(requestOptions: o, statusCode: 200, data: {
+        'success': true,
+        'data': o.path == '/doctors' ? [doctorJson] : doctorJson
+      }));
+    }));
+    final family = FamilyProfilesCubit(FamilyProfilesRepository(api));
+    addTearDown(family.close);
+    await tester.pumpWidget(host(PatientDirectoryPage(
+        api: api,
+        cache: null,
+        connectivity: connectivity,
+        familyProfilesCubit: family)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'zzz-no-match');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset filters').first);
+    await tester.pumpAndSettle();
+    final box = tester.widget<TextField>(find.byType(TextField).first);
+    expect(box.controller?.text ?? 'no controller', isEmpty);
+    expect(find.text('zzz-no-match'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  // F15 (bug audit 2026-12-22): a failed slot request read "No upcoming
+  // bookable slots right now."
+  testWidgets('a failed slot request shows an error and Retry, not no slots',
+      (tester) async {
+    await pumpProfile(tester, failSlotLoads: 1, openSlot: false);
+    expect(find.text('No upcoming bookable slots right now.'), findsNothing);
+    final retry = find.byKey(const ValueKey('doctor-slots-retry'));
+    expect(retry, findsOneWidget);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(retry, findsNothing);
+    expect(find.byIcon(Icons.chevron_right), findsWidgets);
+  });
 
   testWidgets('slot tap offers both modalities and opens booking',
       (tester) async {
@@ -568,5 +626,38 @@ void main() {
     expect(await duplicate, false);
     expect(await first, true);
     expect(cubit.state.questions.length, 1);
+  });
+
+  // Reported by the product owner (2026-12-22): the Q&A screen opened from
+  // Support & chat had no back arrow.
+  testWidgets('the Q&A screen has a back arrow when opened as its own screen',
+      (tester) async {
+    await tester.pumpWidget(host(Builder(
+        builder: (context) => Scaffold(
+            body: Center(
+                child: TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (inner) => Scaffold(
+                                body: QnaFeed(
+                                    state: const QnaState(),
+                                    onBack: () => Navigator.maybePop(inner),
+                                    onAsk: () {},
+                                    onRefresh: () async {})))),
+                    child: const Text('open')))))));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    final back = find.byIcon(Icons.arrow_back_rounded);
+    expect(back.hitTestable(), findsOneWidget);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.text('open'), findsOneWidget);
+
+    // Without a way back to offer (embedded), no arrow.
+    await tester.pumpWidget(host(Scaffold(
+        body: QnaFeed(
+            state: const QnaState(), onAsk: () {}, onRefresh: () async {}))));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
   });
 }

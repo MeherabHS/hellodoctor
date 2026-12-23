@@ -626,3 +626,109 @@ mod login_provider_state {
         );
     }
 }
+
+// Bug audit backend 5 (2026-12-23): the password-changed email was awaited
+// inline (two attempts of up to 8 s), past the 10 s request deadline, so a
+// change that had committed was reported as timed out.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_slow_provider_does_not_hold_the_password_change_answer(pool: PgPool) {
+    let (_, pool, mut state) = test_app_and_state(pool).await;
+    state.email_transport = scripted_with_delay(
+        vec![EmailOutcome::SentToProvider {
+            provider_message_id: None,
+        }],
+        std::time::Duration::from_secs(4),
+    );
+    let app = hellodoctor_backend::api::create_router(state);
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let started = std::time::Instant::now();
+    let change = post(
+        &app,
+        "/api/v1/auth/change-password",
+        Some(&doctor),
+        &serde_json::json!({
+            "current_password": hellodoctor_backend::seed::SEED_DOCTOR1_PASSWORD,
+            "new_password": "Str0ng!NewPassw0rd",
+        }),
+    )
+    .await;
+    let elapsed = started.elapsed();
+    assert_eq!(change.status(), StatusCode::OK);
+    assert!(elapsed < std::time::Duration::from_secs(3), "{elapsed:?}");
+
+    // The email still goes out after the answer.
+    let mut status: Option<String> = None;
+    for _ in 0..40 {
+        status = sqlx::query_scalar(
+            "SELECT delivery_status FROM email_outbox WHERE email_type='PASSWORD_CHANGED' \
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+        if status.as_deref() == Some("SENT_TO_PROVIDER") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    assert_eq!(status.as_deref(), Some("SENT_TO_PROVIDER"));
+}
+
+// Bug audit backend services B14 (2026-12-23): an invitation was reported as
+// emailed whatever the provider answered.
+#[sqlx::test(migrations = "./migrations")]
+async fn an_invitation_the_provider_refused_is_not_reported_as_emailed(pool: PgPool) {
+    let (_, _pool, mut state) = test_app_and_state(pool).await;
+    let mut config = (*state.config).clone();
+    config.email_admin_web_url = Some("https://admin.afyamkononi.app".into());
+    state.config = Arc::new(config);
+    state.email_transport = scripted(vec![EmailOutcome::Permanent {
+        reason: "synthetic refusal".into(),
+    }]);
+    let app = hellodoctor_backend::api::create_router(state);
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let res = post(
+        &app,
+        "/api/v1/admin/team/invitations",
+        Some(&admin),
+        &serde_json::json!({
+            "email": "refused.invite@example.test",
+            "current_password": SEED_ADMIN_PASSWORD
+        }),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    assert_eq!(json_body(res).await["data"]["email_sent"], false);
+}
+
+// Bug audit backend services S-15 (2026-12-23): the patient sign-in code email
+// always said "Hello there": the name was read on the API pool, which shows no
+// profile rows without a caller.
+#[sqlx::test(migrations = "./migrations")]
+async fn the_patient_sign_in_code_email_greets_by_name(pool: PgPool) {
+    let (_, pool, mut state) = test_app_and_state(pool).await;
+    give_seed_patient_email_credentials(&pool).await;
+    disable_dev_otp_bypass(&mut state);
+    let transport = scripted_with_delay(
+        vec![EmailOutcome::SentToProvider {
+            provider_message_id: None,
+        }],
+        std::time::Duration::ZERO,
+    );
+    state.email_transport = transport.clone();
+    let app = hellodoctor_backend::api::create_router(state);
+    let response = post(
+        &app,
+        "/api/v1/auth/patient/login",
+        None,
+        &serde_json::json!({
+            "email": SEED_PATIENT_TEST_EMAIL,
+            "password": SEED_PATIENT_TEST_PASSWORD
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let sent = transport.sent_bodies.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("Hello Patient"), "{}", sent[0]);
+}

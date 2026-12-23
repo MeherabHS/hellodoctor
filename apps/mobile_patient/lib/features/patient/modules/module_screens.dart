@@ -30,6 +30,7 @@ import '../vault/health_vault_page.dart';
 import '../vault/vault_repository.dart';
 import 'afya_module_widgets.dart';
 import 'patient_modules.dart';
+import '../../../core/widgets/glass.dart';
 
 const _pagePadding = EdgeInsets.fromLTRB(20, 6, 20, 24);
 
@@ -79,7 +80,8 @@ class _EducationHubPageState extends State<EducationHubPage> {
       title: l.moduleHivPrevention,
       nav: widget.nav,
       appHeader: widget.appHeader,
-      child: ListView(padding: _pagePadding, children: [
+      child:
+          ListView(padding: clearBottomBar(context, _pagePadding), children: [
         AfyaSegmentedTabs(labels: [
           l.eduTabLearn,
           l.eduTabVideos,
@@ -217,7 +219,8 @@ class _SupportChatPageState extends State<SupportChatPage> {
     return AfyaModuleScaffold(
       title: l.moduleSupportChat,
       nav: widget.nav,
-      child: ListView(padding: _pagePadding, children: [
+      child:
+          ListView(padding: clearBottomBar(context, _pagePadding), children: [
         Container(
           padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
           decoration: BoxDecoration(
@@ -368,11 +371,16 @@ class PeerNavigatorPage extends StatefulWidget {
       required this.nav,
       required this.repo,
       required this.bookingRepo,
-      this.myUserId});
+      this.myUserId,
+      this.familyProfilesCubit});
   final PatientShellNav nav;
   final PatientPeerRepository repo;
   final BookingRepository bookingRepo;
   final String? myUserId;
+
+  /// Lets a referral card in a chat opened from My requests book the doctor
+  /// (bug audit F10).
+  final FamilyProfilesCubit? familyProfilesCubit;
   @override
   State<PeerNavigatorPage> createState() => _PeerNavigatorPageState();
 }
@@ -421,7 +429,8 @@ class _PeerNavigatorPageState extends State<PeerNavigatorPage> {
     return AfyaModuleScaffold(
       title: l.peerTitle,
       nav: nav,
-      child: ListView(padding: _pagePadding, children: [
+      child:
+          ListView(padding: clearBottomBar(context, _pagePadding), children: [
         const AfyaCharacterCard('peer_navigator_hero',
             background: PatientTokens.mintCard),
         const SizedBox(height: 14),
@@ -449,6 +458,7 @@ class _PeerNavigatorPageState extends State<PeerNavigatorPage> {
             repo: widget.repo,
             bookingRepo: widget.bookingRepo,
             myUserId: widget.myUserId,
+            familyProfilesCubit: widget.familyProfilesCubit,
             refreshToken: _refresh),
         const SizedBox(height: 16),
         feature(
@@ -558,7 +568,8 @@ class _HealthRecordsHubPageState extends State<HealthRecordsHubPage> {
     return AfyaModuleScaffold(
       title: l.moduleHealthRecords,
       nav: widget.nav,
-      child: ListView(padding: _pagePadding, children: [
+      child:
+          ListView(padding: clearBottomBar(context, _pagePadding), children: [
         row(Icons.verified_user_outlined, PatientTokens.tileGreen,
             PatientTokens.tileGreenBg, l.recordsAll, l.recordsAllDesc, 'all'),
         row(
@@ -593,6 +604,20 @@ class _HealthRecordsHubPageState extends State<HealthRecordsHubPage> {
 /// instant call; calls here are slot-booked and join-window gated, so the
 /// button reads "Book a Video Consultation" and opens doctor discovery. The
 /// urgent card dials the configured emergency number, not the panel's 11663.
+/// Opens the phone app with the emergency number. If none opens (a tablet,
+/// or a refusal) the number is shown so it can be dialled by hand (bug audit
+/// F23: the failure was ignored and the tap seemed to do nothing).
+Future<void> dialEmergency(BuildContext context) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final failed = AppLocalizations.of(context)
+      .emergencyDialFailed(EmergencyContact.kenyaNumber);
+  var opened = false;
+  try {
+    opened = await launchUrl(Uri.parse(EmergencyContact.kenyaTelUri));
+  } catch (_) {}
+  if (!opened) messenger?.showSnackBar(SnackBar(content: Text(failed)));
+}
+
 class VideoConsultationPage extends StatelessWidget {
   const VideoConsultationPage(
       {super.key,
@@ -612,7 +637,8 @@ class VideoConsultationPage extends StatelessWidget {
     return AfyaModuleScaffold(
       title: l.consultTitle,
       nav: nav,
-      child: ListView(padding: _pagePadding, children: [
+      child:
+          ListView(padding: clearBottomBar(context, _pagePadding), children: [
         const AfyaCharacterCard('doctor_consult_hero',
             background: PatientTokens.doctorCard,
             panel: PatientTokens.doctorPanel),
@@ -636,16 +662,19 @@ class VideoConsultationPage extends StatelessWidget {
             icon: Icons.videocam_rounded,
             onPressed: () => onFindDoctor('video')),
         const SizedBox(height: 10),
-        OutlinedButton.icon(
-            onPressed: () => onFindDoctor('chat'),
-            icon: const Icon(Icons.chat_bubble_outline_rounded),
-            label: Text(l.consultCtaChat),
-            style: OutlinedButton.styleFrom(
-                foregroundColor: PatientTokens.primaryDark,
-                side: const BorderSide(
-                    color: PatientTokens.primaryDark, width: 1.5),
-                minimumSize: const Size.fromHeight(52),
-                shape: const StadiumBorder())),
+        Pressable(
+          child: OutlinedButton.icon(
+              onPressed: () => onFindDoctor('chat'),
+              icon: const Icon(Icons.chat_bubble_outline_rounded),
+              label: Text(l.consultCtaChat),
+              style: OutlinedButton.styleFrom(
+                  foregroundColor: PatientTokens.primaryDark,
+                  backgroundColor: Colors.white.withValues(alpha: .45),
+                  side: const BorderSide(
+                      color: PatientTokens.primaryDark, width: 1.5),
+                  minimumSize: const Size.fromHeight(52),
+                  shape: const StadiumBorder())),
+        ),
         if (onHistory != null)
           Align(
             alignment: Alignment.center,
@@ -659,14 +688,17 @@ class VideoConsultationPage extends StatelessWidget {
         AfyaCard(
           color: PatientTokens.urgentCard,
           shadow: false,
-          onTap: () => launchUrl(Uri.parse(EmergencyContact.kenyaTelUri)),
+          onTap: () => dialEmergency(context),
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
           child: Row(children: [
-            const AfyaIconTile(
-                icon: Icons.phone_rounded,
-                color: Colors.white,
-                background: PatientTokens.urgentIcon,
-                size: 46),
+            const PulseOnce(
+              color: PatientTokens.urgentIcon,
+              child: AfyaIconTile(
+                  icon: Icons.phone_rounded,
+                  color: Colors.white,
+                  background: PatientTokens.urgentIcon,
+                  size: 46),
+            ),
             const SizedBox(width: 16),
             Expanded(
               child: Column(
@@ -726,7 +758,8 @@ class PrivacySecurityPage extends StatelessWidget {
       title: l.privacyTitle,
       nav: nav,
       selectedTab: 3,
-      child: ListView(padding: _pagePadding, children: [
+      child:
+          ListView(padding: clearBottomBar(context, _pagePadding), children: [
         Container(
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
           decoration: BoxDecoration(

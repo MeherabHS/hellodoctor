@@ -2470,3 +2470,279 @@ async fn programme_kpis_record_missed_sessions_and_explicit_referrals(pool: PgPo
         .to_string()
         .contains("Only the scheduler"));
 }
+
+// Bug audit backend 7 (2026-12-23): a suspended Peer Navigator could still
+// message, send photos, refer, complete a session and join its call.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let (peer, peer_id, slots) =
+        approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220051", 1).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let request = json_body(request_slot(&app, &patient, &slots[0]).await).await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    post(
+        &app,
+        &format!("/api/v1/peer/requests/{request}/accept"),
+        Some(&peer),
+        &serde_json::json!({}),
+    )
+    .await;
+    let mine = json_body(get(&app, "/api/v1/peer-requests", Some(&patient)).await).await;
+    let chat = mine["data"][0]["conversation_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let messages = format!("/api/v1/peer-chats/{chat}/messages");
+    let msg = serde_json::json!({"content": "Hello, I am here to help."});
+    let before = send(
+        &app,
+        "POST",
+        &messages,
+        Some(&peer),
+        Some(&msg),
+        Some("s-1"),
+    )
+    .await;
+    assert_eq!(before.status(), StatusCode::CREATED);
+
+    let suspended = post(
+        &app,
+        &format!("/api/v1/admin/peers/{peer_id}/suspend"),
+        Some(&admin),
+        &serde_json::json!({"note": "Paused pending refresher training."}),
+    )
+    .await;
+    assert_eq!(suspended.status(), StatusCode::OK);
+
+    let photo = serde_json::json!({"mime_type": "image/png", "base64_content": tiny_png_base64()});
+    let referral = serde_json::json!({
+        "doctor_id": DOCTOR1_PROFILE_ID,
+        "reason": "Persistent symptoms, needs medical assessment."
+    });
+    let attempts = [
+        (format!("/api/v1/peer-chats/{chat}/attachments"), photo),
+        (format!("/api/v1/peer-chats/{chat}/referrals"), referral),
+        (
+            format!("/api/v1/peer/requests/{request}/complete"),
+            serde_json::json!({}),
+        ),
+        (
+            format!("/api/v1/peer-requests/{request}/rtc-token"),
+            serde_json::json!({}),
+        ),
+    ];
+    let message = send(
+        &app,
+        "POST",
+        &messages,
+        Some(&peer),
+        Some(&msg),
+        Some("s-2"),
+    )
+    .await;
+    assert_eq!(message.status(), StatusCode::FORBIDDEN, "message");
+    for (uri, body) in attempts {
+        let status = post(&app, &uri, Some(&peer), &body).await.status();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    let stored: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM peer_messages WHERE conversation_id = $1::uuid")
+            .bind(&chat)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, 1, "nothing was stored after the suspension");
+}
+
+// Bug audit backend 9 (2026-12-23): Peer Navigators use the Care app, which
+// reports as DOCTOR_FLUTTER; their crash reports were refused and filed as
+// security incidents.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_peer_care_app_crash_report_is_accepted(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let (peer, _peer_id, _) =
+        approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220061", 0).await;
+    let payload = client_incident_fixture("DOCTOR_FLUTTER");
+    let response = post(&app, "/api/v1/client-errors", Some(&peer), &payload).await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+}
+
+// Bug audit backend 10 (2026-12-23): peer chat photo uploads had no
+// per-account in-flight limit.
+#[sqlx::test(migrations = "./migrations")]
+async fn peer_chat_photo_uploads_respect_the_in_flight_limit(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let (peer, _peer_id, slots) =
+        approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220071", 1).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let request = json_body(request_slot(&app, &patient, &slots[0]).await).await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    post(
+        &app,
+        &format!("/api/v1/peer/requests/{request}/accept"),
+        Some(&peer),
+        &serde_json::json!({}),
+    )
+    .await;
+    let mine = json_body(get(&app, "/api/v1/peer-requests", Some(&patient)).await).await;
+    let chat = mine["data"][0]["conversation_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Two uploads already in flight for this account.
+    let in_flight = format!("ratelimit:upload:inflight:{}", uid(PATIENT_USER_ID));
+    let mut redis = state.redis.get().await.unwrap();
+    let _: () = deadpool_redis::redis::cmd("SET")
+        .arg(&in_flight)
+        .arg(2)
+        .arg("EX")
+        .arg(60)
+        .query_async(&mut redis)
+        .await
+        .unwrap();
+    drop(redis);
+    let photo = serde_json::json!({
+        "mime_type": "image/png",
+        "base64_content": tiny_png_base64()
+    });
+    let response = post(
+        &app,
+        &format!("/api/v1/peer-chats/{chat}/attachments"),
+        Some(&patient),
+        &photo,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+// Bug audit backend 11 (2026-12-23): two overlapping slots created at once
+// passed the overlap check together, and the database refusal of the second
+// was answered 500.
+#[sqlx::test(migrations = "./migrations")]
+async fn overlapping_slots_created_at_once_get_a_conflict(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let (peer, _peer_id, _) =
+        approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220081", 0).await;
+    let slot = serde_json::json!({"start_time": in_minutes(180)});
+    let (one, two) = tokio::join!(
+        post(&app, "/api/v1/peer/slots", Some(&peer), &slot),
+        post(&app, "/api/v1/peer/slots", Some(&peer), &slot)
+    );
+    let mut statuses = [one.status().as_u16(), two.status().as_u16()];
+    statuses.sort();
+    assert_eq!(statuses, [201, 409]);
+}
+
+// Bug audit backend 13 (2026-12-23): a photo sent with an invalid
+// Idempotency-Key was stored before the key was checked, and the refusal
+// left it behind in storage.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_peer_photo_with_an_invalid_key_leaves_nothing_stored(pool: PgPool) {
+    use futures_util::StreamExt;
+    let (app, pool) = test_app(pool).await;
+    let (peer, _peer_id, slots) =
+        approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220091", 1).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let request = json_body(request_slot(&app, &patient, &slots[0]).await).await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    post(
+        &app,
+        &format!("/api/v1/peer/requests/{request}/accept"),
+        Some(&peer),
+        &serde_json::json!({}),
+    )
+    .await;
+    let mine = json_body(get(&app, "/api/v1/peer-requests", Some(&patient)).await).await;
+    let chat = mine["data"][0]["conversation_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let photo = serde_json::json!({
+        "mime_type": "image/png",
+        "base64_content": tiny_png_base64()
+    });
+    let response = send(
+        &app,
+        "POST",
+        &format!("/api/v1/peer-chats/{chat}/attachments"),
+        Some(&patient),
+        Some(&photo),
+        Some(""),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let prefix = object_store::path::Path::from(format!("peer-chat/{chat}"));
+    let stored = test_object_storage().list(Some(&prefix)).count().await;
+    assert_eq!(stored, 0, "no photo is left in storage");
+}
+
+// Bug audit backend services S-3 (2026-12-23): one person joining a support
+// call early and leaving started the empty-room grace period, and the sweep
+// then ended the call before the other person had joined.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_lone_early_peer_call_join_does_not_end_the_call(pool: PgPool) {
+    use hellodoctor_backend::services::agora_token_service::derive_uid;
+    use hellodoctor_backend::services::peer_call_service::PeerCallService;
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let (peer, _peer_id, slots) =
+        approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220101", 1).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let request = json_body(
+        post(
+            &app,
+            "/api/v1/peer-requests",
+            Some(&patient),
+            &serde_json::json!({"slot_id": slots[0], "support_type": "CALL", "topic": "Talking things through"}),
+        )
+        .await,
+    )
+    .await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    post(
+        &app,
+        &format!("/api/v1/peer/requests/{request}/accept"),
+        Some(&peer),
+        &serde_json::json!({}),
+    )
+    .await;
+    let call_token = json_body(
+        post(
+            &app,
+            &format!("/api/v1/peer-requests/{request}/rtc-token"),
+            Some(&patient),
+            &serde_json::json!({}),
+        )
+        .await,
+    )
+    .await;
+    let channel = call_token["data"]["channel_name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let patient_uid = derive_uid(&channel, uid(PATIENT_USER_ID).into());
+    assert!(peer_presence(&state, &channel, patient_uid, "lone-1", true, 1).await);
+    assert!(peer_presence(&state, &channel, patient_uid, "lone-2", false, 2).await);
+    let (status, recovery): (String, String) = sqlx::query_as(
+        "SELECT status, recovery_state FROM peer_call_sessions WHERE channel_name=$1",
+    )
+    .bind(&channel)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "ACTIVE");
+    assert_eq!(recovery, "NONE");
+    assert_eq!(
+        PeerCallService::expire_empty_rooms(&state).await.unwrap(),
+        0
+    );
+}

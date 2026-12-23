@@ -435,10 +435,14 @@ impl NotificationService {
         Ok(())
     }
 
+    /// `review_id` is this rejection's own id: a doctor can be rejected
+    /// again after resubmitting, and each rejection is notified (bug audit
+    /// backend services S-7).
     pub async fn notify_registration_rejected(
         conn: &mut sqlx::PgConnection,
         doctor_user_id: UserId,
         doctor_profile_id: Uuid,
+        review_id: Uuid,
     ) -> Result<(), sqlx::Error> {
         let language = Self::user_language(&mut *conn, doctor_user_id).await?;
         let (title, body) = Self::render(
@@ -460,7 +464,7 @@ impl NotificationService {
             Some("DOCTOR_PROFILE"),
             Some(doctor_profile_id),
             None,
-            &format!("registration-rejected:{doctor_profile_id}"),
+            &format!("registration-rejected:{doctor_profile_id}:{review_id}"),
             None,
         )
         .await?;
@@ -874,8 +878,12 @@ impl NotificationService {
     pub async fn notify_consultation_ready(
         conn: &mut sqlx::PgConnection,
         appointment_id: Uuid,
+        slot_end: DateTime<Utc>,
         ttl_seconds: i32,
     ) -> Result<(), sqlx::Error> {
+        // Keyed by the slot as well: a consultation moved to a new time gets a
+        // ready push for that time (bug audit backend services S-5).
+        let slot = slot_end.timestamp();
         let Some((doctor, patient)) =
             Self::system_appointment_recipients(conn, appointment_id).await?
         else {
@@ -901,7 +909,7 @@ impl NotificationService {
             Some("APPOINTMENT"),
             Some(appointment_id),
             None,
-            &format!("consultation-ready:{appointment_id}:doctor"),
+            &format!("consultation-ready:{appointment_id}:{slot}:doctor"),
             None,
             Some(ttl_seconds),
         )
@@ -926,7 +934,7 @@ impl NotificationService {
                 Some("APPOINTMENT"),
                 Some(appointment_id),
                 None,
-                &format!("consultation-ready:{appointment_id}:patient"),
+                &format!("consultation-ready:{appointment_id}:{slot}:patient"),
                 None,
                 Some(ttl_seconds),
             )

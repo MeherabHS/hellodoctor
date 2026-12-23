@@ -1,7 +1,8 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { startScheduleSync } from '../lib/schedule-sync';
 import { useResource } from '../lib/client';
 import { Appointment, Profile, Question, RecordDto, consultationAction, consultationActionLabel } from '../lib/contracts';
 import { Avatar, Badge, State, Stat, appointmentStatus, demographics } from './Common';
@@ -31,6 +32,13 @@ export function Dashboard({ profile, queue, duty, go, action, openQuestions, sea
   const all = useResource<Appointment[]>('doctor/appointments?view=all&limit=100&offset=0');
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(timer); }, []);
+  // The agenda and counts stay current (bug audit D7: they loaded once):
+  // every minute while visible, and at once when the live queue changes.
+  const refreshAll = all.refresh;
+  useEffect(() => startScheduleSync(refreshAll, { window, document: window.document, online: () => navigator.onLine, every: (cb, ms) => window.setInterval(cb, ms), cancel: id => window.clearInterval(id as number) }, 60000), [refreshAll]);
+  const queueShape = queue.data.map(a => `${a.id}:${a.status}`).join(',');
+  const seenShape = useRef(queueShape);
+  useEffect(() => { if (seenShape.current === queueShape) return; seenShape.current = queueShape; void refreshAll(); }, [queueShape, refreshAll]);
   const today = dayKey(new Date(now).toISOString());
   const startOfToday = Date.parse(`${today}T00:00:00+03:00`);
   const rows = all.data ?? [];

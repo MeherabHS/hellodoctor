@@ -27,7 +27,7 @@ async function prepare(file: File): Promise<Prepared> {
 
 /** Shown while professional verification is PENDING or REJECTED. Clinical access stays closed.
  * Doctors can add documents, and a rejected application can be resubmitted for review. */
-export function Verification({ profile, onRefresh, onLogout }: { profile: Profile; onRefresh: () => void; onLogout: () => void; onUpdated?: (profile: Profile) => void }) {
+export function Verification({ profile, onRefresh, onSubmitted, onLogout }: { profile: Profile; onRefresh: () => void; onSubmitted: () => void; onLogout: () => void; onUpdated?: (profile: Profile) => void }) {
   const rejected = profile.professional_verification_status === 'REJECTED';
   const history = useResource<RecordDto[]>('doctor/verification/submissions');
   const [files, setFiles] = useState<Prepared[]>([]); const [message, setMessage] = useState('');
@@ -54,7 +54,7 @@ export function Verification({ profile, onRefresh, onLogout }: { profile: Profil
     setBusy(true); setError('');
     try {
       await post('doctor/verification/submissions', { message: message.trim() || undefined, documents: files.map(({ mime_type, base64_content }) => ({ mime_type, base64_content })) });
-      setDone(true); setFiles([]); setMessage(''); void history.refresh(); onRefresh();
+      setDone(true); setFiles([]); setMessage(''); void history.refresh(); onSubmitted();
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
   return <main style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', padding: 24 }}>

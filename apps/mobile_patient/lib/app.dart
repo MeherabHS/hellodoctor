@@ -21,7 +21,7 @@ import 'core/notifications/push_notification_service.dart';
 import 'core/network/connectivity_service.dart';
 import 'core/theme/tokens.dart';
 import 'core/widgets/afya_bottom_nav.dart';
-import 'core/widgets/afya_widgets.dart';
+import 'core/widgets/patient_splash.dart';
 import 'core/widgets/startup_error_page.dart';
 import 'features/auth/auth_cubit.dart';
 import 'features/auth/auth_entry_page.dart';
@@ -40,8 +40,11 @@ import 'features/patient/profile/profile_cubit.dart';
 import 'features/patient/profile/profile_repository.dart';
 import 'features/patient/reminders/reminders_cubit.dart';
 import 'features/patient/reminders/reminders_page.dart';
+import 'features/patient/reminders/reminder_services.dart';
 import 'features/patient/services/patient_services_page.dart';
 import 'l10n/app_localizations.dart';
+import 'core/l10n/api_text.dart';
+import 'core/l10n/app_words.dart';
 
 export 'core/widgets/afya_bottom_nav.dart' show PatientBottomNav;
 
@@ -134,6 +137,10 @@ class _AppState extends State<HelloDoctorPatientApp>
       ClientErrorReporter.current!.loadBuildMetadata();
       auth = AuthCubit(api!, cache: cache);
       locale = LocaleController(secureStore!)..load();
+      // Failure texts from the network layer follow the chosen language.
+      ApiException.translate =
+          (text) => apiText(lookupAppLocalizations(locale!.locale), text);
+      currentWords = () => lookupAppLocalizations(locale!.locale);
       // Signed out, a choice stays pending until sign-in.
       locale!.bindBackendSync((languageCode) => auth?.state is SignedIn
           ? NotificationRepository(api!).syncLanguage(languageCode)
@@ -209,38 +216,13 @@ class _AppState extends State<HelloDoctorPatientApp>
               ));
             }
             return application(state is SessionRestoring
-                ? const _SplashPage()
+                ? const PatientSplash()
                 : AuthEntryPage(auth: auth!));
           }),
         ),
       ),
     );
   }
-}
-
-class _SplashPage extends StatelessWidget {
-  const _SplashPage();
-  @override
-  Widget build(BuildContext context) => Scaffold(
-      backgroundColor: PatientTokens.bg,
-      body: Center(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const AfyaLogoMark(size: 64),
-        const SizedBox(height: 16),
-        const Text('AfyaMkononi',
-            style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                color: PatientTokens.text)),
-        const SizedBox(height: 6),
-        Text(AppLocalizations.of(context).restoringSession,
-            style: TextStyle(fontSize: 12, color: PatientTokens.textSub)),
-        const SizedBox(height: 18),
-        const SizedBox(
-            width: 22,
-            height: 22,
-            child: CircularProgressIndicator(strokeWidth: 2))
-      ])));
 }
 
 /// Owns the cross-screen cubits a signed-in patient session needs
@@ -293,7 +275,8 @@ class _SignedInRootState extends State<_SignedInRoot>
     _homeCubit = HomeCubit(
         HomeRepository(widget.api,
             cache: widget.cache, connectivity: widget.connectivity),
-        connectivity: widget.connectivity);
+        connectivity: widget.connectivity,
+        reminders: SecureReminderStore());
     _familyProfilesCubit = FamilyProfilesCubit(
         FamilyProfilesRepository(widget.api,
             cache: widget.cache, connectivity: widget.connectivity),
@@ -334,9 +317,22 @@ class _SignedInRootState extends State<_SignedInRoot>
         _initializeLocalNotifications().then((_) => _pushService.initialize()));
   }
 
+  LocaleController? _channelLanguage;
+  void _relabelChannels() {
+    final language = _channelLanguage;
+    if (language == null) return;
+    unawaited(LocalNotificationService.relabelChannels(
+        lookupAppLocalizations(language.locale)));
+  }
+
   Future<void> _initializeLocalNotifications() async {
     try {
       await LocalNotificationService.init();
+      // Channel names in the phone's settings follow the chosen language.
+      if (!mounted) return;
+      _channelLanguage = context.read<LocaleController>()
+        ..addListener(_relabelChannels);
+      _relabelChannels();
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,
           screen: 'Notifications', operation: 'local_init');
@@ -356,6 +352,7 @@ class _SignedInRootState extends State<_SignedInRoot>
 
   @override
   void dispose() {
+    _channelLanguage?.removeListener(_relabelChannels);
     WidgetsBinding.instance.removeObserver(this);
     _profileCubit.close();
     _homeCubit.close();
@@ -382,7 +379,7 @@ class _SignedInRootState extends State<_SignedInRoot>
       child: BlocBuilder<ProfileCubit, ProfileState>(
         builder: (context, state) {
           if (state.loading && state.profile == null) {
-            return const _SplashPage();
+            return const PatientSplash();
           }
           final profile = state.profile;
           if (profile != null && profile.isPlaceholder && !_completionHandled) {
@@ -453,7 +450,7 @@ class _PatientShellState extends State<PatientShell> {
           PatientHomePage(nav: _nav),
           PatientServicesPage(nav: _nav),
           _messagesVisited
-              ? buildPatientMessagesTab(context)
+              ? buildPatientMessagesTab(context, active: tab == 2)
               : const SizedBox.shrink(),
           const PatientProfilePage(),
         ]),

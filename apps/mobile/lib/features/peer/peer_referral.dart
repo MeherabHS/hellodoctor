@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/network/api_client.dart';
@@ -106,7 +107,7 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
           if (!didPop) _back();
         },
         child: Scaffold(
-            backgroundColor: Colors.white,
+            backgroundColor: context.care.surface,
             body: SafeArea(
                 child: Column(children: [
               Padding(
@@ -116,17 +117,17 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
                         key: const ValueKey('referral-back'),
                         tooltip: 'Back',
                         onPressed: _back,
-                        icon: const Icon(Icons.arrow_back_rounded,
-                            color: PeerTokens.navy)),
+                        icon: Icon(Icons.arrow_back_rounded,
+                            color: context.care.navy)),
                     const SizedBox(width: 6),
                     Expanded(
                         child: Text(titles[_step],
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 21,
                                 fontWeight: FontWeight.w800,
-                                color: PeerTokens.navy))),
+                                color: context.care.navy))),
                   ])),
               Expanded(
                   child: switch (_step) {
@@ -186,14 +187,14 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
                   hintText: 'Search doctor (name or specialty)',
                   prefixIcon: const Icon(Icons.search_rounded),
                   filled: true,
-                  fillColor: Colors.white,
+                  fillColor: context.care.surface,
                   contentPadding: const EdgeInsets.symmetric(vertical: 14),
                   border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(28),
-                      borderSide: const BorderSide(color: PeerTokens.line)),
+                      borderSide: BorderSide(color: context.care.line)),
                   enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(28),
-                      borderSide: const BorderSide(color: PeerTokens.line)))),
+                      borderSide: BorderSide(color: context.care.line)))),
           const SizedBox(height: 14),
           SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -212,11 +213,11 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
                 padding: EdgeInsets.all(32),
                 child: Center(child: CircularProgressIndicator()))
           else if (shown.isEmpty)
-            const Padding(
-                padding: EdgeInsets.all(24),
+            Padding(
+                padding: const EdgeInsets.all(24),
                 child: Text('No doctors match this search.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: PeerTokens.grey)))
+                    style: TextStyle(color: context.care.grey)))
           else
             for (final d in shown) _doctorCard(d),
         ]);
@@ -229,13 +230,14 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
           selected: active,
           onSelected: (_) => onTap(),
           showCheckmark: false,
-          selectedColor: PeerTokens.green,
-          backgroundColor: Colors.white,
-          side: BorderSide(color: active ? PeerTokens.green : PeerTokens.line),
+          selectedColor: context.care.peerGreen,
+          backgroundColor: context.care.surface,
+          side: BorderSide(
+              color: active ? context.care.peerGreenInk : context.care.line),
           labelStyle: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: active ? Colors.white : PeerTokens.navy),
+              color: active ? Colors.white : context.care.navy),
           shape: const StadiumBorder()));
 
   Widget _doctorCard(ReferralDoctor d) {
@@ -243,11 +245,13 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
     return Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Material(
-            color: selected ? PeerTokens.mintSoft : Colors.white,
+            color: selected ? context.care.mintSoft : context.care.surface,
             shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(16),
                 side: BorderSide(
-                    color: selected ? PeerTokens.green : PeerTokens.line,
+                    color: selected
+                        ? context.care.peerGreenInk
+                        : context.care.line,
                     width: selected ? 1.6 : 1)),
             child: InkWell(
                 key: ValueKey('referral-doctor-${d.id}'),
@@ -263,32 +267,34 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                             Text(d.name,
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w800,
-                                    color: PeerTokens.navy)),
+                                    color: context.care.navy)),
                             const SizedBox(height: 2),
                             Text(d.specialty,
-                                style: const TextStyle(
-                                    fontSize: 13.5, color: PeerTokens.grey)),
+                                style: TextStyle(
+                                    fontSize: 13.5, color: context.care.grey)),
                             const SizedBox(height: 6),
                             Row(children: [
-                              const Icon(Icons.event_available_outlined,
-                                  size: 16, color: PeerTokens.grey),
+                              Icon(Icons.event_available_outlined,
+                                  size: 16, color: context.care.grey),
                               const SizedBox(width: 6),
                               Flexible(
                                   child: Text(
                                       'Next available: ${referralNextAvailable(d.nextAvailable)}',
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           fontSize: 12.5,
-                                          color: PeerTokens.navy))),
+                                          color: context.care.navy))),
                             ]),
                           ])),
                       Icon(
                           selected
                               ? Icons.check_circle_rounded
                               : Icons.radio_button_unchecked_rounded,
-                          color: selected ? PeerTokens.green : PeerTokens.line,
+                          color: selected
+                              ? context.care.peerGreenInk
+                              : context.care.line,
                           size: 28),
                     ])))));
   }
@@ -302,9 +308,9 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
   Widget _doctorSummary(ReferralDoctor d) => Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-          color: Colors.white,
+          color: context.care.surface,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: PeerTokens.line)),
+          border: Border.all(color: context.care.line)),
       child: Row(children: [
         _avatar(d.name, d.id, d.hasPhoto, 50),
         const SizedBox(width: 14),
@@ -312,13 +318,13 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(d.name,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w800,
-                  color: PeerTokens.navy)),
+                  color: context.care.navy)),
           const SizedBox(height: 2),
           Text(d.specialty,
-              style: const TextStyle(fontSize: 13.5, color: PeerTokens.grey)),
+              style: TextStyle(fontSize: 13.5, color: context.care.grey)),
         ])),
       ]));
 
@@ -327,15 +333,16 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
       ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 12), children: [
         _doctorSummary(_doctor!),
         const SizedBox(height: 22),
-        const Text.rich(
+        Text.rich(
             TextSpan(children: [
-              TextSpan(
+              const TextSpan(
                   text: 'Referral reason ',
                   style: TextStyle(fontWeight: FontWeight.w800)),
               TextSpan(
-                  text: '(required)', style: TextStyle(color: PeerTokens.grey)),
+                  text: '(required)',
+                  style: TextStyle(color: context.care.grey)),
             ]),
-            style: TextStyle(fontSize: 16, color: PeerTokens.navy)),
+            style: TextStyle(fontSize: 16, color: context.care.navy)),
         const SizedBox(height: 10),
         TextField(
             key: const ValueKey('referral-reason'),
@@ -349,16 +356,16 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
                 hintText:
                     'Why should ${widget.patientName} see this doctor? Keep it short.',
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: context.care.surface,
                 border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(16),
-                    borderSide: const BorderSide(color: PeerTokens.line)),
+                    borderSide: BorderSide(color: context.care.line)),
                 enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(16),
-                    borderSide: const BorderSide(color: PeerTokens.line)))),
-        const Text(
+                    borderSide: BorderSide(color: context.care.line)))),
+        Text(
             'Only you and the patient see this reason. It is never shown to Admins.',
-            style: TextStyle(fontSize: 12.5, color: PeerTokens.grey)),
+            style: TextStyle(fontSize: 12.5, color: context.care.grey)),
       ]);
 
   // 3. Confirm & send -------------------------------------------------------
@@ -369,17 +376,17 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
             child: Container(
                 width: 104,
                 height: 104,
-                decoration: const BoxDecoration(
-                    color: PeerTokens.mint, shape: BoxShape.circle),
-                child: const Icon(Icons.medical_services_outlined,
-                    size: 52, color: PeerTokens.green))),
+                decoration: BoxDecoration(
+                    color: context.care.mint, shape: BoxShape.circle),
+                child: Icon(Icons.medical_services_outlined,
+                    size: 52, color: context.care.peerGreenInk))),
         const SizedBox(height: 14),
-        const Center(
+        Center(
             child: Text('Refer to Doctor',
                 style: TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.w800,
-                    color: PeerTokens.navy))),
+                    color: context.care.navy))),
         const SizedBox(height: 18),
         _doctorSummary(_doctor!),
         const SizedBox(height: 12),
@@ -387,34 +394,34 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
             key: const ValueKey('referral-confirm-reason'),
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-                color: Colors.white,
+                color: context.care.surface,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: PeerTokens.line)),
+                border: Border.all(color: context.care.line)),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Icon(Icons.assignment_outlined, color: PeerTokens.navy),
+              Icon(Icons.assignment_outlined, color: context.care.navy),
               const SizedBox(width: 12),
               Expanded(
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                    const Text('Referral reason',
+                    Text('Referral reason',
                         style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
-                            color: PeerTokens.navy)),
+                            color: context.care.navy)),
                     const SizedBox(height: 4),
                     Text(_reason.text.trim(),
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 14.5,
                             height: 1.4,
-                            color: PeerTokens.navy)),
+                            color: context.care.navy)),
                   ])),
             ])),
         const SizedBox(height: 12),
         Text(
             '${widget.patientName} will see a referral card in your chat and can book this doctor from it.',
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 13, color: PeerTokens.grey)),
+            style: TextStyle(fontSize: 13, color: context.care.grey)),
       ]);
 }
 
@@ -438,12 +445,11 @@ class PeerReferralCard extends StatelessWidget {
     Widget line(IconData icon, String text) => Padding(
         padding: const EdgeInsets.only(top: 10),
         child: Row(children: [
-          Icon(icon, size: 20, color: PeerTokens.navy),
+          Icon(icon, size: 20, color: context.care.navy),
           const SizedBox(width: 12),
           Expanded(
               child: Text(text,
-                  style:
-                      const TextStyle(fontSize: 14, color: PeerTokens.navy))),
+                  style: TextStyle(fontSize: 14, color: context.care.navy))),
         ]));
     return Align(
         alignment: Alignment.centerRight,
@@ -454,7 +460,8 @@ class PeerReferralCard extends StatelessWidget {
             margin: const EdgeInsets.symmetric(vertical: 6),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-                color: const Color(0xFFDDF3E5),
+                color: context.care
+                    .pick(const Color(0xFFDDF3E5), CareDark.highlight),
                 borderRadius: BorderRadius.circular(20)),
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -462,30 +469,30 @@ class PeerReferralCard extends StatelessWidget {
                 Container(
                     width: 42,
                     height: 42,
-                    decoration: const BoxDecoration(
-                        color: Colors.white, shape: BoxShape.circle),
-                    child: const Icon(Icons.medical_services_outlined,
-                        color: PeerTokens.green)),
+                    decoration: BoxDecoration(
+                        color: context.care.surface, shape: BoxShape.circle),
+                    child: Icon(Icons.medical_services_outlined,
+                        color: context.care.peerGreenInk)),
                 const SizedBox(width: 12),
                 Expanded(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                      const Text('Doctor Referral',
+                      Text('Doctor Referral',
                           style: TextStyle(
                               fontSize: 17,
                               fontWeight: FontWeight.w800,
-                              color: PeerTokens.navy)),
+                              color: context.care.navy)),
                       Text('To $patientName',
-                          style: const TextStyle(
-                              fontSize: 13.5, color: PeerTokens.grey)),
+                          style: TextStyle(
+                              fontSize: 13.5, color: context.care.grey)),
                     ])),
               ]),
               const SizedBox(height: 10),
               Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: context.care.surface,
                       borderRadius: BorderRadius.circular(14)),
                   child: Column(children: [
                     Row(children: [
@@ -501,16 +508,16 @@ class PeerReferralCard extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                             Text(referral.doctorName,
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontSize: 15.5,
                                     fontWeight: FontWeight.w800,
-                                    color: PeerTokens.navy)),
+                                    color: context.care.navy)),
                             Text(referral.specialty,
-                                style: const TextStyle(
-                                    fontSize: 13, color: PeerTokens.grey)),
+                                style: TextStyle(
+                                    fontSize: 13, color: context.care.grey)),
                           ])),
                     ]),
-                    const Divider(height: 22, color: PeerTokens.line),
+                    Divider(height: 22, color: context.care.line),
                     line(Icons.calendar_month_outlined,
                         'Recommended: Within ${referral.recommendedWithinDays} days'),
                     line(
@@ -521,12 +528,14 @@ class PeerReferralCard extends StatelessWidget {
                   alignment: Alignment.centerRight,
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Text(peerTime(sentAt),
-                        style: const TextStyle(
-                            fontSize: 12.5, color: PeerTokens.grey)),
+                        style: TextStyle(
+                            fontSize: 12.5, color: context.care.grey)),
                     const SizedBox(width: 6),
                     Icon(isRead ? Icons.done_all_rounded : Icons.done_rounded,
                         size: 18,
-                        color: isRead ? PeerTokens.green : PeerTokens.grey),
+                        color: isRead
+                            ? context.care.peerGreenInk
+                            : context.care.grey),
                   ])),
             ])));
   }

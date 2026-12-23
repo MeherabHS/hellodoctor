@@ -38,6 +38,27 @@ int excessIntakeImageCount(int count) =>
         ? count - kPatientMaxImagesPerConsultation
         : 0;
 
+/// Base64 text sent per intake request: under the server's 10 MiB buffer for
+/// requests with an Idempotency-Key, with room for the JSON around it. Up to
+/// 20 photos can run to 20-30 MB, so they go in several requests (bug audit
+/// backend 3).
+const int kIntakeRequestBytes = 8 * 1024 * 1024;
+
+/// How many of the next files, by raw size, go in one request: as many as fit
+/// [limit] once base64-encoded, and always at least one.
+int intakeBatchLength(Iterable<int> rawSizes,
+    {int limit = kIntakeRequestBytes}) {
+  var total = 0;
+  var count = 0;
+  for (final size in rawSizes) {
+    final encoded = (size + 2) ~/ 3 * 4;
+    if (count > 0 && total + encoded > limit) break;
+    total += encoded;
+    count++;
+  }
+  return count;
+}
+
 /// Builds one `{mime_type, base64_content}` entry for
 /// `POST /appointments/:id/prescriptions`'s JSON body (NOT multipart — see
 /// `services/backend/src/api/v1/prescription_handlers.rs`'s

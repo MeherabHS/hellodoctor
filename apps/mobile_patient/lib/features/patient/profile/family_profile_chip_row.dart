@@ -7,6 +7,7 @@ import '../../../core/theme/tokens.dart';
 import '../../../core/widgets/afya_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import 'profile_models.dart';
+import '../../../core/theme/patient_glass.dart';
 
 /// `docs/design/prototype/index.html` view-7's "Family Profiles" chip row
 /// (`Rafiq (Self)` / `Amina (Spouse)` / `Zayd (Child)`), made real — the
@@ -72,11 +73,14 @@ class _ProfileChip extends StatelessWidget {
       child: Container(
         width: 92,
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+        // Glass; the chosen profile green-tinted glass (premium layer P2).
         decoration: BoxDecoration(
-          color: active ? PatientTokens.primaryLight : PatientTokens.surface,
+          color: active ? context.glass.selected : context.glass.card,
           borderRadius: BorderRadius.circular(PatientTokens.cardRadius),
           border: Border.all(
-              color: active ? PatientTokens.primary : PatientTokens.border),
+              color:
+                  active ? context.glass.selectedLine : context.glass.cardLine,
+              width: active ? 1.4 : 1),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -118,11 +122,9 @@ class _AddDependentChip extends StatelessWidget {
           width: 92,
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
           decoration: BoxDecoration(
+            color: context.glass.card,
             borderRadius: BorderRadius.circular(PatientTokens.cardRadius),
-            border: Border.all(
-                color: PatientTokens.border,
-                style: BorderStyle.solid,
-                width: 1.4),
+            border: Border.all(color: context.glass.cardLine, width: 1.4),
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,

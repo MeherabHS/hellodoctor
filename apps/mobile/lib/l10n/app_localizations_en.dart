@@ -434,4 +434,31 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onboardingLanguageSwahili => 'Kiswahili';
+
+  @override
+  String get appearanceTitle => 'Appearance';
+
+  @override
+  String get appearanceSubtitle => 'Auto follows your phone';
+
+  @override
+  String get appearanceAlwaysLight => 'Always light';
+
+  @override
+  String get appearanceAlwaysDark => 'Always dark';
+
+  @override
+  String get appearanceAuto => 'Auto';
+
+  @override
+  String get appearanceAutoLabel => 'Follow phone setting';
+
+  @override
+  String get appearanceLight => 'Light';
+
+  @override
+  String get appearanceDark => 'Dark';
+
+  @override
+  String get splashRestoring => 'Restoring your secure session…';
 }

@@ -2,7 +2,7 @@
 
 'use client';
 import { tr } from '@/lib/i18n';
-import {useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowLeft,Bold,Heading2,Italic,Link2,List,ListOrdered,Quote} from 'lucide-react';
 import type {AdminArticle,ArticleContent,ArticleCategory} from '../../lib/blogContent';
 import {articleErrors,blankArticle,editableArticle,nairobiSchedule} from '../../lib/blogContent';
@@ -27,13 +27,16 @@ const FORMATS:Format[]=[
   {get label(){return tr('ui.quote')},icon:Quote,prefix:'> ',get placeholder(){return tr('ui.quote')}},
   {get label(){return tr('ui.link')},icon:Link2,wrap:['[','](https://)'],get placeholder(){return tr('ui.linkText')}},
 ];
-function applyFormat(area:HTMLTextAreaElement,format:Format):{value:string;cursor:[number,number]}{
+/** Bold, italic and links wrap the selection. Headings, lists and quotes mark
+ *  whole lines from their start: the selected lines, or the cursor's line
+ *  (bug audit AW-16: the marker was inserted at the cursor, mid-line). */
+export function applyFormat(area:Pick<HTMLTextAreaElement,'value'|'selectionStart'|'selectionEnd'>,format:Format):{value:string;cursor:[number,number]}{
   const {value,selectionStart:s,selectionEnd:e}=area;const selected=value.slice(s,e)||format.placeholder;
   if(format.wrap){const [a,b]=format.wrap;return {value:value.slice(0,s)+a+selected+b+value.slice(e),cursor:[s+a.length,s+a.length+selected.length]};}
   const lineStart=value.lastIndexOf('\n',s-1)+1;const prefix=format.prefix??'';
-  const block=(value.slice(s,e)||format.placeholder).split('\n').map(l=>prefix+l).join('\n');
-  const before=value.slice(0,lineStart)+value.slice(lineStart,s);
-  return {value:before+block+value.slice(e),cursor:[before.length,before.length+block.length]};
+  const next=value.indexOf('\n',s);const end=s===e?(next===-1?value.length:next):e;
+  const block=(value.slice(lineStart,end)||format.placeholder).split('\n').map(l=>prefix+l).join('\n');
+  return {value:value.slice(0,lineStart)+block+value.slice(end),cursor:[lineStart,lineStart+block.length]};
 }
 
 /** Articles (Blog): a topic first (the six Patient app topics or "Other"),
@@ -48,6 +51,9 @@ export function ArticleEditor({initial,categories:initialCategories,onSaved,onCl
   const [language,setLanguage]=useState<'en'|'sw'>('en');const [previewLanguage,setPreviewLanguage]=useState<'en'|'sw'>('en');
   const [view,setView]=useState<'write'|'preview'>('write');
   const [cover,setCover]=useState<File|null>(null);
+  // The preview shows a newly chosen cover before it is saved (bug audit AW-17).
+  const coverUrl=useMemo(()=>cover?URL.createObjectURL(cover):'',[cover]);
+  useEffect(()=>()=>{if(coverUrl)URL.revokeObjectURL(coverUrl);},[coverUrl]);
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');
   const baseline=useRef(JSON.stringify({content,choice}));
   const bodyRef=useRef<HTMLTextAreaElement>(null);
@@ -129,7 +135,7 @@ export function ArticleEditor({initial,categories:initialCategories,onSaved,onCl
             <textarea id="art-body" ref={bodyRef} className="afya-md-body" value={content[`body_${language}`]} maxLength={30000} onChange={e=>change(`body_${language}`,e.target.value)} placeholder={'## Heading\n\nWrite the article…'} rows={16}/>
           </div>
           <p className="afya-stat-note">{language==='sw'?tr('ui2.leaveKiswahiliEmptyAndPatientsSee'):tr('ui2.headingsBoldItalicListsQuotesAnd')}</p>
-        </fieldset>:<div style={{padding:'8px 22px 22px'}}><ArticlePreview content={content} category={previewCategory} language={previewLanguage} setLanguage={setPreviewLanguage} article={article} localCover={''} quiz={null}/></div>}
+        </fieldset>:<div style={{padding:'8px 22px 22px'}}><ArticlePreview content={content} category={previewCategory} language={previewLanguage} setLanguage={setPreviewLanguage} article={article} localCover={coverUrl} quiz={null}/></div>}
       </section>
 
       <PublishCard article={article} noun="article" busy={busy} canSave={dirty||!article} problems={problems} onSave={save} onPublish={publish} onSchedule={schedule} onAction={action}/>

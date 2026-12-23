@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,6 +56,9 @@ class _Repo extends BlogsRepository {
   final List<BlogArticleDto> rows;
   final calls = <(String?, bool)>[];
   int quizCalls = 0;
+
+  /// Standalone-quiz requests that fail before one succeeds.
+  int failQuizCalls = 0;
   @override
   Future<BlogPage> discover(
       {String search = '',
@@ -64,6 +70,9 @@ class _Repo extends BlogsRepository {
       bool standaloneQuizzes = false}) async {
     if (standaloneQuizzes) {
       quizCalls++;
+      if (quizCalls <= failQuizCalls) {
+        throw const ApiException(503, 'Service unavailable');
+      }
       return BlogPage(rows.where((a) => a.standaloneQuiz).toList(), null);
     }
     calls.add((topic, videos));
@@ -73,6 +82,13 @@ class _Repo extends BlogsRepository {
   @override
   Future<BlogArticleDto> detail(String id) async =>
       rows.firstWhere((a) => a.id == id);
+
+  final coverCalls = <String>[];
+  @override
+  Future<List<int>> cover(String id) async {
+    coverCalls.add(id);
+    return _tinyPng;
+  }
 }
 
 const _nav = PatientShellNav(
@@ -261,6 +277,80 @@ void main() {
       expect(find.text('5 questions'), findsNWidgets(2));
     });
 
+    // F16 (bug audit 2026-12-22): a failed standalone-quiz request showed
+    // "No quizzes yet" instead of an error.
+    testWidgets('a failed standalone quiz request is an error with Retry',
+        (tester) async {
+      const q = {
+        'schema_version': 1,
+        'included': true,
+        'revision_id': '44444444-4444-4444-8444-444444444444',
+        'question_count': 5
+      };
+      final repo = _Repo([
+        BlogArticleDto.fromJson(_admin(
+            '55555555-5555-4555-8555-555555555555', 'PrEP knowledge check',
+            topic: 'PREP', quiz: q, standalone: true)),
+      ])
+        ..failQuizCalls = 1;
+      await tester.pumpWidget(_host(Scaffold(
+          body: SingleChildScrollView(
+              child: EduTabFeed(kind: EduTabKind.quizzes, repo: repo)))));
+      await tester.pumpAndSettle();
+      expect(find.text('No quizzes yet'), findsNothing);
+      expect(find.text('PrEP knowledge check'), findsNothing);
+      await tester.tap(find.byType(OutlinedButton));
+      await tester.pumpAndSettle();
+      expect(repo.quizCalls, 2);
+      expect(find.text('PrEP knowledge check'), findsOneWidget);
+    });
+
+    // F17 (bug audit 2026-12-22): a reused thumbnail kept the previous
+    // article's cover.
+    testWidgets('a reused thumbnail loads the new article, or none',
+        (tester) async {
+      final repo = _Repo(const []);
+      BlogArticleDto article(String id, String? cover) =>
+          BlogArticleDto.fromJson({
+            ..._admin(id, 'Article $id'),
+            if (cover != null) 'cover_image_id': cover,
+          });
+      Future<void> show(BlogArticleDto a) => tester.pumpWidget(_host(Scaffold(
+          body:
+              EduThumb(article: a, repo: repo, fallback: 'topic_hiv_basics'))));
+      bool fromMemory(ImageProvider p) =>
+          p is MemoryImage ||
+          (p is ResizeImage && p.imageProvider is MemoryImage);
+      final cover =
+          find.byWidgetPredicate((w) => w is Image && fromMemory(w.image));
+      await show(article(id1, '66666666-6666-4666-8666-666666666666'));
+      await tester.pumpAndSettle();
+      expect(repo.coverCalls, [id1]);
+      expect(cover, findsOneWidget);
+
+      await show(article(id2, null));
+      await tester.pumpAndSettle();
+      expect(cover, findsNothing,
+          reason: 'no cover: the old one must not stay');
+
+      const id3 = '77777777-7777-4777-8777-777777777777';
+      await show(article(id3, '88888888-8888-4888-8888-888888888888'));
+      await tester.pumpAndSettle();
+      expect(repo.coverCalls, [id1, id3]);
+    });
+
+    // F28 (bug audit 2026-12-22): a feed load that ended after its tab was
+    // gone notified a disposed controller, which throws.
+    test('a load that ends after dispose does not notify', () async {
+      final repo = _SlowRepo();
+      final feed = EduFeedController(repo);
+      final loading = feed.load(language: 'en');
+      feed.dispose();
+      repo.done.complete(const BlogPage([], null));
+      await loading; // throws on the old controller
+      expect(feed.loading, isFalse);
+    });
+
     testWidgets('Audio shows its empty state', (tester) async {
       await tester.pumpWidget(_host(
           const Scaffold(body: SingleChildScrollView(child: EduAudioEmpty()))));
@@ -271,4 +361,24 @@ void main() {
   test('EduColors are the sampled reference colours', () {
     expect(EduColors.sectionGreen, const Color(0xFF0F7B2B));
   });
+}
+
+/// A real 1x1 PNG, so the cover decodes.
+final List<int> _tinyPng = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY'
+    '42YAAAAASUVORK5CYII=');
+
+class _SlowRepo extends _Repo {
+  _SlowRepo() : super(const []);
+  final done = Completer<BlogPage>();
+  @override
+  Future<BlogPage> discover(
+          {String search = '',
+          String language = 'en',
+          BlogCursor? cursor,
+          int limit = 20,
+          String? topic,
+          bool videos = false,
+          bool standaloneQuizzes = false}) =>
+      done.future;
 }

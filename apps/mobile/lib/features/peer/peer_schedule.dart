@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 
 import 'peer_repository.dart';
@@ -146,21 +147,20 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
   Widget _dateHeader() => Padding(
       padding: const EdgeInsets.fromLTRB(18, 20, 18, 12),
       child: Row(children: [
-        const Expanded(
+        Expanded(
             child: Text('Select Date',
                 style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w800,
-                    color: PeerTokens.navy))),
+                    color: context.care.navy))),
         if (mode == 0) ...[
           _roundArrow(Icons.chevron_left_rounded, 'Previous week',
               () => _setDay(day.subtract(const Duration(days: 7)))),
           const SizedBox(width: 8),
         ],
         Material(
-            color: Colors.white,
-            shape:
-                const StadiumBorder(side: BorderSide(color: PeerTokens.line)),
+            color: context.care.surface,
+            shape: StadiumBorder(side: BorderSide(color: context.care.line)),
             child: InkWell(
                 key: const ValueKey('peer-schedule-date'),
                 customBorder: const StadiumBorder(),
@@ -169,18 +169,18 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      const Icon(Icons.calendar_month_outlined,
-                          size: 19, color: PeerTokens.navy),
+                      Icon(Icons.calendar_month_outlined,
+                          size: 19, color: context.care.navy),
                       const SizedBox(width: 8),
                       Text(peerLongDate(day),
-                          style: const TextStyle(
+                          style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
-                              color: PeerTokens.navy)),
+                              color: context.care.navy)),
                       if (mode == 1) ...[
                         const SizedBox(width: 6),
-                        const Icon(Icons.expand_more_rounded,
-                            color: PeerTokens.navy),
+                        Icon(Icons.expand_more_rounded,
+                            color: context.care.navy),
                       ],
                     ])))),
         if (mode == 0) ...[
@@ -191,8 +191,8 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
       ]));
 
   Widget _roundArrow(IconData icon, String tip, VoidCallback onTap) => Material(
-      color: Colors.white,
-      shape: const CircleBorder(side: BorderSide(color: PeerTokens.line)),
+      color: context.care.surface,
+      shape: CircleBorder(side: BorderSide(color: context.care.line)),
       child: InkWell(
           customBorder: const CircleBorder(),
           onTap: onTap,
@@ -201,7 +201,7 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
               child: SizedBox(
                   width: 36,
                   height: 36,
-                  child: Icon(icon, color: PeerTokens.navy)))));
+                  child: Icon(icon, color: context.care.navy)))));
 
   Widget _weekStrip() {
     final today = peerDay(_now());
@@ -214,14 +214,14 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                     padding: const EdgeInsets.symmetric(horizontal: 3),
                     child: Material(
                         color: peerSameDay(d, day)
-                            ? PeerTokens.green
-                            : Colors.white,
+                            ? context.care.peerGreen
+                            : context.care.surface,
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
                             side: BorderSide(
                                 color: peerSameDay(d, day)
-                                    ? PeerTokens.green
-                                    : PeerTokens.line)),
+                                    ? context.care.peerGreenInk
+                                    : context.care.line)),
                         child: InkWell(
                             key: ValueKey('peer-day-${d.day}'),
                             borderRadius: BorderRadius.circular(14),
@@ -237,8 +237,8 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                                               color: peerSameDay(d, day)
                                                   ? Colors.white
                                                   : d.isBefore(today)
-                                                      ? PeerTokens.line
-                                                      : PeerTokens.grey)),
+                                                      ? context.care.line
+                                                      : context.care.grey)),
                                       const SizedBox(height: 2),
                                       Text('${d.day}',
                                           style: TextStyle(
@@ -247,8 +247,8 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                                               color: peerSameDay(d, day)
                                                   ? Colors.white
                                                   : d.isBefore(today)
-                                                      ? PeerTokens.line
-                                                      : PeerTokens.navy)),
+                                                      ? context.care.line
+                                                      : context.care.navy)),
                                     ]))))))
         ]));
   }
@@ -266,18 +266,18 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                 Container(
                     width: 40,
                     height: 40,
-                    decoration: const BoxDecoration(
-                        color: PeerTokens.mint, shape: BoxShape.circle),
-                    child: const Icon(Icons.schedule_rounded,
-                        color: PeerTokens.green)),
+                    decoration: BoxDecoration(
+                        color: context.care.mint, shape: BoxShape.circle),
+                    child: Icon(Icons.schedule_rounded,
+                        color: context.care.peerGreenInk)),
                 const SizedBox(width: 8),
                 Expanded(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                       Text(label,
-                          style: const TextStyle(
-                              fontSize: 12.5, color: PeerTokens.grey)),
+                          style: TextStyle(
+                              fontSize: 12.5, color: context.care.grey)),
                       DropdownButton<int>(
                           key: ValueKey(key),
                           value: value,
@@ -290,10 +290,10 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                               DropdownMenuItem(
                                   value: o,
                                   child: Text(_clock(o),
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           fontSize: 16,
                                           fontWeight: FontWeight.w800,
-                                          color: PeerTokens.navy))),
+                                          color: context.care.navy))),
                           ],
                           onChanged: (v) {
                             if (v != null) onChanged(v);
@@ -312,11 +312,15 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
           child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 3),
               child: Material(
-                  color: on ? const Color(0xFFE5F7EA) : Colors.white,
+                  color: on
+                      ? context.care
+                          .pick(const Color(0xFFE5F7EA), CareDark.highlight)
+                      : context.care.surface,
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                       side: BorderSide(
-                          color: on ? PeerTokens.mintLine : PeerTokens.line)),
+                          color:
+                              on ? context.care.mintLine : context.care.line)),
                   child: InkWell(
                       key: ValueKey('peer-preset-$hours'),
                       borderRadius: BorderRadius.circular(14),
@@ -328,8 +332,9 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
                                 if (on) ...[
-                                  const Icon(Icons.check_circle_rounded,
-                                      size: 18, color: PeerTokens.green),
+                                  Icon(Icons.check_circle_rounded,
+                                      size: 18,
+                                      color: context.care.peerGreenInk),
                                   const SizedBox(width: 4),
                                 ],
                                 Flexible(
@@ -338,15 +343,15 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                                         child: Column(children: [
                                           Text(
                                               '$hours Hour${hours == 1 ? '' : 's'}',
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                   fontSize: 13.5,
                                                   fontWeight: FontWeight.w800,
-                                                  color: PeerTokens.navy)),
+                                                  color: context.care.navy)),
                                           Text(
                                               '(${hours * 60 ~/ peerSlotMinutes} slots)',
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                   fontSize: 12,
-                                                  color: PeerTokens.grey)),
+                                                  color: context.care.grey)),
                                         ]))),
                               ]))))));
     }
@@ -355,32 +360,32 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
       Padding(
           padding: const EdgeInsets.fromLTRB(18, 22, 18, 10),
           child: Row(children: [
-            const Expanded(
+            Expanded(
                 child: Text('Set Availability',
                     style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w800,
-                        color: PeerTokens.navy))),
-            const Text('Slot Duration',
-                style: TextStyle(fontSize: 14, color: PeerTokens.grey)),
+                        color: context.care.navy))),
+            Text('Slot Duration',
+                style: TextStyle(fontSize: 14, color: context.care.grey)),
             const SizedBox(width: 10),
             Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: context.care.surface,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: PeerTokens.line)),
+                    border: Border.all(color: context.care.line)),
                 child: DropdownButton<int>(
                     key: const ValueKey('peer-slot-duration'),
                     value: peerSlotMinutes,
                     underline: const SizedBox(),
-                    items: const [
+                    items: [
                       DropdownMenuItem(
                           value: peerSlotMinutes,
                           child: Text('10 min',
                               style: TextStyle(
                                   fontWeight: FontWeight.w700,
-                                  color: PeerTokens.navy))),
+                                  color: context.care.navy))),
                     ],
                     onChanged: (_) {})),
           ])),
@@ -394,10 +399,10 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                 end = (v + (length > 0 ? length : 60)).clamp(0, 24 * 60);
               });
             }, 'peer-start-time'),
-            const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 6),
+            Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
                 child: Text('—',
-                    style: TextStyle(fontSize: 18, color: PeerTokens.grey))),
+                    style: TextStyle(fontSize: 18, color: context.care.grey))),
             _timeCard('End Time', end, ends, (v) => setState(() => end = v),
                 'peer-end-time'),
           ])),
@@ -411,20 +416,20 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                     ? 'Choose an end time after the start time.'
                     : 'No new slots in this range (past times and existing slots are skipped).',
                 key: const ValueKey('peer-no-slots-hint'),
-                style: const TextStyle(color: PeerTokens.grey))),
+                style: TextStyle(color: context.care.grey))),
       Padding(
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
           child: PeerCard(
               padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
               child: Row(children: [
-                const Icon(Icons.bolt_rounded,
-                    color: PeerTokens.green, size: 26),
+                Icon(Icons.bolt_rounded,
+                    color: context.care.peerGreenInk, size: 26),
                 const SizedBox(width: 4),
-                const Text('Quick\nPresets',
+                Text('Quick\nPresets',
                     style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
-                        color: PeerTokens.navy)),
+                        color: context.care.navy)),
                 const SizedBox(width: 6),
                 preset(1),
                 preset(2),
@@ -440,7 +445,7 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                     child: OutlinedButton.icon(
                         key: const ValueKey('peer-slots-clear'),
                         style: OutlinedButton.styleFrom(
-                            foregroundColor: PeerTokens.navy,
+                            foregroundColor: context.care.navy,
                             side: const BorderSide(color: Color(0xFFCDD2D9)),
                             shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(16))),
@@ -490,15 +495,16 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
             Expanded(
                 child: Text(
                     'My Slots for ${peerWeekdays[day.weekday - 1]}, ${day.day} ${peerMonths[day.month - 1]}',
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 19,
                         fontWeight: FontWeight.w800,
-                        color: PeerTokens.navy))),
+                        color: context.care.navy))),
             OutlinedButton.icon(
                 key: const ValueKey('peer-edit-slots'),
                 style: OutlinedButton.styleFrom(
-                    foregroundColor: PeerTokens.green,
-                    side: const BorderSide(color: PeerTokens.green, width: 1.3),
+                    foregroundColor: context.care.peerGreenInk,
+                    side: BorderSide(
+                        color: context.care.peerGreenInk, width: 1.3),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14))),
                 onPressed: () => setState(() => mode = 0),
@@ -507,12 +513,12 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                     style: TextStyle(fontWeight: FontWeight.w800))),
           ])),
       if (sorted.isEmpty)
-        const Padding(
-            padding: EdgeInsets.fromLTRB(28, 18, 28, 18),
+        Padding(
+            padding: const EdgeInsets.fromLTRB(28, 18, 28, 18),
             child: Text(
                 'No slots on this day yet. Use Create Slots to open times for patients to book.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: PeerTokens.grey, height: 1.4))),
+                style: TextStyle(color: context.care.grey, height: 1.4))),
       for (final s in sorted)
         Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -525,16 +531,16 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
               child: IntrinsicHeight(
                   child: Row(children: [
                 _Stat(Icons.calendar_today_outlined, slots.length,
-                    'Total Slots', PeerTokens.green),
-                const VerticalDivider(color: PeerTokens.line),
+                    'Total Slots', context.care.peerGreenInk),
+                VerticalDivider(color: context.care.line),
                 _Stat(Icons.check_circle_outline_rounded, count('AVAILABLE'),
-                    'Available', PeerTokens.green),
-                const VerticalDivider(color: PeerTokens.line),
+                    'Available', context.care.peerGreenInk),
+                VerticalDivider(color: context.care.line),
                 _Stat(Icons.event_available_outlined, count('BOOKED'), 'Booked',
-                    PeerTokens.blueText),
-                const VerticalDivider(color: PeerTokens.line),
+                    context.care.blueText),
+                VerticalDivider(color: context.care.line),
                 _Stat(Icons.people_outline_rounded, count('REQUESTED'),
-                    'Requested', PeerTokens.amberText),
+                    'Requested', context.care.amberText),
               ])))),
     ]);
   }
@@ -551,8 +557,10 @@ class _Hero extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(22),
-              gradient: const LinearGradient(
-                  colors: [Color(0xFFEDF8F1), Color(0xFFE2F4E8)])),
+              gradient: LinearGradient(colors: [
+                context.care.pick(const Color(0xFFEDF8F1), CareDark.subtle),
+                context.care.pick(const Color(0xFFE2F4E8), CareDark.highlight)
+              ])),
           child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Expanded(
                 flex: 13,
@@ -568,10 +576,10 @@ class _Hero extends StatelessWidget {
                                   : 'Your Schedule',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 17,
                                   fontWeight: FontWeight.w800,
-                                  color: PeerTokens.navy)),
+                                  color: context.care.navy)),
                           const SizedBox(height: 6),
                           Flexible(
                               child: Text(
@@ -579,19 +587,19 @@ class _Hero extends StatelessWidget {
                                       ? 'Set your availability for peer support sessions. Patients can book a slot and connect with you.'
                                       : 'View, manage and update your support slots. Patients can book from your available slots.',
                                   overflow: TextOverflow.fade,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                       fontSize: 12.5,
                                       height: 1.35,
-                                      color: PeerTokens.grey))),
+                                      color: context.care.grey))),
                         ]))),
             Padding(
                 padding: const EdgeInsets.fromLTRB(0, 10, 10, 6),
                 child: SizedBox(
                     width: 140,
                     child: Image.asset(
-                        create
+                        context.care.illustration(create
                             ? 'assets/peer/calendar_create.webp'
-                            : 'assets/peer/calendar_schedule.webp',
+                            : 'assets/peer/calendar_schedule.webp'),
                         fit: BoxFit.contain,
                         alignment: Alignment.bottomRight))),
           ])));
@@ -608,16 +616,16 @@ class _SlotRow extends StatelessWidget {
     final (bg, tint, fg, chip, chipIcon, sub) = switch (slot.status) {
       'BOOKED' => (
           Colors.white,
-          PeerTokens.blue,
-          PeerTokens.blueText,
+          context.care.blue,
+          context.care.blueText,
           'Booked',
           Icons.event_available_outlined,
           request == null ? 'Booked' : 'Booked by ${request!.patientName}'
         ),
       'REQUESTED' => (
           Colors.white,
-          PeerTokens.amber,
-          PeerTokens.amberText,
+          context.care.amber,
+          context.care.amberText,
           'Requested',
           Icons.people_outline_rounded,
           request == null
@@ -625,9 +633,9 @@ class _SlotRow extends StatelessWidget {
               : 'Request from ${request!.patientName}'
         ),
       _ => (
-          const Color(0xFFF1FAF4),
-          PeerTokens.mint,
-          PeerTokens.green,
+          context.care.pick(const Color(0xFFF1FAF4), CareDark.subtle),
+          context.care.mint,
+          context.care.peerGreenInk,
           'Available',
           Icons.circle,
           'Open for booking'
@@ -637,7 +645,9 @@ class _SlotRow extends StatelessWidget {
     return PeerCard(
         key: ValueKey('peer-slot-${slot.id}'),
         color: bg,
-        border: available ? const Color(0xFFD7EFDF) : PeerTokens.line,
+        border: available
+            ? context.care.pick(const Color(0xFFD7EFDF), CareDark.highlight)
+            : context.care.line,
         radius: 18,
         padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
         child: Row(children: [
@@ -658,14 +668,13 @@ class _SlotRow extends StatelessWidget {
                         '${peerTime(slot.start)} – ${peerTime(slot.end)}',
                         maxLines: 1,
                         softWrap: false,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w800,
-                            color: PeerTokens.navy))),
+                            color: context.care.navy))),
                 const SizedBox(height: 2),
                 Text(sub,
-                    style:
-                        const TextStyle(fontSize: 13, color: PeerTokens.grey)),
+                    style: TextStyle(fontSize: 13, color: context.care.grey)),
               ])),
           Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
@@ -683,29 +692,29 @@ class _SlotRow extends StatelessWidget {
           const SizedBox(width: 10),
           available
               ? Material(
-                  color: PeerTokens.redSoft,
+                  color: context.care.redSoft,
                   borderRadius: BorderRadius.circular(12),
                   child: InkWell(
                       key: ValueKey('peer-remove-${slot.id}'),
                       borderRadius: BorderRadius.circular(12),
                       onTap: onRemove,
-                      child: const Tooltip(
+                      child: Tooltip(
                           message: 'Remove slot',
                           child: SizedBox(
                               width: 42,
                               height: 42,
                               child: Icon(Icons.delete_outline_rounded,
-                                  color: PeerTokens.red)))))
+                                  color: context.care.red)))))
               : Container(
                   width: 42,
                   height: 42,
                   decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: PeerTokens.line)),
-                  child: const Tooltip(
+                      border: Border.all(color: context.care.line)),
+                  child: Tooltip(
                       message: 'Booked or requested slots cannot be removed',
                       child: Icon(Icons.lock_outline_rounded,
-                          color: PeerTokens.navy))),
+                          color: context.care.navy))),
         ]));
   }
 }
@@ -725,14 +734,14 @@ class _Stat extends StatelessWidget {
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('$value',
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.w800,
-                  color: PeerTokens.navy)),
+                  color: context.care.navy)),
           Text(label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: PeerTokens.grey)),
+              style: TextStyle(fontSize: 12, color: context.care.grey)),
         ])),
       ]));
 }

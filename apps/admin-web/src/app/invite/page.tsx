@@ -2,8 +2,8 @@
 
 'use client';
 
-import { tr, LanguageSwitch, useT } from '@/lib/i18n';
-import { authErrorMessage } from '@/lib/i18n/apiErrors';
+import { tr, LanguageSwitch, useT, type MessageKey } from '@/lib/i18n';
+import { authPost } from '@/lib/authPost';
 import React, { useEffect, useRef, useState } from 'react';
 import { BotChallenge } from '@/components/BotChallenge';
 
@@ -12,21 +12,17 @@ import { BotChallenge } from '@/components/BotChallenge';
 // history straight away, kept only in memory, and sent only in POST bodies to
 // this origin's /api/invite/* routes. React escapes every rendered value.
 const TOKEN_PATTERN = /^[0-9a-f]{64}$/i;
-const RULES: [string, (p: string) => boolean][] = [
-  ['At least 8 characters', (p) => p.length >= 8],
-  ['An uppercase letter', (p) => /[A-Z]/.test(p)],
-  ['A lowercase letter', (p) => /[a-z]/.test(p)],
-  ['A digit', (p) => /[0-9]/.test(p)],
-  ['A special character', (p) => /[^A-Za-z0-9]/.test(p)],
+const RULES: [MessageKey, (p: string) => boolean][] = [
+  ['extra.pwLength', (p) => p.length >= 8],
+  ['extra.pwUpper', (p) => /[A-Z]/.test(p)],
+  ['extra.pwLower', (p) => /[a-z]/.test(p)],
+  ['extra.pwDigit', (p) => /[0-9]/.test(p)],
+  ['extra.pwSpecial', (p) => /[^A-Za-z0-9]/.test(p)],
 ];
 
-type Stage = 'checking' | 'invalid' | 'form' | 'done';
+type Stage = 'checking' | 'invalid' | 'unreachable' | 'form' | 'done';
 
-async function post(path: string, body: Record<string, unknown>) {
-  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', credentials: 'same-origin' });
-  const json = await res.json().catch(() => null);
-  return { ok: res.ok && json?.success === true, data: json?.data, error: authErrorMessage(res.status, json?.error, tr('ui2.somethingWentWrongPleaseTryAgain')) };
-}
+const post = (path: string, body: Record<string, unknown>) => authPost(path, body);
 
 export default function AcceptInvitationPage() {
   useT(); // re-render this screen when the language changes
@@ -40,6 +36,7 @@ export default function AcceptInvitationPage() {
   const [submitting, setSubmitting] = useState(false);
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [challengeReset, setChallengeReset] = useState(0);
+  const [attempt, setAttempt] = useState(0);
   // Read the token exactly once: the effect below can run twice (React
   // StrictMode), and the address bar is already cleaned on the second run.
   const tokenRef = useRef<string | null>(null);
@@ -57,10 +54,12 @@ export default function AcceptInvitationPage() {
       const result = await post('/api/invite/lookup', { token: raw });
       if (!active) return;
       if (result.ok && typeof result.data?.email === 'string') { setToken(raw); setEmail(result.data.email); setStage('form'); }
+      // No answer is not an invalid invitation: offer a retry with the same link.
+      else if (result.unreachable) { setError(result.error); setStage('unreachable'); }
       else { setError(result.error); setStage('invalid'); }
     })();
     return () => { active = false; };
-  }, []);
+  }, [attempt]);
 
   const rulesMet = RULES.every(([, test]) => test(password));
   const canSubmit = !submitting && challengeToken !== null && rulesMet && password === confirm && phone.trim().length >= 9;
@@ -91,6 +90,13 @@ export default function AcceptInvitationPage() {
         <LanguageSwitch className="afya-login-lang" />
         <div className="afya-login-card">
           {stage === 'checking' && <div className="afya-login-head"><h1>{tr('ui.checkingYourInvitation')}</h1><p>{tr('ui.oneMoment')}</p></div>}
+          {stage === 'unreachable' && (
+            <div className="afya-login-head">
+              <h1>{tr('ui.checkingYourInvitation')}</h1>
+              <p role="alert">{error}</p>
+              <button type="button" className="afya-btn-secondary" onClick={() => { setError(''); setStage('checking'); setAttempt((a) => a + 1); }}>{tr('ui.retry')}</button>
+            </div>
+          )}
           {stage === 'invalid' && (
             <div className="afya-login-head">
               <h1>{tr('ui.invitationNotValid')}</h1>
@@ -118,7 +124,7 @@ export default function AcceptInvitationPage() {
                 <label htmlFor="inv-password">{tr('ui.password')}</label>
                 <input id="inv-password" type="password" autoComplete="new-password" required maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} />
                 <ul className="afya-check-list" style={{ margin: '4px 0 2px', gap: 4, fontSize: 12.5 }} aria-label={tr('ui.passwordRequirements')}>
-                  {RULES.map(([label, test]) => <li key={label} style={{ color: test(password) ? 'var(--afya-success-fg)' : 'var(--afya-muted)' }}>{label}</li>)}
+                  {RULES.map(([label, test]) => <li key={label} style={{ color: test(password) ? 'var(--afya-success-fg)' : 'var(--afya-muted)' }}>{tr(label)}</li>)}
                 </ul>
                 <label htmlFor="inv-confirm">{tr('ui.confirmPassword')}</label>
                 <input id="inv-confirm" type="password" autoComplete="new-password" required maxLength={128} value={confirm} onChange={(e) => setConfirm(e.target.value)} />

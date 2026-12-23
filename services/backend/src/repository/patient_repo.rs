@@ -233,7 +233,9 @@ pub async fn update_residential_address<'e, E: PgExecutor<'e>>(
 }
 
 /// Partial update — every field is `Option`; `None` leaves the existing
-/// column value unchanged (`COALESCE`), matching
+/// column value unchanged (`COALESCE`), unless its column is named in
+/// `clear`, which sets it to NULL (bug audit F9; the handler allows only the
+/// optional columns). Matching
 /// `doctor_handlers::update_own_profile`'s single-field precedent, extended
 /// to this profile's full set of patient-editable columns. Returns the
 /// number of rows actually updated (0 means no profile with this `id`
@@ -251,6 +253,7 @@ pub async fn update<'e, E: PgExecutor<'e>>(
     emergency_contact_phone: Option<String>,
     emergency_contact_relation: Option<String>,
     relationship: Option<String>,
+    clear: &[String],
     updated_at: DateTime<Utc>,
 ) -> Result<u64, sqlx::Error> {
     let result = sqlx::query(
@@ -258,10 +261,15 @@ pub async fn update<'e, E: PgExecutor<'e>>(
          full_name = COALESCE($2, full_name), \
          date_of_birth = COALESCE($3, date_of_birth), \
          gender = COALESCE($4, gender), \
-         blood_group = COALESCE($5, blood_group), \
-         weight_kg = COALESCE($6, weight_kg), \
-         emergency_contact_phone = COALESCE($7, emergency_contact_phone), \
-         emergency_contact_relation = COALESCE($8, emergency_contact_relation), \
+         blood_group = CASE WHEN 'blood_group' = ANY($11) THEN NULL \
+         ELSE COALESCE($5, blood_group) END, \
+         weight_kg = CASE WHEN 'weight_kg' = ANY($11) THEN NULL \
+         ELSE COALESCE($6, weight_kg) END, \
+         emergency_contact_phone = CASE WHEN 'emergency_contact_phone' = ANY($11) THEN NULL \
+         ELSE COALESCE($7, emergency_contact_phone) END, \
+         emergency_contact_relation = \
+         CASE WHEN 'emergency_contact_relation' = ANY($11) THEN NULL \
+         ELSE COALESCE($8, emergency_contact_relation) END, \
          relationship = COALESCE($9, relationship), \
          updated_at = $10 \
          WHERE id = $1",
@@ -276,6 +284,7 @@ pub async fn update<'e, E: PgExecutor<'e>>(
     .bind(emergency_contact_relation)
     .bind(relationship)
     .bind(updated_at)
+    .bind(clear)
     .execute(executor)
     .await?;
     Ok(result.rows_affected())

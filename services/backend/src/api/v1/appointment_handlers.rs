@@ -8,6 +8,7 @@ use crate::domain::models::*;
 use crate::error::AppError;
 use crate::rate_limit;
 use crate::repository::{appointment_repo, chat_repo, consultation_repo, AppState};
+use crate::services::appointment_service::AppointmentBookingResult;
 use crate::services::AppointmentService;
 use axum::{
     extract::{Path, State},
@@ -56,33 +57,64 @@ pub async fn book_appointment(
     if let Some(response) = idempotency.replay(&state, &ctx, None).await? {
         return Ok(response);
     }
-    let res = AppointmentService::book_appointment(
+    let slot_id = payload.slot_id;
+    let booking_key = idempotency.key().map(|key| key.key_hash);
+    let res = match AppointmentService::book_appointment(
         &state,
         &ctx,
         patient_id,
         payload.doctor_id,
-        payload.slot_id,
+        slot_id,
         payload.modality,
         chief_complaint,
+        booking_key.as_deref(),
     )
-    .await?;
+    .await
+    {
+        Ok(res) => res,
+        Err(error) => {
+            // A retried booking (same key) whose first attempt committed: its
+            // recorded answer, allowing a concurrent first attempt a moment to
+            // record it; or, when that answer was lost, the booking this same
+            // key made (bug audit backend 4).
+            let Some(key_hash) = booking_key.as_deref() else {
+                return Err(error);
+            };
+            if !matches!(error, AppError::Conflict(_)) {
+                return Err(error);
+            }
+            for _ in 0..10 {
+                if let Ok(Some(response)) = idempotency.replay(&state, &ctx, None).await {
+                    return Ok(response);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            let own = AppointmentService::own_booking(&state, &ctx, patient_id, slot_id, key_hash);
+            if let Some(own) = own.await? {
+                return Ok(booking_created(&own));
+            }
+            return Err(error);
+        }
+    };
 
-    Ok(idempotency.finish(
-        res.appointment_id,
-        (
-            axum::http::StatusCode::CREATED,
-            Json(ApiResponse {
-                success: true,
-                data: serde_json::json!({
-                    "appointment_id": res.appointment_id,
-                    "appointment_number": res.appointment_number,
-                    "status": res.status,
-                    "server_time": res.server_time
-                }),
+    Ok(idempotency.finish(res.appointment_id, booking_created(&res)))
+}
+
+/// The 201 answer to a booking.
+fn booking_created(res: &AppointmentBookingResult) -> Response {
+    (
+        axum::http::StatusCode::CREATED,
+        Json(ApiResponse {
+            success: true,
+            data: serde_json::json!({
+                "appointment_id": res.appointment_id,
+                "appointment_number": res.appointment_number,
+                "status": res.status,
+                "server_time": res.server_time
             }),
-        )
-            .into_response(),
-    ))
+        }),
+    )
+        .into_response()
 }
 
 pub async fn get_appointment(

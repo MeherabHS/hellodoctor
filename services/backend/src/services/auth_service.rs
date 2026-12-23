@@ -10,7 +10,7 @@ use crate::repository::{
     doctor_repo, email_outbox_repo, legal_repo, notification_repo, patient_auth_repo, patient_repo,
     session_repo, user_repo, AppState,
 };
-use chrono::{Datelike, Duration, Utc};
+use chrono::{Duration, Utc};
 use rand::RngCore;
 use serde::Serialize;
 use uuid::Uuid;
@@ -97,10 +97,12 @@ impl AuthService {
             validation::validate_password_strength(password)?;
             let profile = profile
                 .ok_or_else(|| AppError::Validation("Registration profile is required.".into()))?;
-            let today = Utc::now().date_naive();
-            let age = today.year()
-                - profile.date_of_birth.year()
-                - i32::from(today.ordinal() < profile.date_of_birth.ordinal());
+            // Kenya's date, and the birthday counted by month and day (bug
+            // audit backend services S-12: the day of the year is off by one
+            // after 28 February in a leap year, and the UTC date is still
+            // yesterday until 03:00 in Kenya).
+            let today = crate::domain::kenya_time::kenya_today(Utc::now());
+            let age = crate::domain::kenya_time::age_on(profile.date_of_birth, today);
             if profile.full_name.trim().chars().count() < 2
                 || profile.full_name.trim().chars().count() > 120
                 || profile.full_name.chars().any(char::is_control)
@@ -199,7 +201,11 @@ impl AuthService {
                 "Email OTP delivery is not configured.".into(),
             ));
         }
-        abuse::otp_delivery(state, &email).await?;
+        if register {
+            abuse::registration_otp_delivery(state, &email).await?;
+        } else {
+            abuse::otp_delivery(state, &email).await?;
+        }
         let code = review_code
             .clone()
             .unwrap_or_else(|| crypto::generate_numeric_code(6));
@@ -243,8 +249,11 @@ impl AuthService {
                 .unwrap_or_default()
                 .to_string()
         } else {
+            // The system-worker pool: the API pool runs under row-level
+            // security with no caller here and sees no profile, so this email
+            // always said "Hello there" (bug audit backend services S-15).
             match existing_id {
-                Some(uid) => patient_repo::find_by_user_id(&state.db, uid)
+                Some(uid) => patient_repo::find_by_user_id(&state.system_db, uid)
                     .await
                     .ok()
                     .flatten()

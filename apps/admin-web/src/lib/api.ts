@@ -215,14 +215,15 @@ export interface PendingDoctorVerification {
   created_at: string;
 }
 
+/** A flagged prescription. Deliberately without the patient's name or the
+ *  doctor's notes: the Admin console never shows a patient's clinical
+ *  information (product rule), even if a server still sends those fields. */
 export interface ComplianceAlert {
   id: string;
   rx_number: string;
   doctor_name: string;
-  patient_name: string;
   category: string;
   flag_reason: string;
-  doctor_notes: string;
   created_at: string;
   status: string;
 }

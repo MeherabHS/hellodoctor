@@ -434,4 +434,31 @@ class AppLocalizationsSw extends AppLocalizations {
 
   @override
   String get onboardingLanguageSwahili => 'Kiswahili';
+
+  @override
+  String get appearanceTitle => 'Mwonekano';
+
+  @override
+  String get appearanceSubtitle => 'Otomatiki hufuata simu yako';
+
+  @override
+  String get appearanceAlwaysLight => 'Mwanga kila wakati';
+
+  @override
+  String get appearanceAlwaysDark => 'Giza kila wakati';
+
+  @override
+  String get appearanceAuto => 'Otomatiki';
+
+  @override
+  String get appearanceAutoLabel => 'Fuata mpangilio wa simu';
+
+  @override
+  String get appearanceLight => 'Mwanga';
+
+  @override
+  String get appearanceDark => 'Giza';
+
+  @override
+  String get splashRestoring => 'Inarejesha kipindi chako salama…';
 }

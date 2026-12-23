@@ -1,9 +1,10 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/network/api_client.dart';
+import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../core/theme/tokens.dart';
 import '../../core/widgets/doctor_widgets.dart';
 import 'agora_page.dart';
 import 'doctor_cubit.dart';
@@ -59,12 +60,40 @@ class _CallCloseOutPageState extends State<CallCloseOutPage> {
       await cubit.loadAll();
       if (mounted) _closed(done);
     } catch (e) {
+      if (!mounted) return;
+      // A real conflict usually means the decision is already on the server
+      // (recorded on another device, or by an attempt whose answer was
+      // lost). Then nothing is left to do here and the page closes; before,
+      // it could not be left at all (bug audit Care H5).
+      if (e is ApiException && e.isConflict && await _alreadyClosed(cubit)) {
+        if (mounted) {
+          _closed('A decision is already recorded for this consultation.');
+        }
+        return;
+      }
       if (mounted) {
         showError(context, e,
             conflict: 'A decision is already recorded for this consultation.');
       }
     } finally {
       if (mounted) setState(() => busy = false);
+    }
+  }
+
+  /// Whether the server shows this consultation as completed, from the
+  /// reloaded queue or, if it is not there, its own summary.
+  Future<bool> _alreadyClosed(DoctorCubit cubit) async {
+    try {
+      await cubit.loadAll();
+    } catch (_) {}
+    for (final q in cubit.state.queue) {
+      if (q is AppointmentDto && q.id == a.id) return q.status == 'COMPLETED';
+    }
+    try {
+      final summary = await cubit.repo.summary(a.id);
+      return summary['status'] == 'COMPLETED';
+    } catch (_) {
+      return false;
     }
   }
 
@@ -93,38 +122,38 @@ class _CallCloseOutPageState extends State<CallCloseOutPage> {
           }
         },
         child: Scaffold(
-            backgroundColor: DoctorTokens.bg,
+            backgroundColor: context.care.bg,
             appBar: AppBar(
                 automaticallyImplyLeading: false,
                 title: const Text('Close consultation')),
             body: ListView(padding: const EdgeInsets.all(18), children: [
               DoctorCard(
                   child: Column(children: [
-                const CircleAvatar(
+                CircleAvatar(
                     radius: 30,
-                    backgroundColor: DoctorTokens.noticeBg,
+                    backgroundColor: context.care.noticeBg,
                     child: Icon(Icons.call_end,
-                        size: 30, color: DoctorTokens.primaryDark)),
+                        size: 30, color: context.care.primaryDark)),
                 const SizedBox(height: 12),
-                const Text('Video call ended',
+                Text('Video call ended',
                     style: TextStyle(
                         fontSize: 19,
                         fontWeight: FontWeight.w800,
-                        color: DoctorTokens.navy)),
+                        color: context.care.navy)),
                 if (a.patientName != null) ...[
                   const SizedBox(height: 4),
                   Text(a.patientName!,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
-                          color: DoctorTokens.slate)),
+                          color: context.care.slate)),
                 ],
                 const SizedBox(height: 10),
-                const Text(
+                Text(
                     'Record the prescription decision for this consultation before you continue.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                        fontSize: 14, height: 1.4, color: DoctorTokens.slate)),
+                        fontSize: 14, height: 1.4, color: context.care.slate)),
               ])),
               const SizedBox(height: 16),
               FilledButton.icon(

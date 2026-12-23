@@ -46,10 +46,7 @@ class _CreateNewPasswordPageState extends State<CreateNewPasswordPage> {
       listener: (context, state) {
         if (state is PasswordResetCompleted && !navigated) {
           navigated = true;
-          Navigator.of(context).pushAndRemoveUntil(
-              MaterialPageRoute(
-                  builder: (_) => PasswordResetSuccessPage(auth: widget.auth)),
-              (route) => false);
+          showPasswordResetSuccess(context, widget.auth);
         }
       },
       builder: (c, s) {

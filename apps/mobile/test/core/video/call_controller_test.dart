@@ -544,4 +544,48 @@ void main() {
               'foregrounding must respect the user\'s own choice, not override it');
     });
   });
+
+  // Bug audit Care L5 (2026-12-22): call telemetry dropped or mislabelled.
+  group('call telemetry (L5)', () {
+    test('closing the screen still sends DISCONNECTED', () async {
+      final engine = FakeAgoraEngine();
+      final events = <Map<String, dynamic>>[];
+      final controller = CallController(
+        engine: engine,
+        mintToken: () async => _token(),
+        requestPermissions: () async => true,
+        telemetrySubmit: (batch) async => events.addAll(batch),
+      );
+      await controller.start();
+      engine.simulateJoinSuccess();
+      // As the call screen's dispose(): leave() not awaited, then dispose.
+      final leaving = controller.leave();
+      controller.dispose();
+      await leaving;
+      await Future<void>.delayed(Duration.zero);
+      expect(
+          events.map((e) => e['event_type']), contains('DOCTOR_DISCONNECTED'));
+    });
+
+    test("a retry's first connection is not a reconnect", () async {
+      final engine = FakeAgoraEngine();
+      final events = <Map<String, dynamic>>[];
+      final controller = CallController(
+        engine: engine,
+        mintToken: () async => _token(),
+        requestPermissions: () async => true,
+        telemetrySubmit: (batch) async => events.addAll(batch),
+      );
+      addTearDown(controller.dispose);
+      await controller.start();
+      engine.simulateJoinSuccess();
+      engine.simulateConnectionState(CallConnectionState.connected);
+      await controller.retry();
+      engine.simulateJoinSuccess();
+      engine.simulateConnectionState(CallConnectionState.connected);
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      expect(events.map((e) => e['event_type']),
+          isNot(contains('DOCTOR_RECONNECTED')));
+    });
+  });
 }

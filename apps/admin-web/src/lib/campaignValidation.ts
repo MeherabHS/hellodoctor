@@ -24,3 +24,16 @@ export function campaignFieldErrors(content: CampaignContent): string[] {
   }
   return errors;
 }
+
+/** Whether the form differs from the saved campaign. Publishing or
+ *  scheduling saves such edits first, so the audience gets exactly the text
+ *  the Admin sees (bug audit AW-1: unsaved edits used to be dropped). */
+export function hasUnsavedEdits(saved: CampaignContent, form: CampaignContent): boolean {
+  return (
+    saved.title_en !== form.title_en ||
+    saved.title_sw !== form.title_sw ||
+    saved.body_en !== form.body_en ||
+    saved.body_sw !== form.body_sw ||
+    saved.audience !== form.audience
+  );
+}

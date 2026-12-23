@@ -13,6 +13,11 @@ import '../../../core/network/connectivity_service.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/time_format.dart';
 import '../../../core/widgets/afya_widgets.dart';
+import '../../../core/widgets/empty_art.dart';
+import '../../../core/widgets/glass.dart';
+import '../../../core/widgets/kenyan_ring.dart';
+import '../../../core/theme/patient_glass.dart';
+import '../reminders/reminder_models.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../core/network/screen_refresh.dart';
 import '../directory/directory_repository.dart';
@@ -90,6 +95,9 @@ class _PatientHomePageState extends State<PatientHomePage> {
       if (mounted) setState(() {});
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      context
+          .read<HomeCubit>()
+          .setReminderUser(context.read<ProfileCubit>().state.profile?.userId);
       context.read<HomeCubit>().load();
       context.read<ProfileCubit>().load();
       context.read<FamilyProfilesCubit>().load();
@@ -98,6 +106,32 @@ class _PatientHomePageState extends State<PatientHomePage> {
       unawaited(BatteryOptimization.ensureReady(context,
           requestPermission: LocalNotificationService.requestPermission));
     });
+  }
+
+  /// The one "Your next step" card (H4, product owner 2026-12-22). First
+  /// match wins: a consultation inside its join window (from 15 minutes
+  /// before, decided 2026-11-13), a reminder that rings later today, a
+  /// first booking for someone who has never booked. Otherwise none.
+  Widget? _nextStep(HomeState home, bool offline) {
+    final appointment = offline ? null : home.homeCardAppointment();
+    if (appointment != null) {
+      return _UpcomingCard(
+          appointment: appointment,
+          onOpen: () => openWaitingRoomFor(context, appointment));
+    }
+    final reminder = home.todayReminder;
+    final at = home.todayReminderAt;
+    if (reminder != null && at != null) {
+      return _ReminderStep(
+          reminder: reminder,
+          at: at,
+          onOpen: () => openModule(context, widget.nav, 'reminders'));
+    }
+    if (!offline && home.everBooked == false) {
+      return _FirstConsultStep(
+          onBook: () => openModule(context, widget.nav, 'book'));
+    }
+    return null;
   }
 
   Future<void> _reload() async {
@@ -116,11 +150,22 @@ class _PatientHomePageState extends State<PatientHomePage> {
         // Keeps `HomeCubit`'s active profile in sync with the Family
         // Profiles switcher: switching re-queries Upcoming Consultation for
         // the newly active profile.
-        child: BlocListener<FamilyProfilesCubit, FamilyProfilesState>(
-          listenWhen: (previous, current) =>
-              previous.activeProfileId != current.activeProfileId,
-          listener: (context, state) =>
-              context.read<HomeCubit>().setActiveProfile(state.activeProfileId),
+        child: MultiBlocListener(
+          listeners: [
+            BlocListener<FamilyProfilesCubit, FamilyProfilesState>(
+                listenWhen: (previous, current) =>
+                    previous.activeProfileId != current.activeProfileId,
+                listener: (context, state) => context
+                    .read<HomeCubit>()
+                    .setActiveProfile(state.activeProfileId)),
+            // Reminders are stored per account.
+            BlocListener<ProfileCubit, ProfileState>(
+                listenWhen: (previous, current) =>
+                    previous.profile?.userId != current.profile?.userId,
+                listener: (context, state) => context
+                    .read<HomeCubit>()
+                    .setReminderUser(state.profile?.userId)),
+          ],
           child: RefreshIndicator(
             onRefresh: _reload,
             child: BlocBuilder<ProfileCubit, ProfileState>(
@@ -145,11 +190,8 @@ class _PatientHomePageState extends State<PatientHomePage> {
                         box(AfyaBrandHeader(
                             deps: AppHeaderDeps.of(context, widget.nav))),
                         box(_GreetingCard(name: name)),
-                        if (!offline && homeState.homeCardAppointment() != null)
-                          box(_UpcomingCard(
-                              appointment: homeState.homeCardAppointment()!,
-                              onOpen: () => openWaitingRoomFor(
-                                  context, homeState.homeCardAppointment()!))),
+                        if (_nextStep(homeState, offline) case final step?)
+                          box(step),
                         if (offline)
                           box(_OfflineBanner(onRetry: _reload))
                         else
@@ -193,6 +235,22 @@ class _PatientHomePageState extends State<PatientHomePage> {
   }
 }
 
+/// "Good morning, Amina", by the time of day in Kenya, with today's date
+/// under it (premium layer, 2026-12-22). [now] is for tests.
+String homeGreeting(AppLocalizations l10n, String first, DateTime now) {
+  final hour = kenyaTime(now).hour;
+  final named = first.isNotEmpty;
+  if (hour >= 5 && hour < 12) {
+    return named ? l10n.homeGreetMorning(first) : l10n.homeGreetMorningPlain;
+  }
+  if (hour >= 12 && hour < 17) {
+    return named
+        ? l10n.homeGreetAfternoon(first)
+        : l10n.homeGreetAfternoonPlain;
+  }
+  return named ? l10n.homeGreetEvening(first) : l10n.homeGreetEveningPlain;
+}
+
 class _GreetingCard extends StatelessWidget {
   const _GreetingCard({required this.name});
   final String? name;
@@ -200,27 +258,39 @@ class _GreetingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final first = (name ?? '').trim().split(RegExp(r'\s+')).first;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 13),
-      decoration: BoxDecoration(
-          color: PatientTokens.primaryLight,
-          borderRadius: BorderRadius.circular(12)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(first.isEmpty ? l10n.homeHiDefault : l10n.homeHiNamed(first),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.w800,
-                color: PatientTokens.text)),
-        const SizedBox(height: 4),
-        Text(l10n.homeGreetingSub,
-            style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: PatientTokens.greetingSub)),
-      ]),
+    final now = DateTime.now();
+    final date =
+        DateFormat('EEEE d MMMM', l10n.localeName).format(kenyaTime(now));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+      child: GlassCard(
+        hero: true,
+        radius: 18,
+        padding: const EdgeInsets.fromLTRB(16, 13, 16, 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(homeGreeting(l10n, first, now),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 20,
+                  height: 1.2,
+                  letterSpacing: -.2,
+                  fontWeight: FontWeight.w800,
+                  color: PatientTokens.text)),
+          const SizedBox(height: 2),
+          Text(date,
+              style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: PatientTokens.primaryDark)),
+          const SizedBox(height: 4),
+          Text(l10n.homeGreetingSub,
+              style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: PatientTokens.greetingSub)),
+        ]),
+      ),
     );
   }
 }
@@ -248,13 +318,27 @@ class _HeroBanner extends StatelessWidget {
               colors: [PatientTokens.heroSkyLight, PatientTokens.heroSky])),
       child: LayoutBuilder(builder: (context, constraints) {
         final artWidth = constraints.maxWidth * .40;
+        final ring = constraints.maxWidth * .62;
         return Stack(children: [
+          Positioned(
+            right: -ring * .28,
+            top: -ring * .30,
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                      size: Size.square(ring),
+                      painter: const KenyanRingPainter(Color(0x40FFFFFF))),
+                ),
+              ),
+            ),
+          ),
           Positioned(
               left: 0,
               bottom: 0,
               top: 0,
               width: artWidth,
-              child: const _HeroArt()),
+              child: const _Drift(child: _HeroArt())),
           Padding(
             padding: EdgeInsets.fromLTRB(artWidth + 8, 14, 14, 12),
             child: Column(
@@ -291,6 +375,45 @@ class _HeroBanner extends StatelessWidget {
         ]);
       }),
     );
+  }
+}
+
+/// Moves its child up a little as the page scrolls, so the banner art
+/// drifts behind its frame (premium layer, 2026-12-22). Still when the
+/// phone's "remove animations" is on.
+class _Drift extends StatefulWidget {
+  const _Drift({required this.child});
+  final Widget child;
+  @override
+  State<_Drift> createState() => _DriftState();
+}
+
+class _DriftState extends State<_Drift> {
+  ScrollPosition? _position;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position == _position) return;
+    _position?.removeListener(_moved);
+    _position = position?..addListener(_moved);
+  }
+
+  void _moved() => setState(() {});
+
+  @override
+  void dispose() {
+    _position?.removeListener(_moved);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final offset = _position?.hasPixels ?? false ? _position!.pixels : 0.0;
+    final dy = still ? 0.0 : (offset * .12).clamp(0.0, 18.0);
+    return Transform.translate(offset: Offset(0, -dy), child: widget.child);
   }
 }
 
@@ -434,10 +557,108 @@ class _ServiceGrid extends StatelessWidget {
   }
 }
 
-/// Upcoming-consultation card of the product owner's Home design. It is
-/// shown only while the patient has an upcoming or active consultation.
-/// The button opens the waiting room, where joining stays gated by the
-/// server's join window; it never starts a call directly.
+/// The frame of the "Your next step" card (H4): its heading, an optional
+/// badge, a leading picture, a title with detail lines, and one action.
+class _StepCard extends StatelessWidget {
+  const _StepCard(
+      {required this.leading,
+      required this.title,
+      required this.lines,
+      required this.action,
+      this.badge});
+  final Widget leading;
+  final String title;
+  final List<Widget> lines;
+  final Widget action;
+  final Widget? badge;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+      child: GlassCard(
+        radius: 18,
+        padding: const EdgeInsets.all(14),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Container(
+                width: 8,
+                height: 8,
+                decoration: const BoxDecoration(
+                    color: PatientTokens.primary, shape: BoxShape.circle)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(l.homeNextStep.toUpperCase(),
+                    style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: .9,
+                        color: PatientTokens.primaryDark)),
+              ),
+            ),
+            if (badge != null) badge!,
+          ]),
+          const SizedBox(height: 10),
+          Row(children: [
+            leading,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: PatientTokens.navy)),
+                    ...lines,
+                  ]),
+            ),
+          ]),
+          const SizedBox(height: 12),
+          action,
+        ]),
+      ),
+    );
+  }
+}
+
+/// A small rounded badge on the card's heading row.
+class _StepBadge extends StatelessWidget {
+  const _StepBadge(this.text,
+      {required this.fill, required this.line, required this.ink});
+  final String text;
+  final Color fill, line, ink;
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+            color: fill,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: line)),
+        child: Text(text,
+            style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: ink)),
+      );
+}
+
+ButtonStyle _primaryStepButton() => FilledButton.styleFrom(
+    backgroundColor: PatientTokens.primaryDark,
+    minimumSize: const Size.fromHeight(46),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)));
+
+/// Next step 1: a consultation inside its join window. The button opens the
+/// waiting room, where joining stays gated by the server's join window; it
+/// never starts a call directly.
 class _UpcomingCard extends StatelessWidget {
   const _UpcomingCard({required this.appointment, required this.onOpen});
   final AppointmentSummaryDto appointment;
@@ -459,95 +680,139 @@ class _UpcomingCard extends StatelessWidget {
     final locale = Localizations.localeOf(context).toLanguageTag();
     final video = a.modality == 'VIDEO';
     final badge = _badge(l);
-    return Container(
-      margin: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-      decoration: BoxDecoration(
-          color: const Color(0xFFE9F8F0),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFCDEEDB))),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Icon(video ? Icons.videocam_rounded : Icons.chat_bubble_rounded,
-              size: 24, color: PatientTokens.primaryDark),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(l.homeUpcomingConsultation,
-                style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: PatientTokens.navy)),
-          ),
-          if (badge != null)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                  color: const Color(0xFFCDEEDB),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: PatientTokens.primary)),
-              child: Text(badge,
-                  style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: PatientTokens.primaryDark)),
-            ),
+    return _StepCard(
+      badge: badge == null
+          ? null
+          : _StepBadge(badge,
+              fill: const Color(0xFFCDEEDB),
+              line: PatientTokens.primary,
+              ink: PatientTokens.primaryDark),
+      leading: DoctorPhotoAvatar(
+          doctorId: a.doctorId,
+          initials: a.doctorInitials,
+          hasPhoto: a.hasPhoto,
+          photoUpdatedAt: a.photoUpdatedAt,
+          repo: DirectoryRepository(context.read<HomeCubit>().repo.api),
+          radius: 26),
+      title: a.doctorDisplayName,
+      lines: [
+        Text(a.primarySpecialty,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, color: PatientTokens.ink)),
+        const SizedBox(height: 4),
+        Text(
+            '${DateFormat('EEE, d MMM y', locale).format(kenyaTime(a.startTime))}'
+            '  •  ${formatTimeEat(a.startTime)}',
+            style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                fontFeatures: [FontFeature.tabularFigures()],
+                color: PatientTokens.ink)),
+      ],
+      action: FilledButton.icon(
+          onPressed: onOpen,
+          icon: Icon(video
+              ? Icons.videocam_rounded
+              : Icons.chat_bubble_outline_rounded),
+          label: Text(video ? l.homeJoinConsultation : l.homeOpenConsultation),
+          style: _primaryStepButton()),
+    );
+  }
+}
+
+/// Next step 2: the reminder that rings next later today. Reminders live on
+/// this device only, so nothing here comes from the server.
+class _ReminderStep extends StatelessWidget {
+  const _ReminderStep(
+      {required this.reminder, required this.at, required this.onOpen});
+  final Reminder reminder;
+  final DateTime at;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final g = context.glass;
+    final locale = Localizations.localeOf(context).toLanguageTag();
+    return _StepCard(
+      badge: _StepBadge(l.homeReminderDueToday,
+          fill: PatientTokens.tileAmberBg,
+          line: const Color(0xFFE0A21F),
+          ink: const Color(0xFF7A4F06)),
+      leading: const AfyaIconTile(
+          icon: Icons.notifications_rounded,
+          color: PatientTokens.tileAmber,
+          background: PatientTokens.tileAmberBg,
+          size: 48,
+          square: true),
+      title: reminder.title,
+      lines: [
+        Text(l.homeReminderTodayAt(DateFormat.jm(locale).format(at)),
+            style: const TextStyle(
+                fontSize: 13,
+                fontFeatures: [FontFeature.tabularFigures()],
+                color: PatientTokens.ink)),
+      ],
+      action: OutlinedButton(
+        onPressed: onOpen,
+        style: OutlinedButton.styleFrom(
+            backgroundColor: g.selected,
+            foregroundColor: g.selectedText,
+            side: BorderSide(color: g.selectedLine),
+            minimumSize: const Size.fromHeight(46),
+            textStyle: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 15,
+                fontWeight: FontWeight.w700),
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14))),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(l.homeOpenReminders),
+          const SizedBox(width: 4),
+          const Icon(Icons.chevron_right_rounded, size: 20),
         ]),
-        const SizedBox(height: 10),
-        Row(children: [
-          DoctorPhotoAvatar(
-              doctorId: a.doctorId,
-              initials: a.doctorInitials,
-              hasPhoto: a.hasPhoto,
-              photoUpdatedAt: a.photoUpdatedAt,
-              repo: DirectoryRepository(context.read<HomeCubit>().repo.api),
-              radius: 26),
-          const SizedBox(width: 12),
-          Expanded(
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(a.doctorDisplayName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w800,
-                      color: PatientTokens.navy)),
-              Text(a.primarySpecialty,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style:
-                      const TextStyle(fontSize: 13, color: PatientTokens.ink)),
-              const SizedBox(height: 4),
-              Text(
-                  '${DateFormat('EEE, d MMM y', locale).format(kenyaTime(a.startTime))}'
-                  '  •  ${formatTimeEat(a.startTime)}',
-                  style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: PatientTokens.ink)),
-            ]),
-          ),
-        ]),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-            onPressed: onOpen,
-            icon: Icon(video
-                ? Icons.videocam_rounded
-                : Icons.chat_bubble_outline_rounded),
-            label:
-                Text(video ? l.homeJoinConsultation : l.homeOpenConsultation),
-            style: FilledButton.styleFrom(
-                backgroundColor: PatientTokens.primaryDark,
-                minimumSize: const Size.fromHeight(46),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14)))),
-      ]),
+      ),
+    );
+  }
+}
+
+/// Next step 3: someone who has never booked is offered a first booking.
+class _FirstConsultStep extends StatelessWidget {
+  const _FirstConsultStep({required this.onBook});
+  final VoidCallback onBook;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    return _StepCard(
+      leading: const AfyaIconTile(
+          icon: Icons.event_note_rounded,
+          color: PatientTokens.tileRed,
+          background: PatientTokens.tileRedBg,
+          size: 48,
+          square: true),
+      title: l.homeFirstConsultTitle,
+      lines: [
+        const SizedBox(height: 2),
+        Text(l.homeFirstConsultBody,
+            style: const TextStyle(
+                fontSize: 13, height: 1.4, color: PatientTokens.ink)),
+      ],
+      action: FilledButton.icon(
+          onPressed: onBook,
+          icon: const Icon(Icons.event_note_rounded),
+          label: Text(l.moduleBookConsultation.replaceAll('\n', ' ')),
+          style: _primaryStepButton()),
     );
   }
 }
 
 /// Replaces the hero while the device has no connection (product owner's
-/// offline design): what is wrong, what still works, and a retry.
+/// offline design): what is wrong, what still works, and a retry. Drawn like
+/// the hero (2026-12-22): the same girl, whole and anchored bottom-left so
+/// she is never cropped, with a "no connection" speech bubble, on a quieter
+/// sky.
 class _OfflineBanner extends StatelessWidget {
   const _OfflineBanner({required this.onRetry});
   final Future<void> Function() onRetry;
@@ -558,52 +823,71 @@ class _OfflineBanner extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(20, 12, 20, 0),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-          color: const Color(0xFFE4F4FB),
-          borderRadius: BorderRadius.circular(14)),
-      child: IntrinsicHeight(
-        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Expanded(
-            flex: 9,
-            child: Image.asset('assets/illustrations/offline_hero.webp',
-                fit: BoxFit.cover,
-                alignment: Alignment.bottomLeft,
-                excludeFromSemantics: true),
-          ),
-          Expanded(
-            flex: 11,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(10, 14, 14, 14),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(l.offlineTitle,
-                        style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                            color: PatientTokens.navy)),
-                    const SizedBox(height: 4),
-                    Text(l.offlineBody,
-                        style: const TextStyle(
-                            fontSize: 13,
-                            height: 1.35,
-                            color: PatientTokens.ink)),
-                    const SizedBox(height: 10),
-                    FilledButton.icon(
-                        onPressed: onRetry,
-                        icon: const Icon(Icons.refresh_rounded, size: 20),
-                        label: Text(l.offlineTryAgain),
-                        style: FilledButton.styleFrom(
-                            backgroundColor: PatientTokens.primaryDark,
-                            minimumSize: const Size(0, 42),
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10)))),
-                  ]),
+          borderRadius: BorderRadius.circular(14),
+          gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFEAF3F7), Color(0xFFC4DDE8)])),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final artWidth = constraints.maxWidth * .40;
+        final ring = constraints.maxWidth * .62;
+        const bubble = 46.0;
+        return Stack(children: [
+          Positioned(
+            right: -ring * .28,
+            top: -ring * .30,
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: CustomPaint(
+                    size: Size.square(ring),
+                    painter: const KenyanRingPainter(Color(0x47FFFFFF))),
+              ),
             ),
           ),
-        ]),
-      ),
+          Positioned(
+              left: 0,
+              bottom: 0,
+              top: 0,
+              width: artWidth,
+              child: const _HeroArt()),
+          Positioned(
+              left: artWidth - bubble * .74,
+              top: 8,
+              child: const SpeechBubble(
+                  icon: Icons.wifi_off_rounded, size: bubble)),
+          Padding(
+            padding:
+                EdgeInsets.fromLTRB(artWidth + bubble * .26 + 12, 14, 14, 14),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(l.offlineTitle,
+                      style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: PatientTokens.navy)),
+                  const SizedBox(height: 4),
+                  Text(l.offlineBody,
+                      style: const TextStyle(
+                          fontSize: 13,
+                          height: 1.35,
+                          color: PatientTokens.ink)),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                      onPressed: onRetry,
+                      icon: const Icon(Icons.refresh_rounded, size: 20),
+                      label: Text(l.offlineTryAgain),
+                      style: FilledButton.styleFrom(
+                          backgroundColor: PatientTokens.primaryDark,
+                          minimumSize: const Size(0, 42),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)))),
+                ]),
+          ),
+        ]);
+      }),
     );
   }
 }

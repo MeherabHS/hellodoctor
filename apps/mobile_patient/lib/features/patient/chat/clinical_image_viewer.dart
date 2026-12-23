@@ -1,14 +1,16 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../l10n/app_localizations.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 /// Bytes exist only in this route's memory, never in a generic image disk cache.
 class ClinicalImageViewer extends StatefulWidget {
-  const ClinicalImageViewer(
-      {super.key, required this.load, this.title = 'Clinical image'});
+  const ClinicalImageViewer({super.key, required this.load, this.title});
   final Future<Uint8List> Function() load;
-  final String title;
+
+  /// Null shows "Clinical image" in the app's language.
+  final String? title;
   @override
   State<ClinicalImageViewer> createState() => _ClinicalImageViewerState();
 }
@@ -31,7 +33,9 @@ class _ClinicalImageViewerState extends State<ClinicalImageViewer> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
+      appBar: AppBar(
+          title: Text(
+              widget.title ?? AppLocalizations.of(context).clinicalImageTitle)),
       body: SafeArea(
           child: FutureBuilder<Uint8List>(
               future: _image,
@@ -39,7 +43,7 @@ class _ClinicalImageViewerState extends State<ClinicalImageViewer> {
                 if (snapshot.hasError) {
                   return Center(
                       child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    const Text('Unable to open this image.'),
+                    Text(AppLocalizations.of(context).clinicalImageOpenError),
                     TextButton(
                         onPressed: () => setState(() => _image = widget.load()),
                         child: const Text('Retry'))

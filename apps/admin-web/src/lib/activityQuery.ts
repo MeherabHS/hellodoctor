@@ -36,3 +36,14 @@ export function humanize(code: string): string {
   const words = code.toLowerCase().split('_').filter(Boolean).join(' ');
   return words ? words[0].toUpperCase() + words.slice(1) : code;
 }
+
+/** Once older pages are loaded, a live refresh replaces the first page. Rows
+ *  that were on the previous first page but are not on the new one would fall
+ *  into a gap between the new first page and the older pages (bug audit
+ *  AW-7). Carry them to the front of the older rows (they are newer than
+ *  every older row), skipping any already there. */
+export function carryIntoOlder(previousFirstPage: ActivityItem[], older: ActivityItem[]): ActivityItem[] {
+  const ids = new Set(older.map(i => i.id));
+  const missing = previousFirstPage.filter(i => !ids.has(i.id));
+  return missing.length ? [...missing, ...older] : older;
+}

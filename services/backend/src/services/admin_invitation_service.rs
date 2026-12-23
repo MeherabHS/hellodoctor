@@ -26,6 +26,8 @@ use uuid::Uuid;
 
 /// Product owner, 2026-11-14: an invitation link is valid for 5 minutes.
 pub const INVITATION_TTL_MINUTES: i64 = 5;
+/// How long creating an invitation waits for its email before answering.
+const INVITATION_EMAIL_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// Invitations one Admin may send per day (defence against a compromised session).
 const INVITES_PER_ADMIN_PER_DAY: u32 = 20;
 /// Public lookups/accepts per IP per hour; the token itself is unguessable.
@@ -321,15 +323,19 @@ impl AdminInvitationService {
                     INVITATION_TTL_MINUTES,
                     &state.email_assets,
                 );
-                email_delivery::send_templated_email(
+                // Reported as emailed only when the provider accepted it in
+                // time (bug audit backend 5 and services B14); a slow send
+                // carries on in the background.
+                let sent = email_delivery::send_templated_email_within(
                     state,
-                    &email,
-                    &rendered,
+                    email.clone(),
+                    rendered,
                     TransactionalEmailKind::AdminInvitation,
-                    &format!("admin-invitation:{id}"),
+                    format!("admin-invitation:{id}"),
+                    INVITATION_EMAIL_WAIT,
                 )
                 .await;
-                email_sent = true;
+                email_sent = sent == Some(true);
             }
         }
         let dev_invite_url = Self::is_development(state).then(|| {

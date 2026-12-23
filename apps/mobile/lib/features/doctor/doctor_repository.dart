@@ -129,7 +129,10 @@ class DoctorRepository {
       questions: questions,
       duty: dutyData is Map ? (dutyData['is_on_duty'] == true) : null,
       profile: profile,
-      lastUpdatedAt: dates.isEmpty ? null : dates.last,
+      // The oldest part shown: the label never claims fresher data than the
+      // stalest piece on screen (bug audit Care L14: a just-saved profile
+      // made a days-old queue look current).
+      lastUpdatedAt: dates.isEmpty ? null : dates.first,
     );
   }
 
@@ -707,6 +710,20 @@ class DoctorRepository {
     }
   }
 
+  /// `POST /consultations/:id/end-call` — the Doctor ended the call, so the
+  /// empty room afterwards is a normal end, not an interrupted call that
+  /// needs review (product owner decision 2026-12-23).
+  Future<void> endCall(String id) async {
+    try {
+      requireOnline();
+      await api.post('/consultations/$id/end-call');
+    } catch (error, stack) {
+      ClientErrorReporter.observe(error, stack,
+          screen: 'Telehealth', operation: 'end_call');
+      rethrow;
+    }
+  }
+
   Future<Json> rtcToken(String id) async {
     try {
       requireOnline();
@@ -755,6 +772,15 @@ class DoctorRepository {
   }
 
   /// Adds a correction note to a sent prescription; the patient sees it.
+  /// How many prescription pages this doctor already uploaded for the
+  /// consultation (bug audit Care H2: after the app closed mid-dispatch the
+  /// doctor could not tell and sent them again).
+  Future<int> uploadedRxPages(String id) async {
+    requireOnline();
+    return listData(data(await api.get('/consultations/$id/prescription')))
+        .length;
+  }
+
   Future<void> addPrescriptionCorrection(String id, String note) async {
     try {
       requireOnline();

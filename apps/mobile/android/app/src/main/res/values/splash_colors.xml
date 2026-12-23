@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Frosted page colour of the Flutter splash (light). -->
+    <color name="splash_background">#E9F1ED</color>
+</resources>

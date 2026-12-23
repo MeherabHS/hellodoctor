@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show ImageByteFormat;
 import 'package:flutter/rendering.dart';
@@ -333,4 +334,67 @@ void main() {
     await capture(tester, 'correction_doctor_chat_keyboard_320');
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  // Bug audit Care L3 (2026-12-22): after every send the reload swapped
+  // the conversation for a spinner.
+  testWidgets('sending keeps the conversation on screen while it reloads',
+      (tester) async {
+    final repo = _SlowReloadRepository();
+    await tester.pumpWidget(BlocProvider<DoctorCubit>(
+        create: (_) => DoctorCubit(repo),
+        child: MaterialApp(
+            home: ChatThreadPage(
+                chat: ChatDto(
+                    id: 'c',
+                    patientName: 'Patient Test Account',
+                    expiresAt: DateTime.now()
+                        .toUtc()
+                        .add(const Duration(hours: 24))
+                        .toIso8601String(),
+                    locked: false,
+                    modality: 'CHAT')))));
+    await tester.pumpAndSettle();
+    expect(find.text('Hello, I received your message.'), findsOneWidget);
+    repo.holdReload = Completer<List<MessageDto>>();
+    await tester.enterText(find.byType(TextField).last, 'See you soon');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send message'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(repo.sends, 1);
+    expect(repo.reloads, greaterThan(0), reason: 'the reload is under way');
+    expect(find.text('Hello, I received your message.'), findsOneWidget,
+        reason: 'still on screen while it reloads');
+    repo.holdReload!.complete(const <MessageDto>[]);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox());
+  });
+}
+
+class _SlowReloadRepository extends VisualChatRepository {
+  Completer<List<MessageDto>>? holdReload;
+  Future<List<MessageDto>> allMessages() => super.messages('c');
+  @override
+  Future<List<MessageDto>> messages(String id) =>
+      holdReload?.future ?? super.messages(id);
+
+  int sends = 0, reloads = 0;
+
+  /// The reload after a send asks only for newer messages.
+  @override
+  Future<List<MessageDto>> newerMessages(String id, MessageDto after) {
+    reloads++;
+    return holdReload?.future ?? Future.value(const <MessageDto>[]);
+  }
+
+  @override
+  Future<Json> sendMessage(String id, String content) async {
+    sends++;
+    return {
+      'id': 'sent-1',
+      'content': content,
+      'sent_at': '2026-10-16T00:02:00Z',
+      'sender_id': 'doctor-user'
+    };
+  }
 }

@@ -14,6 +14,8 @@ import '../modules/patient_modules.dart';
 import 'reminder_models.dart';
 import 'reminder_services.dart';
 import 'reminders_cubit.dart';
+import '../../../core/widgets/empty_art.dart';
+import '../../../core/widgets/success_check.dart';
 
 /// Icon, tint and localized copy for a reminder category.
 class ReminderCategoryStyle {
@@ -116,11 +118,15 @@ class RemindersPage extends StatefulWidget {
       required this.nav,
       required this.userId,
       this.store,
-      this.scheduler});
+      this.scheduler,
+      this.clock});
   final PatientShellNav nav;
   final String userId;
   final ReminderStore? store;
   final ReminderScheduler? scheduler;
+
+  /// The time source (tests); the device clock by default.
+  final DateTime Function()? clock;
   @override
   State<RemindersPage> createState() => _RemindersPageState();
 }
@@ -130,10 +136,28 @@ class _RemindersPageState extends State<RemindersPage>
   RemindersCubit? _cubit;
   int _tab = 0;
 
+  /// Rebuilds at each minute boundary while the app is in front, so
+  /// "rings in ..." and the Upcoming/Past split follow the clock while the
+  /// screen stays open (bug audit F29: both froze at the last rebuild).
+  Timer? _minute;
+
+  void _tickEachMinute() {
+    _minute?.cancel();
+    final now = (widget.clock ?? DateTime.now)();
+    final toNext = const Duration(minutes: 1) -
+        Duration(seconds: now.second, milliseconds: now.millisecond);
+    _minute = Timer(toNext, () {
+      if (!mounted) return;
+      setState(() {});
+      _tickEachMinute();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _tickEachMinute();
   }
 
   /// Coming back from the system "Alarms & reminders" page: show the new
@@ -142,6 +166,10 @@ class _RemindersPageState extends State<RemindersPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_cubit?.refreshAlarmAccess());
+      setState(() {});
+      _tickEachMinute();
+    } else {
+      _minute?.cancel();
     }
   }
 
@@ -152,26 +180,43 @@ class _RemindersPageState extends State<RemindersPage>
         userId: widget.userId,
         store: widget.store ?? SecureReminderStore(),
         scheduler: widget.scheduler ?? LocalReminderScheduler(),
-        text: reminderAlertText(AppLocalizations.of(context)))
+        text: reminderAlertText(AppLocalizations.of(context)),
+        clock: widget.clock)
       ..load();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _minute?.cancel();
     _cubit?.close();
     super.dispose();
   }
 
   Future<void> _create() async {
-    await Navigator.of(context).push(
+    final saved = await Navigator.of(context).push<bool>(
         MaterialPageRoute(builder: (_) => CreateReminderPage(cubit: _cubit!)));
     if (mounted) setState(() => _tab = 0);
+    if (saved == true) _saved();
   }
 
   Future<void> _edit(Reminder r) async {
-    await Navigator.of(context).push(MaterialPageRoute(
+    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => CreateReminderPage(cubit: _cubit!, existing: r)));
+    if (saved == true) _saved();
+  }
+
+  /// The success moment (premium layer A4).
+  void _saved() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+        content: Row(children: [
+          const SuccessCheck(size: 28, ring: Color(0xFF7FD3A8)),
+          const SizedBox(width: 10),
+          Expanded(child: Text(AppLocalizations.of(context).reminderSavedNote)),
+        ])));
   }
 
   Future<void> _delete(Reminder r) async {
@@ -207,7 +252,8 @@ class _RemindersPageState extends State<RemindersPage>
             final now = _cubit!.now;
             final list = _tab == 0 ? state.upcoming(now) : state.past(now);
             return ListView(
-                padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
+                padding: clearBottomBar(
+                    context, const EdgeInsets.fromLTRB(20, 6, 20, 24)),
                 children: [
                   AfyaSegmentedTabs(
                       expand: true,
@@ -258,6 +304,7 @@ class _RemindersPageState extends State<RemindersPage>
                   else if (list.isEmpty)
                     AfyaUnavailableNote(
                         icon: Icons.notifications_none_rounded,
+                        character: AfyaCharacter.girl,
                         title: _tab == 0
                             ? l.remindersEmptyUpcomingTitle
                             : l.remindersEmptyPastTitle,
@@ -585,7 +632,7 @@ class _CreateReminderPageState extends State<CreateReminderPage> {
             enabled: true));
     if (!mounted) return;
     if (ok) {
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(true);
     } else {
       setState(() {
         _saving = false;
@@ -803,7 +850,7 @@ class _Header extends StatelessWidget {
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(title,
                   style: const TextStyle(
-                      fontSize: 23,
+                      fontSize: 24,
                       height: 1.15,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -.3,
@@ -1099,4 +1146,8 @@ class _Choice extends StatelessWidget {
 ReminderAlertText reminderAlertText(AppLocalizations l) => ReminderAlertText(
     channelName: l.reminderChannelName,
     doneLabel: l.reminderAlarmDone,
-    snoozeLabel: l.reminderAlarmSnooze);
+    snoozeLabel: l.reminderAlarmSnooze,
+    upcomingChannelName: l.reminderUpcomingChannel,
+    upcomingTitle: l.reminderUpcomingTitle,
+    ringsAtTemplate: l.reminderUpcomingBody('{time}'),
+    locale: l.localeName);

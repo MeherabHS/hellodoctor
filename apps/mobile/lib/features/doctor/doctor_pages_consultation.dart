@@ -156,7 +156,10 @@ class _ConsultationState extends State<ConsultationPage> {
     if (loading) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    if (error != null) {
+    // The full error page only when nothing is saved: saved details stay
+    // on screen with the error above them, which is what makes them useful
+    // offline (bug audit Care L2: any error hid them).
+    if (error != null && summary == null) {
       return Scaffold(
           appBar: AppBar(title: const Text('Consultation Notes')),
           body: ErrorPanel(error!, onRetry: load));
@@ -189,14 +192,14 @@ class _ConsultationState extends State<ConsultationPage> {
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                        color: DoctorTokens.noticeBg,
+                        color: c.care.noticeBg,
                         borderRadius: BorderRadius.circular(12)),
-                    child: const Text(
+                    child: Text(
                         'Record the consultation outcome below. Written clinical notes, diagnosis, plan and follow-up cannot be saved in the app yet.',
                         style: TextStyle(
                             fontSize: 13.5,
                             height: 1.4,
-                            color: DoctorTokens.fieldText))),
+                            color: c.care.fieldText))),
                 const SizedBox(height: 14),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   OutlinedButton.icon(
@@ -226,11 +229,11 @@ class _ConsultationState extends State<ConsultationPage> {
                 ]),
                 const SizedBox(height: 12),
                 if (offline || doctorOffline)
-                  const Padding(
-                      padding: EdgeInsets.only(bottom: 8),
+                  Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
                       child: Text(
                           'Internet connection is required to complete this consultation.',
-                          style: TextStyle(color: DoctorTokens.danger))),
+                          style: TextStyle(color: c.care.danger))),
                 SizedBox(
                     width: double.infinity,
                     child: FilledButton(

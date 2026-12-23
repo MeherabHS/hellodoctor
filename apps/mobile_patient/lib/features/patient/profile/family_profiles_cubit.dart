@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/l10n/app_words.dart';
 import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/network/api_client.dart';
@@ -128,7 +129,10 @@ class FamilyProfilesCubit extends Cubit<FamilyProfilesState> {
         loading: false,
         refreshing: false,
         offline: cached.isNotEmpty && _isOfflineError(e),
-        error: _message(e, 'Unable to load your family profiles.'),
+        error: _message(
+            e,
+            say((t) => t.errFamilyLoad,
+                'Unable to load your family profiles.')),
       ));
     } finally {
       _refreshInFlight = false;
@@ -183,7 +187,10 @@ class FamilyProfilesCubit extends Cubit<FamilyProfilesState> {
       if (isClosed) return null;
       emit(state.copyWith(
           creating: false,
-          createError: _message(e, 'Unable to add this dependent.')));
+          createError: _message(
+              e,
+              say((t) => t.dependentAddError,
+                  'Unable to add this dependent.'))));
       return null;
     }
   }

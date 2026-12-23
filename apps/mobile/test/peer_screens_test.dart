@@ -265,10 +265,15 @@ class _FakeNotifications extends NotificationRepository {
       : super(ApiClient(dio: Dio()), deviceIdStore: _MemoryStore());
   final List<NotificationDto> items;
   final read = <String>[];
+  int unreadChecks = 0;
   @override
   Future<List<NotificationDto>> list({int? offset, int? limit}) async => items;
   @override
-  Future<int> unreadCount() async => items.where((n) => !n.isRead).length;
+  Future<int> unreadCount() async {
+    unreadChecks++;
+    return items.where((n) => !n.isRead).length;
+  }
+
   @override
   Future<void> markRead(String id) async => read.add(id);
 }
@@ -656,6 +661,29 @@ void main() {
     expect(find.text('Support Request Details'), findsOneWidget);
   });
 
+  // Bug audit Care H4 (2026-12-22): Peer Navigators had only the in-app
+  // list; nothing checked for new notifications to show on the phone.
+  testWidgets('the peer app keeps checking for new notifications',
+      (tester) async {
+    _phone(tester);
+    // The poll runs while the app is in front.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final notes = _FakeNotifications(const []);
+    await tester
+        .pumpWidget(_host(PeerApp(repo: _FakeRepo(), notifications: notes)));
+    await tester.pumpAndSettle();
+    final first = notes.unreadChecks;
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pump(const Duration(minutes: 1));
+    expect(notes.unreadChecks, greaterThan(first),
+        reason: 'checks again while signed in');
+    // Leaving the peer app stops the checks.
+    await tester.pumpWidget(const SizedBox());
+    final after = notes.unreadChecks;
+    await tester.pump(const Duration(minutes: 3));
+    expect(notes.unreadChecks, after);
+  });
+
   testWidgets('notifications: empty state', (tester) async {
     _phone(tester);
     await tester.pumpWidget(_host(PeerNotificationsPage(
@@ -729,6 +757,7 @@ void main() {
     _phone(tester, height: 4000);
     await tester.pumpWidget(_host(PeerRegistrationPage(repo: _FakeRepo())));
     await tester.pumpAndSettle();
+    await _toWork(tester);
     expect(find.text('Peer Navigator Terms'), findsOneWidget);
     expect(find.text('Peer Navigator Privacy Notice'), findsOneWidget);
     expect(
@@ -745,6 +774,7 @@ void main() {
     await tester.pumpWidget(_host(PeerRegistrationPage(
         repo: _FakeRepo(), onOpenPage: (p) => opened.add(p.path))));
     await tester.pumpAndSettle();
+    await _toWork(tester);
     expect(find.textContaining('afyamkononi.app'), findsNothing);
     expect(find.textContaining('By registering you agree'), findsNothing);
     const cases = [
@@ -791,6 +821,7 @@ void main() {
     _phone(tester, height: 4000);
     await tester.pumpWidget(_host(PeerRegistrationPage(repo: _FakeRepo())));
     await tester.pumpAndSettle();
+    await _toWork(tester);
     await tester.tap(find.text('Select your location (required)'));
     await tester.pumpAndSettle();
     final items = find.byType(DropdownMenuItem<String>);
@@ -810,12 +841,8 @@ void main() {
     await tester.pumpWidget(_host(PeerRegistrationPage(repo: repo)));
     await tester.pumpAndSettle();
     expect(find.textContaining('(Optional)', findRichText: true), findsNothing);
+    await _toWork(tester);
     final fields = find.byType(TextField);
-    await tester.enterText(fields.at(0), 'Neema Kamau');
-    await tester.enterText(fields.at(1), 'neema@example.test');
-    await tester.enterText(fields.at(2), '0712345678');
-    await tester.enterText(fields.at(3), 'Abcdefg1!');
-    await tester.enterText(fields.at(4), 'Abcdefg1!');
     await tester.tap(find.text('Select your location (required)'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Siaya').last);
@@ -827,11 +854,49 @@ void main() {
     expect(find.text('Enter your facility or organization.'), findsOneWidget);
     expect(repo.registrations, isEmpty);
 
-    await tester.enterText(fields.at(5), 'Siaya County Referral Hospital');
+    await tester.enterText(fields.at(0), 'Siaya County Referral Hospital');
     await tester.tap(find.text('Register as Peer Navigator').last);
     await tester.pumpAndSettle();
     expect(repo.registrations, [
       {'county': 'Siaya', 'organization': 'Siaya County Referral Hospital'}
     ]);
   });
+
+  // Product owner (2026-12-23): two screens like the Patient sign-up. A
+  // problem on the account step keeps the form there, and Back from step 2
+  // keeps what was typed.
+  testWidgets('sign-up: two screens, and Back keeps what was typed',
+      (tester) async {
+    _phone(tester, height: 4000);
+    await tester.pumpWidget(_host(PeerRegistrationPage(repo: _FakeRepo())));
+    await tester.pumpAndSettle();
+    expect(find.text('Step 1 of 2'), findsOneWidget);
+    expect(find.text("Let's get started"), findsOneWidget);
+    expect(find.text('Peer Navigator Terms'), findsNothing);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter your full name.'), findsOneWidget);
+    expect(find.text('Step 1 of 2'), findsOneWidget);
+
+    await _toWork(tester);
+    expect(find.text('Step 2 of 2'), findsOneWidget);
+    expect(find.text('Almost there!'), findsOneWidget);
+    expect(find.text('Peer Navigator Terms'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('Step 1 of 2'), findsOneWidget);
+    expect(find.text('Neema Kamau'), findsOneWidget);
+  });
+}
+
+/// Fills the account step with valid values and opens step 2.
+Future<void> _toWork(WidgetTester tester) async {
+  final fields = find.byType(TextField);
+  await tester.enterText(fields.at(0), 'Neema Kamau');
+  await tester.enterText(fields.at(1), 'neema@example.test');
+  await tester.enterText(fields.at(2), '0712345678');
+  await tester.enterText(fields.at(3), 'Abcdefg1!');
+  await tester.enterText(fields.at(4), 'Abcdefg1!');
+  await tester.tap(find.text('Continue'));
+  await tester.pumpAndSettle();
 }

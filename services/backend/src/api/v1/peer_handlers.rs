@@ -370,6 +370,25 @@ async fn own_profile(
     Ok(profile)
 }
 
+/// Refuses a Peer Navigator whose account is not approved (pending, rejected
+/// or suspended): they may still read, never act (bug audit backend 7: a
+/// suspended peer could still message, send photos, refer, complete a
+/// session and join its call). Other roles pass.
+pub(crate) async fn require_active_peer(
+    state: &AppState,
+    ctx: &AuthContext,
+) -> Result<(), AppError> {
+    if ctx.role != UserRole::Peer {
+        return Ok(());
+    }
+    if own_profile(state, ctx).await?.approval_status != "APPROVED" {
+        return Err(AppError::Forbidden(
+            "Your Peer Navigator account is not active.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// `GET /peer/profile` — includes the approval status, so the Care app can
 /// show the "waiting for approval" gate.
 pub async fn get_profile(
@@ -1128,7 +1147,9 @@ pub async fn create_request(
     }
     let id = Uuid::new_v4();
     let display = peer_display_name(&profile.full_name);
-    let age = peer_age_range(profile.date_of_birth, Utc::now().date_naive());
+    // The age band on Kenya's date (bug audit backend 14).
+    let today = crate::domain::kenya_time::kenya_today(Utc::now());
+    let age = peer_age_range(profile.date_of_birth, today);
     peer_repo::insert_request(
         &mut *tx,
         id,
@@ -1280,6 +1301,7 @@ pub async fn decide_request(
 ) -> Result<axum::response::Response, AppError> {
     abac::authorize(&ctx, Action::PeerSelf)?;
     if action == "complete" {
+        require_active_peer(&state, &ctx).await?;
         return complete_request(&state, &ctx, id)
             .await
             .map(IntoResponse::into_response);

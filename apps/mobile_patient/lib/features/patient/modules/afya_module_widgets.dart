@@ -1,5 +1,8 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/theme/patient_glass.dart';
+import '../../../core/widgets/empty_art.dart';
+import '../../../core/widgets/glass.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/tokens.dart';
@@ -50,7 +53,17 @@ class AfyaModuleScaffold extends StatelessWidget {
       );
 }
 
-/// Pill tabs: the active one is solid green, the others are soft white pills.
+/// [base] plus the room the glass bottom bar takes. Module screens scroll
+/// under the bar (the scaffold's `extendBody` adds its height to the body's
+/// bottom padding); a list with its own fixed padding must add it too, or its
+/// last controls stay hidden under the bar (bug audit F1).
+EdgeInsets clearBottomBar(BuildContext context, EdgeInsets base) =>
+    base.copyWith(bottom: base.bottom + MediaQuery.paddingOf(context).bottom);
+
+/// Pill tabs. Equal-width switches (Active / Past) are one glass capsule
+/// like the bottom bar, the chosen side a green-tinted glass (premium layer
+/// M2, 2026-12-22). Content-width pills keep the solid green active pill on
+/// glass neighbours.
 class AfyaSegmentedTabs extends StatelessWidget {
   const AfyaSegmentedTabs(
       {super.key,
@@ -67,13 +80,66 @@ class AfyaSegmentedTabs extends StatelessWidget {
   final bool expand;
   @override
   Widget build(BuildContext context) {
+    final g = context.glass;
+    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (expand) {
+      return Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+            color: g.nav,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: g.navLine)),
+        child: Row(children: [
+          for (var i = 0; i < labels.length; i++)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: i == selected,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    onTap: () => onSelected(i),
+                    borderRadius: BorderRadius.circular(999),
+                    child: AnimatedContainer(
+                      duration: Duration(milliseconds: still ? 0 : 200),
+                      curve: Curves.easeOut,
+                      constraints: const BoxConstraints(minHeight: 44),
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                          color:
+                              i == selected ? g.selected : Colors.transparent,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                              color: i == selected
+                                  ? g.selectedLine
+                                  : Colors.transparent)),
+                      child: Text(labels[i],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: i == selected
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                              color:
+                                  i == selected ? g.selectedText : g.navText)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ]),
+      );
+    }
+
     Widget tab(int i) {
       final on = i == selected;
       return Container(
         decoration: BoxDecoration(
-            color: on ? PatientTokens.primary : PatientTokens.surface,
+            color: on ? PatientTokens.primary : g.card,
             borderRadius: BorderRadius.circular(12),
-            boxShadow: on ? null : PatientTokens.softShadow),
+            border: on ? null : Border.all(color: g.cardLine)),
         child: Material(
           color: Colors.transparent,
           borderRadius: BorderRadius.circular(12),
@@ -97,14 +163,6 @@ class AfyaSegmentedTabs extends StatelessWidget {
       );
     }
 
-    if (expand) {
-      return Row(children: [
-        for (var i = 0; i < labels.length; i++) ...[
-          if (i > 0) const SizedBox(width: 10),
-          Expanded(child: tab(i)),
-        ]
-      ]);
-    }
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       clipBehavior: Clip.none,
@@ -133,19 +191,15 @@ class AfyaCard extends StatelessWidget {
   final bool shadow;
   final EdgeInsets padding;
   @override
-  Widget build(BuildContext context) => Container(
-        decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: shadow ? PatientTokens.softShadow : null),
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
-          child: InkWell(
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(14),
-              child: Padding(padding: padding, child: child)),
-        ),
+  Widget build(BuildContext context) => GlassCard(
+        // White cards become clear glass; coloured ones keep their colour as
+        // tinted glass.
+        tint:
+            color == PatientTokens.surface ? null : color.withValues(alpha: .7),
+        radius: 16,
+        padding: padding,
+        onTap: onTap,
+        child: child,
       );
 }
 
@@ -162,13 +216,23 @@ class AfyaInfoCard extends StatelessWidget {
   final String title, body;
   final Color background, accent;
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
-        decoration: BoxDecoration(
-            color: background, borderRadius: BorderRadius.circular(14)),
+  Widget build(BuildContext context) => GlassCard(
+        // Tinted glass, the icon on a small badge (the lock on privacy
+        // notes).
+        tint: background.withValues(alpha: .72),
+        radius: 16,
+        padding: const EdgeInsets.fromLTRB(14, 14, 16, 16),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, color: accent, size: 26),
-          const SizedBox(width: 14),
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: .7),
+                border: Border.all(color: accent.withValues(alpha: .25))),
+            child: Icon(icon, color: accent, size: 21),
+          ),
+          const SizedBox(width: 12),
           Expanded(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -201,7 +265,9 @@ class AfyaPillButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final Color color;
   @override
-  Widget build(BuildContext context) => SizedBox(
+  Widget build(BuildContext context) => Pressable(
+      enabled: onPressed != null,
+      child: SizedBox(
         width: double.infinity,
         child: FilledButton.icon(
           onPressed: onPressed,
@@ -219,7 +285,7 @@ class AfyaPillButton extends StatelessWidget {
                   fontSize: 15,
                   fontWeight: FontWeight.w700)),
         ),
-      );
+      ));
 }
 
 /// Green check and a line of text (panels 8 and 11).
@@ -244,25 +310,37 @@ class AfyaCheckRow extends StatelessWidget {
 /// Centred note for a tab or section whose feature has no backend yet.
 class AfyaUnavailableNote extends StatelessWidget {
   const AfyaUnavailableNote(
-      {super.key, required this.icon, this.title, required this.body});
+      {super.key,
+      required this.icon,
+      this.title,
+      required this.body,
+      this.character});
   final IconData icon;
   final String? title;
   final String body;
+
+  /// One of [AfyaCharacter]: draws the empty-state picture (premium layer
+  /// R2) instead of the plain icon.
+  final String? character;
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 36),
+        padding: EdgeInsets.symmetric(
+            horizontal: 12, vertical: character == null ? 36 : 20),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          AfyaIconTile(
-              icon: icon,
-              color: PatientTokens.navInactive,
-              background: PatientTokens.surfaceSubtle,
-              size: 64),
+          if (character != null)
+            EmptyArt(character: character!, icon: icon)
+          else
+            AfyaIconTile(
+                icon: icon,
+                color: PatientTokens.navInactive,
+                background: PatientTokens.surfaceSubtle,
+                size: 64),
           if (title != null) ...[
             const SizedBox(height: 16),
             Text(title!,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                    fontSize: 16,
+                    fontSize: 17,
                     fontWeight: FontWeight.w800,
                     color: PatientTokens.text)),
           ],
@@ -341,32 +419,47 @@ class AfyaCharacterCard extends StatelessWidget {
   final Color background;
   final Color? panel;
   final double height;
+  // Premium layer B1 (2026-12-22): a tinted glass card, a faint glow
+  // behind the character.
   @override
-  Widget build(BuildContext context) => Container(
-        height: height,
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-            color: background, borderRadius: BorderRadius.circular(14)),
-        child: Stack(alignment: Alignment.bottomCenter, children: [
-          if (panel != null)
-            Positioned(
-                top: 14,
-                bottom: 0,
-                child: Container(
-                    width: height * .92,
+  Widget build(BuildContext context) => GlassCard(
+        tint: background.withValues(alpha: .72),
+        radius: 18,
+        padding: EdgeInsets.zero,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: SizedBox(
+            height: height,
+            child: Stack(alignment: Alignment.bottomCenter, children: [
+              const Positioned.fill(
+                child: DecoratedBox(
                     decoration: BoxDecoration(
-                        color: panel,
-                        borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(14))))),
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Image.asset('assets/illustrations/$name.webp',
-                fit: BoxFit.contain,
-                alignment: Alignment.bottomCenter,
-                filterQuality: FilterQuality.medium,
-                excludeFromSemantics: true),
+                        gradient: RadialGradient(
+                            center: Alignment(0, .15),
+                            radius: .75,
+                            colors: [Color(0xCCFFFFFF), Color(0x00FFFFFF)]))),
+              ),
+              if (panel != null)
+                Positioned(
+                    top: 14,
+                    bottom: 0,
+                    child: Container(
+                        width: height * .92,
+                        decoration: BoxDecoration(
+                            color: panel!.withValues(alpha: .75),
+                            borderRadius: const BorderRadius.vertical(
+                                top: Radius.circular(14))))),
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Image.asset('assets/illustrations/$name.webp',
+                    fit: BoxFit.contain,
+                    alignment: Alignment.bottomCenter,
+                    filterQuality: FilterQuality.medium,
+                    excludeFromSemantics: true),
+              ),
+            ]),
           ),
-        ]),
+        ),
       );
 }
 

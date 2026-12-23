@@ -42,20 +42,25 @@ const AGE_GROUPS=[{id:'u18',get label(){return tr('ui.under18')},min:0,max:17},{
 
 export function initialsOf(name:string){return name.split(/\s+/).filter(Boolean).map(w=>w[0]).join('').slice(0,2).toUpperCase()||'P';}
 
-export function PatientsDirectory({patients,onOpen}:{patients:PatientRecordItem[];onOpen:(key:string)=>void}){
+/** `topSearch` is the header's search box; it narrows the list together with
+ *  the page's own search (bug audit AW-11: it used to do nothing here). */
+export function PatientsDirectory({patients,onOpen,topSearch=''}:{patients:PatientRecordItem[];onOpen:(key:string)=>void;topSearch?:string}){
   const [search,setSearch]=useState('');const [gender,setGender]=useState('');const [ageGroup,setAgeGroup]=useState('');const [activity,setActivity]=useState<''|Activity>('');const [offset,setOffset]=useState(0);
   // Activity is judged against the time the directory was opened.
   const [now]=useState(()=>Date.now());
   const genders=useMemo(()=>[...new Set(patients.map(p=>p.gender).filter((g):g is string=>Boolean(g)))].sort(),[patients]);
   // Indexed once per list: name, patient ID (with or without "#PT-").
   const index=useMemo(()=>buildSearchIndex(patients,p=>[p.name,p.id,p.backendId]),[patients]);
-  const rows=useMemo(()=>searchIndex(index,search).filter(p=>{
+  const rows=useMemo(()=>{const top=new Set(searchIndex(index,topSearch));return searchIndex(index,search).filter(p=>{
+    if(!top.has(p))return false;
     if(gender&&p.gender!==gender)return false;
     if(ageGroup){const g=AGE_GROUPS.find(a=>a.id===ageGroup)!;const age=ageFrom(p.dateOfBirth,now);if(age===null||age<g.min||age>g.max)return false;}
     if(activity&&activityOf(p,now)!==activity)return false;
     return true;
-  }).sort((a,b)=>(b.lastConsultAt??'').localeCompare(a.lastConsultAt??'')||a.name.localeCompare(b.name)),[index,search,gender,ageGroup,activity,now]);
-  const page=rows.slice(offset,offset+PAGE);
+  }).sort((a,b)=>(b.lastConsultAt??'').localeCompare(a.lastConsultAt??'')||a.name.localeCompare(b.name));},[index,search,topSearch,gender,ageGroup,activity,now]);
+  // A header search can shrink the list below the current page.
+  const start=offset<rows.length?offset:0;
+  const page=rows.slice(start,start+PAGE);
   const active=patients.filter(p=>activityOf(p,now)==='active').length;
   const video=patients.reduce((s,p)=>s+(p.videoVisits??0),0);const chat=patients.reduce((s,p)=>s+(p.chatSessions??0),0);
   const reset=(f:()=>void)=>{f();setOffset(0);};
@@ -90,7 +95,7 @@ export function PatientsDirectory({patients,onOpen}:{patients:PatientRecordItem[
         </table>
         {!page.length&&<EmptyState title={patients.length?tr('ui2.noPatientsMatchTheseFilters'):tr('ui2.noPatientsYet')}>{patients.length?tr('ui2.tryAnotherSearchOrFilter'):tr('ui2.patientsAppearHereOnceTheyRegister')}</EmptyState>}
       </div>
-      <Pagination offset={offset} pageSize={PAGE} total={rows.length} onChange={setOffset}/>
+      <Pagination offset={start} pageSize={PAGE} total={rows.length} onChange={setOffset}/>
     </section>
   </div>;
 }

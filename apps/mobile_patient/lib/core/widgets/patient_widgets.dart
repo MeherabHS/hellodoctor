@@ -4,6 +4,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../l10n/app_localizations.dart';
 import '../theme/tokens.dart';
+import 'empty_art.dart';
+import 'glass.dart';
 import '../utils/time_format.dart';
 
 class PatientCard extends StatelessWidget {
@@ -14,11 +16,8 @@ class PatientCard extends StatelessWidget {
   final Widget child;
   final EdgeInsets padding;
   @override
-  Widget build(BuildContext c) => Card(
-      shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(PatientTokens.cardRadius),
-          side: const BorderSide(color: PatientTokens.border)),
-      child: Padding(padding: padding, child: child));
+  Widget build(BuildContext c) => GlassCard(
+      padding: padding, radius: PatientTokens.cardRadius, child: child);
 }
 
 class StatusChip extends StatelessWidget {
@@ -50,12 +49,12 @@ class PatientPageHeader extends StatelessWidget {
   final VoidCallback? onRefresh;
   final List<Widget> actions;
   @override
+  // Sits on the frosted page like every other header (owner report
+  // 2026-12-23: the solid white band and its line on My consultations,
+  // Health Records and Articles broke the frosted look).
   Widget build(BuildContext context) => Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
-      decoration: const BoxDecoration(
-          color: PatientTokens.surface,
-          border: Border(bottom: BorderSide(color: PatientTokens.border))),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         // Shown only on a pushed route; a tab root has nothing to pop.
         if (Navigator.of(context).canPop())
@@ -447,15 +446,23 @@ class EmptyState extends StatelessWidget {
       {super.key,
       required this.icon,
       required this.title,
-      required this.message});
+      required this.message,
+      this.character});
   final IconData icon;
   final String title, message;
+
+  /// One of [AfyaCharacter]: draws the empty-state picture instead of the
+  /// plain icon.
+  final String? character;
   @override
   Widget build(BuildContext context) => Center(
       child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, color: PatientTokens.textSub, size: 30),
+            if (character != null)
+              EmptyArt(character: character!, icon: icon)
+            else
+              Icon(icon, color: PatientTokens.textSub, size: 30),
             const SizedBox(height: 12),
             Text(title, style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 5),

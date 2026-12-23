@@ -318,4 +318,30 @@ void main() {
     expect(find.textContaining('APT-OLD'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  // F6 (bug audit 2026-12-22): a failed first load left an error screen with
+  // no way to try again.
+  testWidgets('a failed load offers Retry, which loads the records',
+      (tester) async {
+    final repo = _FailOnceVaultRepository();
+    await tester.pumpWidget(_harness(repo));
+    await tester.pumpAndSettle();
+    final retry = find.widgetWithText(TextButton, 'Retry');
+    expect(retry, findsOneWidget);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(repo.calls, 2);
+    expect(retry, findsNothing);
+  });
+}
+
+class _FailOnceVaultRepository extends _FakeVaultRepository {
+  _FailOnceVaultRepository() : super(const []);
+  int calls = 0;
+  @override
+  Future<List<PatientDocumentDto>> documents({String? profileId}) async {
+    calls++;
+    if (calls == 1) throw const ApiException(500, 'Server error.');
+    return const [];
+  }
 }

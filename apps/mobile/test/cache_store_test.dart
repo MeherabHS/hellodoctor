@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:dio/dio.dart';
+import 'package:hellodoctor_mobile/features/doctor/doctor_repository.dart';
 import 'package:hellodoctor_mobile/core/cache/doctor_cache_store.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
 
@@ -96,5 +98,22 @@ void main() {
     final second = DoctorCacheStore(store);
     await second.initializeScope(jwtFor('doctor-b'));
     expect(await second.read('wallet'), isNull);
+  });
+
+  // Bug audit Care L14 (2026-12-22): the snapshot's "last updated" was the
+  // newest saved part, so a just-saved profile made an old queue look
+  // current. It is the oldest part shown.
+  test('the saved snapshot reports its oldest part', () async {
+    final store = MemoryStore();
+    final cache = DoctorCacheStore(store);
+    await cache.initializeScope('doctor-a');
+    await cache.write('queue', [], ttl: const Duration(minutes: 5));
+    final queueSavedAt = (await cache.read('queue'))!.cachedAt;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await cache.write('profile', {'full_name': 'Dr. Test'},
+        ttl: const Duration(hours: 12));
+    final repo = DoctorRepository(ApiClient(dio: Dio()), cache: cache);
+    final snapshot = await repo.cachedSnapshot();
+    expect(snapshot.lastUpdatedAt, queueSavedAt);
   });
 }

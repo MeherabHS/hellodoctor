@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/l10n/app_words.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/network/api_client.dart';
 import 'booking_models.dart';
@@ -159,18 +160,23 @@ class BookingCubit extends Cubit<BookingState> {
         loadingSlots: false,
         slotsError: e is ApiException
             ? e.userMessage
-            : 'Unable to load available slots.',
+            : say((t) => t.errSlotsLoad, 'Unable to load available slots.'),
       ));
     }
   }
 
+  // While a booking is being confirmed the choice is fixed (bug audit F3:
+  // a tap mid-confirm changed or cleared the slot being booked).
   void selectDate(DateTime date) {
-    if (state.selectedDate == date) return;
+    if (state.submitting || state.selectedDate == date) return;
     emit(state.copyWith(selectedDate: date, selectedSlotId: null));
   }
 
-  void selectSlot(String slotId) =>
-      emit(state.copyWith(selectedSlotId: slotId));
+  void selectSlot(String slotId) {
+    if (state.submitting) return;
+    emit(state.copyWith(selectedSlotId: slotId));
+  }
+
   void setChiefComplaint(String value) =>
       emit(state.copyWith(chiefComplaint: value));
 
@@ -198,7 +204,8 @@ class BookingCubit extends Cubit<BookingState> {
         submitting: false,
         submitError: e is ApiException
             ? e.userMessage
-            : 'Unable to complete this booking.',
+            : say((t) => t.errBookingComplete,
+                'Unable to complete this booking.'),
       ));
       return false;
     }
@@ -217,8 +224,9 @@ class BookingCubit extends Cubit<BookingState> {
       if (isClosed) return false;
       emit(state.copyWith(
         uploading: false,
-        uploadError:
-            e is ApiException ? e.userMessage : 'Unable to upload these files.',
+        uploadError: e is ApiException
+            ? e.userMessage
+            : say((t) => t.intakeUploadError, 'Unable to upload these files.'),
       ));
       return false;
     }

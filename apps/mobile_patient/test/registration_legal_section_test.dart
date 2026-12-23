@@ -153,12 +153,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(link);
     await tester.pumpAndSettle();
-  }
-
-  Future<void> fillValidFields(WidgetTester tester) async {
+    // Step 1 (about you), then Continue: the documents are on step 2.
     await tester.enterText(field('Full name'), 'Patient Z');
-    await tester.enterText(field('Phone number'), '0712345678');
-    await tester.enterText(field('Email address'), 'patient.z@example.com');
     await tester.ensureVisible(field('Date of birth'));
     await tester.pumpAndSettle();
     await tester.tap(field('Date of birth'));
@@ -167,6 +163,19 @@ void main() {
     await tester.pumpAndSettle();
     await tester.ensureVisible(field('Address'));
     await tester.enterText(field('Address'), 'Kilimani, Nairobi');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final next = find.byKey(const ValueKey('register-continue'));
+    await tester.ensureVisible(next);
+    await tester.pumpAndSettle();
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+  }
+
+  /// Step 2's fields (step 1 was filled when the form opened).
+  Future<void> fillValidFields(WidgetTester tester) async {
+    await tester.enterText(field('Phone number'), '0712345678');
+    await tester.enterText(field('Email address'), 'patient.z@example.com');
     await tester.enterText(field('Create password'), 'PatientPassword!2026');
     await tester.enterText(field('Confirm password'), 'PatientPassword!2026');
   }
@@ -305,12 +314,25 @@ void main() {
     await openForm(tester);
     await fillValidFields(tester);
     await tickAll(tester);
-    // Gender is one tap on its option.
+    // Back to step 1: gender is one tap on its option; nothing typed on
+    // step 2 is lost going back and forth.
+    final back = find.byKey(const ValueKey('register-back-to-about'));
+    await tester.ensureVisible(back);
+    await tester.pumpAndSettle();
+    await tester.tap(back);
+    await tester.pumpAndSettle();
     final male = find.byKey(const ValueKey('gender-MALE'));
     await tester.ensureVisible(male);
     await tester.pumpAndSettle();
     await tester.tap(male);
     await tester.pump();
+    final next = find.byKey(const ValueKey('register-continue'));
+    await tester.ensureVisible(next);
+    await tester.pumpAndSettle();
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field('Phone number')).controller!.text,
+        '0712345678');
     await tapCreateAccount(tester);
     final register =
         requests.where((r) => r.path == '/auth/patient/register').toList();

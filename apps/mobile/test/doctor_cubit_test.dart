@@ -182,4 +182,65 @@ void main() {
     expect(cubit.state.error, contains('Internet connection'));
     await cubit.close();
   });
+
+  // Bug audit Care M2 (2026-12-22): every refresh first showed the cached
+  // copy, whose consultations are never actionable, so Start/Join switched
+  // off at each 30 s refresh and stayed off when a refresh failed.
+  test('a refresh keeps the live, actionable queue on screen', () async {
+    const live = AppointmentDto(
+        id: 'a1',
+        status: 'CONFIRMED',
+        lifecycle: 'UPCOMING',
+        queueActionable: true);
+    final repo = StubDoctorRepository()
+      ..cachedSnapshotValue = const CachedDoctorSnapshot(queue: [
+        AppointmentDto(
+            id: 'a1',
+            status: 'CONFIRMED',
+            lifecycle: 'UPCOMING',
+            queueActionable: false)
+      ])
+      ..queueResponse = (Completer<List<AppointmentDto>>()..complete([live]));
+    final cubit = DoctorCubit(repo);
+    addTearDown(cubit.close);
+    await cubit.loadQueue();
+    bool actionable() =>
+        (cubit.state.queue.single as AppointmentDto).queueActionable;
+    expect(actionable(), isTrue);
+
+    repo.queueResponse = Completer<List<AppointmentDto>>();
+    final refreshing = cubit.loadQueue();
+    await Future<void>.delayed(Duration.zero);
+    expect(actionable(), isTrue, reason: 'not replaced by the cached copy');
+
+    repo.queueResponse!.completeError(Exception('offline'));
+    await refreshing;
+    expect(actionable(), isTrue, reason: 'a failed refresh keeps it');
+  });
+
+  // Bug audit Care L10 (2026-12-22): after the regular refresh put the list
+  // back to its first 100, "Load more" continued after the deepest page
+  // loaded before, so conversations in between never showed.
+  test('Load more after a refresh continues from the second page', () async {
+    final cubit = DoctorCubit(_ManyChatsRepository());
+    addTearDown(cubit.close);
+    await cubit.loadAll();
+    await cubit.refreshChats(older: true);
+    await cubit.refreshChats(older: true);
+    expect(cubit.state.chats, hasLength(300));
+    await cubit.loadAll(); // the regular refresh: first page only
+    expect(cubit.state.chats, hasLength(100));
+    await cubit.refreshChats(older: true);
+    final ids = cubit.state.chats.cast<ChatDto>().map((c) => c.id).toList();
+    expect(ids, hasLength(200));
+    expect(ids, contains('chat-150'), reason: 'nothing skipped');
+  });
+}
+
+class _ManyChatsRepository extends StubDoctorRepository {
+  @override
+  Future<List<ChatDto>> chats({int limit = 25, int offset = 0}) async => [
+        for (var i = offset; i < offset + limit && i < 400; i++)
+          ChatDto(id: 'chat-$i')
+      ];
 }

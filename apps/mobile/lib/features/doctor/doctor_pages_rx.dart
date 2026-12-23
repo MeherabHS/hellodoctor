@@ -164,7 +164,7 @@ class _RxCorrectionDialogState extends State<_RxCorrectionDialog> {
               child: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(
                 'The prescription for ${widget.patient ?? 'this patient'} cannot be changed. Your note is shown to the patient with it and they are notified.',
-                style: const TextStyle(color: DoctorTokens.textSub)),
+                style: TextStyle(color: context.care.textSub)),
             const SizedBox(height: 12),
             TextField(
                 controller: controller,
@@ -227,6 +227,32 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
 
   /// Consultations dispatched from this screen instance.
   final Set<String> _dispatched = {};
+
+  /// Pages of the open consultation already on the server, from an earlier
+  /// visit that ended before the dispatch finished (the app was closed, or
+  /// the doctor left). They are dispatched with "Finish Dispatch" instead of
+  /// being photographed again (bug audit Care H2).
+  int _onServer = 0;
+
+  /// Asks the server what is already uploaded for [a]; best effort.
+  Future<void> _loadServerPages(AppointmentDto a) async {
+    try {
+      final count =
+          await context.read<DoctorCubit>().repo.uploadedRxPages(a.id);
+      if (mounted && appointment?.id == a.id) {
+        setState(() => _onServer = count);
+      }
+    } catch (_) {}
+  }
+
+  void _open(AppointmentDto a) {
+    appointment = a;
+    _onServer = 0;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_loadServerPages(a));
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -234,8 +260,8 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     if (initial != null && !rxDispatchAllowed(initial)) {
       decidedNotice = true;
       _ineligibleReason = rxBlockedReason(initial);
-    } else {
-      appointment = initial;
+    } else if (initial != null) {
+      _open(initial);
     }
     WidgetsBinding.instance.addObserver(this);
     // The list keeps itself current: deadlines tick, and consultations that
@@ -371,7 +397,7 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
 
   Future<void> dispatch() async {
     if (dispatching) return;
-    if (pages.isEmpty) {
+    if (pages.isEmpty && _onServer == 0) {
       showMessage(context, 'Capture or attach a prescription page first.');
       return;
     }
@@ -425,6 +451,55 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
   /// of returning to the picker.
   bool get _openedForOne => widget.initialAppointment != null && !decidedNotice;
 
+  /// Pages are uploading or the dispatch is finishing. Leaving now dropped
+  /// the remaining pages, left the consultation open, and sending again
+  /// later duplicated pages (bug audit Care H2), so the screen stays.
+  bool get _sending =>
+      dispatching || pages.any((p) => p.status == _PageStatus.uploading);
+
+  /// Some pages are on the server but the prescription is not dispatched:
+  /// the server cannot list them back, so leaving loses track of them.
+  bool get _partlySent =>
+      appointment != null &&
+      (_onServer > 0 || pages.any((p) => p.status == _PageStatus.done));
+
+  /// Back from the capture step: wait while sending, confirm before leaving
+  /// pages that are sent but not dispatched, else leave as before.
+  Future<void> _leaveCapture() async {
+    if (_sending) {
+      showMessage(context,
+          'Sending the prescription. Stay on this screen until it finishes.');
+      return;
+    }
+    if (_partlySent) {
+      final leave = await showDialog<bool>(
+          context: context,
+          builder: (d) => AlertDialog(
+                title: const Text('Leave without dispatching?'),
+                content: const Text(
+                    'Some pages are already sent, but the prescription is not '
+                    'dispatched and the consultation stays open. Tap Dispatch '
+                    'to finish; leaving means sending the pages again later.'),
+                actions: [
+                  TextButton(
+                      key: const ValueKey('rx-leave-stay'),
+                      onPressed: () => Navigator.pop(d, false),
+                      child: const Text('Stay')),
+                  TextButton(
+                      key: const ValueKey('rx-leave-confirm'),
+                      onPressed: () => Navigator.pop(d, true),
+                      child: const Text('Leave')),
+                ],
+              ));
+      if (leave != true || !mounted) return;
+    }
+    if (appointment == null || _openedForOne) {
+      Navigator.pop(context);
+    } else {
+      _backToPicker();
+    }
+  }
+
   /// Leaves the capture step for the picker. Unsent pages are discarded (and
   /// their files removed), the same as choosing another consultation did.
   void _backToPicker() {
@@ -448,7 +523,7 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     final a = appointment!;
     final receipt = _RxReceipt(
         patient: a.patientName ?? 'the patient',
-        pages: pages.length,
+        pages: _onServer + pages.length,
         at: DateTime.now(),
         lateRx: a.status == 'COMPLETED',
         outcome: a.clinicalOutcome);
@@ -522,14 +597,14 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     return PopScope(
         // From the capture step, back returns to the picker (unless the
         // screen was opened for this one consultation).
-        canPop: !onCapture || _openedForOne,
+        canPop: !_sending && !_partlySent && (!onCapture || _openedForOne),
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) _backToPicker();
+          if (!didPop) unawaited(_leaveCapture());
         },
         child: SafeArea(
             bottom: false,
             child: Scaffold(
-                backgroundColor: DoctorTokens.bg,
+                backgroundColor: c.care.bg,
                 body: Column(children: [
                   _RxTopBar(actions: _notificationBellActions(c)),
                   Expanded(
@@ -597,11 +672,11 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
                 text: _ineligibleReason),
           ],
           const SizedBox(height: 18),
-          const Text('Select Consultation',
+          Text('Select Consultation',
               style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
-                  color: DoctorTokens.navy)),
+                  color: c.care.navy)),
           const SizedBox(height: 10),
           TextField(
               onChanged: (v) => setState(() => _search = v),
@@ -611,14 +686,13 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
                   prefixIcon: const Icon(Icons.search, size: 20),
                   isDense: true,
                   filled: true,
-                  fillColor: DoctorTokens.surface,
+                  fillColor: c.care.surface,
                   border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: DoctorTokens.border)),
+                      borderSide: BorderSide(color: c.care.border)),
                   enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
-                      borderSide:
-                          const BorderSide(color: DoctorTokens.border)))),
+                      borderSide: BorderSide(color: c.care.border)))),
           const SizedBox(height: 10),
           SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -634,11 +708,11 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
               ])),
           const SizedBox(height: 12),
           if (shown.isEmpty)
-            const Padding(
-                padding: EdgeInsets.symmetric(vertical: 28),
+            Padding(
+                padding: const EdgeInsets.symmetric(vertical: 28),
                 child: Text('No consultations here.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: DoctorTokens.textSub)))
+                    style: TextStyle(color: c.care.textSub)))
           else
             for (final e in shown) ...[
               _RxConsultationTile(
@@ -683,7 +757,7 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
             onPressed: candidate == null
                 ? null
                 : () => setState(() {
-                      appointment = candidate;
+                      _open(candidate);
                       decidedNotice = false;
                     }),
             style: FilledButton.styleFrom(
@@ -713,15 +787,15 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
                 tooltip: 'Back',
                 onPressed: () => Navigator.of(context).maybePop(),
                 icon: const Icon(Icons.arrow_back_ios_new, size: 20),
-                color: DoctorTokens.navy),
-            const Expanded(
+                color: c.care.navy),
+            Expanded(
                 child: Text('Smart Rx Scanner & Dispatch',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        color: DoctorTokens.navy))),
+                        color: c.care.navy))),
           ]),
           Padding(
               padding: const EdgeInsets.only(left: 8),
@@ -755,20 +829,29 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
                         icon: Icons.warning_amber_rounded,
                         tone: _RxNoteTone.warning,
                         text: 'Changing consultation clears pages and notes.'),
+                    // Pages from an earlier visit that did not finish.
+                    if (_onServer > 0) ...[
+                      const SizedBox(height: 10),
+                      _RxNote(
+                          key: const ValueKey('rx-on-server'),
+                          icon: Icons.cloud_done_outlined,
+                          tone: _RxNoteTone.brand,
+                          text: _onServer == 1
+                              ? '1 page is already sent for this consultation. Tap Finish Dispatch to send it to the patient, or add more pages.'
+                              : '$_onServer pages are already sent for this consultation. Tap Finish Dispatch to send them to the patient, or add more pages.'),
+                    ],
                     const SizedBox(height: 18),
-                    const Row(children: [
+                    Row(children: [
                       Expanded(
                           child: Text('Capture Pages (Max 5)',
                               style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w800,
-                                  color: DoctorTokens.navy))),
-                      Icon(Icons.info_outline,
-                          size: 15, color: DoctorTokens.slate),
-                      SizedBox(width: 4),
+                                  color: c.care.navy))),
+                      Icon(Icons.info_outline, size: 15, color: c.care.slate),
+                      const SizedBox(width: 4),
                       Text('Handwritten Rx only',
-                          style: TextStyle(
-                              fontSize: 12, color: DoctorTokens.slate)),
+                          style: TextStyle(fontSize: 12, color: c.care.slate)),
                     ]),
                     const SizedBox(height: 10),
                     Row(children: [
@@ -819,44 +902,41 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
                     Row(children: [
                       Expanded(
                           child: Text.rich(TextSpan(
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w700,
-                                  color: DoctorTokens.fieldText),
+                                  color: c.care.fieldText),
                               children: [
                             TextSpan(
                                 text: '${pages.length}/$_maxRxPages pages'),
                             if (failedCount > 0)
                               TextSpan(
                                   text: ' · $failedCount failed',
-                                  style: const TextStyle(
-                                      color: DoctorTokens.danger))
+                                  style: TextStyle(color: c.care.danger))
                             else if (doneCount > 0)
                               TextSpan(text: ' · $doneCount sent'),
                           ]))),
-                      const Text('(Max 5 pages)',
-                          style: TextStyle(
-                              fontSize: 12, color: DoctorTokens.textSub)),
+                      Text('(Max 5 pages)',
+                          style:
+                              TextStyle(fontSize: 12, color: c.care.textSub)),
                     ]),
                     const SizedBox(height: 16),
                     ValueListenableBuilder<TextEditingValue>(
                         valueListenable: notes,
                         builder: (_, value, __) => Row(children: [
-                              const Expanded(
+                              Expanded(
                                   child: Text.rich(TextSpan(children: [
-                                TextSpan(
+                                const TextSpan(
                                     text: 'Advice for the Patient ',
                                     style:
                                         TextStyle(fontWeight: FontWeight.w800)),
                                 TextSpan(
                                     text: '(Optional)',
-                                    style:
-                                        TextStyle(color: DoctorTokens.slate)),
+                                    style: TextStyle(color: c.care.slate)),
                               ]))),
                               Text('${value.text.characters.length}/1000',
-                                  style: const TextStyle(
-                                      fontSize: 12,
-                                      color: DoctorTokens.textSub)),
+                                  style: TextStyle(
+                                      fontSize: 12, color: c.care.textSub)),
                             ])),
                     const SizedBox(height: 8),
                     TextField(
@@ -870,15 +950,13 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
                             hintText: 'e.g. Take after meals with warm water…',
                             counterText: '',
                             filled: true,
-                            fillColor: DoctorTokens.surface,
+                            fillColor: c.care.surface,
                             border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                borderSide: const BorderSide(
-                                    color: DoctorTokens.border)),
+                                borderSide: BorderSide(color: c.care.border)),
                             enabledBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                borderSide: const BorderSide(
-                                    color: DoctorTokens.border)))),
+                                borderSide: BorderSide(color: c.care.border)))),
                     if (profile != null) ...[
                       const SizedBox(height: 12),
                       _RxPadCard(profile: profile),
@@ -903,8 +981,9 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
   Widget _dispatchButton() {
     final failedCount =
         pages.where((p) => p.status == _PageStatus.failed).length;
-    final allDone =
-        pages.isNotEmpty && pages.every((p) => p.status == _PageStatus.done);
+    final allDone = pages.isEmpty
+        ? _onServer > 0
+        : pages.every((p) => p.status == _PageStatus.done);
     // allDone means every page is stored but completion did not go through
     // yet (the screen resets on success).
     final (IconData icon, String label) = allDone
@@ -975,6 +1054,12 @@ const _rxPurple = Color(0xFF6D28D9);
 const _rxPurpleLight = Color(0xFFEDE9FE);
 const _rxGreenSoft = Color(0xFFE7F5EE);
 
+/// Dark counterparts of this file's own colours (light values unchanged).
+extension on CareColors {
+  Color get rxPurpleLight => pick(_rxPurpleLight, CareDark.purpleContainer);
+  Color get rxGreenSoft => pick(_rxGreenSoft, CareDark.highlightSoft);
+}
+
 String _rxInitials(String? name) {
   final parts = (name ?? '')
       .trim()
@@ -1041,7 +1126,7 @@ class _RxTopBar extends StatelessWidget {
         child: Row(children: [
           const AfyaLogoMark(size: 36),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
@@ -1052,9 +1137,9 @@ class _RxTopBar extends StatelessWidget {
                     style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w800,
-                        color: DoctorTokens.navy)),
+                        color: c.care.navy)),
                 Text('Doctor App',
-                    style: TextStyle(fontSize: 12, color: DoctorTokens.slate)),
+                    style: TextStyle(fontSize: 12, color: c.care.slate)),
               ])),
           ...actions,
           const SizedBox(width: 4),
@@ -1068,8 +1153,8 @@ class _RxTopBar extends StatelessWidget {
                       width: 34,
                       height: 34,
                       alignment: Alignment.center,
-                      decoration: const BoxDecoration(
-                          color: DoctorTokens.primary, shape: BoxShape.circle),
+                      decoration: BoxDecoration(
+                          color: c.care.primary, shape: BoxShape.circle),
                       child: Text(_rxInitials(profile?.name),
                           style: const TextStyle(
                               fontSize: 12,
@@ -1087,21 +1172,20 @@ class _RxHero extends StatelessWidget {
             width: 56,
             height: 56,
             decoration: BoxDecoration(
-                color: DoctorTokens.primary,
-                borderRadius: BorderRadius.circular(16)),
+                color: c.care.primary, borderRadius: BorderRadius.circular(16)),
             child: const Icon(Icons.photo_camera_outlined,
                 color: Colors.white, size: 30)),
         const SizedBox(width: 14),
-        const Expanded(
+        Expanded(
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Smart Rx',
               style: TextStyle(
                   fontSize: 24,
                   fontWeight: FontWeight.w800,
-                  color: DoctorTokens.navy)),
+                  color: c.care.navy)),
           Text('Scanner & Dispatch',
-              style: TextStyle(fontSize: 16, color: DoctorTokens.fieldText)),
+              style: TextStyle(fontSize: 16, color: c.care.fieldText)),
         ])),
       ]);
 }
@@ -1109,21 +1193,22 @@ class _RxHero extends StatelessWidget {
 enum _RxNoteTone { brand, warning, info, neutral, plain }
 
 class _RxNote extends StatelessWidget {
-  const _RxNote({required this.icon, required this.text, required this.tone});
+  const _RxNote(
+      {super.key, required this.icon, required this.text, required this.tone});
   final IconData icon;
   final String text;
   final _RxNoteTone tone;
   @override
   Widget build(BuildContext c) {
     final (Color bg, Color fg) = switch (tone) {
-      _RxNoteTone.brand => (_rxGreenSoft, DoctorTokens.primaryDark),
+      _RxNoteTone.brand => (c.care.rxGreenSoft, c.care.primaryDark),
       _RxNoteTone.warning => (
-          DoctorTokens.warningLight,
-          const Color(0xFFB45309)
+          c.care.warningLight,
+          c.care.pick(const Color(0xFFB45309), CareDark.onWarning)
         ),
-      _RxNoteTone.info => (DoctorTokens.infoLight, DoctorTokens.info),
-      _RxNoteTone.neutral => (DoctorTokens.surfaceSubtle, DoctorTokens.slate),
-      _RxNoteTone.plain => (Colors.transparent, DoctorTokens.slate),
+      _RxNoteTone.info => (c.care.infoLight, c.care.info),
+      _RxNoteTone.neutral => (c.care.surfaceSubtle, c.care.slate),
+      _RxNoteTone.plain => (Colors.transparent, c.care.slate),
     };
     return Container(
         padding: EdgeInsets.symmetric(
@@ -1136,10 +1221,8 @@ class _RxNote extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
               child: Text(text,
-                  style: const TextStyle(
-                      fontSize: 12.5,
-                      height: 1.4,
-                      color: DoctorTokens.fieldText))),
+                  style: TextStyle(
+                      fontSize: 12.5, height: 1.4, color: c.care.fieldText))),
         ]));
   }
 }
@@ -1157,16 +1240,15 @@ class _RxFilterChip extends StatelessWidget {
       child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
           decoration: BoxDecoration(
-              color: selected ? DoctorTokens.primary : DoctorTokens.surface,
+              color: selected ? c.care.primary : c.care.surface,
               borderRadius: BorderRadius.circular(DoctorTokens.chipRadius),
               border: Border.all(
-                  color:
-                      selected ? DoctorTokens.primary : DoctorTokens.border)),
+                  color: selected ? c.care.primaryInk : c.care.border)),
           child: Text(label,
               style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
-                  color: selected ? Colors.white : DoctorTokens.fieldText))));
+                  color: selected ? Colors.white : c.care.fieldText))));
 }
 
 class _RxChip extends StatelessWidget {
@@ -1199,12 +1281,12 @@ class _RxAvatar extends StatelessWidget {
           height: size,
           alignment: Alignment.center,
           decoration:
-              const BoxDecoration(color: _rxGreenSoft, shape: BoxShape.circle),
+              BoxDecoration(color: c.care.rxGreenSoft, shape: BoxShape.circle),
           child: Text(_rxInitials(appointment.patientName),
               style: TextStyle(
                   fontSize: size * .34,
                   fontWeight: FontWeight.w800,
-                  color: DoctorTokens.primaryDark))));
+                  color: c.care.primaryDark))));
 }
 
 class _RxConsultationTile extends StatelessWidget {
@@ -1227,19 +1309,20 @@ class _RxConsultationTile extends StatelessWidget {
     final List<Widget> chips = switch (kind) {
       _RxKind.locked => const [],
       _RxKind.awaiting => [
-          const _RxChip(
-              'Completed', DoctorTokens.slate, DoctorTokens.surfaceSubtle),
+          _RxChip('Completed', c.care.slate, c.care.surfaceSubtle),
           if (hours != null) ...[
             const SizedBox(height: 4),
-            _RxChip(hours <= 1 ? '< 1 h left' : '$hours h left', _rxPurple,
-                _rxPurpleLight),
+            _RxChip(
+                hours <= 1 ? '< 1 h left' : '$hours h left',
+                c.care.pick(_rxPurple, CareDark.onPurple),
+                c.care.rxPurpleLight),
           ],
         ],
     };
     return Opacity(
         opacity: locked ? .62 : 1,
         child: Material(
-            color: locked ? DoctorTokens.surfaceSubtle : DoctorTokens.surface,
+            color: locked ? c.care.surfaceSubtle : c.care.surface,
             borderRadius: BorderRadius.circular(14),
             child: InkWell(
                 onTap: onTap,
@@ -1249,9 +1332,7 @@ class _RxConsultationTile extends StatelessWidget {
                     decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
-                            color: selected
-                                ? DoctorTokens.primary
-                                : DoctorTokens.border,
+                            color: selected ? c.care.primaryInk : c.care.border,
                             width: selected ? 1.6 : 1)),
                     child: Row(children: [
                       _RxAvatar(appointment: a, api: api),
@@ -1263,10 +1344,10 @@ class _RxConsultationTile extends StatelessWidget {
                             Text(a.patientName ?? 'Patient',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w800,
-                                    color: DoctorTokens.navy)),
+                                    color: c.care.navy)),
                             const SizedBox(height: 3),
                             Row(children: [
                               Icon(
@@ -1274,7 +1355,7 @@ class _RxConsultationTile extends StatelessWidget {
                                       ? Icons.chat_bubble_outline
                                       : Icons.videocam_outlined,
                                   size: 15,
-                                  color: DoctorTokens.slate),
+                                  color: c.care.slate),
                               const SizedBox(width: 5),
                               Flexible(
                                   child: Text(
@@ -1282,21 +1363,21 @@ class _RxConsultationTile extends StatelessWidget {
                                           ? 'Chat Consultation'
                                           : 'Video Consultation',
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           fontSize: 12.5,
-                                          color: DoctorTokens.fieldText))),
+                                          color: c.care.fieldText))),
                             ]),
                             const SizedBox(height: 3),
                             Row(children: [
-                              const Icon(Icons.schedule,
-                                  size: 14, color: DoctorTokens.slate),
+                              Icon(Icons.schedule,
+                                  size: 14, color: c.care.slate),
                               const SizedBox(width: 5),
                               Flexible(
                                   child: Text(rxWhen(a.start),
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           fontSize: 12.5,
-                                          color: DoctorTokens.fieldText))),
+                                          color: c.care.fieldText))),
                             ]),
                           ])),
                       const SizedBox(width: 8),
@@ -1304,17 +1385,17 @@ class _RxConsultationTile extends StatelessWidget {
                         SizedBox(
                             width: 112,
                             child: Row(children: [
-                              const Icon(Icons.lock_outline,
-                                  size: 18, color: DoctorTokens.slate),
+                              Icon(Icons.lock_outline,
+                                  size: 18, color: c.care.slate),
                               const SizedBox(width: 6),
                               Expanded(
                                   child: Text(
                                       a.clinicalOutcome == 'COMPLETED_WITH_RX'
                                           ? 'Sent. Tap to add a correction note.'
                                           : 'Already recorded and cannot be changed.',
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           fontSize: 11.5,
-                                          color: DoctorTokens.slate))),
+                                          color: c.care.slate))),
                             ]))
                       else ...[
                         // Capped so the patient details keep room on narrow
@@ -1333,9 +1414,7 @@ class _RxConsultationTile extends StatelessWidget {
                             selected
                                 ? Icons.radio_button_checked
                                 : Icons.radio_button_unchecked,
-                            color: selected
-                                ? DoctorTokens.primary
-                                : DoctorTokens.border,
+                            color: selected ? c.care.primaryInk : c.care.border,
                             size: 24),
                       ],
                     ])))));
@@ -1348,11 +1427,10 @@ class _RxOfflineBanner extends StatelessWidget {
   Widget build(BuildContext c) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-          color: DoctorTokens.roseLight,
-          borderRadius: BorderRadius.circular(12)),
-      child: const Row(children: [
-        Icon(Icons.wifi_off, color: DoctorTokens.danger, size: 22),
-        SizedBox(width: 10),
+          color: c.care.roseLight, borderRadius: BorderRadius.circular(12)),
+      child: Row(children: [
+        Icon(Icons.wifi_off, color: c.care.danger, size: 22),
+        const SizedBox(width: 10),
         Expanded(
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1360,11 +1438,11 @@ class _RxOfflineBanner extends StatelessWidget {
               style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w800,
-                  color: DoctorTokens.danger)),
-          SizedBox(height: 2),
+                  color: c.care.danger)),
+          const SizedBox(height: 2),
           Text(
               "You're offline. Connect to the internet and retry failed pages.",
-              style: TextStyle(fontSize: 12, color: DoctorTokens.fieldText)),
+              style: TextStyle(fontSize: 12, color: c.care.fieldText)),
         ])),
       ]));
 }
@@ -1381,25 +1459,23 @@ class _RxPatientCard extends StatelessWidget {
         flex: flex,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(label,
-              style: const TextStyle(
-                  fontSize: 10,
-                  letterSpacing: .4,
-                  color: DoctorTokens.textSub)),
+              style: TextStyle(
+                  fontSize: 10, letterSpacing: .4, color: c.care.textSub)),
           const SizedBox(height: 2),
           Text(value,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 12.5,
                   height: 1.3,
                   fontWeight: FontWeight.w700,
-                  color: DoctorTokens.navy)),
+                  color: c.care.navy)),
         ]));
     return Container(
         decoration: BoxDecoration(
-            color: DoctorTokens.surface,
+            color: c.care.surface,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: DoctorTokens.border)),
+            border: Border.all(color: c.care.border)),
         child: Column(children: [
           Padding(
               padding: const EdgeInsets.all(12),
@@ -1414,24 +1490,25 @@ class _RxPatientCard extends StatelessWidget {
                     '#${appointment.number ?? (appointment.id.length > 8 ? appointment.id.substring(0, 8) : appointment.id)}',
                     flex: 5),
               ])),
-          const Divider(height: 1, color: DoctorTokens.border),
+          Divider(height: 1, color: c.care.border),
           InkWell(
               onTap: onHistory,
               borderRadius:
                   const BorderRadius.vertical(bottom: Radius.circular(14)),
-              child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                   child: Row(children: [
                     Icon(Icons.folder_open_outlined,
-                        size: 19, color: DoctorTokens.primaryDark),
-                    SizedBox(width: 10),
+                        size: 19, color: c.care.primaryDark),
+                    const SizedBox(width: 10),
                     Expanded(
                         child: Text('Patient Case History',
                             style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w700,
-                                color: DoctorTokens.primaryDark))),
-                    Icon(Icons.chevron_right, color: DoctorTokens.primaryDark),
+                                color: c.care.primaryDark))),
+                    Icon(Icons.chevron_right, color: c.care.primaryDark),
                   ]))),
         ]));
   }
@@ -1450,7 +1527,7 @@ class _RxSourceTile extends StatelessWidget {
   Widget build(BuildContext c) => Opacity(
       opacity: onTap == null ? .5 : 1,
       child: Material(
-          color: _rxGreenSoft,
+          color: c.care.rxGreenSoft,
           borderRadius: BorderRadius.circular(14),
           child: InkWell(
               onTap: onTap,
@@ -1459,20 +1536,19 @@ class _RxSourceTile extends StatelessWidget {
                   padding:
                       const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
                   child: Column(children: [
-                    Icon(icon, color: DoctorTokens.primaryDark, size: 28),
+                    Icon(icon, color: c.care.primaryDark, size: 28),
                     const SizedBox(height: 6),
                     Text(label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w800,
-                            color: DoctorTokens.navy)),
+                            color: c.care.navy)),
                     Text(hint,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 11, color: DoctorTokens.slate)),
+                        style: TextStyle(fontSize: 11, color: c.care.slate)),
                   ])))));
 }
 
@@ -1488,34 +1564,20 @@ class _RxPageSlot extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final (Color border, Color label, String text) = switch (page.status) {
-      _PageStatus.done => (
-          DoctorTokens.primary,
-          DoctorTokens.fieldText,
-          'Sent'
-        ),
-      _PageStatus.uploading => (
-          DoctorTokens.info,
-          DoctorTokens.info,
-          'Uploading…'
-        ),
+      _PageStatus.done => (c.care.primaryInk, c.care.fieldText, 'Sent'),
+      _PageStatus.uploading => (c.care.info, c.care.info, 'Uploading…'),
       _PageStatus.failed => (
-          DoctorTokens.danger,
-          DoctorTokens.danger,
+          c.care.danger,
+          c.care.danger,
           'Failed\nTap to retry'
         ),
-      _PageStatus.pending => (
-          DoctorTokens.border,
-          DoctorTokens.info,
-          'Pending…'
-        ),
+      _PageStatus.pending => (c.care.border, c.care.info, 'Pending…'),
     };
     final Widget badge = switch (page.status) {
       _PageStatus.done =>
-        const Icon(Icons.check_circle, color: DoctorTokens.primary, size: 22),
-      _PageStatus.failed =>
-        const Icon(Icons.error, color: DoctorTokens.danger, size: 22),
-      _PageStatus.pending =>
-        const Icon(Icons.schedule, color: DoctorTokens.info, size: 22),
+        Icon(Icons.check_circle, color: c.care.primaryInk, size: 22),
+      _PageStatus.failed => Icon(Icons.error, color: c.care.danger, size: 22),
+      _PageStatus.pending => Icon(Icons.schedule, color: c.care.info, size: 22),
       _PageStatus.uploading => SizedBox(
           width: 34,
           height: 34,
@@ -1524,14 +1586,14 @@ class _RxPageSlot extends StatelessWidget {
                 strokeWidth: 3,
                 // Real byte progress once known; indeterminate before.
                 value: page.progress,
-                color: DoctorTokens.info,
-                backgroundColor: Colors.white),
+                color: c.care.info,
+                backgroundColor: c.care.surface),
             if (page.progress != null)
               Text('${(page.progress! * 100).round()}%',
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 9,
                       fontWeight: FontWeight.w800,
-                      color: DoctorTokens.info)),
+                      color: c.care.info)),
           ])),
     };
     final failed = page.status == _PageStatus.failed;
@@ -1549,21 +1611,19 @@ class _RxPageSlot extends StatelessWidget {
                         clipBehavior: Clip.antiAlias,
                         child: Stack(fit: StackFit.expand, children: [
                           page.isPdf
-                              ? const ColoredBox(
-                                  color: DoctorTokens.surfaceSubtle,
+                              ? ColoredBox(
+                                  color: c.care.surfaceSubtle,
                                   child: Icon(Icons.picture_as_pdf,
-                                      color: DoctorTokens.muted))
+                                      color: c.care.muted))
                               : Image.file(File(page.file.path),
                                   fit: BoxFit.cover,
                                   // A sent page's file is deleted right after
                                   // upload (PHI clean-up); show a plain tile.
                                   errorBuilder: (_, __, ___) =>
-                                      const ColoredBox(
-                                          color: DoctorTokens.surfaceSubtle)),
+                                      ColoredBox(color: c.care.surfaceSubtle)),
                           if (failed)
                             ColoredBox(
-                                color:
-                                    DoctorTokens.danger.withValues(alpha: .18)),
+                                color: c.care.danger.withValues(alpha: .18)),
                           Center(child: badge),
                         ]))),
                 if (page.status == _PageStatus.pending || failed)
@@ -1575,20 +1635,21 @@ class _RxPageSlot extends StatelessWidget {
                           customBorder: const CircleBorder(),
                           child: Container(
                               padding: const EdgeInsets.all(2),
-                              decoration: const BoxDecoration(
-                                  color: DoctorTokens.navy,
-                                  shape: BoxShape.circle),
+                              decoration: BoxDecoration(
+                                  color: c.care.navy, shape: BoxShape.circle),
                               child: Icon(Icons.close,
                                   size: 13,
-                                  color: Colors.white,
+                                  // Inverse badge: the circle turns light
+                                  // in dark mode.
+                                  color: c.care.pick(Colors.white, CareDark.bg),
                                   semanticLabel: 'Remove page ${index + 1}')))),
               ])),
           const SizedBox(height: 5),
           Text('${index + 1}',
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w800,
-                  color: DoctorTokens.navy)),
+                  color: c.care.navy)),
           Text(text,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 10.5, height: 1.25, color: label)),
@@ -1608,24 +1669,21 @@ class _RxEmptySlot extends StatelessWidget {
             aspectRatio: .86,
             child: Container(
                 decoration: BoxDecoration(
-                    color: DoctorTokens.surface,
+                    color: c.care.surface,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: DoctorTokens.border, width: 1.4)),
+                    border: Border.all(color: c.care.border, width: 1.4)),
                 child: Center(
                     child: Icon(Icons.add_circle_outline,
                         size: 26,
-                        color: onTap == null
-                            ? DoctorTokens.border
-                            : DoctorTokens.slate,
+                        color: onTap == null ? c.care.border : c.care.slate,
                         semanticLabel: 'Add page ${index + 1}')))),
         const SizedBox(height: 5),
         Text('${index + 1}',
-            style: const TextStyle(
+            style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w800,
-                color: DoctorTokens.navy)),
-        const Text('Add page',
-            style: TextStyle(fontSize: 10.5, color: DoctorTokens.slate)),
+                color: c.care.navy)),
+        Text('Add page', style: TextStyle(fontSize: 10.5, color: c.care.slate)),
       ]));
 }
 
@@ -1636,11 +1694,11 @@ class _RxPadCard extends StatelessWidget {
   Widget build(BuildContext c) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-          color: _rxGreenSoft, borderRadius: BorderRadius.circular(14)),
+          color: c.care.rxGreenSoft, borderRadius: BorderRadius.circular(14)),
       child: Row(children: [
         // Drawn as text: the app font has no "℞" glyph.
-        const Text.rich(
-            TextSpan(children: [
+        Text.rich(
+            const TextSpan(children: [
               TextSpan(
                   text: 'R',
                   style: TextStyle(fontSize: 32, fontWeight: FontWeight.w800)),
@@ -1648,7 +1706,7 @@ class _RxPadCard extends StatelessWidget {
                   text: 'x',
                   style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
             ]),
-            style: TextStyle(color: DoctorTokens.primaryDark, height: 1)),
+            style: TextStyle(color: c.care.primaryDark, height: 1)),
         const SizedBox(width: 14),
         Expanded(
             child:
@@ -1656,13 +1714,12 @@ class _RxPadCard extends StatelessWidget {
           Text(profile.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 14.5,
                   fontWeight: FontWeight.w800,
-                  color: DoctorTokens.navy)),
+                  color: c.care.navy)),
           Text('KMPDC Reg. No. ${profile.license}',
-              style: const TextStyle(
-                  fontSize: 12.5, color: DoctorTokens.fieldText)),
+              style: TextStyle(fontSize: 12.5, color: c.care.fieldText)),
         ])),
       ]));
 }
@@ -1738,23 +1795,22 @@ class _RxSubmittedDialog extends StatelessWidget {
     Widget row(IconData icon, String label, String value) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, size: 19, color: DoctorTokens.slate),
+          Icon(icon, size: 19, color: c.care.slate),
           const SizedBox(width: 10),
           SizedBox(
               width: 96,
               child: Text(label,
-                  style: const TextStyle(
-                      fontSize: 13.5, color: DoctorTokens.fieldText))),
+                  style: TextStyle(fontSize: 13.5, color: c.care.fieldText))),
           Expanded(
               child: Text(value,
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w700,
-                      color: DoctorTokens.navy))),
+                      color: c.care.navy))),
         ]));
     final t = kenyaTime(receipt.at);
     return Dialog(
-        backgroundColor: Colors.white,
+        backgroundColor: c.care.surface,
         surfaceTintColor: Colors.transparent,
         insetPadding: const EdgeInsets.symmetric(horizontal: 18),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
@@ -1764,34 +1820,32 @@ class _RxSubmittedDialog extends StatelessWidget {
               Container(
                   width: 72,
                   height: 72,
-                  decoration: const BoxDecoration(
-                      color: _rxGreenSoft, shape: BoxShape.circle),
-                  child: const Icon(Icons.check,
-                      size: 44, color: DoctorTokens.primary)),
+                  decoration: BoxDecoration(
+                      color: c.care.rxGreenSoft, shape: BoxShape.circle),
+                  child: Icon(Icons.check, size: 44, color: c.care.primaryInk)),
               const SizedBox(height: 14),
-              const Text('Prescription Submitted!',
+              Text('Prescription Submitted!',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w800,
-                      color: DoctorTokens.navy)),
+                      color: c.care.navy)),
               const SizedBox(height: 4),
               Text('Added to ${receipt.patient}’s health record.',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      fontSize: 14, color: DoctorTokens.fieldText)),
+                  style: TextStyle(fontSize: 14, color: c.care.fieldText)),
               const SizedBox(height: 16),
               Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: DoctorTokens.border)),
+                      border: Border.all(color: c.care.border)),
                   child: Column(children: [
                     row(Icons.person_outline, 'Patient', receipt.patient),
-                    const Divider(height: 1, color: DoctorTokens.border),
+                    Divider(height: 1, color: c.care.border),
                     row(Icons.layers_outlined, 'Pages Sent',
                         '${receipt.pages} page${receipt.pages == 1 ? '' : 's'}'),
-                    const Divider(height: 1, color: DoctorTokens.border),
+                    Divider(height: 1, color: c.care.border),
                     row(Icons.calendar_month_outlined, 'Date & Time',
                         'Today, ${_rxDate(receipt.at)} at ${_rxClock(t)}'),
                   ])),
@@ -1800,25 +1854,24 @@ class _RxSubmittedDialog extends StatelessWidget {
                   width: double.infinity,
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                      color: _rxGreenSoft,
+                      color: c.care.rxGreenSoft,
                       borderRadius: BorderRadius.circular(14)),
                   child: Row(children: [
-                    const Icon(Icons.check_circle,
-                        color: DoctorTokens.primary, size: 28),
+                    Icon(Icons.check_circle,
+                        color: c.care.primaryInk, size: 28),
                     const SizedBox(width: 12),
                     Expanded(
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                          const Text('Consultation status:',
+                          Text('Consultation status:',
                               style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: DoctorTokens.fieldText)),
+                                  fontSize: 12.5, color: c.care.fieldText)),
                           Text(status,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 14.5,
                                   fontWeight: FontWeight.w800,
-                                  color: DoctorTokens.navy)),
+                                  color: c.care.navy)),
                         ])),
                   ])),
               const SizedBox(height: 10),
@@ -1847,14 +1900,14 @@ class _RxSubmittedDialog extends StatelessWidget {
                     child: OutlinedButton(
                         onPressed: () => Navigator.pop(c, true),
                         style: OutlinedButton.styleFrom(
-                            side: const BorderSide(color: DoctorTokens.primary),
+                            side: BorderSide(color: c.care.primaryInk),
                             shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(14))),
-                        child: const Text('Send Another Prescription',
+                        child: Text('Send Another Prescription',
                             style: TextStyle(
                                 fontSize: 15.5,
                                 fontWeight: FontWeight.w800,
-                                color: DoctorTokens.primaryDark)))),
+                                color: c.care.primaryDark)))),
               ],
             ])));
   }

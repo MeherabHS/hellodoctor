@@ -16,6 +16,10 @@ class PersonPhotoCache {
   PersonPhotoCache._();
 
   static const _ttl = Duration(minutes: 10);
+
+  /// The clock (tests move it forward).
+  @visibleForTesting
+  static DateTime Function() now = DateTime.now;
   static final _entries = <String, (Uint8List?, DateTime)>{};
   static final _pending = <String, Future<Uint8List?>>{};
 
@@ -25,12 +29,17 @@ class PersonPhotoCache {
 
   static bool _fresh(String path) {
     final e = _entries[path];
-    return e != null && DateTime.now().difference(e.$2) < _ttl;
+    return e != null && now().difference(e.$2) < _ttl;
   }
 
   /// The cached bytes, or null when nothing (or no photo) is cached.
   static Uint8List? peek(String path) =>
       _fresh(path) ? _entries[path]!.$1 : null;
+
+  /// The last known photo, however old: enough to decide what to offer
+  /// (bug audit Care L9: after 10 minutes "Remove photo" vanished although
+  /// the photo was still there). The expiry only decides re-downloading.
+  static Uint8List? lastKnown(String path) => _entries[path]?.$1;
 
   /// Fetches [path] once per expiry window. A 404 means "no photo" and is
   /// remembered; any other failure is not, so the next build retries.
@@ -39,10 +48,10 @@ class PersonPhotoCache {
     return _pending[path] ??= () async {
       try {
         final bytes = Uint8List.fromList(await api.getBytes(path));
-        _entries[path] = (bytes, DateTime.now());
+        _entries[path] = (bytes, now());
         return bytes;
       } on ApiException catch (e) {
-        if (e.status == 404) _entries[path] = (null, DateTime.now());
+        if (e.status == 404) _entries[path] = (null, now());
         return null;
       } catch (_) {
         return null;
@@ -54,7 +63,7 @@ class PersonPhotoCache {
 
   /// Records a photo the user just saved (or removed, with null).
   static void put(String path, Uint8List? bytes) {
-    _entries[path] = (bytes, DateTime.now());
+    _entries[path] = (bytes, now());
     changes.value++;
   }
 

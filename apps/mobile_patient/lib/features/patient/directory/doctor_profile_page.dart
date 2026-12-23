@@ -58,6 +58,12 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
   late final BookingRepository _bookingRepo;
   late Future<PublicDoctorDto> _future;
   Future<List<DoctorSlotDto>>? _slotsFuture;
+
+  /// The card shows a failed load. Marked handled here too, because the
+  /// request can fail before the card starts listening, which Flutter would
+  /// otherwise report as an uncaught error.
+  Future<List<DoctorSlotDto>> _loadSlots() =>
+      _bookingRepo.slots(widget.doctorId)..ignore();
   String _tab = 'about';
   bool _favorited = false;
   late final AvailabilityRefresh _availabilityRefresh;
@@ -78,7 +84,9 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
     _future = _repo.doctor(widget.doctorId);
     _availabilityRefresh = AvailabilityRefresh(() {
       if (mounted && _tab == 'availability') {
-        setState(() => _slotsFuture = _bookingRepo.slots(widget.doctorId));
+        setState(() {
+          _slotsFuture = _loadSlots();
+        });
       }
     }, widget.connectivity);
   }
@@ -217,8 +225,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                           onTap: () {
                             setState(() {
                               _tab = 'availability';
-                              _slotsFuture =
-                                  _bookingRepo.slots(widget.doctorId);
+                              _slotsFuture = _loadSlots();
                             });
                           }),
                     ]),
@@ -228,7 +235,10 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                     else
                       _AvailabilityCard(
                           future: _slotsFuture!,
-                          onSelectSlot: () => _handleSlotTap(doctor)),
+                          onSelectSlot: () => _handleSlotTap(doctor),
+                          onRetry: () => setState(() {
+                                _slotsFuture = _loadSlots();
+                              })),
                     const SizedBox(height: 16),
                     if (doctor.supportsVideo) ...[
                       Text(AppLocalizations.of(context).consultVideo),
@@ -367,8 +377,14 @@ class _AboutCard extends StatelessWidget {
 }
 
 class _AvailabilityCard extends StatelessWidget {
-  const _AvailabilityCard({required this.future, required this.onSelectSlot});
+  const _AvailabilityCard(
+      {required this.future,
+      required this.onSelectSlot,
+      required this.onRetry});
   final Future<List<DoctorSlotDto>> future;
+
+  /// Loads the times again after a failure.
+  final VoidCallback onRetry;
 
   /// Tapping any slot in this preview starts the real booking flow (see
   /// `_DoctorProfilePageState._handleSlotTap`) — this list is not a separate,
@@ -381,6 +397,23 @@ class _AvailabilityCard extends StatelessWidget {
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
               return const SkeletonBlock(height: 60);
+            }
+            // A failed request is not "no slots" (bug audit F15).
+            if (snapshot.hasError) {
+              final error = snapshot.error;
+              return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                        error is ApiException
+                            ? error.userMessage
+                            : AppLocalizations.of(context).errSlotsLoad,
+                        style: TextStyle(color: PatientTokens.textSub)),
+                    TextButton(
+                        key: const ValueKey('doctor-slots-retry'),
+                        onPressed: onRetry,
+                        child: Text(AppLocalizations.of(context).retryButton)),
+                  ]);
             }
             final slots = snapshot.data ?? const <DoctorSlotDto>[];
             if (slots.isEmpty) {

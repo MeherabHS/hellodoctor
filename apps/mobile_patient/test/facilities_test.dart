@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -275,6 +276,47 @@ void main() {
       expect(find.byType(FacilityCard), findsOneWidget);
     });
 
+    // F21 (bug audit 2026-12-22): a failed filter change kept the previous
+    // list on screen with no error, as if it were the filtered answer.
+    testWidgets('a failed filter change shows the error, not the old list',
+        (tester) async {
+      final repo = _Repo([_json(_id1, 'Siaya County Hospital')]);
+      await tester
+          .pumpWidget(_host(FacilityDirectoryPage(repo: repo, nav: _nav)));
+      await tester.pumpAndSettle();
+      expect(find.byType(FacilityCard), findsOneWidget);
+      repo.fail = true;
+      await tester.tap(find.text('PrEP/ART'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FacilityCard), findsNothing);
+      expect(find.text('Try again'), findsOneWidget);
+      repo.fail = false;
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FacilityCard), findsOneWidget);
+      expect(repo.filters.last.serviceCodes, ['PREP', 'ART']);
+    });
+
+    // F28 (bug audit 2026-12-22): a details refresh that ended after the
+    // page closed re-armed its status timer for a page that was gone.
+    testWidgets('closing details during a refresh leaves no timer',
+        (tester) async {
+      final repo = _SlowDetailRepo([_json(_id1, 'Siaya County Hospital')]);
+      final soon = DateTime.now()
+          .toUtc()
+          .add(const Duration(minutes: 30))
+          .toIso8601String();
+      final facility = FacilityDto.fromJson(_json(_id1, 'Siaya County Hospital',
+          status: {'state': 'OPEN', 'next_change_at': soon}));
+      await tester.pumpWidget(_host(
+          FacilityDetailsPage(facility: facility, repo: repo, nav: _nav)));
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox()); // the page closes
+      repo.detailDone.completeError(Exception('offline'));
+      await tester.pump();
+      // flutter_test fails the test if a timer is still pending here.
+    });
+
     testWidgets('360 dp, text scale 1.3 and Swahili do not overflow',
         (tester) async {
       tester.view.physicalSize = const Size(360, 780);
@@ -368,4 +410,11 @@ void main() {
       }
     });
   });
+}
+
+class _SlowDetailRepo extends _Repo {
+  _SlowDetailRepo(super.pages);
+  final detailDone = Completer<FacilityDto>();
+  @override
+  Future<FacilityDto> detail(String id) => detailDone.future;
 }

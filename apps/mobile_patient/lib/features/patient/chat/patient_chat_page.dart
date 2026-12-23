@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/theme/patient_glass.dart';
 import '../../../core/network/chat_live.dart';
 import '../../../core/network/screen_refresh.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
@@ -26,6 +27,7 @@ import 'chat_cubit.dart';
 import 'chat_models.dart';
 import 'chat_repository.dart';
 import '../../../core/utils/initials.dart';
+import '../../../core/widgets/success_check.dart';
 
 /// `docs/design/prototype/index.html` view-6 — "Consultation Chat & Digital Rx". Scoped
 /// to plain-text messaging plus a real "Report Issue" grievance shortcut
@@ -53,6 +55,10 @@ class PatientChatPage extends StatefulWidget {
 class _PatientChatPageState extends State<PatientChatPage> {
   late final ChatCubit _cubit;
   final _input = TextEditingController();
+
+  /// The send button shows the success check for a moment after a send.
+  bool _justSent = false;
+  Timer? _sentTimer;
   late final ScreenRefresh _screenRefresh;
   final _acknowledged = <String>{};
   final _displayed = <String>{};
@@ -166,6 +172,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
     _live.dispose();
     _screenRefresh.dispose();
     _expiryTimer?.cancel();
+    _sentTimer?.cancel();
     _stateSubscription?.cancel();
     _cubit.close();
     _input.dispose();
@@ -174,9 +181,24 @@ class _PatientChatPageState extends State<PatientChatPage> {
 
   Future<void> _send() async {
     final text = _input.text;
-    if (text.trim().isEmpty || widget.conversation.isExpired) return;
+    // While a message is still sending, a second Send (the keyboard's key)
+    // waits; the text stays in the box (bug audit F2: it was cleared unsent).
+    if (text.trim().isEmpty ||
+        widget.conversation.isExpired ||
+        _cubit.state.sending) {
+      return;
+    }
     await _cubit.send(text);
-    if (mounted && !_cubit.state.notSent) _input.clear();
+    if (mounted && !_cubit.state.notSent) {
+      // Only what was sent is cleared; anything typed meanwhile stays.
+      if (_input.text == text) _input.clear();
+      // The success moment (premium layer A4).
+      setState(() => _justSent = true);
+      _sentTimer?.cancel();
+      _sentTimer = Timer(const Duration(milliseconds: 1100), () {
+        if (mounted) setState(() => _justSent = false);
+      });
+    }
     // Sending makes the chat active: poll fast from now, not after the idle wait.
     _screenRefresh.reschedule();
   }
@@ -315,8 +337,10 @@ class _PatientChatPageState extends State<PatientChatPage> {
                                     ? null
                                     : _cubit.loadOlder,
                                 child: Text(state.loadingOlder
-                                    ? 'Loading history...'
-                                    : 'Load earlier messages'))
+                                    ? AppLocalizations.of(context)
+                                        .chatLoadingHistory
+                                    : AppLocalizations.of(context)
+                                        .chatLoadEarlier))
                             : const SizedBox.shrink();
                       }
                       final m = state.messages[state.messages.length - 1 - i];
@@ -355,10 +379,9 @@ class _PatientChatPageState extends State<PatientChatPage> {
               BlocBuilder<ChatCubit, ChatState>(
                 builder: (context, state) => Container(
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                  decoration: const BoxDecoration(
-                      color: PatientTokens.surface,
-                      border:
-                          Border(top: BorderSide(color: PatientTokens.border))),
+                  // No fill: the bar sits on the page, so the Kenyan
+                  // beadwork ring shows through, as on every other Patient
+                  // screen (product owner, 2026-12-23: the chat was white).
                   child: Column(children: [
                     if (state.notSent)
                       Padding(
@@ -412,9 +435,10 @@ class _PatientChatPageState extends State<PatientChatPage> {
                       Expanded(
                         child: Container(
                           decoration: BoxDecoration(
-                              color: PatientTokens.surfaceSubtle,
+                              color: context.glass.card,
                               borderRadius: BorderRadius.circular(20),
-                              border: Border.all(color: PatientTokens.border)),
+                              border:
+                                  Border.all(color: context.glass.cardLine)),
                           padding: const EdgeInsets.symmetric(horizontal: 14),
                           child: TextField(
                             controller: _input,
@@ -445,7 +469,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
                       ),
                       const SizedBox(width: 8),
                       IconButton.filled(
-                          tooltip: 'Send message',
+                          tooltip: AppLocalizations.of(context).chatSendMessage,
                           onPressed: state.sending || _input.text.trim().isEmpty
                               ? null
                               : _send,
@@ -461,7 +485,9 @@ class _PatientChatPageState extends State<PatientChatPage> {
                                   height: 20,
                                   child: CircularProgressIndicator(
                                       strokeWidth: 2, color: Colors.white))
-                              : const Icon(Icons.send, size: 20)),
+                              : _justSent
+                                  ? const SuccessCheck.onGreen(size: 26)
+                                  : const Icon(Icons.send, size: 20)),
                     ]),
                   ]),
                 ),
@@ -499,11 +525,10 @@ class _ChatTopBar extends StatelessWidget {
     final initials = _initialsOf(name);
     final colors = _avatarColors(appointmentId);
     final l10n = AppLocalizations.of(context);
+    // No fill: the header sits on the page, so the beadwork ring shows
+    // through (see the input bar).
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-      decoration: const BoxDecoration(
-          color: PatientTokens.surface,
-          border: Border(bottom: BorderSide(color: PatientTokens.border))),
       child: Row(children: [
         InkWell(
           onTap: () => Navigator.of(context).maybePop(),
@@ -512,9 +537,9 @@ class _ChatTopBar extends StatelessWidget {
             width: 34,
             height: 34,
             decoration: BoxDecoration(
-                color: PatientTokens.surfaceSubtle,
+                color: context.glass.card,
                 borderRadius: BorderRadius.circular(11),
-                border: Border.all(color: PatientTokens.border)),
+                border: Border.all(color: context.glass.cardLine)),
             alignment: Alignment.center,
             child: const Icon(Icons.arrow_back, size: 18),
           ),
@@ -614,9 +639,9 @@ class _ChatIconBtn extends StatelessWidget {
                 width: 34,
                 height: 34,
                 decoration: BoxDecoration(
-                    color: PatientTokens.surfaceSubtle,
+                    color: context.glass.card,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: PatientTokens.border)),
+                    border: Border.all(color: context.glass.cardLine)),
                 alignment: Alignment.center,
                 child: Icon(icon,
                     size: 17,
@@ -703,8 +728,9 @@ class _ChatBubble extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: fromMe ? PatientTokens.primary : PatientTokens.surface,
-          border: fromMe ? null : Border.all(color: PatientTokens.border),
+          // The doctor's messages are frosted glass, not white.
+          color: fromMe ? PatientTokens.primary : context.glass.card,
+          border: fromMe ? null : Border.all(color: context.glass.cardLine),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(
@@ -719,7 +745,8 @@ class _ChatBubble extends StatelessWidget {
                   Icon(Icons.description_outlined, color: text, size: 20),
                   const SizedBox(width: 8),
                   Flexible(
-                      child: Text('Clinical image',
+                      child: Text(
+                          AppLocalizations.of(context).clinicalImageTitle,
                           style: TextStyle(
                               color: text, fontWeight: FontWeight.w600))),
                 ]),
@@ -731,7 +758,8 @@ class _ChatBubble extends StatelessWidget {
                     onPressed: onViewAttachment,
                     style: TextButton.styleFrom(
                         foregroundColor: text, minimumSize: const Size(48, 48)),
-                    child: const Text('View image')),
+                    child:
+                        Text(AppLocalizations.of(context).clinicalImageView)),
               ],
               const SizedBox(height: 4),
               Row(mainAxisSize: MainAxisSize.min, children: [

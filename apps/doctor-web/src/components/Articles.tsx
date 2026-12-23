@@ -19,7 +19,7 @@ function useCover(article: DoctorArticle | null) {
     if (!key) { setUrl(undefined); return; }
     let objectUrl = ''; let cancelled = false;
     fetch(`/api/article-cover/${key.split(':')[0]}`, { credentials: 'same-origin', cache: 'no-store' })
-      .then(async res => { if (!res.ok || cancelled) return; objectUrl = URL.createObjectURL(await res.blob()); if (!cancelled) setUrl(objectUrl); }).catch(() => {});
+      .then(async res => { if (!res.ok || cancelled) return; const blob = await res.blob(); if (cancelled) return; objectUrl = URL.createObjectURL(blob); setUrl(objectUrl); }).catch(() => {}); // created only if still needed (bug audit D18)
     return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); setUrl(undefined); };
   }, [key]);
   return url;

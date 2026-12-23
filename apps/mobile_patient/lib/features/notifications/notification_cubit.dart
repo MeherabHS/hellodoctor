@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/l10n/app_words.dart';
 import 'dart:async';
 
 import 'package:flutter/widgets.dart' show WidgetsBinding, AppLifecycleState;
@@ -160,7 +161,10 @@ class NotificationCubit extends Cubit<NotificationState> {
       emit(state.copyWith(
         loading: false,
         refreshing: false,
-        error: _message(e, 'Unable to load notifications.'),
+        error: _message(
+            e,
+            say((t) => t.errNotificationsLoad,
+                'Unable to load notifications.')),
       ));
     } finally {
       _loadInFlight = false;
@@ -219,7 +223,10 @@ class NotificationCubit extends Cubit<NotificationState> {
     } catch (e) {
       if (!isClosed) {
         emit(state.copyWith(
-            error: _message(e, 'Unable to load earlier notifications.')));
+            error: _message(
+                e,
+                say((t) => t.errNotificationsLoadOlder,
+                    'Unable to load earlier notifications.'))));
       }
     } finally {
       _olderBusy = false;
@@ -339,7 +346,12 @@ class NotificationCubit extends Cubit<NotificationState> {
     final previousUnread = state.unreadCount;
     final now = DateTime.now().toUtc();
     _readGeneration++;
-    _readLocally.addAll(state.items.map((n) => n.id));
+    // Only the ids this attempt marks, so a failure can undo exactly them
+    // (bug audit B7: they stayed "read" after a failed Mark all as read).
+    final marked = {
+      for (final n in state.items)
+        if (!n.isRead && _readLocally.add(n.id)) n.id
+    };
     emit(state.copyWith(
         busy: true,
         error: null,
@@ -353,12 +365,16 @@ class NotificationCubit extends Cubit<NotificationState> {
       emit(state.copyWith(busy: false));
       await _refreshUnreadCount();
     } catch (e) {
+      _readLocally.removeAll(marked);
       if (isClosed) return;
       emit(state.copyWith(
         busy: false,
         items: previousItems,
         unreadCount: previousUnread,
-        error: _message(e, 'Could not mark all notifications as read.'),
+        error: _message(
+            e,
+            say((t) => t.errNotificationsMarkAll,
+                'Could not mark all notifications as read.')),
       ));
     }
   }

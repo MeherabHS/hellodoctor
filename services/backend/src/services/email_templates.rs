@@ -37,17 +37,18 @@
 //! `docs/mail/previews/README.md` for the placeholder values used here and
 //! what needs confirming before activation.
 //!
-//! ## Illustrations
-//! The design brief explicitly asks not to invent an official logo, so the
-//! header uses a plain text wordmark, never an image. Hero illustrations
-//! are simple, abstract, geometric SVG placeholders in the brand palette —
-//! **not** the commissioned "diverse Kenyan and East African young adults"
-//! editorial illustrations the brief calls for, which require real
-//! artwork. `EmailAssets::none()` renders no hero image at all (the
-//! production-safe default until real, hosted artwork is approved); when a
-//! `base_url` is configured, hero images are emitted as `<img>` with
-//! descriptive `alt` text. No template's essential information ever
-//! depends on an image rendering — confirmed by this module's own
+//! ## Look (redesign approved 2026-12-22)
+//! The apps' look: a frosted mint page, a white card, the AfyaMkononi logo
+//! and wordmark, a mint hero holding the email's headline beside one of the
+//! apps' own characters inside the Kenyan beadwork ring, a bead divider and
+//! a deep green footer. Solid colours only: no gradients and no shadows,
+//! which email clients render unreliably. The pictures are PNG files (email
+//! clients do not show SVG) hosted at `EmailAssets`' base URL, normally
+//! `https://afyamkononi.app/assets/email` (the files live in
+//! `apps/afyamkononi-website/assets/email/`). `EmailAssets::none()` renders
+//! no `<img>` at all: no logo, hero or divider picture, and the email still
+//! reads completely. No template's essential information ever depends on an
+//! image rendering — confirmed by this module's own
 //! `image_disabled_readability` tests, which strip every `<img>` tag from
 //! the rendered HTML and assert the key content is still present.
 
@@ -104,11 +105,13 @@ impl RenderedEmail {
     }
 }
 
-/// Where hero illustration files live, if anywhere. `base_url` is prefixed
-/// (with a `/`) onto a per-template filename, e.g. `{base_url}/hero-welcome.svg`.
-/// `EmailAssets::none()` — the default — renders no `<img>` tag at all, which
-/// is always safe: these illustrations are purely decorative, so omitting
-/// them never loses information (see the module doc's image-disabled note).
+/// Where the email pictures live, if anywhere. `base_url` is prefixed (with
+/// a `/`) onto a file name: a template's hero (`hero-welcome.svg` is served
+/// as `{base_url}/hero-welcome.png`), the logo (`email-logo.png`) and the
+/// bead divider (`email-beads.png`). `EmailAssets::none()` — the default —
+/// renders no `<img>` tag at all, which is always safe: the pictures are
+/// purely decorative, so omitting them never loses information (see the
+/// module doc's image-disabled note).
 #[derive(Debug, Clone, Default)]
 pub struct EmailAssets {
     base_url: Option<String>,
@@ -128,10 +131,11 @@ impl EmailAssets {
         }
     }
 
-    fn image_tag(&self, file: &str, alt: &str) -> String {
+    /// One picture at a fixed display `width`; empty without a base URL.
+    fn image_tag(&self, file: &str, alt: &str, width: u32, class: &str) -> String {
         match &self.base_url {
             Some(base) => format!(
-                "<img src=\"{}/{file}\" alt=\"{}\" width=\"536\" style=\"display:block;width:100%;max-width:536px;height:auto;border:0;outline:none;text-decoration:none;\" />",
+                "<img src=\"{}/{file}\" alt=\"{}\" width=\"{width}\" class=\"{class}\" style=\"display:block;width:{width}px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none;\" />",
                 base.trim_end_matches('/'),
                 html_escape(alt),
             ),
@@ -223,16 +227,36 @@ fn fallback_doctor_name(name: &str) -> &str {
     }
 }
 
-/// Brand palette (design brief §4). Kept as named constants rather than
-/// inlined hex literals so every template draws from one reviewed set.
+/// Brand palette: the apps' colours (redesign approved 2026-12-22). Kept as
+/// named constants rather than inlined hex literals so every template draws
+/// from one reviewed set. `DEEP_TEAL` remains the templates' own heading
+/// colour; the layout restyles the heading in the hero.
 mod palette {
     pub const DEEP_TEAL: &str = "#164E59";
-    pub const VIBRANT_TEAL: &str = "#087F8C";
-    pub const MINT: &str = "#DDF5EE";
-    pub const WARM_IVORY: &str = "#FAFAF6";
-    pub const LAVENDER: &str = "#EAE7FA";
-    pub const CHARCOAL: &str = "#24343B";
+    pub const PAGE: &str = "#E9F1ED";
+    pub const CARD_LINE: &str = "#D6E8E0";
+    pub const HERO: &str = "#E3F4EC";
+    pub const GREEN: &str = "#00765A";
+    pub const NAVY: &str = "#0B2A3F";
+    pub const INK: &str = "#33485A";
+    pub const WORDMARK: &str = "#17607A";
+    pub const TAGLINE: &str = "#3F7F86";
+    pub const PANEL: &str = "#F4FAF7";
+    pub const PANEL_LINE: &str = "#D6EDE2";
+    pub const HAIRLINE: &str = "#DDEDE5";
+    pub const LABEL: &str = "#527169";
+    pub const CODE_BOX: &str = "#EEF8F3";
+    pub const CODE_LINE: &str = "#CDEBDD";
+    pub const CODE_ACCENT: &str = "#009A73";
+    pub const FOOTER: &str = "#0E3A33";
+    pub const FOOTER_TEXT: &str = "#CFE8DE";
+    pub const FOOTER_ACCENT: &str = "#A6E9C8";
+    pub const FOOTER_LINK: &str = "#8FE0B8";
+    pub const FOOTER_NOTE: &str = "#9DBDB2";
 }
+
+/// The apps' typeface where the reader has it, then email-safe fallbacks.
+const FONT: &str = "'Plus Jakarta Sans',Arial,Helvetica,sans-serif";
 
 /// One CTA button, already validated — `href` is never user input (see
 /// `EmailLinks`), so no further escaping of the URL is needed; the visible
@@ -248,9 +272,9 @@ fn cta_button_html(cta: Option<Cta<'_>>) -> String {
     match cta {
         None => String::new(),
         Some(Cta { label, href }) => format!(
-            "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:24px auto 0;\"><tr><td style=\"border-radius:9999px;background-color:{teal};\"><a href=\"{href}\" style=\"display:inline-block;padding:14px 32px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:bold;color:{ivory};text-decoration:none;border-radius:9999px;\">{label}</a></td></tr></table>",
-            teal = palette::VIBRANT_TEAL,
-            ivory = palette::WARM_IVORY,
+            "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:24px auto 0;\"><tr><td style=\"border-radius:9999px;background-color:{green};\"><a href=\"{href}\" style=\"display:inline-block;padding:14px 30px;font-family:{font};font-size:15px;font-weight:bold;color:#FFFFFF;text-decoration:none;border-radius:9999px;\">{label}&nbsp;&rarr;</a></td></tr></table>",
+            green = palette::GREEN,
+            font = FONT,
             href = href,
             label = html_escape(label),
         ),
@@ -268,18 +292,68 @@ fn cta_text(cta: Option<Cta<'_>>) -> String {
 /// template — the design brief's "date/time card"
 /// treatment generalized to any label/value list. Every value is escaped.
 fn detail_card_html(rows: &[(&str, &str)]) -> String {
-    let mut out = String::from(
-        "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:20px 0;border-collapse:collapse;\">",
+    let mut out = format!(
+        "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:16px 0 22px;border-collapse:separate;background-color:{panel};border:1px solid {line};border-radius:18px;\">",
+        panel = palette::PANEL,
+        line = palette::PANEL_LINE,
     );
-    for (label, value) in rows {
+    for (index, (label, value)) in rows.iter().enumerate() {
+        let divider = if index == 0 {
+            String::from("none")
+        } else {
+            format!("1px solid {}", palette::HAIRLINE)
+        };
         let _ = write!(
             out,
-            "<tr><td style=\"padding:10px 14px;background-color:{mint};border-bottom:1px solid #FFFFFF;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:{teal};width:45%;\">{label}</td><td style=\"padding:10px 14px;background-color:{mint};border-bottom:1px solid #FFFFFF;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:bold;color:{charcoal};\">{value}</td></tr>",
-            mint = palette::MINT,
-            teal = palette::DEEP_TEAL,
-            charcoal = palette::CHARCOAL,
+            "<tr><td style=\"padding:11px 18px;border-top:{divider};font-family:{font};font-size:13px;color:{label_color};width:45%;\">{label}</td><td style=\"padding:11px 18px;border-top:{divider};font-family:{font};font-size:14px;font-weight:bold;color:{navy};text-align:right;\">{value}</td></tr>",
+            font = FONT,
+            label_color = palette::LABEL,
+            navy = palette::NAVY,
             label = html_escape(label),
             value = html_escape(value),
+        );
+    }
+    out.push_str("</table>");
+    out
+}
+
+/// Two-by-two tiles: a bold lead and its sentence, stacking on phones.
+/// Every part is escaped.
+fn tiles_html(items: &[(&str, &str)]) -> String {
+    let mut out = String::from(
+        "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:0 0 18px;\">",
+    );
+    for pair in items.chunks(2) {
+        out.push_str("<tr>");
+        for (lead, rest) in pair {
+            let _ = write!(
+                out,
+                "<td class=\"amk-col\" width=\"50%\" valign=\"top\" style=\"padding:6px;\"><div style=\"background-color:{panel};border:1px solid {line};border-radius:16px;padding:14px;font-size:14px;line-height:1.5;\"><strong style=\"display:block;color:{green};margin-bottom:4px;\">{lead}</strong>{rest}</div></td>",
+                panel = palette::PANEL,
+                line = palette::PANEL_LINE,
+                green = palette::GREEN,
+                lead = html_escape(lead),
+                rest = html_escape(rest),
+            );
+        }
+        out.push_str("</tr>");
+    }
+    out.push_str("</table>");
+    out
+}
+
+/// Numbered steps. Each item is trusted, static template HTML (it may hold
+/// `<strong>`), never a variable.
+fn steps_html(items: &[&str]) -> String {
+    let mut out = String::from(
+        "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:0 0 6px;\">",
+    );
+    for (index, item) in items.iter().enumerate() {
+        let _ = write!(
+            out,
+            "<tr><td width=\"38\" valign=\"top\" style=\"padding:0 0 12px;\"><div style=\"width:26px;height:26px;line-height:26px;border-radius:13px;background-color:{green};color:#FFFFFF;font-size:13px;font-weight:bold;text-align:center;\">{number}</div></td><td valign=\"top\" style=\"padding:2px 0 12px;\">{item}</td></tr>",
+            green = palette::GREEN,
+            number = index + 1,
         );
     }
     out.push_str("</table>");
@@ -303,21 +377,26 @@ struct Footer<'a> {
 
 fn footer_html(footer: &Footer<'_>) -> String {
     let disclaimer = if footer.transactional_disclaimer {
-        "<div style=\"margin-top:10px;font-style:italic;color:#5B6B72;\">This is an automated transactional email. Please do not reply directly.</div>"
+        format!(
+            "<div style=\"margin-top:10px;font-style:italic;color:{note};\">This is an automated transactional email. Please do not reply directly.</div>",
+            note = palette::FOOTER_NOTE,
+        )
     } else {
-        ""
+        String::new()
     };
     format!(
-        "<tr><td style=\"background-color:{lavender};padding:24px 32px;text-align:center;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:{teal};\">\
-<div style=\"font-weight:bold;font-size:14px;\">AfyaMkononi</div>\
-<div style=\"margin:4px 0 10px;\">Your Health. Your Space. Your Way.</div>\
-<div style=\"line-height:1.6;\">Operated by Global Health Innovations (GHI)<br />Technology Partner: Research and Management Consultants Ltd. (RMCL)</div>\
-<div style=\"margin-top:10px;\">{label} <a href=\"mailto:support@afyamkononi.app\" style=\"color:{vibrant};text-decoration:underline;\">support@afyamkononi.app</a></div>\
+        "<tr><td class=\"amk-padded\" style=\"background-color:{bg};padding:24px 28px;font-family:{font};font-size:12px;line-height:1.6;color:{text};\">\
+<div style=\"font-weight:bold;font-size:15px;color:#FFFFFF;\">AfyaMkononi</div>\
+<div style=\"margin:2px 0 10px;font-weight:bold;color:{accent};\">Your Health. Your Space. Your Way.</div>\
+<div>Operated by Global Health Innovations (GHI)<br />Technology Partner: Research and Management Consultants Ltd. (RMCL)</div>\
+<div style=\"margin-top:10px;\">{label} <a href=\"mailto:support@afyamkononi.app\" style=\"color:{link};font-weight:bold;text-decoration:underline;\">support@afyamkononi.app</a></div>\
 {disclaimer}\
 </td></tr>",
-        lavender = palette::LAVENDER,
-        teal = palette::DEEP_TEAL,
-        vibrant = palette::VIBRANT_TEAL,
+        bg = palette::FOOTER,
+        font = FONT,
+        text = palette::FOOTER_TEXT,
+        accent = palette::FOOTER_ACCENT,
+        link = palette::FOOTER_LINK,
         label = html_escape(footer.contact_label),
     )
 }
@@ -333,13 +412,48 @@ fn footer_text(footer: &Footer<'_>) -> String {
     out
 }
 
-/// Assembles one full HTML document: text wordmark header (never an image —
-/// see module doc), optional hero illustration, the template's own body,
-/// and the shared footer. Table-based, inline-styled, no external
-/// stylesheet, no JavaScript, no tracking pixel — the standard email-safe
-/// construction. The embedded `<style>` block is a progressive enhancement
-/// only (a client that strips `<style>` still gets a correctly laid out,
-/// fluid single-column email from the table structure alone).
+/// The template's opening `<h1>…</h1>` (its headline, already escaped) and
+/// the rest of its body, so the layout can show the headline in the hero.
+fn split_headline(body_html: &str) -> (Option<&str>, &str) {
+    let Some(rest) = body_html.strip_prefix("<h1") else {
+        return (None, body_html);
+    };
+    match (rest.find('>'), rest.find("</h1>")) {
+        (Some(open), Some(close)) if open < close => {
+            (Some(&rest[open + 1..close]), &rest[close + "</h1>".len()..])
+        }
+        _ => (None, body_html),
+    }
+}
+
+/// A template's hero picture: its `hero-*.svg` name served as a PNG.
+fn hero_png(hero_file: &str) -> String {
+    format!("{}.png", hero_file.trim_end_matches(".svg"))
+}
+
+/// The short label above the headline, by the kind of email.
+fn kicker(hero_file: &str) -> Option<&'static str> {
+    match hero_file {
+        "hero-security.svg" => Some("ACCOUNT SECURITY"),
+        "hero-welcome.svg" => Some("WELCOME"),
+        "hero-consultation.svg" => Some("YOUR CONSULTATION"),
+        "hero-doctor-application.svg" => Some("YOUR APPLICATION"),
+        "hero-doctor-approved.svg" => Some("CARE TEAM"),
+        "hero-doctor-rejected.svg" => Some("ACCOUNT UPDATE"),
+        "hero-peer.svg" => Some("PEER SUPPORT"),
+        _ => None,
+    }
+}
+
+/// Assembles one full HTML document in the apps' look (approved
+/// 2026-12-22): the logo and wordmark, a mint hero with the template's
+/// headline beside its picture, the template's body, a bead divider and the
+/// shared footer. Table-based, inline-styled, solid colours only (no
+/// gradient, no shadow), no external stylesheet or font, no JavaScript, no
+/// tracking pixel — the standard email-safe construction. The embedded
+/// `<style>` block is a progressive enhancement only (a client that strips
+/// `<style>` still gets a correctly laid out, fluid single-column email
+/// from the table structure alone).
 #[allow(clippy::too_many_arguments)]
 fn layout(
     subject: &str,
@@ -350,16 +464,50 @@ fn layout(
     body_html: &str,
     footer: &Footer<'_>,
 ) -> String {
-    let hero_html = hero_file
-        .map(|file| assets.image_tag(file, hero_alt))
-        .filter(|tag| !tag.is_empty())
-        .map(|tag| {
+    let (headline, body_html) = split_headline(body_html);
+    let hero_image = hero_file
+        .map(|file| assets.image_tag(&hero_png(file), hero_alt, 132, "amk-hero-img"))
+        .unwrap_or_default();
+    let hero_image_cell = if hero_image.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<td width=\"132\" valign=\"middle\" style=\"padding:14px 18px 14px 0;\">{hero_image}</td>"
+        )
+    };
+    let kicker_html = hero_file
+        .and_then(kicker)
+        .map(|label| {
             format!(
-                "<tr><td style=\"background-color:{mint};padding:0;text-align:center;\">{tag}</td></tr>",
-                mint = palette::MINT
+                "<div style=\"margin-bottom:6px;font-size:11px;font-weight:bold;letter-spacing:1px;color:{green};\">{label}</div>",
+                green = palette::GREEN,
             )
         })
         .unwrap_or_default();
+    let hero_html = match headline {
+        Some(headline) => format!(
+            "<tr><td style=\"padding:0 16px;\"><table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background-color:{hero};border-radius:20px;\"><tr><td valign=\"middle\" style=\"padding:22px 24px;font-family:{font};\">{kicker_html}<h1 style=\"margin:0;font-size:24px;line-height:1.2;font-weight:bold;letter-spacing:-0.3px;color:{navy};\">{headline}</h1></td>{hero_image_cell}</tr></table></td></tr>",
+            hero = palette::HERO,
+            font = FONT,
+            navy = palette::NAVY,
+        ),
+        None => String::new(),
+    };
+    let logo = assets.image_tag("email-logo.png", "AfyaMkononi logo", 36, "amk-logo");
+    let logo_cell = if logo.is_empty() {
+        String::new()
+    } else {
+        format!("<td width=\"46\" valign=\"middle\" style=\"padding-right:10px;\">{logo}</td>")
+    };
+    let beads = assets.image_tag("email-beads.png", "", 520, "amk-beads");
+    let divider = if beads.is_empty() {
+        format!(
+            "<tr><td style=\"padding:0 28px;\"><div style=\"border-top:1px solid {line};\"></div></td></tr>",
+            line = palette::HAIRLINE,
+        )
+    } else {
+        format!("<tr><td align=\"center\" style=\"padding:0 24px 20px;\">{beads}</td></tr>")
+    };
     format!(
         "<!doctype html>\
 <html lang=\"en\">\
@@ -372,22 +520,22 @@ fn layout(
 @media only screen and (max-width:600px) {{\
   .amk-container {{ width:100% !important; }}\
   .amk-padded {{ padding-left:20px !important; padding-right:20px !important; }}\
+  .amk-col {{ display:block !important; width:100% !important; }}\
+  .amk-hero-img {{ width:96px !important; }}\
 }}\
 </style>\
 </head>\
-<body style=\"margin:0;padding:0;background-color:{ivory};\">\
-<div style=\"display:none;max-height:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;color:{ivory};\">{preheader_escaped}</div>\
-<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background-color:{ivory};\">\
-<tr><td align=\"center\" style=\"padding:24px 12px;\">\
-<table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" class=\"amk-container\" style=\"max-width:600px;width:100%;background-color:#FFFFFF;border-radius:16px;overflow:hidden;\">\
-<tr><td style=\"background-color:{teal};padding:24px 32px;text-align:center;\">\
-<div style=\"color:{ivory};font-family:Arial,Helvetica,sans-serif;font-size:20px;font-weight:bold;letter-spacing:0.5px;\">AfyaMkononi</div>\
-<div style=\"color:{mint};font-family:Arial,Helvetica,sans-serif;font-size:12px;margin-top:4px;\">Your Health. Your Space. Your Way.</div>\
-</td></tr>\
+<body style=\"margin:0;padding:0;background-color:{page};\">\
+<div style=\"display:none;max-height:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;color:{page};\">{preheader_escaped}</div>\
+<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background-color:{page};\">\
+<tr><td align=\"center\" style=\"padding:28px 12px;\">\
+<table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" class=\"amk-container\" style=\"max-width:600px;width:100%;background-color:#FFFFFF;border:1px solid {card_line};border-radius:24px;overflow:hidden;\">\
+<tr><td class=\"amk-padded\" style=\"padding:18px 24px;\"><table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\"><tr>{logo_cell}<td valign=\"middle\" style=\"font-family:{font};\"><div style=\"font-size:18px;font-weight:bold;line-height:1.15;color:{wordmark};\">AfyaMkononi</div><div style=\"font-size:11px;font-weight:bold;color:{tagline};\">Your Health. Your Space. Your Way.</div></td></tr></table></td></tr>\
 {hero_html}\
-<tr><td class=\"amk-padded\" style=\"padding:32px;font-family:Arial,Helvetica,sans-serif;color:{charcoal};font-size:15px;line-height:1.6;\">\
+<tr><td class=\"amk-padded\" style=\"padding:24px 28px;font-family:{font};color:{ink};font-size:15px;line-height:1.65;\">\
 {body_html}\
 </td></tr>\
+{divider}\
 {footer_html}\
 </table>\
 </td></tr>\
@@ -396,12 +544,16 @@ fn layout(
 </html>",
         subject_escaped = html_escape(subject),
         preheader_escaped = html_escape(preheader),
-        ivory = palette::WARM_IVORY,
-        teal = palette::DEEP_TEAL,
-        mint = palette::MINT,
-        charcoal = palette::CHARCOAL,
+        page = palette::PAGE,
+        card_line = palette::CARD_LINE,
+        logo_cell = logo_cell,
+        font = FONT,
+        wordmark = palette::WORDMARK,
+        tagline = palette::TAGLINE,
         hero_html = hero_html,
+        ink = palette::INK,
         body_html = body_html,
+        divider = divider,
         footer_html = footer_html(footer),
     )
 }
@@ -432,18 +584,26 @@ pub fn render_patient_welcome(
 <p style=\"margin:0 0 16px;\">Your health is personal, and getting support should feel easy, safe and free from judgment.</p>\
 <p style=\"margin:0 0 16px;\">At AfyaMkononi, we believe every young person deserves the confidence to ask questions, explore their options and make informed decisions about their health.</p>\
 <p style=\"margin:0 0 8px;\"><strong>Here's what you can explore:</strong></p>\
-<ul style=\"margin:0 0 16px;padding-left:20px;\">\
-<li style=\"margin-bottom:8px;\"><strong>Connect with care:</strong> Reach qualified healthcare professionals when you need guidance.</li>\
-<li style=\"margin-bottom:8px;\"><strong>Ask freely:</strong> Find information and support in a respectful, youth-friendly space.</li>\
-<li style=\"margin-bottom:8px;\"><strong>Stay informed:</strong> Explore reliable health information relevant to your life.</li>\
-<li style=\"margin-bottom:8px;\"><strong>Take charge:</strong> Make healthcare decisions at your own pace, with greater confidence.</li>\
-</ul>\
-<p style=\"margin:0 0 16px;\">No judgment. No unnecessary barriers. Just a space designed to support your health and well-being.</p>\
-<p style=\"margin:0 0 8px;font-weight:bold;\">Your Health. Your Space. Your Way.</p>\
+{tiles}\
+<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:4px 0 8px;\"><tr><td style=\"background-color:{band};border-radius:18px;padding:18px 20px;\"><p style=\"margin:0;font-size:15px;line-height:1.6;font-weight:bold;color:#FFFFFF;\">No judgment. No unnecessary barriers. Just a space designed to support your health and well-being.</p><p style=\"margin:8px 0 0;font-size:13px;font-weight:bold;color:{band_accent};\">Your Health. Your Space. Your Way.</p></td></tr></table>\
 {cta}\
 <p style=\"margin:24px 0 0;\">With care,<br /><strong>The AfyaMkononi Team</strong></p>",
         teal = palette::DEEP_TEAL,
         cta = cta_button_html(cta),
+        tiles = tiles_html(&[
+            (
+                "Connect with care:",
+                "Reach qualified healthcare professionals when you need guidance.",
+            ),
+            ("Ask freely:", "Find information and support in a respectful, youth-friendly space."),
+            ("Stay informed:", "Explore reliable health information relevant to your life."),
+            (
+                "Take charge:",
+                "Make healthcare decisions at your own pace, with greater confidence.",
+            ),
+        ]),
+        band = palette::FOOTER,
+        band_accent = palette::FOOTER_ACCENT,
     );
     let text_body = format!(
         "Your health journey starts with you.\n\n\
@@ -574,10 +734,7 @@ pub fn render_doctor_approved(
 <p style=\"margin:0 0 16px;\">We're delighted to welcome you to our growing healthcare network.</p>\
 <p style=\"margin:0 0 16px;\">Your participation supports our mission to make quality healthcare more accessible, respectful and responsive to the needs of young people, especially those who may experience stigma, discrimination or barriers to care.</p>\
 <p style=\"margin:0 0 16px;\">As an AfyaMkononi healthcare professional, your commitment makes a difference.</p>\
-<p style=\"margin:0 0 10px;\"><strong>Care with dignity.</strong> Every patient deserves respect, regardless of their background, identity or health status.</p>\
-<p style=\"margin:0 0 10px;\"><strong>Privacy matters.</strong> Confidentiality builds trust and helps young people seek support with confidence.</p>\
-<p style=\"margin:0 0 10px;\"><strong>Listen without judgment.</strong> A supportive conversation can be the first step toward better health.</p>\
-<p style=\"margin:0 0 16px;\"><strong>Quality comes first.</strong> Evidence-based guidance and professional responsibility remain central to every consultation.</p>\
+{tiles}\
 <p style=\"margin:0 0 8px;\"><strong>What's next?</strong></p>\
 <p style=\"margin:0 0 16px;\">Sign in to your Doctor App or Doctor Portal to review your profile, complete any remaining onboarding requirements and prepare your consultation availability.</p>\
 {cta}\
@@ -586,6 +743,24 @@ pub fn render_doctor_approved(
 <p style=\"margin:0;\">Warm regards,<br /><strong>AfyaMkononi Clinical Coordination Team</strong></p>",
         teal = palette::DEEP_TEAL,
         cta = cta_button_html(cta),
+        tiles = tiles_html(&[
+            (
+                "Care with dignity.",
+                "Every patient deserves respect, regardless of their background, identity or health status.",
+            ),
+            (
+                "Privacy matters.",
+                "Confidentiality builds trust and helps young people seek support with confidence.",
+            ),
+            (
+                "Listen without judgment.",
+                "A supportive conversation can be the first step toward better health.",
+            ),
+            (
+                "Quality comes first.",
+                "Evidence-based guidance and professional responsibility remain central to every consultation.",
+            ),
+        ]),
     );
     let text_body = format!(
         "You're in. Let's make healthcare more inclusive.\n\n\
@@ -737,9 +912,7 @@ pub fn render_consultation_confirmed(
 <p style=\"margin:0 0 4px;font-weight:bold;\">Your consultation details</p>\
 {card}\
 <p style=\"margin:0 0 8px;\"><strong>What's next?</strong></p>\
-<p style=\"margin:0 0 16px;\">When it's time for your consultation, simply open the AfyaMkononi app, go to <strong>My Appointments</strong>, and select your confirmed appointment to join.</p>\
-<p style=\"margin:0 0 16px;\">For the best experience, make sure you have a stable internet connection and a private, comfortable space where you can talk freely.</p>\
-<p style=\"margin:0 0 16px;\">Need to reschedule or cancel? You can manage your appointment directly in the app, subject to the applicable booking policy.</p>\
+{steps}\
 {cta}\
 <p style=\"margin:24px 0 8px;font-weight:bold;\">Your Health. Your Space. Your Way.</p>\
 <p style=\"margin:0 0 16px;\">We're looking forward to supporting you.</p>\
@@ -747,6 +920,11 @@ pub fn render_consultation_confirmed(
         teal = palette::DEEP_TEAL,
         card = detail_card_html(&rows),
         cta = cta_button_html(cta),
+        steps = steps_html(&[
+            "When it's time for your consultation, simply open the AfyaMkononi app, go to <strong>My Appointments</strong>, and select your confirmed appointment to join.",
+            "For the best experience, make sure you have a stable internet connection and a private, comfortable space where you can talk freely.",
+            "Need to reschedule or cancel? You can manage your appointment directly in the app, subject to the applicable booking policy.",
+        ]),
     );
     let _ = &doctor_html; // retained for clarity of intent; value embedded via `rows`
     let text_body = format!(
@@ -1085,7 +1263,7 @@ pub fn render_admin_invitation(
 <p style=\"margin:0 0 16px;\">Never forward this email or share the link, your password or verification codes. AfyaMkononi will never ask for them. If you were not expecting this invitation, ignore this email: no account is created unless the invitation is accepted.</p>\
 <p style=\"margin:0;\">Regards,<br /><strong>AfyaMkononi Account Security Team</strong></p>",
         teal = palette::DEEP_TEAL,
-        mint = palette::MINT,
+        mint = palette::HERO,
         cta_html = cta_button_html(cta),
     );
     let footer = Footer {
@@ -1133,10 +1311,15 @@ Regards,\nAfyaMkononi Account Security Team\n\n{footer}",
 /// shared by every OTP-style template in this module (the 11 transactional
 /// templates above never show a bare code, so none of them needed this).
 fn verification_code_block_html(code: &str) -> String {
+    // One box, like the apps' code screen, with the digits spaced: the code
+    // stays one piece of text, so it copies and pastes whole.
     format!(
-        "<div style=\"margin:22px 0;text-align:center;\"><div style=\"display:inline-block;padding:16px 30px;background-color:{mint};border-radius:12px;font-family:'Courier New',Courier,monospace;font-size:32px;font-weight:bold;letter-spacing:10px;color:{teal};\">{code}</div></div>",
-        mint = palette::MINT,
-        teal = palette::DEEP_TEAL,
+        "<div style=\"margin:20px 0 14px;text-align:center;\"><div style=\"display:inline-block;padding:16px 16px 16px 28px;background-color:{code_box};border:1px solid {line};border-bottom:3px solid {accent};border-radius:14px;font-family:{font};font-size:32px;font-weight:bold;letter-spacing:12px;color:{navy};\">{code}</div></div>",
+        code_box = palette::CODE_BOX,
+        line = palette::CODE_LINE,
+        accent = palette::CODE_ACCENT,
+        font = FONT,
+        navy = palette::NAVY,
         code = html_escape(code),
     )
 }
@@ -1591,7 +1774,7 @@ pub fn render_peer_application_received(peer_name: &str, assets: &EmailAssets) -
         PeerEmail {
             subject: "Thank you for stepping forward to support your peers.",
             preheader: "We've received your Peer Navigator application. Here's what happens next.",
-            hero: "hero-doctor-application.svg",
+            hero: "hero-peer.svg",
             hero_alt: "Illustration representing a received application",
             blocks: &[
                 PeerBlock::P("Thank you for registering as an AfyaMkononi Peer Navigator."),
@@ -1615,7 +1798,7 @@ pub fn render_peer_approved(peer_name: &str, assets: &EmailAssets) -> RenderedEm
         PeerEmail {
             subject: "You're in. Welcome to the Peer Navigator team.",
             preheader: "Your AfyaMkononi Peer Navigator application has been approved.",
-            hero: "hero-doctor-approved.svg",
+            hero: "hero-peer.svg",
             hero_alt: "Celebratory illustration marking approval",
             blocks: &[
                 PeerBlock::P("Congratulations! Your application to become an AfyaMkononi Peer Navigator has been approved."),
@@ -1685,7 +1868,7 @@ pub fn render_peer_reinstated(peer_name: &str, assets: &EmailAssets) -> Rendered
         PeerEmail {
             subject: "Your Peer Navigator account is active again",
             preheader: "Your AfyaMkononi Peer Navigator account is active again.",
-            hero: "hero-doctor-approved.svg",
+            hero: "hero-peer.svg",
             hero_alt: "Celebratory illustration marking approval",
             blocks: &[
                 PeerBlock::P("Good news: your AfyaMkononi Peer Navigator account is active again."),
@@ -1802,7 +1985,7 @@ pub fn render_doctor_consultation_booked(
         SessionEmail {
             subject: "A new consultation has been booked with you.",
             preheader: "A patient has booked a consultation with you on AfyaMkononi.",
-            hero: "hero-consultation.svg",
+            hero: "hero-doctor-approved.svg",
             hero_alt: "Calendar illustration representing a booked consultation",
             greeting_name: &doctor,
             intro: &["A patient has booked a consultation with you on AfyaMkononi. It is confirmed and on your schedule."],
@@ -1847,7 +2030,7 @@ pub fn render_peer_session_requested(
         SessionEmail {
             subject: "You have a new support request.",
             preheader: "Someone has asked for a support session with you.",
-            hero: "hero-consultation.svg",
+            hero: "hero-peer.svg",
             hero_alt: "Calendar illustration representing a requested session",
             greeting_name: peer_first_name(peer_name),
             intro: &["Someone has asked for a support session with you on AfyaMkononi."],
@@ -1874,7 +2057,7 @@ pub fn render_peer_session_booked(
         SessionEmail {
             subject: "Your support session is booked.",
             preheader: "You accepted a support request. Here are the session details.",
-            hero: "hero-consultation.svg",
+            hero: "hero-peer.svg",
             hero_alt: "Calendar illustration representing a booked session",
             greeting_name: peer_first_name(peer_name),
             intro: &["You accepted a support request. The session is now on your schedule."],
@@ -1898,7 +2081,7 @@ pub fn render_peer_session_cancelled(
         SessionEmail {
             subject: "A support request was cancelled.",
             preheader: "A support request was cancelled and the time is open again.",
-            hero: "hero-consultation.svg",
+            hero: "hero-peer.svg",
             hero_alt: "Calendar illustration representing a cancelled request",
             greeting_name: peer_first_name(peer_name),
             intro: &["A support request for one of your open times was cancelled. You don't need to do anything."],
@@ -1932,7 +2115,7 @@ pub fn render_peer_session_confirmed(
         SessionEmail {
             subject: "Your support session is confirmed.",
             preheader: "Your Peer Navigator accepted your request.",
-            hero: "hero-consultation.svg",
+            hero: "hero-peer.svg",
             hero_alt: "Calendar illustration representing a confirmed session",
             greeting_name: patient_first_name,
             intro: &["Good news! Your Peer Navigator accepted your request for a support session."],
@@ -1963,7 +2146,7 @@ pub fn render_peer_session_declined(
         SessionEmail {
             subject: "Your support request wasn't accepted.",
             preheader: "Please choose another time or Peer Navigator.",
-            hero: "hero-consultation.svg",
+            hero: "hero-peer.svg",
             hero_alt: "Calendar illustration representing a request that was not accepted",
             greeting_name: patient_first_name,
             intro: &["Your Peer Navigator couldn't take this support request."],

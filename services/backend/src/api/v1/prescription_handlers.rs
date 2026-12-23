@@ -106,25 +106,30 @@ pub async fn upload_patient_intake(
         files.push((f.mime_type, bytes));
     }
 
-    let uploaded =
-        PrescriptionService::upload_patient_intake_documents(&state, &ctx, id, patient_id, files)
-            .await?;
-
-    Ok(idempotency.finish(
+    let uploaded = match PrescriptionService::upload_patient_intake_documents(
+        &state,
+        &ctx,
         id,
-        (
-            axum::http::StatusCode::CREATED,
-            Json(ApiResponse {
-                success: true,
-                data: serde_json::json!({
-                    "appointment_id": id,
-                    "uploaded_count": uploaded.len(),
-                    "documents": uploaded
-                }),
-            }),
-        )
-            .into_response(),
-    ))
+        patient_id,
+        files,
+        idempotency.key().as_ref(),
+    )
+    .await
+    {
+        Ok(uploaded) => uploaded,
+        // A request with the same key that committed first is answered with
+        // its result (bug audit backend 4).
+        Err(error) => return idempotency.replay_or(&state, &ctx, Some(id), error).await,
+    };
+
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(ApiResponse {
+            success: true,
+            data: prescription_service::intake_response(id, &uploaded),
+        }),
+    )
+        .into_response())
 }
 
 /// Resolves the patient profile an appointment belongs to, authorised as the
@@ -609,6 +614,26 @@ pub async fn add_prescription_correction(
 
 /// GET /consultations/:appointment_id/prescription/corrections — the notes,
 /// for the consultation's doctor or patient (row-level security decides).
+/// `GET /consultations/:appointment_id/prescription`: the pages the
+/// consultation's own doctor already uploaded (metadata only; bug audit
+/// Care H2). Anyone else gets 404, like every consultation route.
+pub async fn list_doctor_prescription_pages(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path(appointment_id): Path<Uuid>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::UploadDoctorPrescription)?;
+    let doctor_id = ctx.doctor_profile_id(&state).await?;
+    let data = PrescriptionService::list_doctor_prescription_pages(
+        &state,
+        &ctx,
+        appointment_id,
+        doctor_id,
+    )
+    .await?;
+    Ok(Json(serde_json::json!({"success": true, "data": data})))
+}
+
 pub async fn list_prescription_corrections(
     State(state): State<AppState>,
     ctx: AuthContext,

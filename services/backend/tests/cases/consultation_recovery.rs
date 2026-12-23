@@ -1203,3 +1203,255 @@ async fn test_admin_monitor_marks_rooms_past_their_join_window_as_closed(pool: P
         5
     );
 }
+
+async fn channel_and_uids(pool: &PgPool, appointment: Uuid) -> (String, u32, u32) {
+    let channel: String = sqlx::query_scalar(
+        "SELECT agora_channel_name FROM consultation_sessions WHERE appointment_id=$1",
+    )
+    .bind(appointment)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let doctor = derive_uid(&channel, UserId::from(uid(DOCTOR1_USER_ID)));
+    let patient = derive_uid(&channel, UserId::from(uid(PATIENT_USER_ID)));
+    (channel, doctor, patient)
+}
+
+/// One provider presence event: `joined`, or left.
+async fn presence(
+    state: &AppState,
+    channel: &str,
+    uid: u32,
+    id: &str,
+    joined: bool,
+    seq: i64,
+) -> bool {
+    let kind = if joined {
+        ProviderPresenceKind::Joined
+    } else {
+        ProviderPresenceKind::Left
+    };
+    presence_event(state, channel, uid, id, kind, seq).await
+}
+
+async fn session_state(pool: &PgPool, appointment: Uuid) -> (String, String) {
+    sqlx::query_as(
+        "SELECT status::text, recovery_state FROM consultation_sessions WHERE appointment_id=$1",
+    )
+    .bind(appointment)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn complete_no_rx(app: &axum::Router, doctor: &str, appointment: Uuid) -> StatusCode {
+    post(
+        app,
+        &format!("/api/v1/consultations/{appointment}/complete"),
+        Some(doctor),
+        &serde_json::json!({"outcome": "COMPLETED_NO_RX"}),
+    )
+    .await
+    .status()
+}
+
+async fn overdue_grace(pool: &PgPool, appointment: Uuid) {
+    sqlx::query(
+        "UPDATE consultation_sessions SET empty_room_deadline=clock_timestamp()-interval '1 second' \
+         WHERE appointment_id=$1",
+    )
+    .bind(appointment)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+// Bug audit backend services S-3 (2026-12-23): one person joining early and
+// leaving put the empty room into its grace period, and three minutes later
+// the consultation was ended before it had started.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_a_lone_early_join_and_leave_starts_no_grace_period(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let (ch, _d, p) = channel_and_uids(&pool, appointment).await;
+    assert!(presence(&state, &ch, p, "early-1", true, 1).await);
+    assert!(presence(&state, &ch, p, "early-2", false, 2).await);
+    assert_eq!(session_state(&pool, appointment).await.1, "NONE");
+    assert_eq!(expire_empty_rooms(&state).await.unwrap(), 0);
+}
+
+// Bug audit backend services S-1 and S-2 (2026-12-23): after a normal end
+// (both had left the call) the Doctor's close-out was refused and the sweep
+// later flagged the consultation; a completed one could be flipped to review.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_close_out_after_both_leave_completes_and_stays_completed(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let (ch, d, p) = channel_and_uids(&pool, appointment).await;
+    assert!(presence(&state, &ch, p, "end-1", true, 1).await);
+    assert!(presence(&state, &ch, d, "end-2", true, 1).await);
+    assert!(presence(&state, &ch, p, "end-3", false, 2).await);
+    assert!(presence(&state, &ch, d, "end-4", false, 2).await);
+    assert_eq!(session_state(&pool, appointment).await.1, "GRACE_PERIOD");
+
+    assert_eq!(
+        complete_no_rx(&app, &doctor, appointment).await,
+        StatusCode::OK
+    );
+    let completed = ("COMPLETED".to_string(), "NONE".to_string());
+    assert_eq!(session_state(&pool, appointment).await, completed);
+
+    // A late join and leave, then an overdue sweep, leave it completed.
+    presence(&state, &ch, p, "end-5", true, 3).await;
+    presence(&state, &ch, p, "end-6", false, 4).await;
+    overdue_grace(&pool, appointment).await;
+    assert_eq!(expire_empty_rooms(&state).await.unwrap(), 0);
+    assert_eq!(session_state(&pool, appointment).await, completed);
+}
+
+// The grace period itself is unchanged: a close-out after it ran out (an
+// interrupted call) still needs review.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_close_out_after_the_grace_period_ran_out_still_needs_review(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let (ch, d, p) = channel_and_uids(&pool, appointment).await;
+    assert!(presence(&state, &ch, p, "late-1", true, 1).await);
+    assert!(presence(&state, &ch, d, "late-2", true, 1).await);
+    assert!(presence(&state, &ch, p, "late-3", false, 2).await);
+    assert!(presence(&state, &ch, d, "late-4", false, 2).await);
+    overdue_grace(&pool, appointment).await;
+    assert_eq!(
+        complete_no_rx(&app, &doctor, appointment).await,
+        StatusCode::CONFLICT
+    );
+}
+
+async fn ready_count(pool: &PgPool, appointment: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notifications WHERE related_entity_id = $1 AND type = 'CONSULTATION_READY'",
+    )
+    .bind(appointment)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+// Bug audit backend services S-5 (2026-12-23): the ready push was keyed by the
+// appointment only, so a consultation moved to a new time after its first
+// ready push never got one for the new time.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_consultation_ready_fires_again_for_a_new_time(pool: PgPool) {
+    use hellodoctor_backend::services::notification_scheduler::run_consultation_ready_pass;
+    let (_app, pool, state) = test_app_and_state(pool).await;
+    let now = Utc::now();
+    let (_slot, appointment_id) = insert_confirmed_appointment_for(
+        &pool,
+        uid(DOCTOR1_PROFILE_ID),
+        uid(PATIENT_PROFILE_ID),
+        now + chrono::Duration::minutes(10),
+    )
+    .await;
+    run_consultation_ready_pass(&state, now).await.unwrap();
+    assert_eq!(ready_count(&pool, appointment_id).await, 2);
+
+    // Moved to a later slot, still inside the (generous) test join window.
+    // The seed opens this doctor's slots on the hour, so the new one sits in
+    // the free gap before the first of them.
+    let new_slot = Uuid::new_v4();
+    doctor_repo::insert_slot(
+        &pool,
+        &ScheduleSlot {
+            id: new_slot,
+            doctor_id: DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)),
+            start_time: now + chrono::Duration::minutes(30),
+            end_time: now + chrono::Duration::minutes(45),
+            status: SlotStatus::Booked,
+            created_at: now,
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE appointments SET slot_id = $2 WHERE id = $1")
+        .bind(appointment_id)
+        .bind(new_slot)
+        .execute(&pool)
+        .await
+        .unwrap();
+    run_consultation_ready_pass(&state, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(ready_count(&pool, appointment_id).await, 4);
+}
+
+async fn end_call(app: &axum::Router, token: &str, appointment: Uuid) -> StatusCode {
+    post(
+        app,
+        &format!("/api/v1/consultations/{appointment}/end-call"),
+        Some(token),
+        &serde_json::json!({}),
+    )
+    .await
+    .status()
+}
+
+// Product owner decision (2026-12-23): the Doctor's End call ends the call
+// normally. An empty room after it starts no grace period, so a close-out
+// recorded long after both left still completes.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_after_end_call_an_empty_room_needs_no_review(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let (ch, d, p) = channel_and_uids(&pool, appointment).await;
+    assert!(presence(&state, &ch, p, "ec-1", true, 1).await);
+    assert!(presence(&state, &ch, d, "ec-2", true, 1).await);
+    assert_eq!(end_call(&app, &doctor, appointment).await, StatusCode::OK);
+    assert!(presence(&state, &ch, d, "ec-3", false, 2).await);
+    assert!(presence(&state, &ch, p, "ec-4", false, 2).await);
+    assert_eq!(session_state(&pool, appointment).await.1, "NONE");
+    assert_eq!(expire_empty_rooms(&state).await.unwrap(), 0);
+    assert_eq!(
+        complete_no_rx(&app, &doctor, appointment).await,
+        StatusCode::OK
+    );
+}
+
+// End call also clears a grace period already running, only the assigned
+// Doctor can use it, and the Doctor rejoining reopens the call: a later drop
+// starts the grace period again.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_end_call_clears_a_running_grace_period_and_is_doctor_only(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let other = make_token(uid(DOCTOR2_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let (ch, d, p) = channel_and_uids(&pool, appointment).await;
+    assert!(presence(&state, &ch, p, "gc-1", true, 1).await);
+    assert!(presence(&state, &ch, d, "gc-2", true, 1).await);
+    assert!(presence(&state, &ch, p, "gc-3", false, 2).await);
+    assert!(presence(&state, &ch, d, "gc-4", false, 2).await);
+    assert_eq!(session_state(&pool, appointment).await.1, "GRACE_PERIOD");
+
+    assert_eq!(
+        end_call(&app, &patient, appointment).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        end_call(&app, &other, appointment).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(end_call(&app, &doctor, appointment).await, StatusCode::OK);
+    assert_eq!(session_state(&pool, appointment).await.1, "NONE");
+
+    assert!(presence(&state, &ch, d, "gc-5", true, 3).await);
+    assert!(presence(&state, &ch, d, "gc-6", false, 4).await);
+    assert_eq!(session_state(&pool, appointment).await.1, "GRACE_PERIOD");
+}

@@ -42,3 +42,13 @@ test('all four fields can fail independently in one pass', () => {
   const errors = campaignFieldErrors(content({ title_en: '', title_sw: '', body_en: '', body_sw: '' }));
   assert.equal(errors.length, 4);
 });
+
+// AW-1 (bug audit 2026-12-22): publishing used to send the last saved text.
+test('hasUnsavedEdits notices any changed field and nothing else', async () => {
+  const { hasUnsavedEdits } = await import('../src/lib/campaignValidation.ts');
+  const saved: CampaignContent = { title_en: 'Clinic open', title_sw: 'Kliniki wazi', body_en: 'Saturday 9-1', body_sw: 'Jumamosi 3-7', audience: 'PATIENTS' };
+  assert.equal(hasUnsavedEdits(saved, { ...saved }), false);
+  for (const change of [{ title_en: 'Clinic closed' }, { title_sw: 'Kliniki imefungwa' }, { body_en: 'Sunday' }, { body_sw: 'Jumapili' }, { audience: 'BOTH' as const }]) {
+    assert.equal(hasUnsavedEdits(saved, { ...saved, ...change }), true, JSON.stringify(change));
+  }
+});

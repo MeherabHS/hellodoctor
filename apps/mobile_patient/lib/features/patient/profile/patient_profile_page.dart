@@ -22,6 +22,8 @@ import 'profile_edit_sheet.dart';
 import 'profile_models.dart';
 import 'profile_photo_avatar.dart';
 import 'data_rights_page.dart';
+import '../../../core/widgets/glass.dart';
+import '../../../core/widgets/kenyan_ring.dart';
 
 /// `docs/design/prototype/index.html` view-7 — "PROFILE & FAMILY HEALTH HUB".
 ///
@@ -73,7 +75,8 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                 children: [
                   Text(l10n.navProfile,
                       style: const TextStyle(
-                          fontSize: 22,
+                          fontSize: 24,
+                          letterSpacing: -.3,
                           fontWeight: FontWeight.w800,
                           color: PatientTokens.text)),
                   const SizedBox(height: 14),
@@ -123,17 +126,6 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                     onTap: () => Navigator.of(context).push(MaterialPageRoute(
                         builder: (_) => const DataRightsPage())),
                   ),
-                  // Google Play: account deletion is easy to find in the app.
-                  _SettingsTile(
-                    key: const ValueKey('profile-delete-account'),
-                    icon: Icons.delete_outline_rounded,
-                    tint: PatientTokens.urgentIcon,
-                    tintBg: PatientTokens.urgentCard,
-                    title: l10n.profileDeleteAccount,
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) =>
-                            const DataRightsPage(initialType: 'DELETION'))),
-                  ),
                   const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,
@@ -168,7 +160,8 @@ class _SectionLabel extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 10),
         child: Text(text,
             style: const TextStyle(
-                fontSize: 15,
+                fontSize: 17,
+                letterSpacing: -.2,
                 fontWeight: FontWeight.w800,
                 color: PatientTokens.text)),
       );
@@ -180,14 +173,24 @@ class _Hero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 14, 6, 14),
-      decoration: BoxDecoration(
-          color: PatientTokens.primaryLight,
-          borderRadius: BorderRadius.circular(14)),
+    // Premium layer P1 (2026-12-22): a mint glass card, the beadwork ring
+    // around the photo.
+    return GlassCard(
+      hero: true,
+      radius: 18,
+      padding: const EdgeInsets.fromLTRB(8, 8, 6, 8),
       child: Row(children: [
-        const ProfilePhotoAvatar(radius: 30),
-        const SizedBox(width: 14),
+        const SizedBox.square(
+          dimension: 88,
+          child: Stack(alignment: Alignment.center, children: [
+            Positioned.fill(
+                child: ExcludeSemantics(
+                    child: CustomPaint(
+                        painter: KenyanRingPainter(PatientTokens.ringStrong)))),
+            ProfilePhotoAvatar(radius: 30),
+          ]),
+        ),
+        const SizedBox(width: 8),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -261,7 +264,8 @@ class _FamilyProfilesSection extends StatelessWidget {
               padding: EdgeInsets.symmetric(horizontal: 2, vertical: 6),
               child: Text(AppLocalizations.of(context).profileFamily,
                   style: TextStyle(
-                      fontSize: 15,
+                      fontSize: 17,
+                      letterSpacing: -.2,
                       fontWeight: FontWeight.w800,
                       color: PatientTokens.text)),
             ),
@@ -290,7 +294,6 @@ class _FamilyProfilesSection extends StatelessWidget {
 
 class _SettingsTile extends StatelessWidget {
   const _SettingsTile({
-    super.key,
     required this.icon,
     required this.tint,
     required this.tintBg,

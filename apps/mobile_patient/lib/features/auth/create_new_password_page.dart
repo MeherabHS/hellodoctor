@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/patient_widgets.dart';
 import 'auth_cubit.dart';
+import 'auth_messages.dart';
 import 'password_reset_success_page.dart';
 
 /// Phase 2 — step 3. The only screen that actually changes the password.
@@ -34,7 +35,7 @@ class _CreateNewPasswordPageState extends State<CreateNewPasswordPage> {
 
   void submit() {
     if (password.text != confirm.text) {
-      setState(() => localError = 'Passwords do not match.');
+      setState(() => localError = authL10n(context).authPasswordsDiffer);
       return;
     }
     setState(() => localError = null);
@@ -42,75 +43,73 @@ class _CreateNewPasswordPageState extends State<CreateNewPasswordPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        backgroundColor: PatientTokens.bg,
-        appBar: AppBar(title: const Text('Create a new password')),
-        body: SafeArea(
-          child: BlocConsumer<AuthCubit, AuthState>(
-            bloc: widget.auth,
-            listenWhen: (_, s) => s is PasswordResetCompleted,
-            listener: (context, state) {
-              if (state is PasswordResetCompleted && !navigated) {
-                navigated = true;
-                Navigator.of(context).pushAndRemoveUntil(
-                    MaterialPageRoute(
-                        builder: (_) =>
-                            PasswordResetSuccessPage(auth: widget.auth)),
-                    (route) => false);
-              }
-            },
-            builder: (context, state) {
-              final busy = state is AuthBusy;
-              return SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 22, 24, 28),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Choose a new password',
-                        style: Theme.of(context).textTheme.headlineSmall),
-                    const SizedBox(height: 8),
-                    const Text(
-                        'Use at least 8 characters, with an uppercase letter, a lowercase letter, a digit and a special character.',
-                        style: TextStyle(color: PatientTokens.textSub)),
-                    const SizedBox(height: 24),
-                    PatientField(
-                        label: 'New password',
-                        controller: password,
-                        hint: 'Enter a new password',
-                        obscureText: true),
-                    const SizedBox(height: 17),
-                    PatientField(
-                        label: 'Confirm new password',
-                        controller: confirm,
-                        hint: 'Re-enter the new password',
-                        obscureText: true),
-                    if (localError != null) ...[
-                      const SizedBox(height: 12),
-                      Text(localError!,
-                          style: const TextStyle(color: PatientTokens.danger)),
-                    ],
-                    if (state is AuthFailure) ...[
-                      const SizedBox(height: 12),
-                      Text(state.message,
-                          style: const TextStyle(color: PatientTokens.danger)),
-                    ],
-                    const SizedBox(height: 26),
-                    SizedBox(
-                        width: double.infinity,
-                        child: FilledButton(
-                            onPressed: busy ? null : submit,
-                            child: busy
-                                ? const SizedBox(
-                                    width: 19,
-                                    height: 19,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2, color: Colors.white))
-                                : const Text('Reset password'))),
+  Widget build(BuildContext context) {
+    final l = authL10n(context);
+    return Scaffold(
+      backgroundColor: PatientTokens.bg,
+      appBar: AppBar(title: Text(l.newPasswordScreenTitle)),
+      body: SafeArea(
+        child: BlocConsumer<AuthCubit, AuthState>(
+          bloc: widget.auth,
+          listenWhen: (_, s) => s is PasswordResetCompleted,
+          listener: (context, state) {
+            if (state is PasswordResetCompleted && !navigated) {
+              navigated = true;
+              showPasswordResetSuccess(context, widget.auth);
+            }
+          },
+          builder: (context, state) {
+            final busy = state is AuthBusy;
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 22, 24, 28),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(l.newPasswordTitle,
+                      style: Theme.of(context).textTheme.headlineSmall),
+                  const SizedBox(height: 8),
+                  Text(l.newPasswordRule,
+                      style: const TextStyle(color: PatientTokens.textSub)),
+                  const SizedBox(height: 24),
+                  PatientField(
+                      label: l.newPasswordLabel,
+                      controller: password,
+                      hint: l.newPasswordHint,
+                      obscureText: true),
+                  const SizedBox(height: 17),
+                  PatientField(
+                      label: l.newPasswordConfirmLabel,
+                      controller: confirm,
+                      hint: l.newPasswordConfirmHint,
+                      obscureText: true),
+                  if (localError != null) ...[
+                    const SizedBox(height: 12),
+                    Text(localError!,
+                        style: const TextStyle(color: PatientTokens.danger)),
                   ],
-                ),
-              );
-            },
-          ),
+                  if (state is AuthFailure) ...[
+                    const SizedBox(height: 12),
+                    Text(authFailureText(l, state),
+                        style: const TextStyle(color: PatientTokens.danger)),
+                  ],
+                  const SizedBox(height: 26),
+                  SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                          onPressed: busy ? null : submit,
+                          child: busy
+                              ? const SizedBox(
+                                  width: 19,
+                                  height: 19,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: Colors.white))
+                              : Text(l.resetPasswordButton))),
+                ],
+              ),
+            );
+          },
         ),
-      );
+      ),
+    );
+  }
 }

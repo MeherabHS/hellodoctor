@@ -17,6 +17,10 @@ export function State({ loading, error, empty, retry, compact, icon='calendar', 
 
 function useDialogFocus(onClose: () => void) {
   const ref = useRef<HTMLDivElement>(null);
+  // Focus is set once per dialog. A parent re-render passes a new onClose,
+  // which used to re-run this and pull focus out and back (bug audit D19).
+  const close = useRef(onClose);
+  useEffect(() => { close.current = onClose; }, [onClose]);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const root = ref.current;
@@ -24,7 +28,7 @@ function useDialogFocus(onClose: () => void) {
     function handle(event: KeyboardEvent) {
       const dialogs = document.querySelectorAll('[aria-modal="true"]');
       if (root !== dialogs[dialogs.length - 1]) return;
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') close.current();
       if (event.key !== 'Tab' || !root) return;
       const list = [...root.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],[tabindex="0"]')].filter(el => el.getClientRects().length);
       const first = list[0], last = list[list.length - 1];
@@ -33,7 +37,7 @@ function useDialogFocus(onClose: () => void) {
     }
     document.addEventListener('keydown', handle);
     return () => { document.removeEventListener('keydown', handle); previous?.focus(); };
-  }, [onClose]);
+  }, []);
   return ref;
 }
 

@@ -17,7 +17,8 @@ CallAuthorizationException mapMintFailure(ApiException e,
   switch (e.code) {
     case 'NOT_YET_OPEN':
       return CallAuthorizationException('NOT_YET_OPEN',
-          joinDenialText('NOT_YET_OPEN', opensAt: opensAt, now: now));
+          joinDenialText('NOT_YET_OPEN', opensAt: opensAt, now: now),
+          opensAt: opensAt);
     case 'WINDOW_CLOSED':
     case 'INVALID_STATE':
     case 'NOT_VIDEO':

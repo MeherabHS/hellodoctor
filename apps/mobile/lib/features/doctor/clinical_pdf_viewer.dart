@@ -42,7 +42,13 @@ class _ClinicalPdfViewerState extends State<ClinicalPdfViewer> {
     _controller = _newController();
   }
 
+  /// Which controller is current: a document that opens for an older one
+  /// (after a retry) or after the viewer closed is closed at once, so its
+  /// native handle is not left open (bug audit Care L6).
+  int _generation = 0;
+
   PdfController _newController() {
+    final generation = ++_generation;
     final documentFuture = PdfDocument.openData(widget.load());
     // Fire-and-forget capture of the resolved document purely so dispose()
     // can close it; a failed open leaves this null and there is nothing to
@@ -50,6 +56,10 @@ class _ClinicalPdfViewerState extends State<ClinicalPdfViewer> {
     // warning — the real error still surfaces to the UI via
     // PdfView.onDocumentError.
     documentFuture.then((doc) {
+      if (!mounted || generation != _generation) {
+        doc.close();
+        return;
+      }
       _openDocument = doc;
     }).catchError((_) {});
     return PdfController(document: documentFuture);

@@ -369,5 +369,38 @@
   "onboardingLanguageSwahili": "Kiswahili",
   "@onboardingLanguageSwahili": {
     "description": "Spoken name of the SW side of the onboarding language switch."
-  }
+  },
+  "appearanceTitle": "Appearance",
+  "@appearanceTitle": {
+    "description": "Settings row that holds the light/dark switch (More page, Peer profile)."
+  },
+  "appearanceSubtitle": "Auto follows your phone",
+  "@appearanceSubtitle": {
+    "description": "Subtitle under Appearance while Auto is chosen."
+  },
+  "appearanceAlwaysLight": "Always light",
+  "@appearanceAlwaysLight": {
+    "description": "Subtitle under Appearance while Light is chosen."
+  },
+  "appearanceAlwaysDark": "Always dark",
+  "@appearanceAlwaysDark": {
+    "description": "Subtitle under Appearance while Dark is chosen."
+  },
+  "appearanceAuto": "Auto",
+  "@appearanceAuto": {
+    "description": "Text of the first segment of the appearance switch."
+  },
+  "appearanceAutoLabel": "Follow phone setting",
+  "@appearanceAutoLabel": {
+    "description": "Spoken name of the Auto segment of the appearance switch."
+  },
+  "appearanceLight": "Light",
+  "@appearanceLight": {
+    "description": "Spoken name of the sun segment of the appearance switch."
+  },
+  "appearanceDark": "Dark",
+  "@appearanceDark": {
+    "description": "Spoken name of the moon segment of the appearance switch."
+  },
+  "splashRestoring": "Restoring your secure session…"
 }

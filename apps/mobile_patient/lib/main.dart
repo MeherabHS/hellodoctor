@@ -16,8 +16,10 @@ void main() {
     WidgetsFlutterBinding.ensureInitialized();
     ClientErrorBoundaries.install();
     ErrorWidget.builder =
-        (details) => StartupErrorPage(error: details.exception);
+        (details) => appErrorWidget(details, started: appFirstFrameShown);
     runApp(const HelloDoctorPatientApp());
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => appFirstFrameShown = true);
   }, (error, stack) {
     ClientErrorBoundaries.asynchronous(error, stack);
     if (ClientErrorReporter.current == null) {

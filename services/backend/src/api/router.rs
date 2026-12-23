@@ -56,6 +56,12 @@ fn log_request_failure(
 /// Hard ceiling on request bodies at the HTTP layer (prescription uploads are capped
 /// well below this in application logic already; this is the backstop).
 const MAX_REQUEST_BODY_BYTES: usize = 15 * 1024 * 1024;
+
+/// Photo upload routes take up to the request ceiling. axum's `Json` extractor
+/// otherwise refuses any body over 2 MiB before the handler runs, so two or
+/// three intake photos in one request were refused (bug audit backend 3).
+/// With an Idempotency-Key the idempotency layer's own 10 MiB buffer applies.
+const UPLOAD_BODY_LIMIT: usize = MAX_REQUEST_BODY_BYTES;
 const REQUEST_TIMEOUT_SECS: u64 = 10;
 
 fn error_envelope(status: StatusCode, code: &'static str, message: String) -> Response {
@@ -579,7 +585,7 @@ fn protected_routes() -> Router<AppState> {
         .route("/peer-requests/:id/call", get(crate::api::v1::peer_chat_handlers::call_state))
         .route("/peer-requests/:id/rtc-token", axum::routing::post(crate::api::v1::peer_chat_handlers::call_token))
         .route("/peer-chats/:id/messages", get(crate::api::v1::peer_chat_handlers::messages).post(crate::api::v1::peer_chat_handlers::send))
-        .route("/peer-chats/:id/attachments", axum::routing::post(crate::api::v1::peer_chat_handlers::upload_image))
+        .route("/peer-chats/:id/attachments", axum::routing::post(crate::api::v1::peer_chat_handlers::upload_image).layer(axum::extract::DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)))
         .route("/peer-chats/:id/messages/:message_id/attachment", get(crate::api::v1::peer_chat_handlers::view_image))
         .route("/peer-chats/:id/read", axum::routing::post(crate::api::v1::peer_chat_handlers::mark_read))
         .route("/peer-chats/:id/referrals", axum::routing::post(crate::api::v1::peer_chat_handlers::refer))
@@ -644,7 +650,8 @@ fn protected_routes() -> Router<AppState> {
         .route(
             "/appointments/:id/prescriptions",
             axum::routing::post(prescription_handlers::upload_patient_intake)
-                .get(prescription_handlers::list_patient_intake),
+                .get(prescription_handlers::list_patient_intake)
+                .layer(axum::extract::DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
         )
         .route(
             "/appointments/:id/prescriptions/:document_id",
@@ -654,7 +661,7 @@ fn protected_routes() -> Router<AppState> {
             "/appointments/:id/documents/:document_id",
             get(prescription_handlers::get_document_download_url),
         )
-        .route("/chat/:id/attachments", axum::routing::post(crate::api::v1::chat_attachment_handlers::upload))
+        .route("/chat/:id/attachments", axum::routing::post(crate::api::v1::chat_attachment_handlers::upload).layer(axum::extract::DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)))
         .route("/chat/:id/messages/:message_id/attachment", get(crate::api::v1::chat_attachment_handlers::view))
         // Consultations & Agora
         .route(
@@ -678,8 +685,14 @@ fn protected_routes() -> Router<AppState> {
             axum::routing::post(consultation_handlers::complete_consultation),
         )
         .route(
+            "/consultations/:appointment_id/end-call",
+            axum::routing::post(consultation_handlers::end_call),
+        )
+        .route(
             "/consultations/:appointment_id/prescription",
-            axum::routing::post(prescription_handlers::upload_doctor_prescription),
+            axum::routing::post(prescription_handlers::upload_doctor_prescription)
+                .get(prescription_handlers::list_doctor_prescription_pages)
+                .layer(axum::extract::DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
         )
         .route(
             "/consultations/:appointment_id/prescription/corrections",

@@ -1,5 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/l10n/app_words.dart';
+import '../../core/notifications/local_notification_service.dart';
 import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -52,9 +54,79 @@ class SignedIn extends AuthState {
 }
 
 class AuthFailure extends AuthState {
-  const AuthFailure(this.message);
+  const AuthFailure(this.message,
+      {this.problem, this.retryAt, this.codeJustSent = false});
+
+  /// A failure the app itself describes; screens show it in the patient's
+  /// language ([message] stays the English text).
+  AuthFailure.of(AuthProblem this.problem)
+      : message = authProblemEnglish[problem]!,
+        retryAt = null,
+        codeJustSent = false;
+
+  /// English, or the server's own words when [problem] is null.
   final String message;
+  final AuthProblem? problem;
+
+  /// [AuthProblem.wait]: when the server allows another try.
+  final DateTime? retryAt;
+
+  /// [AuthProblem.wait]: a code was sent less than a minute ago, so the
+  /// wait is the one-code-per-minute limit.
+  final bool codeJustSent;
 }
+
+/// What went wrong, so each screen can say it in the patient's language.
+enum AuthProblem {
+  wrongCredentials,
+  wrongCode,
+  sixDigits,
+  invalidPhone,
+  invalidEmail,
+  fullNameRequired,
+  phoneRequired,
+  emailRequired,
+  dateOfBirthRequired,
+  addressRequired,
+  addressLength,
+  passwordRequired,
+  strongerPassword,
+  startSignIn,
+  startRegistration,
+  verify,
+  resetRequest,
+  reset,
+  offline,
+  server,
+
+  /// The server asked the app to wait (HTTP 429).
+  wait,
+}
+
+const authProblemEnglish = <AuthProblem, String>{
+  AuthProblem.wrongCredentials: 'Email or password is incorrect.',
+  AuthProblem.wrongCode: 'The verification code is invalid or expired.',
+  AuthProblem.sixDigits: 'Enter the 6-digit verification code.',
+  AuthProblem.invalidPhone: 'Enter a valid Kenyan phone number.',
+  AuthProblem.invalidEmail: 'Enter a valid email address.',
+  AuthProblem.fullNameRequired: 'Full name is required.',
+  AuthProblem.phoneRequired: 'Phone number is required.',
+  AuthProblem.emailRequired: 'Email address is required.',
+  AuthProblem.dateOfBirthRequired: 'Date of birth is required.',
+  AuthProblem.addressRequired: 'Address is required.',
+  AuthProblem.addressLength: 'Enter your address (3 to 300 characters).',
+  AuthProblem.passwordRequired: 'Password is required.',
+  AuthProblem.strongerPassword: 'Choose a stronger password.',
+  AuthProblem.startSignIn: 'Unable to start sign in. Please retry.',
+  AuthProblem.startRegistration: 'Unable to start registration. Please retry.',
+  AuthProblem.verify: 'Unable to verify this code. Please retry.',
+  AuthProblem.resetRequest: 'Unable to request a password reset. Please retry.',
+  AuthProblem.reset: 'Unable to reset the password. Please retry.',
+  AuthProblem.offline:
+      'You appear to be offline. Check your connection and retry.',
+  AuthProblem.server: kNetworkErrorMessage,
+  AuthProblem.wait: 'Please wait a moment, then try again.',
+};
 
 /// The server has password reset switched off (`PASSWORD_RESET_ENABLED`):
 /// `POST /auth/password-reset/request` answers 404 only in that case, since
@@ -91,6 +163,31 @@ class PasswordResetCompleted extends AuthState {
 /// First missing or malformed required registration field, in form order
 /// (full name, phone, email, date of birth, address, password); null when
 /// the form can be sent. The backend re-checks every rule.
+AuthProblem? registrationFieldProblem({
+  required String fullName,
+  required String phone,
+  required String email,
+  required String dateOfBirth,
+  required String residentialAddress,
+  required String password,
+}) {
+  if (fullName.trim().isEmpty) return AuthProblem.fullNameRequired;
+  if (phone.trim().isEmpty) return AuthProblem.phoneRequired;
+  if (email.trim().isEmpty) return AuthProblem.emailRequired;
+  if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email.trim())) {
+    return AuthProblem.invalidEmail;
+  }
+  if (dateOfBirth.trim().isEmpty) return AuthProblem.dateOfBirthRequired;
+  final address = residentialAddress.trim();
+  if (address.isEmpty) return AuthProblem.addressRequired;
+  if (address.length < 3 || address.length > 300) {
+    return AuthProblem.addressLength;
+  }
+  if (password.isEmpty) return AuthProblem.passwordRequired;
+  return null;
+}
+
+/// [registrationFieldProblem] in English.
 String? registrationFieldError({
   required String fullName,
   required String phone,
@@ -99,39 +196,60 @@ String? registrationFieldError({
   required String residentialAddress,
   required String password,
 }) {
-  if (fullName.trim().isEmpty) return 'Full name is required.';
-  if (phone.trim().isEmpty) return 'Phone number is required.';
-  if (email.trim().isEmpty) return 'Email address is required.';
-  if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email.trim())) {
-    return 'Enter a valid email address.';
-  }
-  if (dateOfBirth.trim().isEmpty) return 'Date of birth is required.';
-  final address = residentialAddress.trim();
-  if (address.isEmpty) return 'Address is required.';
-  if (address.length < 3 || address.length > 300) {
-    return 'Enter your address (3 to 300 characters).';
-  }
-  if (password.isEmpty) return 'Password is required.';
-  return null;
+  final problem = registrationFieldProblem(
+      fullName: fullName,
+      phone: phone,
+      email: email,
+      dateOfBirth: dateOfBirth,
+      residentialAddress: residentialAddress,
+      password: password);
+  return problem == null ? null : authProblemEnglish[problem];
 }
 
+/// The state's name for diagnostics, spelled out so it survives obfuscated
+/// release builds (runtimeType names are scrambled there).
+String authStateName(AuthState state) => switch (state) {
+      SessionRestoring() => 'SessionRestoring',
+      SignedOut() => 'SignedOut',
+      AuthBusy() => 'AuthBusy',
+      EmailChallengeSent() => 'EmailChallengeSent',
+      SignedIn() => 'SignedIn',
+      AuthFailure() => 'AuthFailure',
+      PasswordResetUnavailable() => 'PasswordResetUnavailable',
+      PasswordResetOtpSent() => 'PasswordResetOtpSent',
+      PasswordResetVerified() => 'PasswordResetVerified',
+      PasswordResetCompleted() => 'PasswordResetCompleted',
+    };
+
 class AuthCubit extends Cubit<AuthState> {
-  AuthCubit(this.api, {this.cache, AuthRepository? repository})
+  AuthCubit(this.api,
+      {this.cache,
+      AuthRepository? repository,
+      this.storageReadLimit = const Duration(seconds: 20)})
       : repository = repository ?? AuthRepository(api),
         super(const SignedOut()) {
     api.onSessionExpired = () {
-      authDiag(
-          'auth.signedOutByExpiry', {'state': state.runtimeType.toString()});
+      authDiag('auth.signedOutByExpiry', {'state': authStateName(state)});
       cache?.clear();
       unawaited(OfflineDocuments.clear());
       PersonPhotoCache.clear();
+      unawaited(LocalNotificationService.clearShownServerNotifications());
       if (!isClosed) emit(const SignedOut());
     };
   }
   final ApiClient api;
   final AuthRepository repository;
   final PatientCacheStore? cache;
+
+  /// How long [restore] waits for secure storage to say whether a session
+  /// is stored. The first read on a phone creates the storage key, which
+  /// takes several seconds on a low-end device.
+  final Duration storageReadLimit;
   bool _busy = false;
+
+  /// When this app last had a sign-in or reset code sent (the server sends
+  /// one per email per minute).
+  DateTime? _codeSentAt;
 
   Future<void> requestPatientLogin(String email, String password) async {
     if (_busy) return;
@@ -140,6 +258,7 @@ class AuthCubit extends Cubit<AuthState> {
     try {
       final result = await repository.requestPatientLogin(
           email: email.trim().toLowerCase(), password: password);
+      _codeSentAt = DateTime.now();
       emit(EmailChallengeSent(
           challengeToken: result.challengeToken,
           expiresInSeconds: result.expiresInSeconds,
@@ -150,9 +269,9 @@ class AuthCubit extends Cubit<AuthState> {
               ? result.debugOtpCode
               : null));
     } on ApiException catch (e) {
-      emit(AuthFailure(_authError(e, registration: false)));
+      emit(_authFailure(e));
     } catch (_) {
-      emit(const AuthFailure('Unable to start sign in. Please retry.'));
+      emit(AuthFailure.of(AuthProblem.startSignIn));
     } finally {
       _busy = false;
     }
@@ -166,7 +285,7 @@ class AuthCubit extends Cubit<AuthState> {
       required String residentialAddress,
       required List<Map<String, String>> acceptedDocuments}) async {
     if (_busy) return;
-    final missing = registrationFieldError(
+    final missing = registrationFieldProblem(
         fullName: fullName,
         phone: phone,
         email: email,
@@ -174,7 +293,7 @@ class AuthCubit extends Cubit<AuthState> {
         residentialAddress: residentialAddress,
         password: password);
     if (missing != null) {
-      emit(AuthFailure(missing));
+      emit(AuthFailure.of(missing));
       return;
     }
     _busy = true;
@@ -182,7 +301,7 @@ class AuthCubit extends Cubit<AuthState> {
     try {
       final normalized = normalizeKenyaPhone(phone);
       if (normalized == null) {
-        emit(const AuthFailure('Enter a valid Kenyan phone number.'));
+        emit(AuthFailure.of(AuthProblem.invalidPhone));
         return;
       }
       final result = await repository.requestPatientRegistration(
@@ -193,6 +312,7 @@ class AuthCubit extends Cubit<AuthState> {
           dateOfBirth: dateOfBirth,
           gender: gender,
           residentialAddress: residentialAddress.trim());
+      _codeSentAt = DateTime.now();
       emit(EmailChallengeSent(
           challengeToken: result.challengeToken,
           expiresInSeconds: result.expiresInSeconds,
@@ -204,21 +324,23 @@ class AuthCubit extends Cubit<AuthState> {
               ? result.debugOtpCode
               : null));
     } on ApiException catch (e) {
-      emit(AuthFailure(_authError(e, registration: true)));
+      emit(_authFailure(e));
     } catch (_) {
-      emit(const AuthFailure('Unable to start registration. Please retry.'));
+      emit(AuthFailure.of(AuthProblem.startRegistration));
     } finally {
       _busy = false;
     }
   }
 
+  /// [onVerified] runs once the server has accepted the code, before the
+  /// app switches to the signed-in screens (the code screen's success
+  /// animation). A failure there never blocks signing in.
   Future<void> verifyPatientEmailOtp(String otp,
       {required String challengeToken,
-      List<Map<String, String>> acceptedDocuments = const []}) async {
+      List<Map<String, String>> acceptedDocuments = const [],
+      Future<void> Function()? onVerified}) async {
     if (_busy || otp.length != 6 || int.tryParse(otp) == null) {
-      if (!_busy) {
-        emit(const AuthFailure('Enter the 6-digit verification code.'));
-      }
+      if (!_busy) emit(AuthFailure.of(AuthProblem.sixDigits));
       return;
     }
     _busy = true;
@@ -232,30 +354,62 @@ class AuthCubit extends Cubit<AuthState> {
       unawaited(OfflineDocuments.clear());
       final access = await api.read('access_token');
       if (access != null) await cache?.initializeScope(access);
+      try {
+        await onVerified?.call();
+      } catch (_) {/* the animation is optional */}
       emit(const SignedIn());
     } on ApiException catch (e) {
-      emit(AuthFailure(_authError(e, otp: true)));
+      emit(_authFailure(e, otp: true));
     } catch (_) {
-      emit(const AuthFailure('Unable to verify this code. Please retry.'));
+      emit(AuthFailure.of(AuthProblem.verify));
     } finally {
       _busy = false;
     }
   }
 
-  String _authError(ApiException e,
-      {bool registration = false, bool otp = false}) {
+  AuthFailure _authFailure(ApiException e, {bool otp = false}) {
     if (e.status == 401) {
-      return otp
-          ? 'The verification code is invalid or expired.'
-          : 'Email or password is incorrect.';
+      return AuthFailure.of(
+          otp ? AuthProblem.wrongCode : AuthProblem.wrongCredentials);
     }
     if (e.status == 422) {
-      return e.message.isNotEmpty
+      return AuthFailure(e.message.isNotEmpty
           ? e.message
-          : 'Please check the entered information.';
+          : say(
+              (t) => t.apiCheckInput, 'Please check the entered information.'));
     }
-    return e.userMessage;
+    return _commonFailure(e);
   }
+
+  /// Failures every auth step shares: waiting, offline, server trouble.
+  AuthFailure _commonFailure(ApiException e) {
+    final status = e.status;
+    if (status == 429) {
+      final now = DateTime.now();
+      final sent = _codeSentAt;
+      return AuthFailure(e.userMessage,
+          problem: AuthProblem.wait,
+          retryAt: now.add(e.retryAfter ?? const Duration(seconds: 60)),
+          codeJustSent: sent != null && now.difference(sent).inSeconds < 60);
+    }
+    if (status == null) {
+      return AuthFailure(e.userMessage, problem: AuthProblem.offline);
+    }
+    if (status >= 500) {
+      return AuthFailure(e.userMessage, problem: AuthProblem.server);
+    }
+    return AuthFailure(e.userMessage);
+  }
+
+  /// Only an answer that rejects the session signs out at start-up (bug
+  /// audit B2: 5xx, 429, redirects and Wi-Fi sign-in pages used to sign a
+  /// valid session out and wipe the cache).
+  static bool _rejectsSession(int? status) =>
+      status != null &&
+      status >= 400 &&
+      status < 500 &&
+      status != 408 &&
+      status != 429;
 
   Future<void> restore() async {
     if (_busy) return;
@@ -265,8 +419,18 @@ class AuthCubit extends Cubit<AuthState> {
     // the default SignedOut() the cubit was seeded with.
     emit(const SessionRestoring());
     try {
-      final refreshBeforeRestore =
-          await api.read('refresh_token').timeout(const Duration(seconds: 4));
+      final String? refreshBeforeRestore;
+      try {
+        refreshBeforeRestore =
+            await api.read('refresh_token').timeout(storageReadLimit);
+      } on TimeoutException {
+        // Storage, not the network, is slow: whether a session exists is
+        // unknown, so it must not count as signed in. Nothing is deleted;
+        // the next sign-in replaces whatever is stored.
+        authDiag('restore.storageTimeout', {'state': 'signed out'});
+        emit(const SignedOut());
+        return;
+      }
       if (refreshBeforeRestore == null) {
         await cache?.clear();
         unawaited(OfflineDocuments.clear());
@@ -285,13 +449,20 @@ class AuthCubit extends Cubit<AuthState> {
       }
       emit(const SignedIn());
     } on ApiException catch (e) {
-      if (e.status == null) {
-        emit(const SignedIn());
-      } else {
+      if (_rejectsSession(e.status)) {
         await cache?.clear();
         unawaited(OfflineDocuments.clear());
         emit(const SignedOut());
+      } else {
+        // No answer, a server error, rate limiting or a redirect says
+        // nothing about the session: keep it, like being offline. A real
+        // rejection later still signs out through onSessionExpired.
+        authDiag('restore.kept', {'status': e.status});
+        emit(const SignedIn());
       }
+    } on UnexpectedRefreshResponse {
+      authDiag('restore.kept', {'status': 'unexpected answer'});
+      emit(const SignedIn());
     } on TimeoutException {
       // A slow network or a slow device-proof signature is not a rejected
       // session. Treat it like being offline: stay signed in with the stored
@@ -320,7 +491,7 @@ class AuthCubit extends Cubit<AuthState> {
     if (_busy) return;
     final trimmed = email.trim().toLowerCase();
     if (trimmed.isEmpty || !trimmed.contains('@')) {
-      emit(const AuthFailure('Enter a valid email address.'));
+      emit(AuthFailure.of(AuthProblem.invalidEmail));
       return;
     }
     _busy = true;
@@ -328,6 +499,7 @@ class AuthCubit extends Cubit<AuthState> {
     try {
       await repository.requestPasswordReset(email: trimmed);
       _resetEmail = trimmed;
+      _codeSentAt = DateTime.now();
       // The backend's request-reset response carries no expiry field (it
       // never varies by account existence, so there is nothing
       // account-specific to report back) — 300s mirrors the backend's own
@@ -337,10 +509,9 @@ class AuthCubit extends Cubit<AuthState> {
     } on ApiException catch (e) {
       emit(e.status == 404
           ? const PasswordResetUnavailable()
-          : AuthFailure(e.userMessage));
+          : _commonFailure(e));
     } catch (_) {
-      emit(const AuthFailure(
-          'Unable to request a password reset. Please retry.'));
+      emit(AuthFailure.of(AuthProblem.resetRequest));
     } finally {
       _busy = false;
     }
@@ -349,7 +520,7 @@ class AuthCubit extends Cubit<AuthState> {
   Future<void> verifyPasswordResetOtp(String otpCode) async {
     if (_busy || _resetEmail == null) return;
     if (otpCode.trim().length != 6 || int.tryParse(otpCode.trim()) == null) {
-      emit(const AuthFailure('Enter the 6-digit verification code.'));
+      emit(AuthFailure.of(AuthProblem.sixDigits));
       return;
     }
     _busy = true;
@@ -360,11 +531,9 @@ class AuthCubit extends Cubit<AuthState> {
       _resetAuthorization = result.resetAuthorization;
       emit(const PasswordResetVerified());
     } on ApiException catch (e) {
-      emit(AuthFailure(e.status == 401
-          ? 'The verification code is invalid or has expired.'
-          : e.userMessage));
+      emit(_authFailure(e, otp: true));
     } catch (_) {
-      emit(const AuthFailure('Unable to verify this code. Please retry.'));
+      emit(AuthFailure.of(AuthProblem.verify));
     } finally {
       _busy = false;
     }
@@ -381,13 +550,13 @@ class AuthCubit extends Cubit<AuthState> {
       _resetEmail = null;
       emit(const PasswordResetCompleted());
     } on ApiException catch (e) {
-      emit(AuthFailure(e.status == 422
+      emit(e.status == 422
           ? e.message.isNotEmpty
-              ? e.message
-              : 'Choose a stronger password.'
-          : e.userMessage));
+              ? AuthFailure(e.message)
+              : AuthFailure.of(AuthProblem.strongerPassword)
+          : _commonFailure(e));
     } catch (_) {
-      emit(const AuthFailure('Unable to reset the password. Please retry.'));
+      emit(AuthFailure.of(AuthProblem.reset));
     } finally {
       _busy = false;
     }
@@ -425,6 +594,7 @@ class AuthCubit extends Cubit<AuthState> {
       await cache?.clear();
       unawaited(OfflineDocuments.clear());
       PersonPhotoCache.clear();
+      unawaited(LocalNotificationService.clearShownServerNotifications());
       emit(SignedOut(notice: notice));
       _busy = false;
     }

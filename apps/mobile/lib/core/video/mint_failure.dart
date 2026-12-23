@@ -24,7 +24,13 @@ CallAuthorizationException mapMintFailure(ApiException e,
     case 'NEEDS_REVIEW':
       return CallAuthorizationException(e.code!, joinDenialText(e.code!));
   }
-  if (e.status == 409) {
+  // The session was renewed while the request was sent: just try again
+  // (bug audit Care H1: this read as "already live" and hid Retry).
+  if (e.sessionRenewed) {
+    return CallAuthorizationException('SESSION_RENEWED', e.userMessage,
+        retryable: true);
+  }
+  if (e.isConflict) {
     return const CallAuthorizationException(
         'ALREADY_LIVE', 'You are already live in another consultation.');
   }

@@ -231,6 +231,26 @@ pub fn read_verified(
         }
         return Ok(Vec::new());
     }
+    let entries = read_chain(path, hmac_key, key_version)?;
+    let previous_mac = entries
+        .last()
+        .map_or_else(|| "0".repeat(64), |e| e.mac.clone());
+    let anchor = read_anchor(&anchor_file, anchor_key, key_version)?;
+    if anchor.sequence != entries.len() as i64 || anchor.last_mac != previous_mac {
+        return Err(JournalError::Integrity(
+            "erasure journal checkpoint does not match journal tail",
+        ));
+    }
+    Ok(entries)
+}
+
+/// Every entry, with sequence continuity, `previous_mac` chaining and the
+/// per-entry HMAC verified; the checkpoint is not consulted.
+fn read_chain(
+    path: &Path,
+    hmac_key: &[u8],
+    key_version: &str,
+) -> Result<Vec<JournalEntry>, JournalError> {
     let raw = std::fs::read_to_string(path)?;
     let mut entries = Vec::new();
     let mut previous_mac = "0".repeat(64);
@@ -300,13 +320,71 @@ pub fn read_verified(
             mac,
         });
     }
-    let anchor = read_anchor(&anchor_file, anchor_key, key_version)?;
-    if anchor.sequence != entries.len() as i64 || anchor.last_mac != previous_mac {
-        return Err(JournalError::Integrity(
-            "erasure journal checkpoint does not match journal tail",
-        ));
-    }
     Ok(entries)
+}
+
+/// Repairs what an interrupted append can leave, so the journal does not stay
+/// unusable (bug audit backend services S-8). An entry and then its
+/// checkpoint are written in two steps; a process stopped during or between
+/// them left a state every later read refused, for good:
+/// * a torn last line (the write stopped part way) is dropped: its event was
+///   never acknowledged, and the caller retries it. A last line that is whole
+///   but lacks its newline gets the newline back;
+/// * a whole last entry whose checkpoint was not yet written gets one, only
+///   when every entry verifies with the journal key and the existing
+///   checkpoint is exactly one entry behind. A missing checkpoint is never
+///   recreated (that could hide a truncation); anything else stays an
+///   integrity error for `read_verified` to report.
+fn recover_interrupted_append(
+    path: &Path,
+    hmac_key: &[u8],
+    anchor_key: &[u8],
+    key_version: &str,
+) -> Result<(), JournalError> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let raw = std::fs::read_to_string(path)?;
+    if !raw.is_empty() && !raw.ends_with('\n') {
+        let keep = raw.rfind('\n').map_or(0, |i| i + 1);
+        match serde_json::from_str::<serde_json::Value>(&raw[keep..]) {
+            Ok(_) => {
+                use std::io::Write;
+                let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
+                file.write_all(b"\n")?;
+                file.sync_all()?;
+            }
+            Err(_) => {
+                let file = std::fs::OpenOptions::new().write(true).open(path)?;
+                file.set_len(keep as u64)?;
+                file.sync_all()?;
+            }
+        }
+    }
+    let anchor_file = anchor_path(path);
+    if !anchor_file.exists() {
+        // Only a torn first entry was there: nothing was ever recorded.
+        if std::fs::metadata(path)?.len() == 0 {
+            std::fs::remove_file(path)?;
+        }
+        return Ok(());
+    }
+    let entries = read_chain(path, hmac_key, key_version)?;
+    let anchor = read_anchor(&anchor_file, anchor_key, key_version)?;
+    let count = entries.len() as i64;
+    if anchor.sequence != count - 1 {
+        return Ok(());
+    }
+    let before_tail = match entries.len() {
+        0 | 1 => "0".repeat(64),
+        n => entries[n - 2].mac.clone(),
+    };
+    if anchor.last_mac == before_tail {
+        if let Some(tail) = entries.last() {
+            write_anchor(&anchor_file, anchor_key, key_version, count, &tail.mac)?;
+        }
+    }
+    Ok(())
 }
 
 /// Append one entry, idempotent on `event_id`: if an entry with this
@@ -330,6 +408,7 @@ pub fn append_idempotent(
             "subject_ref must be a pseudonymous sha256 reference",
         ));
     }
+    recover_interrupted_append(path, hmac_key, anchor_key, key_version)?;
     let existing = read_verified(path, hmac_key, anchor_key, key_version)?;
     if let Some(found) = existing.iter().find(|e| e.event_id == event_id) {
         if found.subject_ref != subject_ref || found.state != state {
@@ -619,6 +698,80 @@ mod tests {
             "clinical-retention",
         );
         assert!(matches!(result, Err(JournalError::Integrity(_))));
+        cleanup(&dir);
+    }
+
+    fn append(path: &Path, event: &str) -> Result<JournalEntry, JournalError> {
+        let key = b"k".repeat(32);
+        let anchor_key = b"a".repeat(32);
+        append_idempotent(
+            path,
+            &key,
+            &anchor_key,
+            "v1",
+            event,
+            &subj(),
+            "COMPLETED",
+            "clinical-retention",
+        )
+    }
+
+    // Bug audit backend services S-8 (2026-12-23): stopped between writing an
+    // entry and its checkpoint, the journal refused every later append.
+    #[test]
+    fn an_append_stopped_before_its_checkpoint_recovers() {
+        let dir = tempdir();
+        let path = dir.join("erasure.journal");
+        append(&path, "event-1").unwrap();
+        let anchor_before = std::fs::read(anchor_path(&path)).unwrap();
+        append(&path, "event-2").unwrap();
+        // The checkpoint as it was before event-2: the write stopped there.
+        std::fs::write(anchor_path(&path), anchor_before).unwrap();
+        let key = b"k".repeat(32);
+        let anchor_key = b"a".repeat(32);
+        assert!(read_verified(&path, &key, &anchor_key, "v1").is_err());
+        // The caller retries event-2, then carries on.
+        assert_eq!(append(&path, "event-2").unwrap().sequence, 2);
+        assert_eq!(append(&path, "event-3").unwrap().sequence, 3);
+        assert_eq!(
+            read_verified(&path, &key, &anchor_key, "v1").unwrap().len(),
+            3
+        );
+        cleanup(&dir);
+    }
+
+    // Bug audit backend services S-8: a write stopped part way left a torn
+    // last line, and the journal refused every later append.
+    #[test]
+    fn a_torn_last_line_is_dropped_and_its_event_retried() {
+        let dir = tempdir();
+        let path = dir.join("erasure.journal");
+        append(&path, "event-1").unwrap();
+        let mut torn = std::fs::read_to_string(&path).unwrap();
+        torn.push_str("{\"event_id\":\"event-2\",\"key_ver");
+        std::fs::write(&path, torn).unwrap();
+        assert_eq!(append(&path, "event-2").unwrap().sequence, 2);
+        let key = b"k".repeat(32);
+        let anchor_key = b"a".repeat(32);
+        assert_eq!(
+            read_verified(&path, &key, &anchor_key, "v1").unwrap().len(),
+            2
+        );
+        cleanup(&dir);
+    }
+
+    // The recovery never hides tampering: a removed entry (checkpoint ahead of
+    // the journal) still fails, and so does an append after it.
+    #[test]
+    fn recovery_does_not_accept_a_truncated_journal() {
+        let dir = tempdir();
+        let path = dir.join("erasure.journal");
+        append(&path, "event-1").unwrap();
+        append(&path, "event-2").unwrap();
+        let original = std::fs::read_to_string(&path).unwrap();
+        let first_line = original.lines().next().unwrap();
+        std::fs::write(&path, format!("{first_line}\n")).unwrap();
+        assert!(append(&path, "event-3").is_err());
         cleanup(&dir);
     }
 

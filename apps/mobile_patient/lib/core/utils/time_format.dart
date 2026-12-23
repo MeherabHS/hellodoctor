@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../l10n/app_words.dart';
 import '../l10n/kenya_time.dart';
 
 /// Formats an already-local [DateTime] as a 12-hour clock time with an
@@ -26,20 +27,9 @@ String formatEatDateTime(DateTime instant, {DateTime? now}) {
       eat.month == today.month &&
       eat.day == today.day;
   if (sameDay) return formatTimeEat(instant);
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec'
-  ];
+  // Month names follow the chosen language (bug audit B15: always English).
+  final swahili = currentWords?.call()?.localeName.startsWith('sw') ?? false;
+  final months = swahili ? _monthsSw : _monthsEn;
   return '${eat.day} ${months[eat.month - 1]}, ${formatTimeEat(instant)}';
 }
 
@@ -48,3 +38,32 @@ String formatEatDateTime(DateTime instant, {DateTime? now}) {
 /// device's own timezone can never leak into what a patient or doctor sees.
 String formatTimeEat(DateTime instant) =>
     '${formatTime12h(kenyaTime(instant))} EAT';
+
+const _monthsEn = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+const _monthsSw = [
+  'Jan',
+  'Feb',
+  'Mac',
+  'Apr',
+  'Mei',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Sep',
+  'Okt',
+  'Nov',
+  'Des',
+];

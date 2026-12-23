@@ -84,15 +84,19 @@ class _DoctorPhotoAvatarState extends State<DoctorPhotoAvatar> {
 
   Future<void> _load() async {
     if (!widget.hasPhoto) return;
-    final cached = _cache[_cacheKey];
+    // Fixed before the download: the avatar may show another doctor by the
+    // time it ends (bug audit F27: the photo was then cached and shown under
+    // the wrong doctor).
+    final key = _cacheKey;
+    final cached = _cache[key];
     if (cached != null) {
       if (mounted) setState(() => _bytes = cached);
       return;
     }
     try {
       final bytes = await widget.repo.fetchDoctorPhotoBytes(widget.doctorId);
-      if (bytes != null) _cache[_cacheKey] = bytes;
-      if (mounted) setState(() => _bytes = bytes);
+      if (bytes != null) _cache[key] = bytes;
+      if (mounted && key == _cacheKey) setState(() => _bytes = bytes);
     } catch (_) {
       // Best-effort only — initials remain the fallback.
     }

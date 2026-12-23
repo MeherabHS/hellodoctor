@@ -1,22 +1,48 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/legal/legal_links.dart';
 import '../../../core/network/api_client.dart';
 import '../../auth/auth_cubit.dart';
+import '../../../core/theme/tokens.dart';
+import '../../../core/widgets/afya_widgets.dart';
+import '../../../core/widgets/glass.dart';
 
-/// The request types `POST /patients/me/data-requests` accepts, in the words
-/// a patient reads.
-const dataRequestTypes = {
-  'ACCESS': 'Get a copy of my data',
-  'CORRECTION': 'Correct my data',
-  'DELETION': 'Delete my account',
-  'WITHDRAWAL': 'Withdraw my consent',
-  'RESTRICTION': 'Limit how my data is used',
-  'PORTABILITY': 'Move my data to another provider',
-  'COMPLAINT': 'Make a privacy complaint',
-};
+/// The request types `POST /patients/me/data-requests` accepts.
+const dataRequestTypeCodes = [
+  'ACCESS',
+  'CORRECTION',
+  'DELETION',
+  'WITHDRAWAL',
+  'RESTRICTION',
+  'PORTABILITY',
+  'COMPLAINT',
+];
+
+/// A request type in the words a patient reads, in their language (bug audit
+/// F8: this page was English only).
+String dataRequestLabel(AppLocalizations l, Object? type) => switch (type) {
+      'ACCESS' => l.dataReqAccess,
+      'CORRECTION' => l.dataReqCorrection,
+      'DELETION' => l.dataReqDeletion,
+      'WITHDRAWAL' => l.dataReqWithdrawal,
+      'RESTRICTION' => l.dataReqRestriction,
+      'PORTABILITY' => l.dataReqPortability,
+      'COMPLAINT' => l.dataReqComplaint,
+      _ => '$type',
+    };
+
+/// A request's status in plain words (the server sends codes).
+String dataRequestStatus(AppLocalizations l, Object? status) =>
+    switch (status) {
+      'SUBMITTED' => l.dataReqSubmitted,
+      'IN_REVIEW' => l.dataReqInReview,
+      'COMPLETED' => l.dataReqCompleted,
+      'DECLINED' => l.dataReqDeclined,
+      _ => '$status',
+    };
 
 /// Sent when a deletion request is submitted without extra details (the
 /// server requires some text).
@@ -62,13 +88,11 @@ class _DataRightsPageState extends State<DataRightsPage> {
 
   bool get _deletion => type == 'DELETION';
 
-  String get _submitLabel {
-    if (busy) return 'Submitting…';
-    if (_deletion) return 'Request account deletion';
-    return 'Submit request';
+  String _submitLabel(AppLocalizations l) {
+    if (busy) return l.dataRightsSubmitting;
+    if (_deletion) return l.dataRightsRequestDeletion;
+    return l.dataRightsSubmit;
   }
-
-  static String _label(Object? type) => dataRequestTypes[type] ?? '$type';
 
   Future<void> _load() async {
     try {
@@ -89,7 +113,7 @@ class _DataRightsPageState extends State<DataRightsPage> {
     var text = details.text.trim();
     if (text.isEmpty && _deletion) text = defaultDeletionDetails;
     if (text.isEmpty) {
-      setState(() => error = 'Tell us what you need.');
+      setState(() => error = AppLocalizations.of(context).dataRightsTellUs);
       return;
     }
     setState(() {
@@ -113,13 +137,14 @@ class _DataRightsPageState extends State<DataRightsPage> {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
+    final l = AppLocalizations.of(context);
     const heading = TextStyle(fontWeight: FontWeight.bold, fontSize: 16);
     return Scaffold(
-      appBar: AppBar(title: const Text('Legal & your data')),
+      appBar: AppBar(title: Text(l.dataRightsTitle)),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          const Text('Your documents', style: heading),
+          Text(l.dataRightsDocuments, style: heading),
           const SizedBox(height: 4),
           LegalWebLinks(
             pages: patientAccountLegalPages,
@@ -127,37 +152,29 @@ class _DataRightsPageState extends State<DataRightsPage> {
             onOpen: widget.onOpenPage,
           ),
           const Divider(height: 32),
-          const Text('Your data requests', style: heading),
+          Text(l.dataRightsRequestsTitle, style: heading),
           const SizedBox(height: 8),
-          const Text(
-            'Ask for a copy of your data, a correction, deletion of your '
-            'account, or a privacy review. Requests are assessed under Kenyan '
-            'law and medical-record retention rules.',
-          ),
+          Text(l.dataRightsIntro),
           const SizedBox(height: 18),
           DropdownButtonFormField<String>(
             key: const ValueKey('data-request-type'),
             initialValue: type,
             isExpanded: true,
             items: [
-              for (final e in dataRequestTypes.entries)
-                DropdownMenuItem(value: e.key, child: Text(e.value)),
+              for (final code in dataRequestTypeCodes)
+                DropdownMenuItem(
+                    value: code, child: Text(dataRequestLabel(l, code))),
             ],
             onChanged: (v) {
               if (v != null) setState(() => type = v);
             },
-            decoration: const InputDecoration(labelText: 'What do you want?'),
+            decoration: InputDecoration(labelText: l.dataRightsWhatDoYouWant),
           ),
           if (_deletion)
-            const Padding(
-              key: ValueKey('data-request-deletion-note'),
-              padding: EdgeInsets.only(top: 12),
-              child: Text(
-                'We delete your account and personal data, except records '
-                'Kenyan law requires us to keep, such as consultation and '
-                'prescription records. You can also ask from our website '
-                'without the app: afyamkononi.app/account-deletion.',
-              ),
+            Padding(
+              key: const ValueKey('data-request-deletion-note'),
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(l.dataRightsDeletionNote),
             ),
           const SizedBox(height: 12),
           TextField(
@@ -167,20 +184,20 @@ class _DataRightsPageState extends State<DataRightsPage> {
             maxLength: 2000,
             decoration: InputDecoration(
               labelText: _deletion
-                  ? 'Anything we should know? (optional)'
-                  : 'What do you need?',
+                  ? l.dataRightsAnythingElse
+                  : l.dataRightsWhatDoYouNeed,
             ),
           ),
           const SizedBox(height: 12),
           FilledButton(
             key: const ValueKey('data-request-submit'),
             onPressed: busy ? null : _submit,
-            child: Text(_submitLabel),
+            child: Text(_submitLabel(l)),
           ),
           if (sent)
-            const Padding(
-              padding: EdgeInsets.only(top: 12),
-              child: Text('Request sent. You can follow it below.'),
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(l.dataRightsSent),
             ),
           if (error != null)
             Padding(
@@ -188,13 +205,49 @@ class _DataRightsPageState extends State<DataRightsPage> {
               child: Text(error!, style: const TextStyle(color: Colors.red)),
             ),
           const SizedBox(height: 24),
-          const Text('Your requests', style: heading),
+          Text(l.dataRightsYourRequests, style: heading),
           for (final r in requests)
             ListTile(
-              title: Text('${_label(r['request_type'])} · ${r['status']}'),
+              title: Text('${dataRequestLabel(l, r['request_type'])} · '
+                  '${dataRequestStatus(l, r['status'])}'),
               subtitle: Text(r['details'].toString()),
               isThreeLine: true,
             ),
+          // Deleting the account lives here, one level below Profile: easy
+          // to find (Google Play), hard to tap by accident (premium layer
+          // P3, 2026-12-22). It opens this form with deletion chosen.
+          if (!_deletion) ...[
+            const Divider(height: 40),
+            GlassCard(
+              key: const ValueKey('privacy-delete-account'),
+              tint: PatientTokens.urgentCard.withValues(alpha: .8),
+              radius: 16,
+              padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+              onTap: () => Navigator.of(context).pushReplacement(
+                  MaterialPageRoute(
+                      builder: (_) => DataRightsPage(
+                          initialType: 'DELETION',
+                          onOpenPage: widget.onOpenPage))),
+              child: Row(children: [
+                const AfyaIconTile(
+                    icon: Icons.delete_outline_rounded,
+                    color: PatientTokens.urgentIcon,
+                    background: PatientTokens.urgentCard,
+                    size: 42,
+                    square: true),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(l.dataReqDeletion,
+                      style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: PatientTokens.roseText)),
+                ),
+                const Icon(Icons.chevron_right_rounded,
+                    color: PatientTokens.navInactive),
+              ]),
+            ),
+          ],
         ],
       ),
     );

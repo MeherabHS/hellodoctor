@@ -5,7 +5,8 @@
 // merge backend records into the stores WITHOUT touching any UI markup.
 
 import { useEffect, useCallback, useRef } from 'react';
-import { startScheduleSync } from './polling';
+import { refreshAfterInFlight, startScheduleSync } from './polling';
+import { tr } from './i18n/core';
 import type {
   DoctorHistoryItem,
   PatientRecordItem,
@@ -43,25 +44,37 @@ export { backendDocToStoreItem, backendPatientToStoreItem, backendGrievanceToSto
 // `subsystem`/`component` are the panel's "codename" fields; `stack_trace`
 // (when the backend could capture one via `#[track_caller]`) is the "code
 // snippet" field.
+/** Who reported a client incident. The backend accepts a report only from the
+ *  matching role (client_error_handlers.rs submit_client_error), so the client
+ *  names it (bug audit AW-20: every app incident was labelled Doctor). */
+export function clientReporterRole(client: string | undefined): string {
+  switch (client) {
+    case 'DOCTOR_FLUTTER': case 'DOCTOR_WEB': return tr('ui.doctor');
+    case 'PATIENT_FLUTTER': return tr('ui.patient');
+    case 'ADMIN_WEB': return tr('ui.admin');
+    default: return client ? tr('extra.appUser') : 'N/A';
+  }
+}
+
 export function backendSystemErrorToStoreItem(log: SystemErrorLog): AppErrorLogItem {
   return {
     id: log.id,
     traceId: log.trace_id,
     timestamp: log.logged_at,
     timeFormatted: new Date(log.logged_at).toLocaleTimeString(),
-    relativeTime: log.occurrence_count > 1 ? `${log.occurrence_count}x, last ${new Date(log.last_seen_at).toLocaleString()}` : 'Live',
+    relativeTime: log.occurrence_count > 1 ? `${log.occurrence_count}x, last ${new Date(log.last_seen_at).toLocaleString()}` : tr('extra.live'),
     user: {
       id: log.impacted_user_id || 'USR-SYS',
-      name: log.impacted_user_id ? `User ${log.impacted_user_id.slice(0, 8)}` : 'System / unauthenticated',
+      name: log.impacted_user_id ? tr('extra.userShort', { id: log.impacted_user_id.slice(0, 8) }) : tr('extra.systemUnauthenticated'),
       ageGender: 'N/A',
-      role: log.client_context ? 'Doctor' : 'N/A',
-      phone: 'Not provided',
+      role: clientReporterRole(log.client_context?.client),
+      phone: tr('ui2.notProvided'),
       avatar: log.impacted_user_id ? 'U' : 'SYS',
       avatarBg: log.impacted_user_id ? '#2563EB' : '#059669',
       device: log.client_context ? `${log.client_context.client} / ${log.client_context.platform}` : 'Core Backend Cluster',
-      appVersion: log.client_context ? `${log.client_context.app_version} (build ${log.client_context.build_number})` : 'Not captured',
-      network: 'Not captured',
-      ip: 'Not captured',
+      appVersion: log.client_context ? `${log.client_context.app_version} (build ${log.client_context.build_number})` : tr('extra.notCaptured'),
+      network: tr('extra.notCaptured'),
+      ip: tr('extra.notCaptured'),
     },
     severity: log.severity,
     subsystem: log.subsystem,
@@ -104,15 +117,18 @@ interface BackendSyncCallbacks {
 export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctors',selectedDoctor:string|null=null,selectedPatient:string|null=null) {
  const cbRef=useRef(callbacks);
  useEffect(()=>{cbRef.current=callbacks;},[callbacks]);
- const epoch=useRef(0),pending=useRef<Promise<void>|null>(null),roundFailed=useRef(false);
+ const epoch=useRef(0),pending=useRef<Promise<boolean>|null>(null),roundFailed=useRef(false);
  const rawDoctors=useRef<Record<string,any>>({}),rawPatients=useRef<Record<string,any>>({});
  const doctors=useRef<Record<string,DoctorHistoryItem>>({}),patients=useRef<Record<string,PatientRecordItem>>({});
- const fetchPage=useCallback(()=>{
-  if(document.visibilityState!=='visible'||!navigator.onLine)return Promise.resolve();
+ // Resolves true only when every part of the round loaded (bug audit AW-10:
+ // callers could not tell a failed refresh from a good one).
+ const fetchPage=useCallback(():Promise<boolean>=>{
+  if(document.visibilityState!=='visible'||!navigator.onLine)return Promise.resolve(false);
   if(pending.current)return pending.current;
   const version=epoch.current;
   roundFailed.current=false;
-  const apply=(job:()=>Promise<void>)=>job().catch(()=>{ roundFailed.current=true; /* Keep the last successful snapshot; protected actions still reauthorize. */ });
+  let failed=false;
+  const apply=(job:()=>Promise<void>)=>job().catch(()=>{ failed=true; roundFailed.current=true; /* Keep the last successful snapshot; protected actions still reauthorize. */ });
   const current=()=>version===epoch.current;
   const jobs:Array<()=>Promise<void>>=[];
   if(['doctors','command'].includes(activePage))jobs.push(async()=>{
@@ -141,7 +157,10 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
   // backend's own system_error_logs state rather than whatever page the
   // admin last happened to visit.
   jobs.push(async()=>{const feed=await getSystemErrors();if(current())cbRef.current.onLogsUpdate(feed.items.map(backendSystemErrorToStoreItem),parseIncidentSummary(feed.summary));});
-  if(activePage==='grievances')jobs.push(async()=>{const rows=await getAdminGrievances();if(current())cbRef.current.onGrievancesUpdate(rows.map(backendGrievanceToStoreItem));});
+  // Unconditional, same reasoning: the sidebar's grievance and Operations
+  // badges are on every page (bug audit AW-8: they stayed empty until the
+  // Grievances page was opened).
+  jobs.push(async()=>{const rows=await getAdminGrievances();if(current())cbRef.current.onGrievancesUpdate(rows.map(backendGrievanceToStoreItem));});
   if(activePage==='command')jobs.push(async()=>{const result=await getCommandTelemetry();if(current())cbRef.current.onCommandTelemetryUpdate(result);});
   // Unconditional, same reasoning as the system-errors job above: the
   // sidebar nav badge and the header notification bell both need the real
@@ -149,13 +168,13 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
   // the Verification tab itself open.
   jobs.push(async()=>{const result=await getPendingDoctorVerifications();if(current())cbRef.current.onVerificationQueueUpdate(result);});
   if(activePage==='compliance')jobs.push(async()=>{const result=await getComplianceAlerts();if(current())cbRef.current.onComplianceAlertsUpdate(result);});
-  const work=Promise.all(jobs.map(apply)).then(()=>{}).finally(()=>{if(pending.current===work)pending.current=null;});
+  const work=Promise.all(jobs.map(apply)).then(()=>!failed).finally(()=>{if(pending.current===work)pending.current=null;});
   pending.current=work;return work;
  },[activePage]);
  useEffect(()=>{
   const activeEpoch=epoch;
   epoch.current++;pending.current=null;
-  const stop=startScheduleSync(fetchPage,{
+  const stop=startScheduleSync(()=>fetchPage().then(()=>{}),{
    window,document,online:()=>navigator.onLine,
    every:(callback,ms)=>window.setTimeout(callback,ms),cancel:timer=>window.clearTimeout(timer as number),
   },30000,{hasError:()=>roundFailed.current,initial:true});
@@ -171,5 +190,6 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
   getPatientDossier(selectedPatient).then(dossier=>{if(!active)return;const mapped=backendPatientToStoreItem({...rawPatients.current[selectedPatient],...(dossier.patient||{}),encounters:dossier.encounters||[],vault_records:dossier.vault_records||[]},0);patients.current={...patients.current,[selectedPatient]:mapped};cbRef.current.onPatientsUpdate(patients.current);}).catch(()=>{});
   return()=>{active=false;};
  },[selectedPatient]);
- return fetchPage;
+ // Actions and the Refresh buttons use this: never a round that started earlier.
+ return useCallback(()=>refreshAfterInFlight(pending.current,fetchPage),[fetchPage]);
 }

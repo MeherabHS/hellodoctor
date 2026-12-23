@@ -29,6 +29,42 @@ impl AppointmentService {
     /// CONFIRMED appointment, its intake, notifications and emails. Runs on
     /// the booking-worker pool, the role allowed to write appointments and
     /// doctor_schedule_slots.
+    /// The caller's own live booking of this slot made with this idempotency
+    /// key, if there is one: the answer to a retried booking whose first
+    /// answer was lost (bug audit backend 4). Another key never matches, so
+    /// a second booking attempt for the slot is still a conflict.
+    pub async fn own_booking(
+        state: &AppState,
+        ctx: &AuthContext,
+        patient_id: PatientProfileId,
+        slot_id: Uuid,
+        booking_key: &str,
+    ) -> Result<Option<AppointmentBookingResult>, AppError> {
+        let mut tx = state.begin_authed(ctx).await?;
+        let row: Option<(Uuid, String, AppointmentStatus)> = sqlx::query_as(
+            "SELECT id, appointment_number, status FROM appointments \
+             WHERE slot_id = $1 AND patient_id = $2 AND status <> 'CANCELLED' \
+               AND booking_key_hash = $3 \
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(slot_id)
+        .bind(patient_id)
+        .bind(booking_key)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let Some((appointment_id, appointment_number, status)) = row else {
+            return Ok(None);
+        };
+        Ok(Some(AppointmentBookingResult {
+            appointment_id,
+            appointment_number,
+            status,
+            server_time: Utc::now(),
+        }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub async fn book_appointment(
         state: &AppState,
         ctx: &AuthContext,
@@ -37,6 +73,7 @@ impl AppointmentService {
         slot_id: Uuid,
         modality: Modality,
         chief_complaint: Option<String>,
+        booking_key: Option<&str>,
     ) -> Result<AppointmentBookingResult, AppError> {
         let doctor = doctor_repo::find_public(&state.db, doctor_id)
             .await?
@@ -94,6 +131,15 @@ impl AppointmentService {
             updated_at: Utc::now(),
         };
         let server_time = appointment_repo::insert_confirmed(&mut *tx, &appointment).await?;
+        // The idempotency key this booking was made with, so a retry with the
+        // same key whose answer was lost finds it (bug audit backend 4).
+        if let Some(key) = booking_key {
+            sqlx::query("UPDATE appointments SET booking_key_hash = $2 WHERE id = $1")
+                .bind(apt_id)
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+        }
 
         appointment_repo::insert_clinical_intake(
             &mut *tx,
@@ -294,10 +340,9 @@ impl AppointmentService {
         let session_exists = consultation_repo::find_by_appointment(&mut *check_tx, apt.id)
             .await?
             .is_some();
-        let conversation_exists =
-            chat_repo::find_conversation_by_appointment(&mut *check_tx, apt.id)
-                .await?
-                .is_some();
+        let conversation =
+            chat_repo::find_conversation_by_appointment(&mut *check_tx, apt.id).await?;
+        let conversation_exists = conversation.is_some();
         check_tx.commit().await?;
 
         if !session_exists {
@@ -363,6 +408,59 @@ impl AppointmentService {
             system_tx.commit().await?;
         }
 
+        // A rescheduled consultation's chat window follows its slot; this also
+        // repairs a move that did not run after the reschedule (bug audit
+        // backend services S-4).
+        let now = Utc::now();
+        let wanted = chat_window_end(apt.modality, slot_end, now);
+        if conversation.is_some_and(|c| c.expires_at != wanted) && slot_end > now {
+            Self::move_chat_window(state, apt.id).await?;
+        }
+
+        Ok(())
+    }
+
+    /// Moves a consultation's chat window to its current slot while the
+    /// consultation is still ahead (bug audit backend services S-4: the
+    /// window was set from the booked slot and never moved, so a consultation
+    /// rescheduled later had a chat that closed before it began). A chat that
+    /// closed on the old time reopens. Only the system worker may change a
+    /// conversation's window.
+    pub async fn move_chat_window(state: &AppState, appointment_id: Uuid) -> Result<(), AppError> {
+        let ctx = AuthContext::system();
+        let mut check_tx = state.begin_authed(&ctx).await?;
+        let Some(apt) = appointment_repo::find_by_id(&mut *check_tx, appointment_id).await? else {
+            check_tx.commit().await?;
+            return Ok(());
+        };
+        let slot_end: chrono::DateTime<Utc> =
+            sqlx::query_scalar("SELECT end_time FROM doctor_schedule_slots WHERE id = $1")
+                .bind(apt.slot_id)
+                .fetch_one(&mut *check_tx)
+                .await?;
+        check_tx.commit().await?;
+        let now = Utc::now();
+        let pending = matches!(
+            apt.status,
+            AppointmentStatus::Confirmed | AppointmentStatus::Waiting
+        );
+        if !pending || slot_end <= now {
+            return Ok(());
+        }
+        let mut system_tx = state.begin_authed_as(&ctx, DbRole::SystemWorker).await?;
+        sqlx::query(
+            "UPDATE chat_conversations \
+                SET expires_at = $2, \
+                    is_locked = CASE WHEN lock_reason = 'WINDOW_EXPIRED' THEN FALSE ELSE is_locked END, \
+                    locked_at = CASE WHEN lock_reason = 'WINDOW_EXPIRED' THEN NULL ELSE locked_at END, \
+                    lock_reason = CASE WHEN lock_reason = 'WINDOW_EXPIRED' THEN NULL ELSE lock_reason END \
+              WHERE appointment_id = $1",
+        )
+        .bind(appointment_id)
+        .bind(chat_window_end(apt.modality, slot_end, now))
+        .execute(&mut *system_tx)
+        .await?;
+        system_tx.commit().await?;
         Ok(())
     }
 
@@ -382,6 +480,7 @@ impl AppointmentService {
         #[derive(sqlx::FromRow)]
         struct Row {
             patient_name: String,
+            recipient_name: String,
             recipient_email: Option<String>,
             doctor_name: String,
             start_time: chrono::DateTime<Utc>,
@@ -389,6 +488,8 @@ impl AppointmentService {
         }
         let row: Option<Row> = sqlx::query_as(
             "SELECT p.full_name AS patient_name, \
+                    CASE WHEN p.user_id IS NULL AND g.id IS NOT NULL \
+                         THEN g.full_name ELSE p.full_name END AS recipient_name, \
                     COALESCE(pu.email, gu.email) AS recipient_email, \
                     d.full_name AS doctor_name, \
                     s.start_time AS start_time, \
@@ -411,6 +512,7 @@ impl AppointmentService {
                 .with_timezone(&crate::services::notification_service::nairobi_offset());
             ConsultationEmailDetails {
                 patient_name: row.patient_name,
+                recipient_name: row.recipient_name,
                 recipient_email: row.recipient_email.unwrap_or_default(),
                 doctor_name: row.doctor_name,
                 appointment_number: row.appointment_number,
@@ -423,6 +525,10 @@ impl AppointmentService {
 
 pub struct ConsultationEmailDetails {
     pub patient_name: String,
+    /// Who the email greets: the guardian, who receives it, for a dependent
+    /// without an account of their own (bug audit backend services S-16: the
+    /// email went to the guardian but greeted the child).
+    pub recipient_name: String,
     pub recipient_email: String,
     pub doctor_name: String,
     pub appointment_number: String,

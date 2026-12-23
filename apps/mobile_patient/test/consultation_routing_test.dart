@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -185,12 +187,96 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await family.close();
   });
+
+  // F19 (bug audit 2026-12-22): a slow Current load finishing after the
+  // switch to Past replaced the Past list.
+  testWidgets('a late answer for the other tab does not replace the list',
+      (tester) async {
+    final repo = _SlowCurrentRepository();
+    final family =
+        FamilyProfilesCubit(FamilyProfilesRepository(ApiClient(dio: Dio())));
+    addTearDown(family.close);
+    await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home:
+            ConsultationHistoryPage(repo: repo, familyProfilesCubit: family)));
+    await tester.pump();
+    await tester.tap(find.text('Past'));
+    await tester.pumpAndSettle();
+    expect(find.text('Dr. Wanjiku'), findsOneWidget);
+    repo.current.complete(const []); // the Current answer arrives late
+    await tester.pumpAndSettle();
+    expect(find.text('Dr. Wanjiku'), findsOneWidget);
+    expect(find.text('You have no current consultations.'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('history goes past the first 100 with Load more', (tester) async {
+    final repo = _LongHistoryRepository();
+    final family =
+        FamilyProfilesCubit(FamilyProfilesRepository(ApiClient(dio: Dio())));
+    addTearDown(family.close);
+    await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home:
+            ConsultationHistoryPage(repo: repo, familyProfilesCubit: family)));
+    await tester.pumpAndSettle();
+    final more = find.byKey(const ValueKey('history-load-more'));
+    await tester.scrollUntilVisible(more, 500);
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(repo.offsets, [0, 100]);
+    expect(more, findsNothing, reason: 'the second page was not full');
+    await tester.scrollUntilVisible(find.text('Dr. Number 102'), 500);
+    expect(find.text('Dr. Number 102'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}
+
+class _SlowCurrentRepository extends _HistoryRepository {
+  final current = Completer<List<AppointmentSummaryDto>>();
+  @override
+  Future<List<AppointmentSummaryDto>> myAppointments(String status,
+      {String? profileId, int offset = 0}) {
+    if (status == 'past') {
+      return super.myAppointments(status, profileId: profileId);
+    }
+    return current.future;
+  }
+}
+
+class _LongHistoryRepository extends FakeBookingRepository {
+  final offsets = <int>[];
+  @override
+  Future<List<AppointmentSummaryDto>> myAppointments(String status,
+      {String? profileId, int offset = 0}) async {
+    offsets.add(offset);
+    final count = offset == 0 ? 100 : 3;
+    final start = DateTime.now().toUtc().add(const Duration(days: 1));
+    return [
+      for (var i = offset; i < offset + count; i++)
+        AppointmentSummaryDto.fromJson({
+          'id': 'a$i',
+          'appointment_number': 'APT-$i',
+          'doctor_id': 'd$i',
+          'doctor_display_name': 'Dr. Number $i',
+          'primary_specialty': 'General Practice',
+          'modality': 'CHAT',
+          'status': 'CONFIRMED',
+          'start_time': start.add(Duration(hours: i)).toIso8601String(),
+          'end_time':
+              start.add(Duration(hours: i, minutes: 10)).toIso8601String(),
+        }),
+    ];
+  }
 }
 
 class _HistoryRepository extends FakeBookingRepository {
   @override
   Future<List<AppointmentSummaryDto>> myAppointments(String status,
-          {String? profileId}) async =>
+          {String? profileId, int offset = 0}) async =>
       status == 'past'
           ? [
               appointment(

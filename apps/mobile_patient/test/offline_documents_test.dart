@@ -35,6 +35,17 @@ void main() {
     if (await dir.exists()) await dir.delete(recursive: true);
   });
 
+  // B13 (bug audit 2026-12-22): a save running while sign-out cleared the
+  // store could keep a new key and a readable document afterwards.
+  test('a save that overlaps sign-out leaves nothing readable', () async {
+    final saving = store.put(id, photo);
+    final clearing = store.clear();
+    await Future.wait([saving, clearing]);
+    expect(await store.get(id), isNull);
+    expect(await store.savedIds(), isEmpty);
+    expect(secure.values, isEmpty, reason: 'no key kept for the old session');
+  });
+
   test('a saved document reads back exactly, with its type', () async {
     await store.put(id, photo);
     final back = await store.get(id);

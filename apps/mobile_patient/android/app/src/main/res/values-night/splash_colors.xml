@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Patient app is light-only for now, so night uses the light page. -->
+    <color name="splash_background">#E9F1ED</color>
+</resources>

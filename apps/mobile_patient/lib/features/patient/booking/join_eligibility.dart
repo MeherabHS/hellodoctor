@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/l10n/app_words.dart';
 import '../../../core/utils/time_format.dart';
 
 /// Client view of the server's authoritative consultation join policy
@@ -95,13 +96,17 @@ bool joinIsOpen(JoinEligibility? join, [DateTime? now]) =>
     join == null || join.isOpen(now);
 
 String formatCountdown(Duration d) {
-  if (d <= Duration.zero) return 'now';
+  if (d <= Duration.zero) return say((t) => t.countdownNow, 'now');
   final total = d.inSeconds + (d.inMilliseconds % 1000 == 0 ? 0 : 1);
   final h = total ~/ 3600;
   final m = (total % 3600) ~/ 60;
   final s = total % 60;
-  if (h > 0) return '${h}h ${m.toString().padLeft(2, '0')}m';
-  return '${m}m ${s.toString().padLeft(2, '0')}s';
+  final mm = m.toString().padLeft(2, '0');
+  final ss = s.toString().padLeft(2, '0');
+  if (h > 0) {
+    return say((t) => t.countdownHoursMinutes('$h', mm), '${h}h ${mm}m');
+  }
+  return say((t) => t.countdownMinutesSeconds('$m', ss), '${m}m ${ss}s');
 }
 
 /// Authoritative, user-facing wording for a join denial reason.
@@ -109,18 +114,27 @@ String formatCountdown(Duration d) {
 String joinDenialText(String reason, {DateTime? opensAt, DateTime? now}) {
   switch (reason) {
     case 'NOT_YET_OPEN':
-      return opensAt == null
-          ? 'Your consultation room is not open yet.'
-          : 'Your consultation room opens at ${formatEatDateTime(opensAt, now: now)}.';
+      if (opensAt == null) {
+        return say(
+            (t) => t.callNotYetOpen, 'Your consultation room is not open yet.');
+      }
+      final at = formatEatDateTime(opensAt, now: now);
+      return say((t) => '${t.waitingRoomOpensAt(at)}.',
+          'Your consultation room opens at $at.');
     case 'WINDOW_CLOSED':
-      return 'The joining window for this consultation has closed.';
+      return say((t) => t.waitingRoomWindowClosed,
+          'The joining window for this consultation has closed.');
     case 'INVALID_STATE':
-      return 'This appointment can no longer be joined because it is not in an active state.';
+      return say((t) => t.callInvalidState,
+          'This appointment can no longer be joined because it is not in an active state.');
     case 'NOT_VIDEO':
-      return 'Video access is only available for video consultations.';
+      return say((t) => t.callNotVideo,
+          'Video access is only available for video consultations.');
     case 'NEEDS_REVIEW':
-      return 'This consultation needs review before it can be rejoined.';
+      return say((t) => t.callNeedsReview,
+          'This consultation needs review before it can be rejoined.');
     default:
-      return 'This consultation cannot be joined right now.';
+      return say((t) => t.joinCannotJoinNow,
+          'This consultation cannot be joined right now.');
   }
 }

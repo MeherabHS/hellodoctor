@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/l10n/app_words.dart';
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -118,7 +119,8 @@ class ProfileCubit extends Cubit<ProfileState> {
         loading: false,
         refreshing: false,
         offline: cached != null && _isOfflineError(e),
-        error: _message(e, 'Unable to load your profile.'),
+        error: _message(
+            e, say((t) => t.profileLoadFailed, 'Unable to load your profile.')),
       ));
     } finally {
       _refreshInFlight = false;
@@ -137,6 +139,7 @@ class ProfileCubit extends Cubit<ProfileState> {
     String? emergencyContactPhone,
     String? emergencyContactRelation,
     String? residentialAddress,
+    List<String> clear = const [],
   }) async {
     if (state.saving) return false;
     emit(state.copyWith(saving: true, error: null));
@@ -150,20 +153,32 @@ class ProfileCubit extends Cubit<ProfileState> {
         emergencyContactPhone: emergencyContactPhone,
         emergencyContactRelation: emergencyContactRelation,
         residentialAddress: residentialAddress,
+        clear: clear,
       );
+    } catch (e) {
+      if (isClosed) return false;
+      emit(state.copyWith(
+          saving: false,
+          error: _message(
+              e,
+              say((t) => t.authUnableToSaveProfile,
+                  'Unable to save your profile.'))));
+      return false;
+    }
+    // Saved. Reading it back is separate: if that fails, the save still
+    // succeeded and is not reported as a failure (bug audit F18); the next
+    // load shows the new values.
+    try {
       final profile = await repo.profile();
       if (isClosed) return true;
       emit(state.copyWith(
           saving: false,
           profile: profile,
           lastUpdatedAt: DateTime.now().toUtc()));
-      return true;
-    } catch (e) {
-      if (isClosed) return false;
-      emit(state.copyWith(
-          saving: false, error: _message(e, 'Unable to save your profile.')));
-      return false;
+    } catch (_) {
+      if (!isClosed) emit(state.copyWith(saving: false));
     }
+    return true;
   }
 
   /// Loads (or reloads, e.g. after an upload/removal) the caller's own
@@ -200,7 +215,10 @@ class ProfileCubit extends Cubit<ProfileState> {
       if (isClosed) return false;
       emit(state.copyWith(
           photoSaving: false,
-          photoError: _message(e, 'Unable to upload your photo.')));
+          photoError: _message(
+              e,
+              say((t) => t.profilePhotoUploadError,
+                  'Unable to upload your photo.'))));
       return false;
     }
   }
@@ -216,7 +234,10 @@ class ProfileCubit extends Cubit<ProfileState> {
       if (isClosed) return false;
       emit(state.copyWith(
           photoSaving: false,
-          photoError: _message(e, 'Unable to remove your photo.')));
+          photoError: _message(
+              e,
+              say((t) => t.profilePhotoRemoveError,
+                  'Unable to remove your photo.'))));
       return false;
     }
   }

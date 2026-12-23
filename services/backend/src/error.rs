@@ -263,6 +263,11 @@ fn schedule_conflict(e: &sqlx::Error) -> Option<AppError> {
         Some("appt_doctor_no_overlap") => Some(AppError::Conflict(
             "The selected time is no longer available.".into(),
         )),
+        // Two overlapping slots created at once: the second was a 500 (bug
+        // audit backend 11).
+        Some("peer_slot_no_overlap") => Some(AppError::Conflict(
+            "This time overlaps one of your existing slots.".into(),
+        )),
         _ => None,
     }
 }

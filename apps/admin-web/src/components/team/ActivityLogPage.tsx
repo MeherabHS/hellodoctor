@@ -5,6 +5,7 @@ import { tr } from '@/lib/i18n';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {Activity,Clock,Radio,ShieldCheck} from 'lucide-react';
 import {getActivity,humanize,SEARCH_PATTERN,type ActivityArea,type ActivityItem} from '../../lib/activityApi';
+import {carryIntoOlder} from '../../lib/activityQuery';
 import {Card,Chip,EmptyState,PageHead,SearchField,StatTile,Tabs,type ChipTone} from '../ui/afya';
 
 /**
@@ -28,6 +29,7 @@ const ACTION_LABEL: Record<string, string> = {
   get PATIENT_RECORD_VIEWED(){return tr('ui2.openedPatientRecord')},
   get DOCTOR_RECORD_VIEWED(){return tr('ui2.openedDoctorRecord')},
   get DOCTOR_DOCUMENT_VIEWED(){return tr('ui2.viewedDoctorVerificationDocument')},
+  get COMPLIANCE_ALERTS_VIEWED(){return tr('ui2.viewedRxComplianceAlerts')},
   get PEER_NAVIGATOR_RECORD_VIEWED(){return tr('ui2.openedPeerNavigatorApplication')},
   get PEER_NAVIGATOR_HISTORY_VIEWED(){return tr('ui2.openedPeerNavigatorRecord')},
   get ADMIN_RECORD_VIEWED(){return tr('ui2.viewedRecordDetails')},
@@ -62,6 +64,7 @@ export function ActivityLogPage(){
   const [error,setError]=useState('');const [updatedAt,setUpdatedAt]=useState<Date|null>(null);
   const filterKey=`${area}|${query}|${onlyMine}`;
   const keyRef=useRef(filterKey);
+  const headRef=useRef<Loaded|null>(null);
   useEffect(()=>{keyRef.current=filterKey;},[filterKey]);
 
   // Debounce typing; ignore characters the server would reject.
@@ -77,7 +80,11 @@ export function ActivityLogPage(){
       try{
         const page=await getActivity({area,search:query,mine:onlyMine,before:null});
         if(!active)return;
-        setHead({key,items:page.items,cursor:page.next_before});setError('');setUpdatedAt(new Date());
+        const previous=headRef.current;
+        const next={key,items:page.items,cursor:page.next_before};
+        headRef.current=next;setHead(next);setError('');setUpdatedAt(new Date());
+        // Keep rows that slid off the first page while older pages are open (AW-7).
+        if(previous?.key===key)setOlder(o=>o?.key===key?{...o,items:carryIntoOlder(previous.items,o.items)}:o);
       }catch{if(active)setError(tr('ui.theActivityLogCouldNotBe'));}
     }
     void load(true);

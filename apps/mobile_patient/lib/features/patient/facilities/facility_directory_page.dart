@@ -84,7 +84,15 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage>
       _scheduleStatusRefresh();
     } catch (_) {
       if (!mounted || generation != _generation) return;
-      setState(() => _failed = true);
+      setState(() {
+        _failed = true;
+        // A new filter or search that failed must not leave the previous
+        // results looking like its answer (bug audit F21).
+        if (!quiet) {
+          _items.clear();
+          _nextOffset = null;
+        }
+      });
     } finally {
       if (mounted && generation == _generation) {
         setState(() => _loading = false);
@@ -194,7 +202,8 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage>
         child: ListView(
           controller: _scroll,
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          padding:
+              clearBottomBar(context, const EdgeInsets.fromLTRB(20, 0, 20, 24)),
           children: [
             Text(l.facilitiesSubtitle,
                 style: const TextStyle(
@@ -246,6 +255,20 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage>
             else if (_items.isEmpty)
               FacilityEmptyState(filtered: _filter.isFiltered)
             else ...[
+              // A refresh failed: the list is the last one that loaded.
+              if (_failed)
+                Padding(
+                  key: const ValueKey('facilities-stale'),
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(children: [
+                    Expanded(
+                        child: Text(l.facilitiesLoadError,
+                            style: const TextStyle(color: FacColors.body))),
+                    TextButton(
+                        onPressed: () => _reload(quiet: true),
+                        child: Text(l.facilitiesRetry)),
+                  ]),
+                ),
               for (final f in _items)
                 FacilityCard(
                     facility: f, repo: widget.repo, onOpen: () => _open(f)),

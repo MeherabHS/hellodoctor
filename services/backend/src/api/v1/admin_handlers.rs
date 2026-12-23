@@ -697,6 +697,36 @@ pub async fn create_doctor(
     crate::domain::validation::validate_email(&payload.email)?;
     let phone = crate::domain::validation::normalize_kenya_phone_number(&payload.verified_phone)?;
 
+    // The same duplicate checks as self-service sign-up, so an email, phone
+    // or licence already in use is a clear 409 rather than a 500 from the
+    // unique index (bug audit backend 12).
+    let license = payload.license_number.trim().to_string();
+    let email = crate::domain::validation::normalize_email(&payload.email);
+    let duplicate_email = crate::repository::user_repo::find_by_email(&state.auth_db, &email)
+        .await?
+        .is_some();
+    if duplicate_email {
+        return Err(AppError::Conflict(
+            "An account with this email already exists.".into(),
+        ));
+    }
+    let duplicate_phone = crate::repository::user_repo::find_by_phone(&state.auth_db, &phone)
+        .await?
+        .is_some();
+    if duplicate_phone {
+        return Err(AppError::Conflict(
+            "An account with this phone number already exists.".into(),
+        ));
+    }
+    let duplicate_license = doctor_repo::find_by_license(&state.auth_db, &license)
+        .await?
+        .is_some();
+    if duplicate_license {
+        return Err(AppError::Conflict(
+            "A doctor with this KMPDC licence number already exists.".into(),
+        ));
+    }
+
     let active_count = crate::repository::user_repo::count_active(&state.auth_db).await?;
     if active_count as u32 >= state.config.max_active_users {
         return Err(AppError::CapacityLimitReached(
@@ -1500,6 +1530,9 @@ async fn review_doctor_professional_registration(
         ));
     }
     let verified = status == ProfessionalVerificationStatus::Verified;
+    // This review's own id, in its notification and email keys: a doctor can
+    // be rejected again after resubmitting (bug audit backend services S-7).
+    let review_id = Uuid::new_v4();
     if verified {
         crate::services::NotificationService::notify_registration_verified(
             &mut tx,
@@ -1518,6 +1551,7 @@ async fn review_doctor_professional_registration(
             &mut tx,
             doc.user_id,
             id.into_inner(),
+            review_id,
         )
         .await?;
     }
@@ -1545,7 +1579,7 @@ async fn review_doctor_professional_registration(
         } else {
             (
                 "DOCTOR_REJECTED",
-                format!("doctor-rejected:{}", id.into_inner()),
+                format!("doctor-rejected:{}:{review_id}", id.into_inner()),
             )
         };
         let outbox_id = Uuid::new_v4();
@@ -1604,19 +1638,16 @@ pub async fn get_compliance_alerts(
                     .await?
                     .map(|d| d.full_name)
                     .unwrap_or_else(|| "Doctor".into());
-                let patient_name = patient_repo::find_by_id(&mut *tx, rx.patient_id)
-                    .await?
-                    .map(|p| p.full_name)
-                    .unwrap_or_else(|| "Patient".into());
 
+                // Never the patient's name or the doctor's clinical notes:
+                // Admin sees that a prescription was flagged, not its
+                // content (bug audit backend 1).
                 alerts.push(serde_json::json!({
                     "id": rx.id,
                     "rx_number": rx.rx_number,
                     "doctor_name": doc_name,
-                    "patient_name": patient_name,
                     "category": "Schedule H / Narcotics Dispensation",
                     "flag_reason": "Contains controlled substance keywords requiring DGDA counter-signature",
-                    "doctor_notes": notes,
                     "created_at": rx.created_at,
                     "status": "FLAGGED",
                 }));

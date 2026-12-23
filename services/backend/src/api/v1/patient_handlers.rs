@@ -71,6 +71,45 @@ pub struct PatientProfileUpdate {
     pub relationship: Option<String>,
     /// Self profile only (`PATCH /patients/me`); ignored for dependents.
     pub residential_address: Option<String>,
+    /// Optional fields the patient emptied on the form, set to NULL. Only
+    /// [`CLEARABLE_PROFILE_FIELDS`] can be cleared (bug audit F9: emptying
+    /// one was silently ignored, because a missing value means "keep").
+    #[serde(default)]
+    pub clear: Vec<String>,
+}
+
+/// The optional profile fields a patient may empty. Name, date of birth,
+/// gender, relationship and address are required and cannot be cleared.
+const CLEARABLE_PROFILE_FIELDS: [&str; 4] = [
+    "blood_group",
+    "weight_kg",
+    "emergency_contact_phone",
+    "emergency_contact_relation",
+];
+
+/// Checks `clear`: only [`CLEARABLE_PROFILE_FIELDS`], and never a field the
+/// same request also sets.
+fn validate_clear(body: &PatientProfileUpdate) -> Result<(), AppError> {
+    for field in &body.clear {
+        let also_set = match field.as_str() {
+            "blood_group" => body.blood_group.is_some(),
+            "weight_kg" => body.weight_kg.is_some(),
+            "emergency_contact_phone" => body.emergency_contact_phone.is_some(),
+            "emergency_contact_relation" => body.emergency_contact_relation.is_some(),
+            _ => {
+                return Err(AppError::Validation(format!(
+                    "clear accepts only {}.",
+                    CLEARABLE_PROFILE_FIELDS.join(", ")
+                )));
+            }
+        };
+        if also_set {
+            return Err(AppError::Validation(format!(
+                "{field} cannot be set and cleared in one request."
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Shared by `update_own_profile`, `create_dependent_profile`, and
@@ -116,7 +155,9 @@ fn validate_profile_fields(
         }
     }
     if let Some(dob) = date_of_birth {
-        if dob > Utc::now().date_naive() {
+        // Kenya's date: between 00:00 and 03:00 the UTC date is still
+        // yesterday (bug audit backend 14).
+        if dob > crate::domain::kenya_time::kenya_today(Utc::now()) {
             return Err(AppError::Validation(
                 "date_of_birth cannot be in the future.".into(),
             ));
@@ -157,6 +198,7 @@ pub async fn update_own_profile(
         body.weight_kg.as_ref(),
         body.relationship.as_deref(),
     )?;
+    validate_clear(&body)?;
 
     let address = body
         .residential_address
@@ -200,6 +242,7 @@ pub async fn update_own_profile(
         normalized_emergency_phone,
         body.emergency_contact_relation,
         body.relationship,
+        &body.clear,
         Utc::now(),
     )
     .await?;
@@ -331,6 +374,7 @@ pub async fn update_dependent_profile(
         body.weight_kg.as_ref(),
         body.relationship.as_deref(),
     )?;
+    validate_clear(&body)?;
 
     let mut tx = state.begin_authed(&ctx).await?;
     let dependent = patient_repo::find_by_id(&mut *tx, id)
@@ -350,6 +394,7 @@ pub async fn update_dependent_profile(
         normalized_emergency_phone,
         body.emergency_contact_relation,
         body.relationship,
+        &body.clear,
         Utc::now(),
     )
     .await?;

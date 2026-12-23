@@ -10,16 +10,64 @@
 use crate::error::AppError;
 use deadpool_redis::Pool;
 
+/// Share of the shared code budget (30 a minute) that new patient sign-ups
+/// may use (bug audit backend 2, 2026-12-23). Sign-ups come from anyone with
+/// any made-up email, so without a share of their own a flood of them used
+/// every code and existing patients could not sign in.
+pub const REGISTRATION_OTP_DELIVERIES_PER_MIN: u32 = 15;
+
+/// New patient sign-ups allowed per IP address per 15 minutes. Kenyan mobile
+/// carriers put many people behind one public address (see
+/// `LOGIN_ATTEMPTS_PER_IP_PER_15_MIN`), so this is a volume backstop for one
+/// address, not the 5 used for Doctor and Peer Navigator applications.
+pub const PATIENT_REGISTRATIONS_PER_IP_PER_15_MIN: u32 = 20;
+
 /// Reserve one delivery across all four budgets atomically. A rejected recipient
 /// must not spend the shared provider budget or partially consume other windows.
 /// A successful reservation is deliberately retained if dispatch later fails.
 pub async fn check_otp_delivery_limit(pool: &Pool, recipient_hash: &str) -> Result<(), AppError> {
-    let keys = [
-        "ratelimit:otp-delivery:global".to_owned(),
-        format!("ratelimit:otp-delivery:cooldown:{recipient_hash}"),
-        format!("ratelimit:otp-delivery:rolling:{recipient_hash}"),
-        format!("ratelimit:otp-delivery:daily:{recipient_hash}"),
+    reserve_otp_delivery(pool, recipient_hash, false).await
+}
+
+/// As [`check_otp_delivery_limit`], and also within the sign-up share
+/// ([`REGISTRATION_OTP_DELIVERIES_PER_MIN`]), in the same atomic reservation.
+pub async fn check_registration_otp_delivery_limit(
+    pool: &Pool,
+    recipient_hash: &str,
+) -> Result<(), AppError> {
+    reserve_otp_delivery(pool, recipient_hash, true).await
+}
+
+async fn reserve_otp_delivery(
+    pool: &Pool,
+    recipient_hash: &str,
+    registration: bool,
+) -> Result<(), AppError> {
+    let mut budgets = vec![
+        ("ratelimit:otp-delivery:global".to_owned(), 30u32, 60u64),
+        (
+            format!("ratelimit:otp-delivery:cooldown:{recipient_hash}"),
+            1,
+            60,
+        ),
+        (
+            format!("ratelimit:otp-delivery:rolling:{recipient_hash}"),
+            3,
+            900,
+        ),
+        (
+            format!("ratelimit:otp-delivery:daily:{recipient_hash}"),
+            20,
+            86_400,
+        ),
     ];
+    if registration {
+        budgets.push((
+            "ratelimit:otp-delivery:global:registration".to_owned(),
+            REGISTRATION_OTP_DELIVERIES_PER_MIN,
+            60,
+        ));
+    }
     let reserve = async {
         let mut conn = pool.get().await.map_err(|e| {
             AppError::rate_limit_service_unavailable(format!("Rate limiter store unavailable: {e}"))
@@ -28,27 +76,32 @@ pub async fn check_otp_delivery_limit(pool: &Pool, recipient_hash: &str) -> Resu
         command
             .arg(
                 r#"
-local limits = {30, 1, 3, 20}
-local windows = {60, 60, 900, 86400}
-for i = 1, 4 do
+local n = #KEYS
+for i = 1, n do
     local value = redis.call('GET', KEYS[i])
     local count = 0
     if value then count = tonumber(value) end
     if not count or count < 0 or count ~= math.floor(count) then
         return redis.error_reply('Invalid delivery budget counter')
     end
-    if count >= limits[i] then return 0 end
+    if count >= tonumber(ARGV[i]) then return 0 end
 end
-for i = 1, 4 do
+for i = 1, n do
     local count = redis.call('INCR', KEYS[i])
-    if count == 1 then redis.call('EXPIRE', KEYS[i], windows[i]) end
+    if count == 1 then redis.call('EXPIRE', KEYS[i], tonumber(ARGV[n + i])) end
 end
 return 1
 "#,
             )
-            .arg(keys.len());
-        for key in &keys {
+            .arg(budgets.len());
+        for (key, _, _) in &budgets {
             command.arg(key);
+        }
+        for (_, limit, _) in &budgets {
+            command.arg(*limit);
+        }
+        for (_, _, window) in &budgets {
+            command.arg(*window);
         }
         let accepted: i64 = command.query_async(&mut conn).await.map_err(|e| {
             AppError::rate_limit_service_unavailable(format!("Rate limiter store error: {e}"))

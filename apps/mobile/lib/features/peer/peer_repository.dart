@@ -1,6 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import '../../core/network/api_client.dart';
@@ -285,11 +286,29 @@ class PeerRepository {
           .map(PeerChatMessage.fromJson)
           .toList();
 
-  Future<PeerChatMessage> send(String chatId, String content) async =>
-      PeerChatMessage.fromJson(_map(_data(await api.post(
-          '/peer-chats/$chatId/messages',
-          data: {'content': content},
-          idempotent: true))));
+  /// A send whose answer was lost keeps its key: sending the same text
+  /// again reuses it, so the server returns the first copy instead of
+  /// storing a second (bug audit Care L11: every call had a new key). As
+  /// the doctor chat does.
+  final _pendingSends = <String, ({String content, String key})>{};
+
+  Future<PeerChatMessage> send(String chatId, String content) async {
+    if (_pendingSends[chatId]?.content != content) {
+      final key = List.generate(
+          16,
+          (_) => Random.secure()
+              .nextInt(256)
+              .toRadixString(16)
+              .padLeft(2, '0')).join();
+      _pendingSends[chatId] = (content: content, key: key);
+    }
+    final message = PeerChatMessage.fromJson(_map(_data(await api.post(
+        '/peer-chats/$chatId/messages',
+        data: {'content': content},
+        idempotencyKey: _pendingSends[chatId]!.key))));
+    _pendingSends.remove(chatId);
+    return message;
+  }
 
   /// Verified doctors to refer to, with their earliest open slot.
   Future<List<ReferralDoctor>> referralDoctors(

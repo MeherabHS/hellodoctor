@@ -113,10 +113,11 @@ unrecorded, as the Privacy Policy states.
 
 **Account deletion:**
 
-- Patient app: Profile → **Delete Account** (and Profile → Privacy &
-  Security) opens "Legal & your data" with *Delete my account* selected; one
-  tap sends the request to the Data Protection Office (`POST
-  /patients/me/data-requests`, type `DELETION`).
+- Patient app: Profile → **Privacy & Security** opens "Legal & your data";
+  its last row, **Delete my account**, opens the request with deletion
+  selected (moved one level down from Profile on 2026-12-22 so it is not
+  tapped by accident); one tap sends the request to the Data Protection
+  Office (`POST /patients/me/data-requests`, type `DELETION`).
 - Care app: doctors More → **Legal, privacy & account**; Peer Navigators
   Profile → **Legal, privacy & account**; both have *Request account
   deletion*, which opens the deletion form on the website.

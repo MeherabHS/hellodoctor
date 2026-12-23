@@ -853,6 +853,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Kiswahili'**
   String get onboardingLanguageSwahili;
+
+  /// Settings row that holds the light/dark switch (More page, Peer profile).
+  ///
+  /// In en, this message translates to:
+  /// **'Appearance'**
+  String get appearanceTitle;
+
+  /// Subtitle under Appearance while Auto is chosen.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto follows your phone'**
+  String get appearanceSubtitle;
+
+  /// Subtitle under Appearance while Light is chosen.
+  ///
+  /// In en, this message translates to:
+  /// **'Always light'**
+  String get appearanceAlwaysLight;
+
+  /// Subtitle under Appearance while Dark is chosen.
+  ///
+  /// In en, this message translates to:
+  /// **'Always dark'**
+  String get appearanceAlwaysDark;
+
+  /// Text of the first segment of the appearance switch.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto'**
+  String get appearanceAuto;
+
+  /// Spoken name of the Auto segment of the appearance switch.
+  ///
+  /// In en, this message translates to:
+  /// **'Follow phone setting'**
+  String get appearanceAutoLabel;
+
+  /// Spoken name of the sun segment of the appearance switch.
+  ///
+  /// In en, this message translates to:
+  /// **'Light'**
+  String get appearanceLight;
+
+  /// Spoken name of the moon segment of the appearance switch.
+  ///
+  /// In en, this message translates to:
+  /// **'Dark'**
+  String get appearanceDark;
+
+  /// No description provided for @splashRestoring.
+  ///
+  /// In en, this message translates to:
+  /// **'Restoring your secure session…'**
+  String get splashRestoring;
 }
 
 class _AppLocalizationsDelegate

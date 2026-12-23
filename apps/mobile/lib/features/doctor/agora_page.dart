@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/theme/care_colors.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -7,7 +8,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../core/network/api_client.dart';
-import '../../core/theme/tokens.dart';
 import '../../core/video/agora_engine.dart';
 import '../../core/video/call_controller.dart';
 import '../../core/video/join_eligibility.dart';
@@ -19,7 +19,7 @@ import 'doctor_repository.dart';
 import 'in_call_chat.dart';
 
 /// Real Agora RTC consultation call screen. Reuses the existing server
-/// contract (`POST /consultations/:id/rtc-token`) exclusively â€” this screen
+/// contract (`POST /consultations/:id/rtc-token`) exclusively — this screen
 /// never mints a token itself and never sees the Agora App Certificate
 /// (CLAUDE.md Â§1.10: Agora RTC SDK only, no custom signaling, certificate
 /// stays server-side). Joining, leaving, muting, camera switching and
@@ -226,6 +226,20 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
   }
 
   Future<void> _leaveAndPop() async {
+    // The Doctor ending a consultation call tells the server first, so the
+    // empty room is a normal end rather than an interrupted call that needs
+    // review (product owner decision 2026-12-23). Best effort and short:
+    // leaving never waits long on it, and the server accepts it after the
+    // leave too.
+    if (_started && !widget.isPeerCall) {
+      try {
+        await _repo
+            .endCall(widget.appointmentId)
+            .timeout(const Duration(seconds: 3));
+      } catch (_) {
+        // Already reported by the repository; the call still ends.
+      }
+    }
     if (_started) await _controller.leave();
     if (!mounted) return;
     if (!widget.isPeerCall && (_everConnected || widget.closeOutOnExit)) {
@@ -262,14 +276,14 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
     if (_checking) {
       return const _CenteredStatus(
         icon: Icons.lock_clock,
-        message: 'Checking the consultation roomâ€¦',
+        message: 'Checking the consultation room…',
         showSpinner: true,
       );
     }
     if (join == null) {
       return const _CenteredStatus(
           icon: Icons.lock_clock,
-          message: 'Preparing your callâ€¦',
+          message: 'Preparing your call…',
           showSpinner: true);
     }
     final gate = join.gate();
@@ -296,7 +310,7 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
       case CallScreenState.requestingPermissions:
         return const _CenteredStatus(
           icon: Icons.mic_none,
-          message: 'Requesting camera and microphone accessâ€¦',
+          message: 'Requesting camera and microphone access…',
           showSpinner: true,
         );
       case CallScreenState.permissionDenied:
@@ -310,13 +324,13 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
       case CallScreenState.authorizing:
         return const _CenteredStatus(
           icon: Icons.lock_outline,
-          message: 'Preparing your callâ€¦',
+          message: 'Preparing your call…',
           showSpinner: true,
         );
       case CallScreenState.connecting:
         return const _CenteredStatus(
           icon: Icons.sync,
-          message: 'Connectingâ€¦',
+          message: 'Connecting…',
           showSpinner: true,
         );
       case CallScreenState.connected:
@@ -365,7 +379,7 @@ class _InCallView extends StatelessWidget {
           )
         else
           const Center(
-            child: Text('Waiting for the other participant to joinâ€¦',
+            child: Text('Waiting for the other participant to join…',
                 style: TextStyle(color: Colors.white70)),
           ),
         Positioned(
@@ -377,7 +391,7 @@ class _InCallView extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
             child: controller.videoEnabled
                 ? controller.engine.buildLocalPreview()
-                : Container(color: DoctorTokens.surfaceSubtle),
+                : Container(color: context.care.surfaceSubtle),
           ),
         ),
         if (controller.state == CallScreenState.reconnecting)
@@ -391,7 +405,7 @@ class _InCallView extends StatelessWidget {
                 color: Colors.black54,
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Text('Reconnectingâ€¦',
+              child: const Text('Reconnecting…',
                   style: TextStyle(color: Colors.white)),
             ),
           ),

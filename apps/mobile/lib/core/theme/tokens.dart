@@ -1,6 +1,8 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import 'package:flutter/material.dart';
+import 'care_colors.dart';
+import 'care_glass.dart';
 import 'page_transitions.dart';
 
 abstract final class DoctorTokens {
@@ -42,6 +44,7 @@ abstract final class DoctorTokens {
         scaffoldBackgroundColor: screen,
         colorScheme: ColorScheme.fromSeed(seedColor: primary, surface: surface),
         fontFamily: 'Plus Jakarta Sans',
+        extensions: const [CareColors.light, CareGlass.light],
         appBarTheme: const AppBarTheme(
             backgroundColor: screen,
             surfaceTintColor: Colors.transparent,
@@ -86,4 +89,87 @@ abstract final class DoctorTokens {
               borderSide: const BorderSide(color: primary, width: 1.5)),
         ),
       );
+
+  /// Dark counterpart of [theme], built from the approved [CareDark] roles.
+  static ThemeData darkTheme() {
+    final scheme = ColorScheme.fromSeed(
+            seedColor: primary,
+            brightness: Brightness.dark,
+            surface: CareDark.surface)
+        .copyWith(
+      primary: CareDark.primaryText,
+      onPrimary: CareDark.onPrimaryText,
+      surface: CareDark.surface,
+      onSurface: CareDark.text,
+      onSurfaceVariant: CareDark.secondary,
+      surfaceContainerLowest: CareDark.bg,
+      surfaceContainerLow: CareDark.surface,
+      surfaceContainer: CareDark.raised,
+      surfaceContainerHigh: CareDark.raised,
+      surfaceContainerHighest: const Color(0xFF24302B),
+      outline: CareDark.fieldBorder,
+      outlineVariant: CareDark.border,
+      error: CareDark.danger,
+      errorContainer: CareDark.dangerContainer,
+      onErrorContainer: CareDark.onDanger,
+    );
+    OutlineInputBorder outline(Color color, [double width = 1]) =>
+        OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: color, width: width));
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      pageTransitionsTheme: fastPageTransitions,
+      scaffoldBackgroundColor: CareDark.bg,
+      colorScheme: scheme,
+      fontFamily: 'Plus Jakarta Sans',
+      extensions: const [CareColors.dark, CareGlass.dark],
+      appBarTheme: const AppBarTheme(
+          backgroundColor: CareDark.bg,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          foregroundColor: CareDark.text,
+          titleTextStyle: TextStyle(
+              fontFamily: 'Plus Jakarta Sans',
+              fontSize: 19,
+              fontWeight: FontWeight.w800,
+              color: CareDark.text)),
+      filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+              backgroundColor: CareDark.primary,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 50),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
+              textStyle: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800))),
+      textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+              foregroundColor: CareDark.primaryText,
+              textStyle: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontWeight: FontWeight.w700))),
+      cardTheme: const CardThemeData(
+          color: CareDark.surface, elevation: 0, margin: EdgeInsets.zero),
+      dividerTheme: const DividerThemeData(color: CareDark.border),
+      bottomSheetTheme: const BottomSheetThemeData(
+          backgroundColor: CareDark.raised,
+          surfaceTintColor: Colors.transparent),
+      dialogTheme: const DialogThemeData(
+          backgroundColor: CareDark.raised,
+          surfaceTintColor: Colors.transparent),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: CareDark.surface,
+        hintStyle: const TextStyle(color: CareDark.hint),
+        border: outline(CareDark.fieldBorder),
+        enabledBorder: outline(CareDark.fieldBorder),
+        focusedBorder: outline(CareDark.primaryText, 1.5),
+      ),
+    );
+  }
 }

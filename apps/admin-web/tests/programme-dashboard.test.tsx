@@ -74,6 +74,9 @@ test('the programme dashboard shows the GHI indicators, the monthly history and 
     const before=urls.length;
     await act(async()=>{button(v,'Custom').props.onClick();});
     assert.equal(urls.length,before);
+    // AW-9: the previous period's numbers are not shown under "Custom".
+    const pending=JSON.stringify(v.toJSON());
+    assert.ok(!pending.includes('Excel')&&!pending.includes('8 patients reached')&&!pending.includes('6 of 10 came back'),'no stale figures before a range is applied');
     const [from,to]=v.root.findAllByType('input');
     assert.equal(button(v,'Apply').props.disabled,true);
     await act(async()=>{from.props.onChange({target:{value:'2026-11-01'}});});

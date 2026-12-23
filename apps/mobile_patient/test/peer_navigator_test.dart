@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -5,10 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile_patient/core/l10n/kenya_time.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
+import 'package:hellodoctor_mobile_patient/core/network/screen_refresh.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_repository.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/modules/patient_modules.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/peer/peer_pages.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/peer/peer_repository.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_cubit.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_repository.dart';
 import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
 
 class _Tokens implements TokenStore {
@@ -249,6 +253,73 @@ void main() {
     expect(find.text('My support requests'), findsNothing);
   });
 
+  // F10 (bug audit 2026-12-22): My requests sits on a pushed page outside
+  // the session's providers, so a chat opened from it lost the Book button
+  // on a doctor referral.
+  testWidgets('a chat opened from My requests can book a referred doctor',
+      (tester) async {
+    _tall(tester);
+    final repo = _ReferralRepo(requests: [_req('r2', 'ACCEPTED', chat: 'c2')]);
+    final family =
+        FamilyProfilesCubit(FamilyProfilesRepository(ApiClient(dio: Dio())));
+    addTearDown(family.close);
+    await tester.pumpWidget(_host(Scaffold(
+        body: ListView(children: [
+      PatientPeerRequestsSection(
+          repo: repo,
+          bookingRepo: BookingRepository(_api()),
+          myUserId: 'me',
+          familyProfilesCubit: family),
+    ]))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('peer-open-chat-r2')));
+    await tester.pumpAndSettle();
+    expect(find.text('Dr. Amina Hassan'), findsWidgets);
+    expect(find.text('Book Consultation'), findsOneWidget);
+    // Stop the chat poll.
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  // F13 (bug audit 2026-12-22): the peer chat polled every 10 s and marked
+  // messages read while another page covered it.
+  testWidgets('peer chat stops polling behind another page, resumes on return',
+      (tester) async {
+    final repo = _CountingRepo();
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+        navigatorKey: navigator,
+        navigatorObservers: [screenRouteObserver],
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: PatientPeerChatPage(
+            repo: repo,
+            bookingRepo: BookingRepository(_api()),
+            chatId: 'c2',
+            requestId: 'r2',
+            peerName: 'Neema K.',
+            requestStatus: 'ACCEPTED',
+            myUserId: 'me')));
+    await tester.pumpAndSettle();
+    expect(repo.loads, 1);
+    expect(repo.reads, 1);
+
+    unawaited(navigator.currentState!
+        .push(MaterialPageRoute<void>(builder: (_) => const Scaffold())));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 45));
+    expect(repo.loads, 1, reason: 'no polling while covered');
+    expect(repo.reads, 1, reason: 'nothing marked read while covered');
+
+    navigator.currentState!.pop();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
+    expect(repo.loads, greaterThan(1), reason: 'polls again once in front');
+    expect(repo.reads, greaterThan(1));
+    // Let the new rows' photo requests settle, then stop the poll.
+    await tester.pump(const Duration(milliseconds: 10));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
       'peer chat matches the reference: header, banner, day chip, ticks, '
       'sending appends', (tester) async {
@@ -346,4 +417,48 @@ void main() {
     expect(find.text('Omba Msaada'), findsOneWidget);
     expect(find.textContaining('Kesho'), findsOneWidget);
   });
+}
+
+class _ReferralRepo extends _Repo {
+  _ReferralRepo({super.requests});
+  @override
+  Future<List<PeerChatMessageDto>> messages(String chatId) async => [
+        PeerChatMessageDto.fromJson({
+          'id': 'm1',
+          'sender_id': 'peer-user',
+          'content': 'Doctor referral: Dr. Amina Hassan',
+          'sent_at': DateTime.now().toUtc().toIso8601String(),
+          'referral': {
+            'id': 'f1',
+            'doctor_id': 'd1',
+            'doctor_name': 'Dr. Amina Hassan',
+            'doctor_specialty': 'General Practitioner',
+            'peer_name': 'Grace',
+            'recommended_within_days': 7,
+            'reason': 'Needs a medical assessment.',
+          },
+        }),
+      ];
+}
+
+/// Every load returns one more message, so each load counts as new.
+class _CountingRepo extends _Repo {
+  int loads = 0;
+  int reads = 0;
+  @override
+  Future<List<PeerChatMessageDto>> messages(String chatId) async {
+    loads++;
+    return [
+      for (var i = 0; i < loads; i++)
+        PeerChatMessageDto(
+            id: 'm$i',
+            senderId: 'peer-user',
+            content: 'Message $i',
+            sentAt: DateTime.now(),
+            hasImage: false),
+    ];
+  }
+
+  @override
+  Future<void> markRead(String chatId) async => reads++;
 }

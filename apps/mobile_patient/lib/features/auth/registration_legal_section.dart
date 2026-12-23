@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import '../../core/legal/legal_links.dart';
 import '../../core/theme/tokens.dart';
+import 'auth_messages.dart';
 import 'auth_scene.dart';
 
 /// A Patient sign-up document from `GET /legal/documents`: the versioned
@@ -71,7 +72,7 @@ class PatientLegalDialog extends StatelessWidget {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
+          child: Text(authL10n(context).legalClose),
         ),
       ],
     );
@@ -116,22 +117,23 @@ class RegistrationLegalSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final docs = documents;
     final error = loadError;
+    final l = authL10n(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Row(
+        Row(
           children: [
-            Icon(
+            const Icon(
               Icons.verified_user_outlined,
               size: 19,
               color: AuthColors.title,
             ),
-            SizedBox(width: 8),
+            const SizedBox(width: 8),
             Flexible(
               child: Text.rich(
                 TextSpan(
-                  text: 'Terms and consent',
-                  children: [
+                  text: l.legalTermsTitle,
+                  children: const [
                     TextSpan(
                       text: ' *',
                       style: TextStyle(
@@ -141,7 +143,7 @@ class RegistrationLegalSection extends StatelessWidget {
                     ),
                   ],
                 ),
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
                   color: AuthColors.title,
@@ -173,7 +175,7 @@ class RegistrationLegalSection extends StatelessWidget {
               ),
               TextButton(
                 onPressed: enabled ? onRetry : null,
-                child: const Text('Retry'),
+                child: Text(l.retryButton),
               ),
             ],
           ),
@@ -210,26 +212,26 @@ class _LegalTick extends StatelessWidget {
   Widget build(BuildContext context) {
     final read = Semantics(
       button: true,
-      label: 'Read ${doc.title}',
+      label: authL10n(context).legalReadDocument(doc.title),
       excludeSemantics: true,
       child: InkWell(
         key: ValueKey('patient-legal-read-${doc.type}'),
         onTap: onRead,
         borderRadius: BorderRadius.circular(6),
-        child: const Padding(
-          padding: EdgeInsets.symmetric(vertical: 2),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
+              const Icon(
                 Icons.description_outlined,
                 size: 14,
                 color: AuthColors.link,
               ),
-              SizedBox(width: 4),
+              const SizedBox(width: 4),
               Text(
-                'Read',
-                style: TextStyle(
+                authL10n(context).legalRead,
+                style: const TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
                   color: AuthColors.link,
@@ -242,7 +244,7 @@ class _LegalTick extends StatelessWidget {
     );
     final sentence = Text.rich(
       TextSpan(
-        text: 'I have read and agree to the ',
+        text: authL10n(context).legalAgreeLead,
         children: [
           TextSpan(
             text: doc.title,

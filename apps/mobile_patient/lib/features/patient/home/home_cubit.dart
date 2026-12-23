@@ -1,9 +1,12 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/l10n/app_words.dart';
 import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/connectivity_service.dart';
+import '../reminders/reminder_models.dart';
+import '../reminders/reminder_services.dart';
 import 'home_models.dart';
 import 'home_repository.dart';
 
@@ -18,6 +21,9 @@ class HomeState {
     this.upcoming = const [],
     this.lastUpdatedAt,
     this.fromCache = false,
+    this.everBooked,
+    this.todayReminder,
+    this.todayReminderAt,
   });
   final bool loading, refreshing, offline;
   final String? error;
@@ -26,6 +32,14 @@ class HomeState {
 
   /// [upcoming] came from the on-device cache, not from the server just now.
   final bool fromCache;
+
+  /// Whether the active profile has ever booked (upcoming or past); `null`
+  /// until the server has said.
+  final bool? everBooked;
+
+  /// The reminder that rings next later today on this device, and when.
+  final Reminder? todayReminder;
+  final DateTime? todayReminderAt;
 
   /// The single nearest upcoming confirmed/pending consultation, if any —
   /// shown on the Book Consultation landing.
@@ -60,8 +74,20 @@ class HomeState {
     List<AppointmentSummaryDto>? upcoming,
     DateTime? lastUpdatedAt,
     bool? fromCache,
+    Object? everBooked = _unset,
+    Object? todayReminder = _unset,
+    Object? todayReminderAt = _unset,
   }) =>
       HomeState(
+        everBooked: identical(everBooked, _unset)
+            ? this.everBooked
+            : everBooked as bool?,
+        todayReminder: identical(todayReminder, _unset)
+            ? this.todayReminder
+            : todayReminder as Reminder?,
+        todayReminderAt: identical(todayReminderAt, _unset)
+            ? this.todayReminderAt
+            : todayReminderAt as DateTime?,
         fromCache: fromCache ?? this.fromCache,
         loading: loading ?? this.loading,
         refreshing: refreshing ?? this.refreshing,
@@ -73,7 +99,10 @@ class HomeState {
 }
 
 class HomeCubit extends Cubit<HomeState> {
-  HomeCubit(this.repo, {this.connectivity}) : super(const HomeState()) {
+  HomeCubit(this.repo,
+      {this.connectivity, this.reminders, DateTime Function()? now})
+      : _now = now ?? DateTime.now,
+        super(const HomeState()) {
     _connectivitySubscription = connectivity?.changes.listen((status) {
       if (status == NetworkStatus.offline) {
         emit(state.copyWith(offline: true));
@@ -84,6 +113,12 @@ class HomeCubit extends Cubit<HomeState> {
   }
   final HomeRepository repo;
   final ConnectivityService? connectivity;
+
+  /// The device's reminders, for the "next step" card (none in tests that
+  /// do not pass one).
+  final ReminderStore? reminders;
+  final DateTime Function() _now;
+  String? _reminderUser;
   StreamSubscription<NetworkStatus>? _connectivitySubscription;
   bool _refreshInFlight = false;
   // `null` = the caller's own self profile. Set via [setActiveProfile], kept
@@ -98,17 +133,67 @@ class HomeCubit extends Cubit<HomeState> {
   void setActiveProfile(String? profileId) {
     if (profileId == _activeProfileId) return;
     _activeProfileId = profileId;
+    emit(state.copyWith(everBooked: null));
     load();
+  }
+
+  /// Reminders are stored per account: reads the signed-in account's.
+  void setReminderUser(String? userId) {
+    if (userId == _reminderUser) return;
+    _reminderUser = userId;
+    unawaited(loadReminders());
+  }
+
+  /// Finds the reminder that rings next later today (device time).
+  Future<void> loadReminders() async {
+    final store = reminders;
+    final user = _reminderUser;
+    if (store == null || user == null || user.isEmpty) return;
+    List<Reminder> items;
+    try {
+      items = await store.load(user);
+    } catch (_) {
+      return;
+    }
+    if (isClosed) return;
+    final now = _now();
+    Reminder? next;
+    DateTime? nextAt;
+    for (final r in items) {
+      if (!r.enabled) continue;
+      final at = r.nextAlert(now);
+      if (at == null ||
+          at.year != now.year ||
+          at.month != now.month ||
+          at.day != now.day) {
+        continue;
+      }
+      if (nextAt == null || at.isBefore(nextAt)) {
+        next = r;
+        nextAt = at;
+      }
+    }
+    emit(state.copyWith(todayReminder: next, todayReminderAt: nextAt));
   }
 
   Future<void> load() async {
     if (_refreshInFlight) return;
     _refreshInFlight = true;
-    final viewingSelf = _activeProfileId == null;
+    unawaited(loadReminders());
+    // The profile this load is for. A switch while it runs drops its results
+    // and loads the new profile when it ends (bug audit F4: Home showed the
+    // previous profile's consultation).
+    final profile = _activeProfileId;
+    bool stale() => profile != _activeProfileId;
+    final viewingSelf = profile == null;
     final List<AppointmentSummaryDto> cached = viewingSelf
         ? await repo.cachedUpcomingAppointments()
         : const <AppointmentSummaryDto>[];
     if (isClosed) return;
+    if (stale()) {
+      _refreshInFlight = false;
+      return load();
+    }
     if (cached.isNotEmpty) {
       emit(state.copyWith(
           loading: false,
@@ -126,9 +211,19 @@ class HomeCubit extends Cubit<HomeState> {
           upcoming: const []));
     }
     try {
-      final upcoming =
-          await repo.upcomingAppointments(profileId: _activeProfileId);
-      if (isClosed) return;
+      final upcoming = await repo.upcomingAppointments(profileId: profile);
+      if (isClosed || stale()) return;
+      // Asked once per profile, and only while nothing is upcoming.
+      bool? everBooked =
+          upcoming.isNotEmpty || state.everBooked == true ? true : null;
+      if (everBooked == null) {
+        try {
+          everBooked = await repo.hasPastAppointments(profileId: profile);
+        } catch (_) {
+          // Unknown: the first-booking card stays hidden.
+        }
+        if (isClosed || stale()) return;
+      }
       emit(state.copyWith(
         loading: false,
         refreshing: false,
@@ -137,19 +232,22 @@ class HomeCubit extends Cubit<HomeState> {
         upcoming: upcoming,
         fromCache: false,
         lastUpdatedAt: DateTime.now().toUtc(),
+        everBooked: everBooked,
       ));
     } catch (e) {
-      if (isClosed) return;
+      if (isClosed || stale()) return;
       emit(state.copyWith(
         loading: false,
         refreshing: false,
         offline: cached.isNotEmpty && e is ApiException && e.status == null,
         error: e is ApiException
             ? e.userMessage
-            : 'Unable to load your upcoming consultations.',
+            : say((t) => t.errHomeUpcomingLoad,
+                'Unable to load your upcoming consultations.'),
       ));
     } finally {
       _refreshInFlight = false;
+      if (!isClosed && stale()) unawaited(load());
     }
   }
 

@@ -23,6 +23,13 @@ pub async fn otp_delivery(state: &AppState, recipient: &str) -> Result<(), AppEr
     rate_limit::check_otp_delivery_limit(&state.redis, &target).await
 }
 
+/// A new patient sign-up's code: also within the sign-up share of the budget,
+/// so sign-ups can never use every code (bug audit backend 2).
+pub async fn registration_otp_delivery(state: &AppState, recipient: &str) -> Result<(), AppError> {
+    let target = crypto::hash_code(&recipient.trim().to_lowercase());
+    rate_limit::check_registration_otp_delivery_limit(&state.redis, &target).await
+}
+
 /// Never punish a caller for saturation/dependency failure as a bad credential.
 /// Every 401 counts, including the typed `Refusal::InvalidCredentials` and
 /// `Refusal::InvalidVerificationCode` answers: keeping a wrong password off

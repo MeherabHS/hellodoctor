@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../network/client_error_reporter.dart';
 import 'agora_engine.dart';
 
 /// The server's own `POST /consultations/:id/rtc-token` response, fully
@@ -202,7 +203,7 @@ class CallController extends ChangeNotifier {
       } else if (stage == 'token' && error is! FormatException) {
         errorMessage =
             'Network unavailable. Check your connection and try again.';
-        diagnostic = 'stage=token type=${error.runtimeType}';
+        diagnostic = 'stage=token type=${clientErrorKind(error)}';
       } else if (error is FormatException) {
         errorMessage = error.message;
         diagnostic = 'stage=$stage type=FormatException';
@@ -211,7 +212,7 @@ class CallController extends ChangeNotifier {
         // Sanitized by construction: stage and exception type only.
         errorMessage =
             'The video service could not be started or reached. Please try again.';
-        diagnostic = 'stage=$stage type=${error.runtimeType}';
+        diagnostic = 'stage=$stage type=${clientErrorKind(error)}';
       }
       _setState(CallScreenState.failed);
     }
@@ -297,6 +298,9 @@ class CallController extends ChangeNotifier {
   Future<void> retry() async {
     errorMessage = null;
     remoteUid = null;
+    // A retry is a new join: its first connection is not a reconnect (bug
+    // audit Care L5: it was reported as RECONNECTED).
+    _hasReachedConnectedBefore = false;
     await engine.release();
     await start();
   }
@@ -327,11 +331,14 @@ class CallController extends ChangeNotifier {
     if (_left) return;
     _left = true;
     _tokenRenewalGuard?.cancel();
-    await engine.release();
+    // Recorded and sent before the engine is released: the call screen
+    // disposes this controller right after starting leave(), and an event
+    // queued after that was dropped (bug audit Care L5).
     if (_joinedAtLeastOnce) {
       _queueTelemetry('DISCONNECTED');
       _flushTelemetry();
     }
+    await engine.release();
     if (_disposed) return;
     _setState(CallScreenState.left);
   }

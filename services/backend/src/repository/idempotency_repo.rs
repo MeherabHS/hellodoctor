@@ -6,6 +6,55 @@ use chrono::{DateTime, Utc};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
+/// Hours a recorded answer can be replayed.
+pub const TTL_HOURS: i64 = 24;
+
+/// What a request's answer is recorded under: its route, its scoped key and
+/// the hash of its body (set by the idempotency middleware).
+#[derive(Clone, Debug)]
+pub struct RequestKey {
+    pub route: String,
+    pub key_hash: String,
+    pub request_hash: String,
+}
+
+/// Records an answer inside the transaction that produced it, so the record
+/// exists exactly when the effect committed (bug audit backend 4). A plain
+/// INSERT: a second request with the same key waits on the unique index and
+/// then fails, which rolls its own effect back.
+pub async fn record_in_tx<'e, E: PgExecutor<'e>>(
+    executor: E,
+    key: &RequestKey,
+    user_id: UserId,
+    appointment_id: Uuid,
+    response_status: i16,
+    response_body: &str,
+) -> Result<(), sqlx::Error> {
+    let now = Utc::now();
+    sqlx::query(
+        "INSERT INTO idempotency_records (id, key_hash, user_id, route, request_hash, response_status, response_body_ref, response_body, created_at, expires_at) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(&key.key_hash)
+    .bind(user_id)
+    .bind(&key.route)
+    .bind(&key.request_hash)
+    .bind(response_status)
+    .bind(appointment_id)
+    .bind(response_body)
+    .bind(now)
+    .bind(now + chrono::Duration::hours(TTL_HOURS))
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+/// `true` when an INSERT failed because the key is already recorded.
+pub fn is_key_taken(error: &sqlx::Error) -> bool {
+    matches!(error, sqlx::Error::Database(e) if e.constraint() == Some("idx_idempotency_key"))
+}
+
 pub async fn find<'e, E: PgExecutor<'e>>(
     executor: E,
     route: &str,

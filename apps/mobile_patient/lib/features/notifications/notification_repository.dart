@@ -158,7 +158,38 @@ class NotificationRepository {
   /// be 'en' or 'sw' — the backend validates this itself (see
   /// `NotificationService::update_preferences`), this is just the matching
   /// client-side contract.
+  /// Preference writes run one at a time, app-wide (repositories are made
+  /// per use). The language sync reads the whole row and writes it back, so
+  /// a settings change landing in between was lost (bug audit B12).
+  static Future<void> _writes = Future<void>.value();
+  static Future<T> _oneAtATime<T>(Future<T> Function() work) {
+    final run = _writes.then((_) => work());
+    _writes = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
+  }
+
   Future<NotificationPreferencesDto> updatePreferences({
+    required bool operationalEnabled,
+    required bool engagementEnabled,
+    required bool quietHoursEnabled,
+    required String quietHoursStartLocal,
+    required String quietHoursEndLocal,
+    required bool greetingNotificationsEnabled,
+    required bool religiousGreetingsEnabled,
+    String? language,
+  }) =>
+      _oneAtATime(() => _put(
+            operationalEnabled: operationalEnabled,
+            engagementEnabled: engagementEnabled,
+            quietHoursEnabled: quietHoursEnabled,
+            quietHoursStartLocal: quietHoursStartLocal,
+            quietHoursEndLocal: quietHoursEndLocal,
+            greetingNotificationsEnabled: greetingNotificationsEnabled,
+            religiousGreetingsEnabled: religiousGreetingsEnabled,
+            language: language,
+          ));
+
+  Future<NotificationPreferencesDto> _put({
     required bool operationalEnabled,
     required bool engagementEnabled,
     required bool quietHoursEnabled,
@@ -194,19 +225,19 @@ class NotificationRepository {
   /// PUT of just `{language}` with hardcoded defaults for the rest would
   /// silently reset quiet hours/category toggles the user had already set.
   /// Called from `LocaleController.setLocale` via its best-effort sync hook.
-  Future<void> syncLanguage(String language) async {
-    final current = await getPreferences();
-    await updatePreferences(
-      operationalEnabled: current.operationalEnabled,
-      engagementEnabled: current.engagementEnabled,
-      quietHoursEnabled: current.quietHoursEnabled,
-      quietHoursStartLocal: current.quietHoursStartLocal,
-      quietHoursEndLocal: current.quietHoursEndLocal,
-      greetingNotificationsEnabled: current.greetingNotificationsEnabled,
-      religiousGreetingsEnabled: current.religiousGreetingsEnabled,
-      language: language,
-    );
-  }
+  Future<void> syncLanguage(String language) => _oneAtATime(() async {
+        final current = await getPreferences();
+        await _put(
+          operationalEnabled: current.operationalEnabled,
+          engagementEnabled: current.engagementEnabled,
+          quietHoursEnabled: current.quietHoursEnabled,
+          quietHoursStartLocal: current.quietHoursStartLocal,
+          quietHoursEndLocal: current.quietHoursEndLocal,
+          greetingNotificationsEnabled: current.greetingNotificationsEnabled,
+          religiousGreetingsEnabled: current.religiousGreetingsEnabled,
+          language: language,
+        );
+      });
 
   static String currentPlatformLabel() {
     if (Platform.isAndroid) return 'ANDROID';

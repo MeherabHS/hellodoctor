@@ -30,12 +30,21 @@ export function useAppointments(enabled: boolean, view: 'upcoming'|'all'='upcomi
     } catch (e) { if (current() && !(e instanceof DOMException && e.name === 'AbortError')) setError(errorText(e)); }
     finally { if (current()) setLoading(false); }
   }, [enabled,view]);
+  // A new list (enabled or view changed) starts from its first page.
   useEffect(() => {
     if (!enabled) { epoch.current++; setData([]); return; }
     loadedPages.current=1;void refresh();
-    const stop = live ? startScheduleSync(refresh, {window,document,online:()=>navigator.onLine,
-      every:(callback,ms)=>window.setInterval(callback,ms),cancel:timer=>window.clearInterval(timer as number)}) : ()=>{};
-    return () => { stop(); epoch.current++; };
+    return () => { epoch.current++; };
+  }, [enabled,refresh]);
+  // Polling pauses while a dialog is open, without dropping the pages already
+  // loaded with "Load more" (bug audit D14: they were reset to the first page).
+  const wasLive = useRef(live);
+  useEffect(() => {
+    if (!enabled || !live) { wasLive.current = false; return; }
+    if (!wasLive.current) void refresh(); // back from a dialog: catch up at once, all loaded pages
+    wasLive.current = true;
+    return startScheduleSync(refresh, {window,document,online:()=>navigator.onLine,
+      every:(callback,ms)=>window.setInterval(callback,ms),cancel:timer=>window.clearInterval(timer as number)});
   }, [enabled,refresh,live]);
   const loadMore=async()=>{
     if(!enabled||moreBusy||!hasMore)return;

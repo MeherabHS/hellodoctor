@@ -235,9 +235,14 @@ pub async fn cancel_pending_reminders_for_appointment<'e, E: PgExecutor<'e>>(
     appointment_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
     let prefix = format!("consultation-reminder-15m:{appointment_id}:%");
+    // A reminder whose delivery failed and is waiting to retry is pending too;
+    // left alone it later fired with the old time (bug audit backend services
+    // S-11).
     let result = sqlx::query(
         "DELETE FROM notifications \
-         WHERE dedup_key LIKE $1 AND delivery_status IN ('CREATED', 'DUE')",
+         WHERE dedup_key LIKE $1 \
+           AND (delivery_status IN ('CREATED', 'DUE') \
+                OR delivery_status = 'FAILED' AND next_delivery_at IS NOT NULL)",
     )
     .bind(prefix)
     .execute(executor)
@@ -630,7 +635,7 @@ pub async fn user_notification_preferences<'e, E: PgExecutor<'e>>(
                 COALESCE(np.quiet_hours_enabled, FALSE) AS quiet_hours_enabled, \
                 COALESCE(np.quiet_hours_start_local, TIME '22:00') AS quiet_hours_start_local, \
                 COALESCE(np.quiet_hours_end_local, TIME '07:00') AS quiet_hours_end_local, \
-                COALESCE(np.greeting_notifications_enabled, u.role <> 'PATIENT') AS greeting_notifications_enabled, \
+                COALESCE(np.greeting_notifications_enabled, TRUE) AS greeting_notifications_enabled, \
                 COALESCE(np.religious_greetings_enabled, FALSE) AS religious_greetings_enabled \
            FROM users u \
            LEFT JOIN notification_preferences np ON np.user_id = u.id \

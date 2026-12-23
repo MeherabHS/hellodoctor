@@ -255,8 +255,18 @@ pub struct ApiResponse<T> {
 
 pub async fn patient_register(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Json(payload): Json<PatientRegistrationRequest>,
 ) -> Result<impl IntoResponse, AppError> {
+    // Per address as well as per email (bug audit backend 2): made-up emails
+    // are free, the address is not.
+    rate_limit::check_and_increment(
+        &state.redis,
+        &format!("ratelimit:patient-registration-ip:{}", addr.ip()),
+        rate_limit::PATIENT_REGISTRATIONS_PER_IP_PER_15_MIN,
+        900,
+    )
+    .await?;
     rate_limit::check_and_increment(
         &state.redis,
         &format!(
@@ -899,12 +909,15 @@ pub async fn change_password(
         // distinct password change must get its own email, never deduped
         // against a previous change to the same account.
         let dedup_key = format!("password-changed:{}", Uuid::new_v4());
-        crate::email_delivery::send_templated_email(
+        // Waited for briefly, then left to finish on its own: the change has
+        // committed and is reported as done (bug audit backend 5).
+        crate::email_delivery::send_templated_email_within(
             &state,
-            &email,
-            &rendered,
+            email,
+            rendered,
             crate::email_delivery::TransactionalEmailKind::PasswordChanged,
-            &dedup_key,
+            dedup_key,
+            crate::email_delivery::BEST_EFFORT_EMAIL_WAIT,
         )
         .await;
     }

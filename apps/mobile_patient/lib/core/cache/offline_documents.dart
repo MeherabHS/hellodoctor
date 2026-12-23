@@ -44,6 +44,11 @@ class OfflineDocumentStore {
 
   static const _keyName = 'offline_documents_key_v1';
 
+  /// Bumped by [clear]. A save that started before a sign-out never keeps a
+  /// new key or a file afterwards (bug audit B13: such a save could leave a
+  /// readable clinical document on the phone after sign-out).
+  int _generation = 0;
+
   /// About 100 prescription photos at the 600 KB ceiling, or a mix with PDFs.
   static const maxTotalBytes = 60 * 1024 * 1024;
   static final _algorithm = AesGcm.with256bits();
@@ -53,11 +58,14 @@ class OfflineDocumentStore {
       Directory('${(await getApplicationSupportDirectory()).path}'
           '${Platform.pathSeparator}offline_documents');
 
-  Future<SecretKey> _key({bool create = true}) async {
+  Future<SecretKey> _key({bool create = true, int? generation}) async {
     final saved = await secure.read(_keyName);
     if (saved != null) return SecretKey(base64Decode(saved));
     if (!create) throw StateError('No offline document key.');
     final key = await _algorithm.newSecretKey();
+    if (generation != null && generation != _generation) {
+      throw StateError('Signed out while saving.');
+    }
     await secure.write(_keyName, base64Encode(await key.extractBytes()));
     return key;
   }
@@ -70,10 +78,18 @@ class OfflineDocumentStore {
 
   /// Saves [bytes] for [documentId], replacing any earlier copy.
   Future<void> put(String documentId, TypedBytes document) async {
+    final generation = _generation;
     final file = await _file(documentId);
     if (file == null) return;
+    final SecretKey key;
+    try {
+      key = await _key(generation: generation);
+    } on StateError {
+      return; // signed out meanwhile: nothing is kept
+    }
     final box = await _algorithm.encrypt(document.bytes,
-        secretKey: await _key(), aad: utf8.encode(documentId));
+        secretKey: key, aad: utf8.encode(documentId));
+    if (generation != _generation) return;
     final type = utf8.encode(document.contentType ?? '');
     final out = BytesBuilder(copy: false)
       ..addByte(1) // format version
@@ -84,6 +100,13 @@ class OfflineDocumentStore {
       ..add(box.cipherText);
     await file.parent.create(recursive: true);
     await file.writeAsBytes(out.takeBytes(), flush: true);
+    if (generation != _generation) {
+      // Signed out while writing: the copy must not outlive the session.
+      try {
+        await file.delete();
+      } catch (_) {}
+      return;
+    }
     await _evict();
   }
 
@@ -152,6 +175,7 @@ class OfflineDocumentStore {
   }
 
   Future<void> clear() async {
+    _generation++;
     // Key first: without it no saved copy can be decrypted, even before the
     // files themselves are gone.
     try {

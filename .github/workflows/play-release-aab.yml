@@ -202,7 +202,11 @@ jobs:
           BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
         run: |
           set -euo pipefail
+          # --obfuscate scrambles Dart names in the shipped code; the symbol
+          # files that undo it stay in build/debug-symbols (never in the
+          # bundle) and are kept as a private artifact below.
           args=(--release --build-number="${BUILD_NUMBER}"
+                --obfuscate --split-debug-info=build/debug-symbols
                 --dart-define=API_BASE_URL=https://api.hellodoctor.asia/api/v1
                 --dart-define=ENVIRONMENT=production)
           if [ -n "${VERSION_NAME}" ]; then args+=(--build-name="${VERSION_NAME}"); fi
@@ -316,4 +320,16 @@ jobs:
         with:
           name: ${{ matrix.label }}-play-bundle-${{ needs.prepare.outputs.build_number }}
           path: dist/
+          retention-days: 90
+
+      # Turns an obfuscated crash stack back into readable code:
+      #   flutter symbolize -i stack.txt -d app.android-arm64.symbols
+      # Private to this repository; keep a copy with the release records for
+      # as long as the build is in use (artifacts expire after 90 days).
+      - name: Keep the Dart symbol files (private, not shipped)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.label }}-debug-symbols-${{ needs.prepare.outputs.build_number }}
+          path: apps/${{ matrix.app }}/build/debug-symbols/
+          if-no-files-found: error
           retention-days: 90

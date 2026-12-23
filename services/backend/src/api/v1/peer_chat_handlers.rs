@@ -12,6 +12,7 @@ use crate::auth_context::AuthContext;
 use crate::domain::ids::UserId;
 use crate::domain::models::UserRole;
 use crate::error::AppError;
+use crate::rate_limit;
 use crate::repository::AppState;
 use crate::services::document_storage_service::DocumentStorageService;
 use crate::services::upload_security_service::UploadSecurityService;
@@ -282,6 +283,7 @@ pub async fn refer(
     Json(body): Json<SendReferral>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::PeerSelf)?;
+    crate::api::v1::peer_handlers::require_active_peer(&state, &ctx).await?;
     crate::rate_limit::check_chat_message_limit(&state.redis, &ctx.user_id.to_string()).await?;
     let reason =
         crate::domain::validation::validate_text_field(&body.reason, "Referral reason", 250)?;
@@ -514,6 +516,7 @@ pub async fn send(
     Json(body): Json<SendPeerMessage>,
 ) -> Result<impl IntoResponse, AppError> {
     require_party_role(&ctx)?;
+    crate::api::v1::peer_handlers::require_active_peer(&state, &ctx).await?;
     crate::rate_limit::check_chat_message_limit(&state.redis, &ctx.user_id.to_string()).await?;
     let content = crate::domain::validation::validate_text_field(&body.content, "Message", 2000)?;
     if content.is_empty() {
@@ -549,6 +552,10 @@ pub async fn upload_image(
     Json(body): Json<PeerImage>,
 ) -> Result<impl IntoResponse, AppError> {
     require_party_role(&ctx)?;
+    crate::api::v1::peer_handlers::require_active_peer(&state, &ctx).await?;
+    // Checked before anything is stored: an invalid key used to leave the
+    // stored photo behind (bug audit backend 13).
+    let key = message_key(&headers)?;
     // Photos only: no PDFs or other files between a patient and a peer.
     if !matches!(body.mime_type.as_str(), "image/jpeg" | "image/png") {
         return Err(AppError::UnprocessableEntity(
@@ -561,6 +568,10 @@ pub async fn upload_image(
         ));
     }
     crate::rate_limit::check_upload_limit(&state.redis, &ctx.user_id.to_string()).await?;
+    // Held for the whole upload: bounds how many of this account's uploads run
+    // at once, as intake and prescription uploads do (bug audit backend 10).
+    let _upload_concurrency_guard =
+        rate_limit::acquire_upload_concurrency(&state.redis, &ctx.user_id.to_string(), 2).await?;
     {
         let mut tx = state.begin_authed(&ctx).await?;
         find_conversation(&mut tx, id).await?;
@@ -579,7 +590,6 @@ pub async fn upload_image(
     let message_id = Uuid::new_v4();
     let object_key = format!("peer-chat/{id}/{message_id}");
     DocumentStorageService::put(&state, &object_key, &sanitized).await?;
-    let key = message_key(&headers)?;
     match store_message(
         &state,
         &ctx,
@@ -683,6 +693,7 @@ pub async fn call_token(
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, AppError> {
     require_party_role(&ctx)?;
+    crate::api::v1::peer_handlers::require_active_peer(&state, &ctx).await?;
     let token =
         crate::services::peer_call_service::PeerCallService::mint_token(&state, &ctx, id).await?;
     // Same response shape as the doctor consultation token.

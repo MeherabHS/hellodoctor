@@ -12,6 +12,43 @@ import '../booking/booking_models.dart';
 import '../booking/booking_repository.dart';
 import 'in_call_chat.dart';
 import 'mint_failure.dart';
+import '../../../core/utils/time_format.dart';
+
+/// A call failure in the patient's language, from its stable code (bug audit
+/// B6: the English text was shown as-is).
+String callFailureText(AppLocalizations t, String? reason,
+    {DateTime? opensAt}) {
+  switch (reason) {
+    case 'NOT_YET_OPEN':
+      return opensAt == null
+          ? t.callNotYetOpen
+          : t.waitingRoomOpensAt(formatEatDateTime(opensAt));
+    case 'WINDOW_CLOSED':
+      return t.waitingRoomWindowClosed;
+    case 'INVALID_STATE':
+      return t.callInvalidState;
+    case 'NOT_VIDEO':
+      return t.callNotVideo;
+    case 'NEEDS_REVIEW':
+      return t.callNeedsReview;
+    case 'ALREADY_LIVE':
+      return t.callAlreadyLive;
+    case 'UNAUTHENTICATED':
+      return t.callSessionExpired;
+    case 'FORBIDDEN':
+      return t.callForbidden;
+    case 'NETWORK':
+      return t.callNetworkUnavailable;
+    case 'SERVICE':
+      return t.authErrServer;
+    case 'VIDEO_SERVICE':
+      return t.callVideoServiceFailed;
+    case 'DENIED':
+      return t.callDenied;
+    default:
+      return t.callConnectionLost;
+  }
+}
 
 /// Real Agora RTC consultation call screen. Reuses the existing server
 /// contract (`POST /consultations/:id/rtc-token`) exclusively — this screen
@@ -232,7 +269,7 @@ class _AgoraCallPageState extends State<AgoraCallPage>
         return _CenteredStatus(
           icon: Icons.cloud_off,
           message:
-              '${_controller.errorMessage ?? t.callConnectionLost}${_controller.diagnostic == null ? '' : '\n\n[${_controller.diagnostic}]'}',
+              '${callFailureText(t, _controller.failureReason, opensAt: _controller.failureOpensAt)}${_controller.diagnostic == null ? '' : '\n\n[${_controller.diagnostic}]'}',
           actionLabel: _controller.retryable ? t.retryButton : null,
           onAction: _controller.retryable ? _controller.retry : null,
         );

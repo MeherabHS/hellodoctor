@@ -67,15 +67,15 @@ class SecureTokenStore implements TokenStore {
   Future<void> delete(String key) => storage.delete(key: key);
 
   /// Ends the session. Per-account onboarding flags (keys starting with
-  /// [keptOnSignOutPrefix]) belong to the phone, not the session, and are
-  /// kept so signing out does not show onboarding again.
+  /// [keptOnSignOutPrefix]) and device preferences ([keptOnSignOutKeys])
+  /// belong to the phone, not the session, and are kept so signing out does
+  /// not show onboarding again or reset the Appearance choice.
   @override
   Future<void> clear() async {
     Map<String, String> keep = const {};
     try {
-      keep = Map.fromEntries((await storage.readAll())
-          .entries
-          .where((e) => e.key.startsWith(keptOnSignOutPrefix)));
+      keep = Map.fromEntries(
+          (await storage.readAll()).entries.where((e) => keptOnSignOut(e.key)));
     } catch (_) {/* cleared with the rest; onboarding shows once more */}
     await storage.deleteAll();
     for (final e in keep.entries) {
@@ -87,6 +87,13 @@ class SecureTokenStore implements TokenStore {
 /// Keys with this prefix survive [SecureTokenStore.clear]: the per-account
 /// Doctor and Peer Navigator onboarding "seen" flags.
 const keptOnSignOutPrefix = 'onboarding_seen_v1:';
+
+/// Device preferences that survive [SecureTokenStore.clear]: the Appearance
+/// (light/dark) choice. Nothing account-specific may be added here.
+const keptOnSignOutKeys = {'care_theme_v1'};
+
+bool keptOnSignOut(String key) =>
+    key.startsWith(keptOnSignOutPrefix) || keptOnSignOutKeys.contains(key);
 
 /// Shown for every server failure (5xx, including a restarting or overloaded
 /// server behind the proxy). Users see a network problem; the real cause is
@@ -123,6 +130,15 @@ class ApiException implements Exception {
   /// The backend's stable machine-readable error code (e.g. `NOT_YET_OPEN`).
   /// Decide behaviour from this, never from the human `message`.
   final String? code;
+
+  /// The request was not run because the session was renewed while it was
+  /// sent; it only needs retrying.
+  bool get sessionRenewed => code == 'SESSION_RENEWED';
+
+  /// A real 409 from the server. A renewed session also arrives as 409 and
+  /// was read as "already recorded", "already answered" and similar (bug
+  /// audit Care H1).
+  bool get isConflict => status == 409 && !sessionRenewed;
   String get userMessage {
     if (status != null && status! >= 500) {
       return kNetworkErrorMessage;
@@ -406,6 +422,7 @@ class ApiClient {
                     statusCode: 409,
                     data: {
                       'error': {
+                        'code': 'SESSION_RENEWED',
                         'message':
                             'Your session was renewed. Please retry this action.',
                       },
@@ -776,6 +793,10 @@ class ApiClient {
       return false;
     }
   }
+
+  /// Stores a value beside the session; it is cleared with it at sign-out.
+  Future<void> writeSessionValue(String key, String value) =>
+      _serializeSessionStorage(() => _storage.write(key, value));
 
   Future<void> clearSession() async {
     ++_sessionGeneration;

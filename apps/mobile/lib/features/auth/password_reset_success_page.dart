@@ -5,6 +5,16 @@ import '../../core/theme/tokens.dart';
 import '../../core/widgets/afya_auth_widgets.dart';
 import 'auth_cubit.dart';
 
+/// Shows the success screen above the sign-in screen, which stays underneath
+/// so "Continue to sign in" has somewhere to return to (bug audit Care H3:
+/// every route was removed and the user was stuck on this screen; the same
+/// fix as the Patient app's B1).
+void showPasswordResetSuccess(BuildContext context, AuthCubit auth) {
+  Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => PasswordResetSuccessPage(auth: auth)),
+      (route) => route.isFirst);
+}
+
 /// Phase 2 — final screen. Deliberately does not sign the user in: every
 /// existing session for the account was revoked when the reset completed,
 /// so "Continue to sign in" always lands on the ordinary sign-in form.

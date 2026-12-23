@@ -84,7 +84,7 @@ class _ChatListState extends State<ChatListPage> {
     return SafeArea(
         bottom: false,
         child: Scaffold(
-            backgroundColor: DoctorTokens.bg,
+            backgroundColor: c.care.bg,
             body: s.loading && s.chats.isEmpty
                 ? const Center(child: CircularProgressIndicator())
                 : s.error != null && s.chats.isEmpty
@@ -133,12 +133,12 @@ class _ChatListState extends State<ChatListPage> {
                                             prefixIcon: const Icon(
                                                 Icons.search_rounded),
                                             filled: true,
-                                            fillColor: Colors.white,
+                                            fillColor: c.care.surface,
                                             border: OutlineInputBorder(
                                                 borderRadius:
                                                     BorderRadius.circular(24),
-                                                borderSide: const BorderSide(
-                                                    color: PeerTokens.line))))),
+                                                borderSide: BorderSide(
+                                                    color: c.care.line))))),
                               PeerPillTabs(
                                   labels: const [
                                     'All Chats',
@@ -164,8 +164,7 @@ class _ChatListState extends State<ChatListPage> {
                                                 ? 'Conversations move here when their consultation time is over. The history stays readable.'
                                                 : 'No conversations found',
                                         textAlign: TextAlign.center,
-                                        style: const TextStyle(
-                                            color: PeerTokens.grey)))
+                                        style: TextStyle(color: c.care.grey)))
                               else
                                 for (final chat in chats)
                                   Padding(
@@ -225,32 +224,31 @@ class _ConvCard extends StatelessWidget {
                 Text(name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w800,
-                        color: PeerTokens.navy)),
+                        color: c.care.navy)),
                 const SizedBox(height: 4),
                 Text(active ? chat.actionLabel : 'Consultation time is over',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 14.5, color: PeerTokens.grey)),
+                    style: TextStyle(fontSize: 14.5, color: c.care.grey)),
               ])),
           const SizedBox(width: 8),
           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
             Text(last == null ? '' : peerListTime(last, now: now),
-                style: const TextStyle(fontSize: 13, color: PeerTokens.grey)),
+                style: TextStyle(fontSize: 13, color: c.care.grey)),
             const SizedBox(height: 8),
             Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
-                    color: active ? PeerTokens.mint : PeerTokens.field,
+                    color: active ? c.care.mint : c.care.field,
                     borderRadius: BorderRadius.circular(14)),
                 child: Text(active ? 'Active' : 'Expired',
                     style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
-                        color: active ? PeerTokens.green : PeerTokens.grey))),
+                        color: active ? c.care.peerGreenInk : c.care.grey))),
           ]),
         ]));
   }
@@ -537,7 +535,7 @@ class _ChatThreadState extends State<ChatThreadPage> {
       if (mounted) {
         setState(() {
           notSent = true;
-          if (e is ApiException && (e.status == 403 || e.status == 409)) {
+          if (e is ApiException && (e.status == 403 || e.isConflict)) {
             serverClosed = true;
           }
         });
@@ -568,8 +566,8 @@ class _ChatThreadState extends State<ChatThreadPage> {
                           style: TextStyle(
                               fontSize: 20, fontWeight: FontWeight.w600)),
                       const SizedBox(height: 4),
-                      const Text('A JPEG or PNG clinical image',
-                          style: TextStyle(color: DoctorTokens.textSub)),
+                      Text('A JPEG or PNG clinical image',
+                          style: TextStyle(color: context.care.textSub)),
                       const SizedBox(height: 8),
                       ListTile(
                           leading: const Icon(Icons.photo_camera_outlined),
@@ -692,7 +690,7 @@ class _ChatThreadState extends State<ChatThreadPage> {
       });
     } catch (e) {
       if (mounted) {
-        setState(() => attachmentError = e is ApiException && e.status == 409
+        setState(() => attachmentError = e is ApiException && e.isConflict
             ? 'Document upload is currently unavailable. Your image was not sent.'
             : e is ApiException
                 ? e.userMessage
@@ -709,7 +707,7 @@ class _ChatThreadState extends State<ChatThreadPage> {
     final name = chat.patientName ?? 'Patient';
     final myUserId = c.watch<DoctorCubit>().state.profile?.userId;
     return Scaffold(
-        backgroundColor: DoctorTokens.bg,
+        backgroundColor: c.care.bg,
         body: SafeArea(
             child: Column(children: [
           _ChatTopBar(
@@ -719,16 +717,18 @@ class _ChatThreadState extends State<ChatThreadPage> {
               inCall: widget.inCall),
           if (chat.expiresAt != null || chat.isClosed)
             _ChatExpiryBar(chat: chat),
+          // The spinner and the error page only while nothing is shown yet;
+          // a reload (after every send) keeps the conversation on screen
+          // (bug audit Care L3: it flickered to a spinner after each send).
           Expanded(
-              child: loading
+              child: loading && messages.isEmpty
                   ? const Center(child: CircularProgressIndicator())
-                  : error != null
+                  : error != null && messages.isEmpty
                       ? ErrorPanel(error!, onRetry: load)
                       : messages.isEmpty
-                          ? const Center(
+                          ? Center(
                               child: Text('No messages yet',
-                                  style:
-                                      TextStyle(color: DoctorTokens.textSub)))
+                                  style: TextStyle(color: c.care.textSub)))
                           : ListView.builder(
                               reverse: true,
                               scrollCacheExtent:
@@ -775,32 +775,30 @@ class _ChatThreadState extends State<ChatThreadPage> {
                                                         chat.id, m.id)))));
                               })),
           if (chat.isClosed || serverClosed)
-            const Padding(
-                padding: EdgeInsets.all(14),
+            Padding(
+                padding: const EdgeInsets.all(14),
                 child: Text('Consultation ended. This history is read-only.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: DoctorTokens.danger, fontSize: 12)))
+                    style: TextStyle(color: c.care.danger, fontSize: 12)))
           else ...[
             Container(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                decoration: const BoxDecoration(
-                    color: DoctorTokens.surface,
-                    border:
-                        Border(top: BorderSide(color: DoctorTokens.border))),
+                decoration: BoxDecoration(
+                    color: c.care.surface,
+                    border: Border(top: BorderSide(color: c.care.border))),
                 child: Column(children: [
                   if (notSent)
-                    const Padding(
-                        padding: EdgeInsets.only(bottom: 6),
+                    Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
                         child: Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
                                 'NOT SENT — reconnect and tap send again.',
                                 style: TextStyle(
-                                    color: DoctorTokens.danger,
-                                    fontSize: 11)))),
+                                    color: c.care.danger, fontSize: 11)))),
                   if (attachmentError != null)
                     Text(attachmentError!,
-                        style: const TextStyle(color: DoctorTokens.danger)),
+                        style: TextStyle(color: c.care.danger)),
                   if (pendingAttachment != null && !uploadingAttachment)
                     TextButton(
                         onPressed: uploadAttachment,
@@ -815,16 +813,15 @@ class _ChatThreadState extends State<ChatThreadPage> {
                                 height: 20,
                                 child:
                                     CircularProgressIndicator(strokeWidth: 2))
-                            : const Icon(Icons.attach_file,
-                                color: DoctorTokens.primary),
+                            : Icon(Icons.attach_file, color: c.care.primaryInk),
                         constraints:
                             const BoxConstraints(minWidth: 48, minHeight: 48)),
                     Expanded(
                         child: Container(
                             decoration: BoxDecoration(
-                                color: DoctorTokens.surfaceSubtle,
+                                color: c.care.surfaceSubtle,
                                 borderRadius: BorderRadius.circular(20),
-                                border: Border.all(color: DoctorTokens.border)),
+                                border: Border.all(color: c.care.border)),
                             padding: const EdgeInsets.symmetric(horizontal: 14),
                             child: TextField(
                                 controller: input,
@@ -852,10 +849,9 @@ class _ChatThreadState extends State<ChatThreadPage> {
                             sending || input.text.trim().isEmpty ? null : send,
                         style: IconButton.styleFrom(
                             minimumSize: const Size(48, 48),
-                            backgroundColor: DoctorTokens.primary,
+                            backgroundColor: c.care.primary,
                             foregroundColor: Colors.white,
-                            disabledBackgroundColor:
-                                DoctorTokens.surfaceSubtle),
+                            disabledBackgroundColor: c.care.surfaceSubtle),
                         icon: sending
                             ? const SizedBox(
                                 width: 20,
@@ -884,12 +880,12 @@ class _ChatTopBar extends StatelessWidget {
   final ChatDto chat;
   @override
   Widget build(BuildContext c) {
-    final colors = _avatarColors(chat.patientId ?? chat.id);
+    final colors = _avatarColors(c, chat.patientId ?? chat.id);
     return Container(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-        decoration: const BoxDecoration(
-            color: DoctorTokens.surface,
-            border: Border(bottom: BorderSide(color: DoctorTokens.border))),
+        decoration: BoxDecoration(
+            color: c.care.surface,
+            border: Border(bottom: BorderSide(color: c.care.border))),
         child: Row(children: [
           InkWell(
               onTap: () => Navigator.pop(c),
@@ -898,9 +894,9 @@ class _ChatTopBar extends StatelessWidget {
                   width: 34,
                   height: 34,
                   decoration: BoxDecoration(
-                      color: DoctorTokens.surfaceSubtle,
+                      color: c.care.surfaceSubtle,
                       borderRadius: BorderRadius.circular(11),
-                      border: Border.all(color: DoctorTokens.border)),
+                      border: Border.all(color: c.care.border)),
                   alignment: Alignment.center,
                   child: const Icon(Icons.arrow_back, size: 18))),
           const SizedBox(width: 8),
@@ -911,15 +907,14 @@ class _ChatTopBar extends StatelessWidget {
                   : appointmentCounterpartPhotoPath(chat.appointmentId!),
               size: 36,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: DoctorTokens.primary, width: 1.5),
+              border: Border.all(color: c.care.primaryInk, width: 1.5),
               fallback: Container(
                   width: 36,
                   height: 36,
                   decoration: BoxDecoration(
                       color: colors.$1,
                       borderRadius: BorderRadius.circular(12),
-                      border:
-                          Border.all(color: DoctorTokens.primary, width: 1.5)),
+                      border: Border.all(color: c.care.primaryInk, width: 1.5)),
                   alignment: Alignment.center,
                   child: Text(_personInitials(name),
                       style: TextStyle(
@@ -940,12 +935,8 @@ class _ChatTopBar extends StatelessWidget {
                 StatusChip(closed ? 'Expired' : 'Active',
                     key: ValueKey(
                         closed ? 'chat-status-expired' : 'chat-status-active'),
-                    color: closed
-                        ? DoctorTokens.surfaceSubtle
-                        : DoctorTokens.primaryLight,
-                    textColor: closed
-                        ? DoctorTokens.textSub
-                        : DoctorTokens.primaryDark)
+                    color: closed ? c.care.surfaceSubtle : c.care.primaryLight,
+                    textColor: closed ? c.care.textSub : c.care.primaryDark)
               ])),
           InkWell(
               onTap: chat.appointmentId == null
@@ -960,9 +951,9 @@ class _ChatTopBar extends StatelessWidget {
                   width: 34,
                   height: 34,
                   decoration: BoxDecoration(
-                      color: DoctorTokens.surfaceSubtle,
+                      color: c.care.surfaceSubtle,
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: DoctorTokens.border)),
+                      border: Border.all(color: c.care.border)),
                   alignment: Alignment.center,
                   child: const Icon(Icons.history, size: 17))),
           const SizedBox(width: 6),
@@ -1016,14 +1007,14 @@ class _ChatIconBtn extends StatelessWidget {
                 width: 34,
                 height: 34,
                 decoration: BoxDecoration(
-                    color: DoctorTokens.surfaceSubtle,
+                    color: context.care.surfaceSubtle,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: DoctorTokens.border)),
+                    border: Border.all(color: context.care.border)),
                 alignment: Alignment.center,
                 child: Icon(icon,
                     size: 17,
                     color: onTap == null
-                        ? DoctorTokens.textSub.withValues(alpha: 0.5)
+                        ? context.care.textSub.withValues(alpha: 0.5)
                         : null))));
   }
 }
@@ -1047,23 +1038,30 @@ class _ChatExpiryBar extends StatelessWidget {
         margin: const EdgeInsets.fromLTRB(14, 8, 14, 0),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
-            color: locked ? const Color(0xFFFEF2F2) : const Color(0xFFECFDF5),
+            color: locked
+                ? c.care.pick(const Color(0xFFFEF2F2), CareDark.dangerContainer)
+                : c.care.pick(const Color(0xFFECFDF5), CareDark.highlight),
             border: Border.all(
-                color:
-                    locked ? const Color(0xFFFECACA) : const Color(0xFFA7F3D0)),
+                color: locked
+                    ? const Color(0xFFFECACA)
+                    : c.care
+                        .pick(const Color(0xFFA7F3D0), CareDark.highlightLine)),
             borderRadius: BorderRadius.circular(10)),
         child: Row(children: [
           Icon(locked ? Icons.lock_outline : Icons.hourglass_bottom,
               size: 14,
-              color: locked ? DoctorTokens.danger : const Color(0xFF065F46)),
+              color: locked
+                  ? c.care.danger
+                  : c.care.pick(const Color(0xFF065F46), CareDark.primaryText)),
           const SizedBox(width: 6),
           Expanded(
               child: Text(label,
                   style: TextStyle(
                       fontSize: 11,
                       color: locked
-                          ? DoctorTokens.danger
-                          : const Color(0xFF065F46))))
+                          ? c.care.danger
+                          : c.care.pick(
+                              const Color(0xFF065F46), CareDark.primaryText))))
         ]));
   }
 }

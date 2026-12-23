@@ -102,7 +102,7 @@ class _ScheduleState extends State<SchedulePage> {
     return SafeArea(
         bottom: false,
         child: Scaffold(
-            backgroundColor: _schBg,
+            backgroundColor: c.care.schBg,
             body: s.loading && s.slots.isEmpty
                 ? const Center(child: CircularProgressIndicator())
                 : RefreshIndicator(
@@ -131,16 +131,16 @@ class _ScheduleState extends State<SchedulePage> {
                       Padding(
                           padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
                           child: Row(children: [
-                            const Expanded(
+                            Expanded(
                                 child: Text('Select Date',
                                     style: TextStyle(
                                         fontSize: 17,
                                         fontWeight: FontWeight.w800,
-                                        color: _schInk))),
+                                        color: c.care.schInk))),
                             TextButton.icon(
                                 onPressed: busy ? null : createSlot,
                                 style: TextButton.styleFrom(
-                                    foregroundColor: _schGreen),
+                                    foregroundColor: c.care.schGreen),
                                 icon: const Icon(Icons.add, size: 22),
                                 label: const Text('Add Slot',
                                     style: TextStyle(
@@ -187,12 +187,12 @@ class _ScheduleState extends State<SchedulePage> {
                                     filter == 'available',
                                     () => setFilter('available'))),
                           ])),
-                      const Padding(
-                          padding: EdgeInsets.fromLTRB(18, 0, 18, 16),
+                      Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
                           child: Wrap(spacing: 24, runSpacing: 6, children: [
-                            _SlotLegend('Available', _schAvailable),
-                            _SlotLegend('Booked', _schBooked),
-                            _SlotLegend('Blocked', _schBlocked),
+                            _SlotLegend('Available', c.care.schAvailable),
+                            _SlotLegend('Booked', c.care.schBooked),
+                            _SlotLegend('Blocked', c.care.schBlocked),
                           ])),
                       if (visible.isEmpty)
                         _ScheduleEmptyCard(busy: busy, onAddSlot: createSlot)
@@ -257,9 +257,13 @@ class _ScheduleState extends State<SchedulePage> {
     setState(() => busy = true);
     try {
       await cubit.repo.createSlot(start, end);
-      await cubit.refreshSlots(day: selectedDate);
+      // Load the day the slot is on, which the page then shows (bug audit
+      // Care L1: it loaded the day shown before, then switched to the new
+      // day with the old day's slots).
+      final day = _calendarDate(date);
+      await cubit.refreshSlots(day: day);
       if (mounted) {
-        setState(() => selectedDate = _calendarDate(date));
+        setState(() => selectedDate = day);
       }
     } catch (e) {
       if (mounted) {
@@ -362,6 +366,21 @@ const _schAvailable = Color(0xFFFDEBB1);
 const _schBooked = Color(0xFFCBE1FB);
 const _schBlocked = Color(0xFFE7EEEE);
 
+/// Dark counterparts of this file's own colours (light values unchanged).
+extension on CareColors {
+  Color get schBg => pick(_schBg, CareDark.subtle);
+  Color get schSummaryBg => pick(_schSummaryBg, CareDark.highlight);
+  Color get schGreen => pick(_schGreen, CareDark.primaryText);
+  Color get schGreenFill => pick(_schGreen, CareDark.primary);
+  Color get schInk => pick(_schInk, CareDark.text);
+  Color get schMuted => pick(_schMuted, CareDark.secondary);
+  Color get schLine => pick(_schLine, CareDark.border);
+  Color get schLink => pick(_schLink, CareDark.primaryText);
+  Color get schAvailable => pick(_schAvailable, CareDark.available);
+  Color get schBooked => pick(_schBooked, CareDark.booked);
+  Color get schBlocked => pick(_schBlocked, CareDark.blocked);
+}
+
 /// Title block: "Consultation Schedule", its subtitle and the stethoscope
 /// artwork extracted from the reference.
 class _ScheduleTitle extends StatelessWidget {
@@ -374,10 +393,13 @@ class _ScheduleTitle extends StatelessWidget {
             right: 0,
             top: 0,
             bottom: 0,
-            child: Image.asset('assets/doctor/schedule_header_stethoscope.webp',
-                fit: BoxFit.fitHeight, excludeFromSemantics: true)),
-        const Padding(
-            padding: EdgeInsets.fromLTRB(18, 6, 92, 0),
+            child: Image.asset(
+                context.care.illustration(
+                    'assets/doctor/schedule_header_stethoscope.webp'),
+                fit: BoxFit.fitHeight,
+                excludeFromSemantics: true)),
+        Padding(
+            padding: const EdgeInsets.fromLTRB(18, 6, 92, 0),
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('Consultation Schedule',
@@ -388,13 +410,15 @@ class _ScheduleTitle extends StatelessWidget {
                       height: 1.15,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.4,
-                      color: _schInk)),
-              SizedBox(height: 6),
+                      color: context.care.schInk)),
+              const SizedBox(height: 6),
               Text(
                   'Manage your live availability and calendar slots for patient consultations.',
                   maxLines: 2,
-                  style:
-                      TextStyle(fontSize: 13.5, height: 1.3, color: _schMuted)),
+                  style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.3,
+                      color: context.care.schMuted)),
             ])),
       ]));
 }
@@ -419,31 +443,33 @@ class _ScheduleSummaryBanner extends StatelessWidget {
         margin: const EdgeInsets.fromLTRB(14, 10, 14, 14),
         padding: const EdgeInsets.fromLTRB(16, 13, 12, 13),
         decoration: BoxDecoration(
-            color: _schSummaryBg, borderRadius: BorderRadius.circular(18)),
+            color: c.care.schSummaryBg,
+            borderRadius: BorderRadius.circular(18)),
         child: Row(children: [
           Expanded(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                const Text("TODAY'S SCHEDULE",
+                Text("TODAY'S SCHEDULE",
                     style: TextStyle(
                         fontSize: 11,
                         letterSpacing: .6,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF3E4252))),
+                        color: c.care
+                            .pick(const Color(0xFF3E4252), CareDark.body))),
                 const SizedBox(height: 4),
                 if (empty) ...[
                   Text('$bookedToday Booked',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 22,
                           height: 1.1,
                           fontWeight: FontWeight.w800,
-                          color: _schInk)),
+                          color: c.care.schInk)),
                   const SizedBox(height: 2),
-                  const Text('Consultations',
-                      style: TextStyle(fontSize: 14.5, color: _schMuted)),
+                  Text('Consultations',
+                      style: TextStyle(fontSize: 14.5, color: c.care.schMuted)),
                 ] else
                   // "(N Completed)" drops under the count when the
                   // phone is too narrow for both on one line.
@@ -452,29 +478,31 @@ class _ScheduleSummaryBanner extends StatelessWidget {
                       spacing: 8,
                       children: [
                         Text('$leftToday Left To See',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 20,
                                 height: 1.15,
                                 fontWeight: FontWeight.w800,
-                                color: _schInk)),
+                                color: c.care.schInk)),
                         Padding(
                             padding: const EdgeInsets.only(bottom: 2),
                             child: Text('($completedToday Completed)',
-                                style: const TextStyle(
-                                    fontSize: 12.5, color: _schMuted))),
+                                style: TextStyle(
+                                    fontSize: 12.5, color: c.care.schMuted))),
                       ]),
               ])),
           const SizedBox(width: 8),
           FilledButton.icon(
               onPressed: busy ? null : onCreateSlots,
               style: FilledButton.styleFrom(
-                  backgroundColor: _schGreen,
+                  backgroundColor: c.care.schGreenFill,
                   foregroundColor: Colors.white,
                   shape: const StadiumBorder(),
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   minimumSize: const Size(0, 38),
                   textStyle: const TextStyle(
-                      fontSize: 12.5, fontWeight: FontWeight.w700)),
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700)),
               icon: const Icon(Icons.bolt, size: 17, color: Color(0xFFF0D330)),
               label: const Text('Create 10-Min Slots')),
         ]));
@@ -496,12 +524,12 @@ class _DateSlider extends StatelessWidget {
         child: Row(children: [
           for (var i = 0; i < dates.length; i++) ...[
             if (i > 0) const SizedBox(width: 8),
-            Expanded(child: _chip(dates[i], i)),
+            Expanded(child: _chip(c, dates[i], i)),
           ]
         ]));
   }
 
-  Widget _chip(DateTime d, int i) {
+  Widget _chip(BuildContext context, DateTime d, int i) {
     final on = _sameDate(d, selected);
     return InkWell(
         onTap: () => onSelected(d),
@@ -509,9 +537,11 @@ class _DateSlider extends StatelessWidget {
         child: Container(
             padding: const EdgeInsets.symmetric(vertical: 9),
             decoration: BoxDecoration(
-                color: on ? _schGreen : Colors.white,
+                color: on ? context.care.schGreenFill : context.care.surface,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: on ? _schGreen : _schLine),
+                border: Border.all(
+                    color:
+                        on ? context.care.schGreenFill : context.care.schLine),
                 boxShadow: on
                     ? null
                     : const [
@@ -524,14 +554,17 @@ class _DateSlider extends StatelessWidget {
               Text(i == 0 ? 'Today' : _days[d.weekday % 7],
                   style: TextStyle(
                       fontSize: 12,
-                      color: on ? Colors.white : const Color(0xFF415263))),
+                      color: on
+                          ? Colors.white
+                          : context.care.pick(
+                              const Color(0xFF415263), CareDark.secondary))),
               const SizedBox(height: 2),
               Text('${d.day}',
                   style: TextStyle(
                       fontSize: 20,
                       height: 1.1,
                       fontWeight: FontWeight.w800,
-                      color: on ? Colors.white : _schInk)),
+                      color: on ? Colors.white : context.care.schInk)),
               const SizedBox(height: 3),
               // Marks today, as in both references.
               Container(
@@ -542,8 +575,8 @@ class _DateSlider extends StatelessWidget {
                       color: i != 0
                           ? Colors.transparent
                           : on
-                              ? Colors.white
-                              : _schGreen)),
+                              ? context.care.surface
+                              : context.care.schGreen)),
             ])));
   }
 }
@@ -562,9 +595,13 @@ class _SchedulePill extends StatelessWidget {
           alignment: Alignment.center,
           padding: const EdgeInsets.symmetric(horizontal: 6),
           decoration: BoxDecoration(
-              color: selected ? _schGreen : Colors.white,
+              color:
+                  selected ? context.care.schGreenFill : context.care.surface,
               borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: selected ? _schGreen : _schLine)),
+              border: Border.all(
+                  color: selected
+                      ? context.care.schGreenFill
+                      : context.care.schLine)),
           child: FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(label,
@@ -574,7 +611,8 @@ class _SchedulePill extends StatelessWidget {
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                       color: selected
                           ? Colors.white
-                          : const Color(0xFF29494D))))));
+                          : context.care.pick(
+                              const Color(0xFF29494D), CareDark.body))))));
 }
 
 class _SlotLegend extends StatelessWidget {
@@ -594,7 +632,10 @@ class _SlotLegend extends StatelessWidget {
                     Border.all(color: Colors.black.withValues(alpha: .04)))),
         const SizedBox(width: 8),
         Text(label,
-            style: const TextStyle(fontSize: 13, color: Color(0xFF495565)))
+            style: TextStyle(
+                fontSize: 13,
+                color: context.care
+                    .pick(const Color(0xFF495565), CareDark.secondary)))
       ]);
 }
 
@@ -608,34 +649,41 @@ class _ScheduleEmptyCard extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(14, 4, 14, 20),
       padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
       decoration: BoxDecoration(
-          color: Colors.white,
+          color: context.care.surface,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: _schLine)),
+          border: Border.all(color: context.care.schLine)),
       child: Column(children: [
-        Image.asset('assets/doctor/schedule_empty_illustration.webp',
-            height: 150, fit: BoxFit.contain, excludeFromSemantics: true),
+        Image.asset(
+            context.care
+                .illustration('assets/doctor/schedule_empty_illustration.webp'),
+            height: 150,
+            fit: BoxFit.contain,
+            excludeFromSemantics: true),
         const SizedBox(height: 14),
-        const Text('No consultations scheduled yet',
+        Text('No consultations scheduled yet',
             textAlign: TextAlign.center,
             style: TextStyle(
                 fontSize: 19,
                 fontWeight: FontWeight.w800,
                 letterSpacing: -0.2,
-                color: _schInk)),
+                color: context.care.schInk)),
         const SizedBox(height: 6),
-        const Text(
+        Text(
             'Create new time slots or wait for patient bookings to appear here.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 14, height: 1.35, color: _schMuted)),
+            style: TextStyle(
+                fontSize: 14, height: 1.35, color: context.care.schMuted)),
         const SizedBox(height: 16),
         FilledButton.icon(
             onPressed: busy ? null : onAddSlot,
             style: FilledButton.styleFrom(
-                backgroundColor: _schGreen,
+                backgroundColor: context.care.schGreenFill,
                 shape: const StadiumBorder(),
                 minimumSize: const Size(176, 44),
-                textStyle:
-                    const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                textStyle: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700)),
             icon: const Icon(Icons.add, size: 20),
             label: const Text('Add Slot')),
       ]));
@@ -684,9 +732,9 @@ class _ScheduleSlotCard extends StatelessWidget {
             'Blocked',
             Icons.block,
             const Color(0xFF9CA3AF),
-            const Color(0xFFF5F7F7),
-            _schBlocked,
-            const Color(0xFF5B656B)
+            c.care.pick(const Color(0xFFF5F7F7), CareDark.subtle),
+            c.care.schBlocked,
+            c.care.pick(const Color(0xFF5B656B), CareDark.secondary)
           )
         : !booked
             ? (
@@ -695,35 +743,40 @@ class _ScheduleSlotCard extends StatelessWidget {
                 slot.bookable ? 'Available' : 'Past opening',
                 Icons.event_available_outlined,
                 const Color(0xFFF5B83D),
-                const Color(0xFFFFFBEF),
-                const Color(0xFFFEF3C7),
-                const Color(0xFFB45309)
+                c.care.pick(const Color(0xFFFFFBEF), CareDark.warningContainer),
+                c.care.pick(const Color(0xFFFEF3C7), CareDark.warningContainer),
+                c.care.pick(const Color(0xFFB45309), CareDark.onWarning)
               )
             : done
                 ? (
                     'Completed',
                     Icons.check_circle,
                     const Color(0xFF22C052),
-                    const Color(0xFFF0FBF7),
-                    const Color(0xFFD0FCD6),
-                    const Color(0xFF0B7A35)
+                    c.care.pick(const Color(0xFFF0FBF7), CareDark.subtle),
+                    c.care.pick(const Color(0xFFD0FCD6), CareDark.highlight),
+                    c.care.pick(const Color(0xFF0B7A35), CareDark.primaryText)
                   )
                 : live
                     ? (
                         'In Progress',
                         Icons.videocam,
                         const Color(0xFF22C052),
-                        const Color(0xFFF0FBF7),
-                        const Color(0xFFD0FCD6),
-                        const Color(0xFF0B7A35)
+                        c.care.pick(const Color(0xFFF0FBF7), CareDark.subtle),
+                        c.care
+                            .pick(const Color(0xFFD0FCD6), CareDark.highlight),
+                        c.care
+                            .pick(const Color(0xFF0B7A35), CareDark.primaryText)
                       )
                     : (
                         'Upcoming',
                         Icons.calendar_month_outlined,
                         const Color(0xFF5CA7FD),
-                        const Color(0xFFF4F9FE),
-                        const Color(0xFFD9EBFE),
-                        const Color(0xFF1D4ED8)
+                        c.care.pick(const Color(0xFFF4F9FE), CareDark.subtle),
+                        c.care.pick(
+                            const Color(0xFFD9EBFE), CareDark.infoContainer),
+                        // Light blue on the dark pill (was 2.4:1; bug audit
+                        // Care L4).
+                        c.care.pick(const Color(0xFF1D4ED8), CareDark.onInfo)
                       );
     final minutes = slot.start != null && slot.end != null
         ? slot.end!.difference(slot.start!).inMinutes
@@ -732,7 +785,7 @@ class _ScheduleSlotCard extends StatelessWidget {
         margin: const EdgeInsets.fromLTRB(14, 0, 14, 14),
         padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
         decoration: BoxDecoration(
-            color: Colors.white,
+            color: c.care.surface,
             borderRadius: BorderRadius.circular(18),
             boxShadow: const [
               BoxShadow(
@@ -757,8 +810,10 @@ class _ScheduleSlotCard extends StatelessWidget {
                 // which stays pinned right as in the reference.
                 Expanded(
                     child: Row(children: [
-                  const Icon(Icons.schedule,
-                      size: 18, color: Color(0xFF0B6D3E)),
+                  Icon(Icons.schedule,
+                      size: 18,
+                      color: c.care
+                          .pick(const Color(0xFF0B6D3E), CareDark.primaryText)),
                   const SizedBox(width: 8),
                   // Scales down rather than cutting the time off.
                   Flexible(
@@ -767,27 +822,29 @@ class _ScheduleSlotCard extends StatelessWidget {
                           alignment: Alignment.centerLeft,
                           child: Text(_range,
                               maxLines: 1,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 14.5,
                                   fontWeight: FontWeight.w800,
-                                  color: _schInk)))),
+                                  color: c.care.schInk)))),
                   if (minutes != null) ...[
                     Container(
                         width: 1,
                         height: 18,
                         margin: const EdgeInsets.symmetric(horizontal: 7),
-                        color: const Color(0xFFCBD5D1)),
+                        color: c.care
+                            .pick(const Color(0xFFCBD5D1), CareDark.border)),
                     Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 8, vertical: 2),
                         decoration: BoxDecoration(
-                            color: const Color(0xFFDDF0E2),
+                            color: c.care.pick(
+                                const Color(0xFFDDF0E2), CareDark.highlight),
                             borderRadius: BorderRadius.circular(10)),
                         child: Text('${minutes}m',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
-                                color: _schInk))),
+                                color: c.care.schInk))),
                   ],
                 ])),
                 const SizedBox(width: 6),
@@ -801,7 +858,8 @@ class _ScheduleSlotCard extends StatelessWidget {
                       Icon(icon,
                           size: 15,
                           color: label == 'Completed'
-                              ? const Color(0xFF0BB63C)
+                              ? c.care.pick(
+                                  const Color(0xFF0BB63C), CareDark.primaryText)
                               : pillText),
                       const SizedBox(width: 5),
                       Text(label,
@@ -816,7 +874,7 @@ class _ScheduleSlotCard extends StatelessWidget {
               child: booked
                   ? _bookedBody(c)
                   : blocked
-                      ? _blockedBody()
+                      ? _blockedBody(c)
                       : _openBody(c)),
         ]));
   }
@@ -839,67 +897,85 @@ class _ScheduleSlotCard extends StatelessWidget {
                 height: 40,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                    gradient: const LinearGradient(
+                    gradient: LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
-                        colors: [Color(0xFFE6FDEE), Color(0xFFCBF5DD)]),
+                        colors: [
+                          c.care.pick(
+                              const Color(0xFFE6FDEE), CareDark.highlight),
+                          c.care
+                              .pick(const Color(0xFFCBF5DD), CareDark.highlight)
+                        ]),
                     borderRadius: BorderRadius.circular(11)),
                 child: Text(_personInitials(name),
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF0A5B35)))),
+                        color: c.care.pick(
+                            const Color(0xFF0A5B35), CareDark.primaryText)))),
             Container(
                 width: 1,
                 height: 26,
                 margin: const EdgeInsets.symmetric(horizontal: 12),
-                color: _schLine),
+                color: c.care.schLine),
             Expanded(
                 child: Text(name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w800,
-                        color: _schInk))),
+                        color: c.care.schInk))),
             if (a != null)
-              const Icon(Icons.chevron_right,
-                  size: 24, color: Color(0xFF60676D)),
+              Icon(Icons.chevron_right,
+                  size: 24,
+                  color:
+                      c.care.pick(const Color(0xFF60676D), CareDark.secondary)),
           ])),
       const SizedBox(height: 10),
-      const Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
-            padding: EdgeInsets.only(top: 1),
-            child:
-                Icon(Icons.lock_outline, size: 16, color: Color(0xFF5B656B))),
-        SizedBox(width: 8),
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(Icons.lock_outline,
+                size: 16,
+                color:
+                    c.care.pick(const Color(0xFF5B656B), CareDark.secondary))),
+        const SizedBox(width: 8),
         Expanded(
             child: Text(
                 'Booked — cannot be self-cancelled. Contact patient support to reschedule.',
                 style: TextStyle(
-                    fontSize: 12.5, height: 1.35, color: Color(0xFF5B656B)))),
+                    fontSize: 12.5,
+                    height: 1.35,
+                    color: c.care
+                        .pick(const Color(0xFF5B656B), CareDark.secondary)))),
       ]),
       const SizedBox(height: 10),
-      const Divider(height: 1, color: Color(0xFFE3E7E8)),
+      Divider(
+          height: 1,
+          color: c.care.pick(const Color(0xFFE3E7E8), CareDark.border)),
       const SizedBox(height: 10),
       if (a != null)
         _SlotConsultationActions(appointment: a)
       else
-        const Text('Refresh appointments to load consultation details.',
-            style: TextStyle(fontSize: 12.5, color: _schMuted)),
+        Text('Refresh appointments to load consultation details.',
+            style: TextStyle(fontSize: 12.5, color: c.care.schMuted)),
     ]);
   }
 
-  Widget _blockedBody() =>
+  Widget _blockedBody(BuildContext context) =>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Text('Blocked — unavailable for patient booking',
-            style: TextStyle(fontSize: 13, color: Color(0xFF5B656B))),
+        Text('Blocked — unavailable for patient booking',
+            style: TextStyle(
+                fontSize: 13,
+                color: context.care
+                    .pick(const Color(0xFF5B656B), CareDark.secondary))),
         const SizedBox(height: 10),
         OutlinedButton(
             onPressed: busy ? null : onUnblock,
             style: OutlinedButton.styleFrom(
-                foregroundColor: _schGreen,
-                side: const BorderSide(color: _schGreen),
+                foregroundColor: context.care.schGreen,
+                side: BorderSide(color: context.care.schGreen),
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14)),
                 minimumSize: const Size(0, 42)),
@@ -908,8 +984,11 @@ class _ScheduleSlotCard extends StatelessWidget {
 
   Widget _openBody(BuildContext c) =>
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('10-minute slot open on the patient booking calendar',
-            style: TextStyle(fontSize: 13, color: Color(0xFF5B656B))),
+        Text('10-minute slot open on the patient booking calendar',
+            style: TextStyle(
+                fontSize: 13,
+                color:
+                    c.care.pick(const Color(0xFF5B656B), CareDark.secondary))),
         const SizedBox(height: 10),
         Row(children: [
           Expanded(
@@ -933,13 +1012,13 @@ class _ScheduleSlotCard extends StatelessWidget {
                                                 dialogContext, true),
                                             style: FilledButton.styleFrom(
                                                 backgroundColor:
-                                                    DoctorTokens.danger),
+                                                    c.care.dangerFill),
                                             child: const Text('Cancel slot')),
                                       ]));
                           if (confirmed == true) onCancel();
                         },
                   style: OutlinedButton.styleFrom(
-                      foregroundColor: DoctorTokens.danger,
+                      foregroundColor: c.care.danger,
                       side: const BorderSide(color: Color(0xFFF3C7C7)),
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14)),
@@ -950,8 +1029,9 @@ class _ScheduleSlotCard extends StatelessWidget {
               child: OutlinedButton(
                   onPressed: busy ? null : onBlock,
                   style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFF5B656B),
-                      side: const BorderSide(color: _schLine),
+                      foregroundColor: c.care
+                          .pick(const Color(0xFF5B656B), CareDark.secondary),
+                      side: BorderSide(color: c.care.schLine),
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14)),
                       minimumSize: const Size(0, 42)),
@@ -1000,17 +1080,17 @@ class _SlotConsultationActionsState extends State<_SlotConsultationActions> {
       child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 19, color: _schLink),
+            Icon(icon, size: 19, color: context.care.schLink),
             const SizedBox(width: 7),
             Flexible(
                 child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(label,
                         maxLines: 1,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w700,
-                            color: _schLink)))),
+                            color: context.care.schLink)))),
           ])));
 
   @override
@@ -1034,7 +1114,9 @@ class _SlotConsultationActionsState extends State<_SlotConsultationActions> {
                     minimumSize: const Size(0, 46),
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     textStyle: const TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.w700)),
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700)),
                 icon: Icon(
                     a.isChat ? Icons.chat_outlined : Icons.videocam_outlined,
                     size: 20),
@@ -1055,15 +1137,21 @@ class _SlotConsultationActionsState extends State<_SlotConsultationActions> {
                             builder: (_) => ScannerPage(initialAppointment: a)))
                     : null,
                 style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF0A5B35),
-                    backgroundColor: const Color(0xFFF3FBF7),
-                    side: const BorderSide(color: Color(0xFFCFE3DA)),
+                    foregroundColor: context.care
+                        .pick(const Color(0xFF0A5B35), CareDark.primaryText),
+                    backgroundColor: context.care
+                        .pick(const Color(0xFFF3FBF7), CareDark.subtle),
+                    side: BorderSide(
+                        color: context.care.pick(
+                            const Color(0xFFCFE3DA), CareDark.highlightLine)),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14)),
                     minimumSize: const Size(0, 46),
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     textStyle: const TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.w700)),
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700)),
                 icon: const Icon(Icons.description_outlined, size: 19),
                 label: const FittedBox(
                     fit: BoxFit.scaleDown, child: Text('Write prescription')))),
@@ -1094,7 +1182,8 @@ class _SlotConsultationActionsState extends State<_SlotConsultationActions> {
               width: 1,
               height: 26,
               margin: const EdgeInsets.symmetric(horizontal: 8),
-              color: const Color(0xFFE3E7E8)),
+              color:
+                  context.care.pick(const Color(0xFFE3E7E8), CareDark.subtle)),
         Expanded(
             flex: links.length == 2 && i == 1 ? 6 : 5,
             child: Center(child: links[i])),
@@ -1125,19 +1214,35 @@ String _mediumDateTime(String? iso) {
   return '${_monthNames[t.month - 1]} ${t.day} · ${_shortTime(t.toIso8601String())}';
 }
 
-const _avatarPalette = <(Color, Color)>[
-  (Color(0xFFFEE2E2), Color(0xFFDC2626)),
-  (Color(0xFFF3E8FF), Color(0xFF7E22CE)),
-  (Color(0xFFFEF3C7), Color(0xFFB45309)),
-  (Color(0xFFECFDF5), Color(0xFF059669)),
-  (Color(0xFFEFF6FF), Color(0xFF2563EB)),
-];
-(Color, Color) _avatarColors(String seed) {
+List<(Color, Color)> _avatarPalette(BuildContext context) => [
+      (
+        context.care.pick(const Color(0xFFFEE2E2), CareDark.dangerContainer),
+        context.care.pick(const Color(0xFFDC2626), CareDark.onDanger)
+      ),
+      (
+        context.care.pick(const Color(0xFFF3E8FF), CareDark.purpleContainer),
+        context.care.pick(const Color(0xFF7E22CE), CareDark.onPurple)
+      ),
+      (
+        context.care.pick(const Color(0xFFFEF3C7), CareDark.warningContainer),
+        context.care.pick(const Color(0xFFB45309), CareDark.onWarning)
+      ),
+      (
+        context.care.pick(const Color(0xFFECFDF5), CareDark.highlight),
+        context.care.pick(const Color(0xFF059669), CareDark.primaryText)
+      ),
+      (
+        context.care.pick(const Color(0xFFEFF6FF), CareDark.infoContainer),
+        context.care.pick(const Color(0xFF2563EB), CareDark.onInfo)
+      ),
+    ];
+(Color, Color) _avatarColors(BuildContext context, String seed) {
   var hash = 0;
   for (final unit in seed.codeUnits) {
     hash = (hash * 31 + unit) & 0x7fffffff;
   }
-  return _avatarPalette[hash % _avatarPalette.length];
+  final palette = _avatarPalette(context);
+  return palette[hash % palette.length];
 }
 
 String _personInitials(String name) {

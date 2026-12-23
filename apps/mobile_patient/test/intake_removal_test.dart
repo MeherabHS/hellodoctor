@@ -1,6 +1,11 @@
 import 'package:dio/dio.dart';
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hellodoctor_mobile_patient/core/validation/upload_validation.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_models.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_repository.dart';
@@ -24,6 +29,21 @@ class _FakeRepo extends BookingRepository {
   IntakeUploads uploads;
   final removed = <String>[];
   Object? removeError;
+  final sentBatches = <int>[];
+  int failOnBatch = -1;
+  Completer<void>? hold;
+
+  @override
+  Future<int> uploadIntake(
+      String appointmentId, List<Map<String, String>> files) async {
+    if (hold != null) await hold!.future;
+    if (sentBatches.length == failOnBatch) {
+      failOnBatch = -1;
+      throw const ApiException(409, 'Upload failed.');
+    }
+    sentBatches.add(files.length);
+    return files.length;
+  }
 
   @override
   Future<IntakeUploads> intakeUploads(String appointmentId) async => uploads;
@@ -130,5 +150,134 @@ void main() {
     expect(parsed.documents, hasLength(1));
     expect(parsed.documents.single.pageNumber, 3);
     expect(parsed.documents.single.isPdf, isTrue);
+  });
+
+  // F22 (bug audit 2026-12-22): a picker error (camera permission denied)
+  // was unhandled and the tap seemed to do nothing.
+  testWidgets('a camera that cannot open shows a message', (tester) async {
+    const channel = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      throw PlatformException(code: 'camera_access_denied');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(_host(_FakeRepo(
+        const IntakeUploads(editable: true, documents: <IntakeUploadDto>[]))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Camera'));
+    await tester.pumpAndSettle();
+    expect(
+        find.text(
+            "Couldn't open the camera or your files. Check the app's permissions and try again."),
+        findsOneWidget);
+  });
+
+  // Bug audit backend 3 (2026-12-23): every picked file went in one request,
+  // over the server's limit for a few photos. They go in requests that fit.
+  test('files are grouped into requests that fit the limit', () {
+    const mib = 1024 * 1024;
+    // 3 MiB raw is 4 MiB of base64: two fit 8 MiB, a third does not.
+    expect(intakeBatchLength([3 * mib, 3 * mib, 3 * mib]), 2);
+    expect(intakeBatchLength([3 * mib]), 1);
+    // One file over the limit still goes alone.
+    expect(intakeBatchLength([20 * mib, 1]), 1);
+    expect(intakeBatchLength([10, 10, 10]), 3);
+    expect(intakeBatchLength(const <int>[]), 0);
+  });
+
+  testWidgets('large photos go in several requests; a retry sends the rest',
+      (tester) async {
+    final dir = Directory.systemTemp.createTempSync('intake_batches');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final paths = [
+      for (var i = 0; i < 3; i++)
+        (File('${dir.path}/page$i.jpg')
+              ..writeAsBytesSync(List<int>.filled(3 * 1024 * 1024, i)))
+            .path,
+    ];
+    const channel = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'pickMultiImage') return paths;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final repo = _FakeRepo(
+        const IntakeUploads(editable: true, documents: <IntakeUploadDto>[]))
+      ..failOnBatch = 1;
+    await tester.pumpWidget(_host(repo));
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(() async {
+      await tester
+          .tap(find.text('Upload Prescription or Test Images (1 to 20)'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
+    final send = find.text('Attach & Continue →');
+    await tester.ensureVisible(send);
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    // The first two arrived; the second request failed.
+    expect(repo.sentBatches, [2]);
+    expect(find.text('Upload failed.'), findsOneWidget);
+
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(repo.sentBatches, [2, 1]);
+    expect(find.text('Records attached successfully.'), findsOneWidget);
+  });
+
+  // F7 (bug audit 2026-12-22): files could still be added while an upload
+  // was running, so what was uploaded could differ from what was listed.
+  testWidgets('no file can be added while an upload runs', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('intake_lock');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final path = (File('${dir.path}/page.jpg')
+          ..writeAsBytesSync(List<int>.filled(1024, 1)))
+        .path;
+    var picks = 0;
+    const channel = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'pickMultiImage') return null;
+      picks++;
+      return [path];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final repo = _FakeRepo(
+        const IntakeUploads(editable: true, documents: <IntakeUploadDto>[]))
+      ..hold = Completer<void>();
+    await tester.pumpWidget(_host(repo));
+    await tester.pumpAndSettle();
+    final gallery = find.text('Upload Prescription or Test Images (1 to 20)');
+    await tester.runAsync(() async {
+      await tester.tap(gallery);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pumpAndSettle();
+    expect(picks, 1);
+
+    final send = find.text('Attach & Continue →');
+    await tester.ensureVisible(send);
+    await tester.tap(send);
+    await tester.pump();
+    // Uploading: the gallery tile does nothing.
+    await tester.ensureVisible(gallery);
+    await tester.pump();
+    await tester.tap(gallery, warnIfMissed: false);
+    await tester.pump();
+    expect(picks, 1);
+
+    repo.hold!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Records attached successfully.'), findsOneWidget);
   });
 }

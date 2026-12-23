@@ -139,3 +139,27 @@ test('backoff jitter never drops below the base backoff for that step', async ()
   assert.ok(delays[4] >= 8000 && delays[4] <= 8000*1.2, `delay ${delays[4]} out of bounds`);
   stop();
 });
+
+// AW-5 (bug audit 2026-12-22): a refresh after an action reused the poll that
+// was already running, which had read the state from before the action.
+test('a refresh after an action waits for the running round and then reads again', async () => {
+  const { refreshAfterInFlight } = await import('../src/lib/polling.ts');
+  const order: string[] = [];
+  let finishOld = () => {};
+  const old = new Promise<void>(resolve => { finishOld = () => { order.push('old round done'); resolve(); }; });
+  const refresh = refreshAfterInFlight(old, async () => { order.push('fresh round'); });
+  await flush();
+  assert.deepEqual(order, [], 'does not start before the old round ends');
+  finishOld();
+  await refresh;
+  assert.deepEqual(order, ['old round done', 'fresh round']);
+  let runs = 0;
+  await refreshAfterInFlight(null, async () => { runs++; });
+  assert.equal(runs, 1, 'with nothing running it reads straight away');
+});
+
+test('refreshAfterInFlight passes on whether the fresh round loaded', async () => {
+  const { refreshAfterInFlight } = await import('../src/lib/polling.ts');
+  assert.equal(await refreshAfterInFlight(Promise.resolve(true), async () => false), false);
+  assert.equal(await refreshAfterInFlight(null, async () => true), true);
+});

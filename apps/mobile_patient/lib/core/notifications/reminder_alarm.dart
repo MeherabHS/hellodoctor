@@ -55,6 +55,50 @@ class ReminderAlarm {
   static int snoozeIdFor(String reminderId) =>
       stableNotificationId('patient_reminder_snooze:$reminderId');
 
+  /// The quiet "rings in ..." notice before each ring, like an alarm clock's
+  /// upcoming-alarm notification (product owner, 2026-12-23: it must show
+  /// with the screen on or off). A live countdown to the ring, silent, gone
+  /// when the reminder rings.
+  static const upcomingChannelId = 'patient_reminder_upcoming';
+  static const upcomingLead = Duration(minutes: 30);
+
+  /// Notices prepared ahead per reminder, each a one-off: its countdown
+  /// target must be its own ring time, and a repeating notification keeps
+  /// the first one. They are topped up whenever reminders are armed (every
+  /// app start and every change).
+  static const maxUpcoming = 14;
+  static const upcomingHorizon = Duration(days: 14);
+  static int upcomingIdFor(String reminderId, int n) =>
+      stableNotificationId('patient_reminder_upcoming:$reminderId:$n');
+
+  /// Shown in full on the lock screen, so it never carries the reminder's
+  /// title (titles can name a treatment): only "Upcoming reminder", the ring
+  /// time and the countdown.
+  static NotificationDetails upcomingDetails(
+          {required String channelName,
+          required DateTime ringAt,
+          required Duration showFor}) =>
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          upcomingChannelId,
+          channelName,
+          channelDescription: channelName,
+          importance: Importance.defaultImportance,
+          priority: Priority.defaultPriority,
+          category: AndroidNotificationCategory.reminder,
+          visibility: NotificationVisibility.public,
+          playSound: false,
+          enableVibration: false,
+          onlyAlertOnce: true,
+          showWhen: true,
+          when: ringAt.millisecondsSinceEpoch,
+          usesChronometer: true,
+          chronometerCountDown: true,
+          timeoutAfter: showFor.inMilliseconds,
+          autoCancel: true,
+        ),
+      );
+
   static NotificationDetails details(
           {required String channelName,
           required String doneLabel,

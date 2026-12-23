@@ -3362,6 +3362,75 @@ async fn test_health_check_rejects_redis_loss_without_touching_shared_services(p
     assert_eq!(body["redis"], "unreachable");
 }
 
+// Bug audit backend 2 (2026-12-23): anyone could block every sign-in code.
+// Patient sign-up had no per-address limit, and each sign-up with a made-up
+// email took one of the 30 codes a minute shared by every account.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_signup_flood_leaves_sign_in_codes_for_existing_accounts(pool: PgPool) {
+    use hellodoctor_backend::rate_limit::REGISTRATION_OTP_DELIVERIES_PER_MIN;
+    use hellodoctor_backend::services::auth_service::abuse;
+
+    let (app, _pool, state) = test_app_and_state(pool).await;
+    let mut accepted = 0;
+    for n in 0..30 {
+        let response = patient_email_registration(
+            &app,
+            &format!("signup-flood-{n}@example.invalid"),
+            &format!("+25470001{n:04}"),
+        )
+        .await;
+        match response.status() {
+            StatusCode::OK => accepted += 1,
+            StatusCode::TOO_MANY_REQUESTS => {}
+            status => panic!("unexpected sign-up answer: {status}"),
+        }
+    }
+    assert_eq!(accepted, REGISTRATION_OTP_DELIVERIES_PER_MIN);
+    // A code for an existing account still goes out.
+    abuse::otp_delivery(&state, "existing-patient@example.invalid")
+        .await
+        .expect("sign-ups must not use every sign-in code");
+}
+
+// Bug audit backend 2: one address is capped at
+// PATIENT_REGISTRATIONS_PER_IP_PER_15_MIN sign-ups, whatever the emails.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_patient_signups_are_capped_per_address(pool: PgPool) {
+    use hellodoctor_backend::rate_limit::PATIENT_REGISTRATIONS_PER_IP_PER_15_MIN;
+
+    let (app, _pool) = test_app(pool).await;
+    let address: SocketAddr = "203.0.113.41:40000".parse().unwrap();
+    let mut statuses = Vec::new();
+    for n in 0..=PATIENT_REGISTRATIONS_PER_IP_PER_15_MIN {
+        // Invalid on purpose (no password): the address cap comes first and
+        // no code is spent.
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/auth/patient/register")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "full_name": "Synthetic Patient",
+                    "date_of_birth": "1990-05-01",
+                    "gender": "FEMALE",
+                    "email": format!("same-address-{n}@example.invalid"),
+                    "phone_number": format!("+25470002{n:04}"),
+                    "password": ""
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        request.extensions_mut().insert(ConnectInfo(address));
+        statuses.push(app.clone().oneshot(request).await.unwrap().status());
+    }
+    let last = statuses.pop().unwrap();
+    assert!(
+        statuses.iter().all(|s| *s != StatusCode::TOO_MANY_REQUESTS),
+        "{statuses:?}"
+    );
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn test_otp_delivery_reservation_is_atomic_and_denials_preserve_other_budgets(pool: PgPool) {
     use hellodoctor_backend::error::AppError;
@@ -3671,6 +3740,488 @@ async fn test_doctor_discovery_and_slot_booking_lifecycle(pool: PgPool) {
             .status(),
         StatusCode::NOT_FOUND
     );
+}
+
+// Bug audit backend 3 (2026-12-23): axum's `Json` extractor refused any body
+// over 2 MiB before the handler ran, so two or three intake photos in one
+// request were refused although the routes are built for far more.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_photo_upload_routes_accept_bodies_over_two_mib(pool: PgPool) {
+    let (app, _pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let filler = "A".repeat(120 * 1024);
+
+    // 21 files: over 2 MiB in all, and one too many, so the handler itself
+    // answers (422) without storing anything. With and without a key.
+    let files: Vec<_> = (0..21)
+        .map(|_| serde_json::json!({"mime_type": "image/jpeg", "base64_content": filler}))
+        .collect();
+    let intake = serde_json::json!({ "files": files });
+    assert!(intake.to_string().len() > 2 * 1024 * 1024);
+    let intake_uri = format!("/api/v1/appointments/{appointment}/prescriptions");
+    let plain = post(&app, &intake_uri, Some(&patient), &intake).await;
+    assert_eq!(plain.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let keyed = post_idem(
+        &app,
+        &intake_uri,
+        Some(&patient),
+        &intake,
+        &Uuid::new_v4().to_string(),
+    )
+    .await;
+    assert_eq!(keyed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // One large photo on the other photo routes reaches its handler.
+    let photo = "A".repeat(5 * 512 * 1024);
+    let image = serde_json::json!({"mime_type": "image/jpeg", "base64_content": photo});
+    for (uri, token, body) in [
+        (
+            format!("/api/v1/consultations/{appointment}/prescription"),
+            &doctor,
+            serde_json::json!({ "base64_photo": photo }),
+        ),
+        (
+            format!("/api/v1/chat/{appointment}/attachments"),
+            &patient,
+            image.clone(),
+        ),
+        (
+            format!("/api/v1/peer-chats/{}/attachments", Uuid::new_v4()),
+            &patient,
+            image.clone(),
+        ),
+    ] {
+        let status = post(&app, &uri, Some(token.as_str()), &body).await.status();
+        assert_ne!(status, StatusCode::PAYLOAD_TOO_LARGE, "{uri}");
+    }
+}
+
+async fn intake_page_count(pool: &PgPool, appointment: Uuid) -> i64 {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM prescription_intake_documents WHERE appointment_id=$1",
+    )
+    .bind(appointment)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    count
+}
+
+/// Makes every idempotency record INSERT fail (a trigger in this test's own
+/// database), or removes that again.
+async fn fail_idempotency_records(pool: &PgPool, fail: bool) {
+    let statements: &[&str] = if fail {
+        &[
+            "CREATE FUNCTION test_fail_idempotency_record() RETURNS trigger LANGUAGE plpgsql \
+             AS $$ BEGIN RAISE EXCEPTION 'synthetic idempotency record failure'; END $$",
+            "CREATE TRIGGER test_fail_idempotency_record BEFORE INSERT ON idempotency_records \
+             FOR EACH ROW EXECUTE FUNCTION test_fail_idempotency_record()",
+        ]
+    } else {
+        &[
+            "DROP TRIGGER test_fail_idempotency_record ON idempotency_records",
+            "DROP FUNCTION test_fail_idempotency_record()",
+        ]
+    };
+    for statement in statements {
+        sqlx::query(statement).execute(pool).await.unwrap();
+    }
+}
+
+/// A booking request for doctor 1's first open slot.
+async fn first_open_slot_booking(app: &axum::Router, patient: &str) -> Value {
+    let slots = get(
+        app,
+        &format!("/api/v1/doctors/{}/slots", DOCTOR1_PROFILE_ID),
+        Some(patient),
+    )
+    .await;
+    let slots = json_body(slots).await;
+    serde_json::json!({
+        "doctor_id": DOCTOR1_PROFILE_ID,
+        "slot_id": slots["data"][0]["id"],
+        "modality": "VIDEO",
+        "chief_complaint": "Synthetic retry fixture"
+    })
+}
+
+async fn bookings_of_slot(pool: &PgPool, booking: &Value) -> i64 {
+    let slot = Uuid::parse_str(booking["slot_id"].as_str().unwrap()).unwrap();
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM appointments WHERE slot_id=$1 AND status <> 'CANCELLED'",
+    )
+    .bind(slot)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    count
+}
+
+// Bug audit backend 4 (2026-12-23): the idempotent answer was stored in its
+// own transaction after the upload committed, so two requests with the same
+// key both stored their pages.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_intake_sent_twice_at_once_with_one_key_stores_once(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let uri = format!("/api/v1/appointments/{appointment}/prescriptions");
+    let body = serde_json::json!({
+        "files": [{"mime_type": "image/jpeg", "base64_content": minimal_jpeg_base64()}]
+    });
+    let key = Uuid::new_v4().to_string();
+    let (first, second) = tokio::join!(
+        post_idem(&app, &uri, Some(&patient), &body, &key),
+        post_idem(&app, &uri, Some(&patient), &body, &key),
+    );
+    assert_eq!(first.status(), StatusCode::CREATED);
+    assert_eq!(second.status(), StatusCode::CREATED);
+    assert_eq!(json_body(first).await, json_body(second).await);
+    assert_eq!(intake_page_count(&pool, appointment).await, 1);
+}
+
+// Bug audit backend 4: when the answer cannot be recorded, no pages stay
+// behind the failed answer, and the retry is the only upload.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_intake_whose_answer_cannot_be_recorded_leaves_no_pages(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let uri = format!("/api/v1/appointments/{appointment}/prescriptions");
+    let body = serde_json::json!({
+        "files": [{"mime_type": "image/jpeg", "base64_content": minimal_jpeg_base64()}]
+    });
+    let key = Uuid::new_v4().to_string();
+    fail_idempotency_records(&pool, true).await;
+    let failed = post_idem(&app, &uri, Some(&patient), &body, &key).await;
+    assert!(failed.status().is_server_error(), "{}", failed.status());
+    assert_eq!(intake_page_count(&pool, appointment).await, 0);
+    fail_idempotency_records(&pool, false).await;
+    let retried = post_idem(&app, &uri, Some(&patient), &body, &key).await;
+    assert_eq!(retried.status(), StatusCode::CREATED);
+    assert_eq!(intake_page_count(&pool, appointment).await, 1);
+}
+
+// Bug audit backend 4: a booking whose answer could not be recorded was
+// reported as failed, and its retry answered "slot unavailable".
+#[sqlx::test(migrations = "./migrations")]
+async fn test_retried_booking_whose_answer_was_lost_gets_its_booking(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let payload = first_open_slot_booking(&app, &patient).await;
+    let key = Uuid::new_v4().to_string();
+    let uri = "/api/v1/appointments/book";
+    fail_idempotency_records(&pool, true).await;
+    let first = post_idem(&app, uri, Some(&patient), &payload, &key).await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first = json_body(first).await;
+    fail_idempotency_records(&pool, false).await;
+    let retried = post_idem(&app, uri, Some(&patient), &payload, &key).await;
+    assert_eq!(retried.status(), StatusCode::CREATED);
+    let retried = json_body(retried).await;
+    assert_eq!(
+        retried["data"]["appointment_id"],
+        first["data"]["appointment_id"]
+    );
+    assert_eq!(bookings_of_slot(&pool, &payload).await, 1);
+}
+
+// Bug audit backend 4: the same booking sent twice at once with one key books
+// once, and both requests are answered with that booking.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_booking_sent_twice_at_once_with_one_key_books_once(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let payload = first_open_slot_booking(&app, &patient).await;
+    let key = Uuid::new_v4().to_string();
+    let uri = "/api/v1/appointments/book";
+    let (a, b) = tokio::join!(
+        post_idem(&app, uri, Some(&patient), &payload, &key),
+        post_idem(&app, uri, Some(&patient), &payload, &key),
+    );
+    assert_eq!(a.status(), StatusCode::CREATED);
+    assert_eq!(b.status(), StatusCode::CREATED);
+    let (a, b) = (json_body(a).await, json_body(b).await);
+    assert_eq!(a["data"]["appointment_id"], b["data"]["appointment_id"]);
+    assert_eq!(bookings_of_slot(&pool, &payload).await, 1);
+}
+
+// Bug audit backend 10 (2026-12-23): chat photo uploads had no per-account
+// in-flight limit, unlike intake and prescription uploads.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_chat_photo_uploads_respect_the_in_flight_limit(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let conversation = chat_repo::find_conversation_by_appointment(&pool, appointment)
+        .await
+        .unwrap()
+        .unwrap();
+    // Two uploads already in flight for this account.
+    let in_flight = format!("ratelimit:upload:inflight:{}", uid(PATIENT_USER_ID));
+    let mut redis = state.redis.get().await.unwrap();
+    let _: () = deadpool_redis::redis::cmd("SET")
+        .arg(&in_flight)
+        .arg(2)
+        .arg("EX")
+        .arg(60)
+        .query_async(&mut redis)
+        .await
+        .unwrap();
+    drop(redis);
+    let photo = serde_json::json!({
+        "mime_type": "image/jpeg",
+        "base64_content": minimal_jpeg_base64()
+    });
+    let response = post(
+        &app,
+        &format!("/api/v1/chat/{}/attachments", conversation.id),
+        Some(&patient),
+        &photo,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+// Bug audit backend services S-4 (2026-12-23): a reschedule moved the
+// appointment but not its chat window, so a consultation moved later had a
+// chat that closed before it began (or had already closed).
+#[sqlx::test(migrations = "./migrations")]
+async fn test_reschedule_moves_the_chat_window(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    // Closed on the old time.
+    sqlx::query(
+        "UPDATE chat_conversations SET is_locked=TRUE, locked_at=clock_timestamp(), \
+         lock_reason='WINDOW_EXPIRED' WHERE appointment_id=$1",
+    )
+    .bind(appointment)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let now = Utc::now();
+    let new_slot = Uuid::new_v4();
+    let new_end = now + Duration::days(5) + Duration::minutes(15);
+    doctor_repo::insert_slot(
+        &pool,
+        &ScheduleSlot {
+            id: new_slot,
+            doctor_id: DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)),
+            start_time: now + Duration::days(5),
+            end_time: new_end,
+            status: SlotStatus::Available,
+            created_at: now,
+        },
+    )
+    .await
+    .unwrap();
+    let response = post(
+        &app,
+        &format!("/api/v1/admin/appointments/{appointment}/reschedule"),
+        Some(&admin),
+        &serde_json::json!({"slot_id": new_slot, "reason": "Doctor emergency unavailability"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let (expires_at, locked): (DateTime<Utc>, bool) = sqlx::query_as(
+        "SELECT expires_at, is_locked FROM chat_conversations WHERE appointment_id=$1",
+    )
+    .bind(appointment)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!locked, "the chat closed on the old time reopens");
+    // A video consultation's chat runs one hour past its slot.
+    let wanted = new_end + Duration::hours(1);
+    assert!(
+        (expires_at - wanted).num_seconds().abs() <= 1,
+        "{expires_at} vs {wanted}"
+    );
+}
+
+// Bug audit backend services S-6 (2026-12-23): a consultation could be
+// completed "with prescription" with no page sent, after which no page could
+// ever be sent.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_completing_with_a_prescription_needs_a_page(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    start_consultation(&pool, appointment).await;
+    let complete = format!("/api/v1/consultations/{appointment}/complete");
+    let with_rx = serde_json::json!({"outcome": "COMPLETED_WITH_RX"});
+    assert_eq!(
+        post(&app, &complete, Some(&doctor), &with_rx)
+            .await
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    open_clinical_window(&pool, appointment).await;
+    let page = post(
+        &app,
+        &format!("/api/v1/consultations/{appointment}/prescription"),
+        Some(&doctor),
+        &serde_json::json!({"base64_photo": minimal_jpeg_base64()}),
+    )
+    .await;
+    assert_eq!(page.status(), StatusCode::CREATED);
+    assert_eq!(
+        post(&app, &complete, Some(&doctor), &with_rx)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+}
+
+// Bug audit backend services S-7 (2026-12-23): a doctor rejected again after
+// resubmitting was only told the first time (the notification and the email
+// were keyed by the profile alone).
+#[sqlx::test(migrations = "./migrations")]
+async fn test_a_second_rejection_is_notified_again(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let reject = format!("/api/v1/admin/doctors/{}/reject", DOCTOR1_PROFILE_ID);
+    for round in 0..2 {
+        // Pending again, as after a resubmission.
+        sqlx::query(
+            "UPDATE doctor_profiles SET professional_verification_status='PENDING' WHERE id=$1",
+        )
+        .bind(uid(DOCTOR1_PROFILE_ID))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let note = serde_json::json!({ "note": format!("licence could not be checked ({round})") });
+        assert_eq!(
+            post(&app, &reject, Some(&admin), &note).await.status(),
+            StatusCode::OK
+        );
+    }
+    let notified: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notifications WHERE user_id=$1 AND type='REGISTRATION_REJECTED'",
+    )
+    .bind(uid(DOCTOR1_USER_ID))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(notified, 2);
+    let emails: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM email_outbox WHERE email_type='DOCTOR_REJECTED'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(emails, 2);
+}
+
+async fn reschedule_email(pool: &PgPool, change: &str) -> String {
+    sqlx::query_scalar("SELECT delivery_status FROM email_outbox WHERE dedup_key=$1")
+        .bind(format!("consultation-rescheduled:{change}"))
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+// Bug audit backend services S-9 (2026-12-23): a second reschedule did not
+// supersede the first one's still-unsent email (that email is keyed by its
+// reschedule, not the appointment), so the patient was sent both times.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_a_second_reschedule_supersedes_the_first_email(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    give_seed_patient_email_credentials(&pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let now = Utc::now();
+    let mut changes = Vec::new();
+    for day in [5, 6] {
+        let slot = Uuid::new_v4();
+        doctor_repo::insert_slot(
+            &pool,
+            &ScheduleSlot {
+                id: slot,
+                doctor_id: DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)),
+                start_time: now + Duration::days(day),
+                end_time: now + Duration::days(day) + Duration::minutes(15),
+                status: SlotStatus::Available,
+                created_at: now,
+            },
+        )
+        .await
+        .unwrap();
+        let response = post(
+            &app,
+            &format!("/api/v1/admin/appointments/{appointment}/reschedule"),
+            Some(&admin),
+            &serde_json::json!({"slot_id": slot, "reason": "Doctor emergency unavailability"}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await;
+        let change = body["data"]["reschedule_id"].as_str().unwrap();
+        changes.push(change.to_string());
+    }
+    // No email provider in tests, so nothing was sent in between.
+    assert_eq!(reschedule_email(&pool, &changes[0]).await, "SUPERSEDED");
+    assert_eq!(reschedule_email(&pool, &changes[1]).await, "CREATED");
+}
+
+// Bug audit backend services S-11 (2026-12-23): a reminder whose delivery
+// failed and was waiting to retry survived a reschedule and later fired with
+// the old time.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_reschedule_cancels_a_reminder_waiting_to_retry(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    use hellodoctor_backend::services::notification_scheduler::run_t15_reminder_pass;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let now = Utc::now();
+    let (_old_slot, apt_id) =
+        insert_confirmed_appointment(&pool, now + chrono::Duration::minutes(10)).await;
+    run_t15_reminder_pass(&state, now).await.unwrap();
+    // One of the pair failed to deliver and is waiting to retry.
+    sqlx::query(
+        "UPDATE notifications SET delivery_status='FAILED', \
+         next_delivery_at=clock_timestamp()+interval '1 minute' \
+         WHERE id = (SELECT id FROM notifications WHERE related_entity_id = $1 \
+         AND type = 'CONSULTATION_REMINDER_15M' LIMIT 1)",
+    )
+    .bind(apt_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let new_slot_id = Uuid::new_v4();
+    doctor_repo::insert_slot(
+        &pool,
+        &ScheduleSlot {
+            id: new_slot_id,
+            doctor_id: DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)),
+            start_time: now + chrono::Duration::days(5),
+            end_time: now + chrono::Duration::days(5) + chrono::Duration::minutes(15),
+            status: SlotStatus::Available,
+            created_at: Utc::now(),
+        },
+    )
+    .await
+    .unwrap();
+    let response = post(
+        &app,
+        &format!("/api/v1/admin/appointments/{apt_id}/reschedule"),
+        Some(&admin),
+        &serde_json::json!({"slot_id": new_slot_id, "reason": "Doctor emergency unavailability"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let left: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notifications WHERE related_entity_id = $1 AND type = 'CONSULTATION_REMINDER_15M'",
+    )
+    .bind(apt_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0, "no reminder for the old time is left to retry");
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -4989,6 +5540,44 @@ async fn test_chat_message_send_is_rate_limited(pool: PgPool) {
     );
 }
 
+// Bug audit backend 12 (2026-12-23): creating a doctor whose email, phone or
+// licence was already in use answered 500 from the unique index.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_admin_create_doctor_duplicates_get_a_conflict(pool: PgPool) {
+    let (app, _pool) = test_app(pool).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let payload = serde_json::json!({
+        "full_name": "Dr. Duplicate Check",
+        "email": "duplicate-doctor@example.test",
+        "license_number": "KMPDC #77155",
+        "primary_specialty": "Dermatology",
+        "experience_years": 6,
+        "current_hospital": "Nairobi Hospital",
+        "verified_phone": "0711229955"
+    });
+    let uri = "/api/v1/admin/doctors";
+    assert_eq!(
+        post(&app, uri, Some(&admin), &payload).await.status(),
+        StatusCode::CREATED
+    );
+    let fresh = [
+        ("email", "other-duplicate@example.test"),
+        ("verified_phone", "0711229966"),
+        ("license_number", "KMPDC #77166"),
+    ];
+    for (taken, _) in fresh {
+        // Only `taken` keeps its existing value; the other two are new.
+        let mut changed = payload.clone();
+        for (field, value) in fresh {
+            if field != taken {
+                changed[field] = serde_json::json!(value);
+            }
+        }
+        let status = post(&app, uri, Some(&admin), &changed).await.status();
+        assert_eq!(status, StatusCode::CONFLICT, "{taken} already in use");
+    }
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn test_admin_create_doctor_issues_temporary_password(pool: PgPool) {
     let (app, _pool) = test_app(pool).await;
@@ -5821,6 +6410,18 @@ async fn test_admin_dashboard_endpoints_resolve_names_correctly(pool: PgPool) {
     )
     .await;
     assert_eq!(res_grv.status(), StatusCode::CREATED);
+
+    // A prescription page first: completing "with prescription" needs one
+    // (bug audit backend services S-6), sent inside the clinical window.
+    open_clinical_window(&pool, apt_id).await;
+    let page = post(
+        &app,
+        &format!("/api/v1/consultations/{apt_id}/prescription"),
+        Some(&doctor1_token),
+        &serde_json::json!({"base64_photo": minimal_jpeg_base64()}),
+    )
+    .await;
+    assert_eq!(page.status(), StatusCode::CREATED);
 
     // Complete the consultation so there's a real wallet-credited transaction
     // for list_admin_transactions / list_admin_doctors to resolve.
@@ -8773,10 +9374,13 @@ async fn test_registration_verification_notifications_are_exactly_once(pool: PgP
     // RLS-scoped to `app.current_user_id` — never set here, since there's no
     // authenticated session in play) so the count reflects the real table
     // contents rather than being silently filtered to zero rows.
+    // One rejection sent twice (a retry): the same review id.
+    let review = Uuid::new_v4();
     hellodoctor_backend::services::NotificationService::notify_registration_rejected(
         &mut state.db.acquire().await.unwrap(),
         UserId::from(uid(DOCTOR1_USER_ID)),
         uid(DOCTOR1_PROFILE_ID),
+        review,
     )
     .await
     .unwrap();
@@ -8784,6 +9388,7 @@ async fn test_registration_verification_notifications_are_exactly_once(pool: PgP
         &mut state.db.acquire().await.unwrap(),
         UserId::from(uid(DOCTOR1_USER_ID)),
         uid(DOCTOR1_PROFILE_ID),
+        review,
     )
     .await
     .unwrap();
@@ -11141,8 +11746,13 @@ async fn test_admin_compliance_alerts_abac_and_real_prescription_data(pool: PgPo
         let alert = &alerts[0];
         assert_eq!(alert["id"], flagged_id);
         assert_eq!(alert["doctor_name"], doctor_name);
-        assert_eq!(alert["patient_name"], patient_name);
-        assert_eq!(alert["doctor_notes"], notes);
+        // Never the patient's name or the doctor's clinical notes (bug audit
+        // backend 1): Admin sees that a prescription was flagged, not what
+        // it says or whose it is.
+        assert!(alert.get("patient_name").is_none(), "{alert}");
+        assert!(alert.get("doctor_notes").is_none(), "{alert}");
+        assert!(!body.to_string().contains(&patient_name), "{body}");
+        assert!(!body.to_string().contains(notes), "{body}");
         assert_eq!(alert["category"], "Schedule H / Narcotics Dispensation");
         assert_eq!(alert["status"], "FLAGGED");
         assert!(!alert["rx_number"].as_str().unwrap().is_empty());
@@ -11155,6 +11765,14 @@ async fn test_admin_compliance_alerts_abac_and_real_prescription_data(pool: PgPo
         get(&app, uri, Some(&security)).await.status(),
         StatusCode::OK
     );
+    // Every Admin read of the alerts leaves an audit row.
+    let viewed: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_events WHERE action = 'COMPLIANCE_ALERTS_VIEWED'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(viewed, 3, "each Admin read of the alerts is audited");
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -15868,20 +16486,24 @@ async fn test_pre_e2e_clinical_attachment_shared_private_persistent_and_idempote
         .execute(&pool)
         .await
         .unwrap();
+    // The upload lane admits 8 requests a second per process (admission.rs)
+    // and this test has just sent a burst of them (more since the in-flight
+    // limit, bug audit backend 10, sheds two of the four racing uploads and
+    // they are sent again). Let it refill so the answer below is the chat's.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     // Once the chat has expired, neither side can attach.
-    for token in [&doctor, &patient] {
-        assert_eq!(
-            post_idem(
-                &app,
-                &upload,
-                Some(token),
-                &body,
-                &Uuid::new_v4().to_string()
-            )
-            .await
-            .status(),
-            StatusCode::FORBIDDEN
-        );
+    for (who, token) in [("doctor", &doctor), ("patient", &patient)] {
+        let response = post_idem(
+            &app,
+            &upload,
+            Some(token),
+            &body,
+            &Uuid::new_v4().to_string(),
+        )
+        .await;
+        let status = response.status();
+        let answer = json_body(response).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{who}: {answer}");
     }
     let count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM chat_messages WHERE conversation_id=$1")
@@ -16528,7 +17150,15 @@ async fn test_milestone_admin_reschedule_preserves_time_account_and_conversation
         .unwrap()
         .unwrap();
     assert_eq!(after.id, conversation.id);
-    assert_eq!(after.expires_at, conversation.expires_at);
+    // The chat window follows the new time (bug audit backend services S-4):
+    // a chat consultation's chat stays open 24 hours after its slot ends.
+    let new_end: DateTime<Utc> =
+        sqlx::query_scalar("SELECT end_time FROM doctor_schedule_slots WHERE id = $1")
+            .bind(uid(new_slot))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(after.expires_at, new_end + Duration::hours(24));
     assert_eq!(
         post(&app, &path, Some(&admin), &payload).await.status(),
         StatusCode::CONFLICT
@@ -17813,4 +18443,53 @@ async fn test_chat_live_socket_delivers_nudge_end_to_end(pool: PgPool) {
     assert!(frame.contains(&conv_id.to_string()), "{frame}");
     assert!(frame.contains(r#""type":"chat""#), "{frame}");
     assert!(!frame.contains("secret"), "{frame}");
+}
+
+/// Bug audit Care H2 (2026-12-22): after the app was closed mid-dispatch the
+/// doctor could not see which pages were already on the server and sent
+/// them again. The consultation's own doctor can list the uploaded pages
+/// (metadata only); nobody else can.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_doctor_lists_rx_pages_already_uploaded(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let other_doctor = make_token(uid(DOCTOR2_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    open_clinical_window(&pool, appointment).await;
+    start_consultation(&pool, appointment).await;
+    let pages = format!("/api/v1/consultations/{appointment}/prescription");
+
+    let empty = get(&app, &pages, Some(&doctor)).await;
+    assert_eq!(empty.status(), StatusCode::OK);
+    assert_eq!(json_body(empty).await["data"], serde_json::json!([]));
+
+    let upload = post(
+        &app,
+        &pages,
+        Some(&doctor),
+        &serde_json::json!({"base64_photo": minimal_jpeg_base64()}),
+    )
+    .await;
+    assert_eq!(upload.status(), StatusCode::CREATED);
+    let uploaded = json_body(upload).await["data"]["id"].clone();
+
+    let listed = json_body(get(&app, &pages, Some(&doctor)).await).await;
+    let rows = listed["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], uploaded);
+    assert_eq!(rows[0]["page_number"], 1);
+    // Metadata only: no image, storage location or notes.
+    let keys: Vec<&String> = rows[0].as_object().unwrap().keys().collect();
+    assert_eq!(keys.len(), 3, "{keys:?}");
+
+    // Another doctor and the patient cannot list them.
+    assert_eq!(
+        get(&app, &pages, Some(&other_doctor)).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_ne!(
+        get(&app, &pages, Some(&patient)).await.status(),
+        StatusCode::OK
+    );
 }

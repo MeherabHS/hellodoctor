@@ -10,6 +10,7 @@ import 'blogs_models.dart';
 import 'blogs_repository.dart';
 import 'article_content.dart';
 import 'blog_discovery_controller.dart';
+import '../../../core/widgets/empty_art.dart';
 
 /// Existing Blogs tab: bounded server search and stable cursor pagination.
 class BlogsPage extends StatefulWidget {
@@ -102,6 +103,7 @@ class _BlogsPageState extends State<BlogsPage> {
                           children: [
                             EmptyState(
                                 icon: Icons.article_outlined,
+                                character: AfyaCharacter.girl,
                                 title: c.query.trim().isEmpty
                                     ? l10n.blogsEmptyTitle
                                     : l10n.blogsSearchEmptyTitle,

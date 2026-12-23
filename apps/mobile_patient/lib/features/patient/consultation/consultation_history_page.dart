@@ -39,34 +39,74 @@ class _ConsultationHistoryPageState extends State<ConsultationHistoryPage> {
   String? _error;
   List<AppointmentSummaryDto> _items = const [];
 
+  /// The last page was full, so older consultations may follow.
+  bool _hasMore = false;
+  bool _loadingMore = false;
+
+  /// Bumped by every load: an answer for a tab that is no longer shown is
+  /// dropped (bug audit F19: a slow Current load could replace Past).
+  int _generation = 0;
+
   @override
   void initState() {
     super.initState();
     _load();
   }
 
+  Future<List<AppointmentSummaryDto>> _fetch({int offset = 0}) =>
+      widget.repo.myAppointments(_past ? 'past' : 'upcoming',
+          profileId: widget.familyProfilesCubit.state.activeProfileId,
+          offset: offset);
+
   Future<void> _load() async {
+    final generation = ++_generation;
     setState(() {
       _loading = true;
+      _loadingMore = false;
       _error = null;
     });
     try {
-      final items = await widget.repo.myAppointments(
-          _past ? 'past' : 'upcoming',
-          profileId: widget.familyProfilesCubit.state.activeProfileId);
-      if (!mounted) return;
+      final items = await _fetch();
+      if (!mounted || generation != _generation) return;
       setState(() {
         _items = items;
+        _hasMore = items.length >= BookingRepository.historyPageSize;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _loading = false;
         _error = e is ApiException
             ? e.userMessage
             : AppLocalizations.of(context).consultStatusLoadError;
       });
+    }
+  }
+
+  /// The next page of history (it was capped at the first 100).
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) return;
+    final generation = _generation;
+    setState(() => _loadingMore = true);
+    try {
+      final more = await _fetch(offset: _items.length);
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        final byId = {
+          for (final a in [..._items, ...more]) a.id: a
+        };
+        _items = byId.values.toList();
+        _hasMore = more.length >= BookingRepository.historyPageSize;
+        _loadingMore = false;
+      });
+    } catch (e) {
+      if (!mounted || generation != _generation) return;
+      setState(() => _loadingMore = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(e is ApiException
+              ? e.userMessage
+              : AppLocalizations.of(context).consultStatusLoadError)));
     }
   }
 
@@ -133,11 +173,18 @@ class _ConsultationHistoryPageState extends State<ConsultationHistoryPage> {
                                 ])
                           : ListView.separated(
                               padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
-                              itemCount: _items.length,
+                              itemCount: _items.length + (_hasMore ? 1 : 0),
                               separatorBuilder: (_, __) =>
                                   const SizedBox(height: 10),
-                              itemBuilder: (context, i) =>
-                                  _HistoryCard(item: _items[i], onTap: _open),
+                              itemBuilder: (context, i) => i < _items.length
+                                  ? _HistoryCard(item: _items[i], onTap: _open)
+                                  : Center(
+                                      child: OutlinedButton(
+                                          key: const ValueKey(
+                                              'history-load-more'),
+                                          onPressed:
+                                              _loadingMore ? null : _loadMore,
+                                          child: Text(l.blogsLoadMore))),
                             ),
             ),
           ),

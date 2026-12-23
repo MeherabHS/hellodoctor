@@ -12,11 +12,14 @@
 //
 // Run:  flutter run -t lib/dev/design_preview_main.dart
 //       --dart-define=PREVIEW_LANGUAGE=sw   (Swahili)
+//       --dart-define=PREVIEW_HOME=reminder (Home's next-step card: consult,
+//         reminder, firstVisit, quiet or offline; see [PreviewHome])
 //
 // All names and content are invented fixtures. Refuses to start in a
 // release build.
 import 'dart:convert';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -38,11 +41,63 @@ import '../features/patient/profile/family_profiles_cubit.dart';
 import '../features/patient/profile/family_profiles_repository.dart';
 import '../features/patient/profile/profile_cubit.dart';
 import '../features/patient/profile/profile_repository.dart';
+import '../features/patient/reminders/reminder_models.dart';
+import '../features/patient/reminders/reminder_services.dart';
 import '../l10n/app_localizations.dart';
 import 'preview_avatar.dart';
 
 const _language =
     String.fromEnvironment('PREVIEW_LANGUAGE', defaultValue: 'en');
+const _home = String.fromEnvironment('PREVIEW_HOME', defaultValue: 'consult');
+
+/// What Home's "next step" card has to show.
+enum PreviewHome {
+  /// A video visit in 10 minutes (inside its join window).
+  consult,
+
+  /// Only a chat later today (outside its window) and a reminder later today.
+  reminder,
+
+  /// Never booked: no upcoming and no past consultations.
+  firstVisit,
+
+  /// Booked before, nothing due: no card.
+  quiet,
+
+  /// No connection: the offline banner.
+  offline,
+}
+
+/// A device with no connection.
+class _NoConnection implements Connectivity {
+  @override
+  Future<List<ConnectivityResult>> checkConnectivity() async =>
+      const [ConnectivityResult.none];
+  @override
+  Stream<List<ConnectivityResult>> get onConnectivityChanged =>
+      const Stream.empty();
+}
+
+/// One reminder that rings later today.
+class _TodayReminder implements ReminderStore {
+  @override
+  Future<List<Reminder>> load(String userId) async {
+    final now = DateTime.now();
+    var at = now.add(const Duration(hours: 2));
+    if (at.day != now.day) at = DateTime(now.year, now.month, now.day, 23, 55);
+    return [
+      Reminder(
+          id: 'preview-reminder',
+          category: ReminderCategory.prep,
+          title: 'Take PrEP (sample)',
+          at: at,
+          repeat: ReminderRepeat.daily),
+    ];
+  }
+
+  @override
+  Future<void> save(String userId, List<Reminder> reminders) async {}
+}
 
 class _MemoryTokenStore implements TokenStore {
   final _values = <String, String>{};
@@ -107,7 +162,8 @@ Map<String, Object?> _appointment(
 /// Upcoming: a video visit in 10 minutes (inside the 15-minute window, so
 /// Home shows its Upcoming Consultation card) and a chat later today.
 /// Active: a chat consultation running now. Past: completed visits.
-List<Map<String, Object?>> _appointments(String? status) {
+List<Map<String, Object?>> _appointments(String? status,
+    [PreviewHome home = PreviewHome.consult]) {
   final upcoming = [
     _appointment('a1', 'Grace Wanjiru', 'General Practice (sample)', 'VIDEO',
         'CONFIRMED', const Duration(minutes: 10)),
@@ -137,6 +193,16 @@ List<Map<String, Object?>> _appointments(String? status) {
         const Duration(days: -12),
         outcome: 'REFERRED'),
   ];
+  if (home == PreviewHome.firstVisit) return const [];
+  if (home == PreviewHome.reminder || home == PreviewHome.quiet) {
+    // Only the chat later today: outside its window, so no Home card.
+    final later = [upcoming.last];
+    return switch (status) {
+      'upcoming' => later,
+      'past' => past,
+      _ => [...later, ...past],
+    };
+  }
   return switch (status) {
     'upcoming' => [...active, ...upcoming],
     'past' => past,
@@ -214,6 +280,9 @@ final _notifications = [
 /// Answers every request in-process. Unknown reads get an empty list;
 /// writes succeed with an empty object.
 class _FixtureAdapter implements HttpClientAdapter {
+  _FixtureAdapter(this.home);
+  final PreviewHome home;
+
   @override
   Future<ResponseBody> fetch(RequestOptions options,
       Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
@@ -254,7 +323,7 @@ class _FixtureAdapter implements HttpClientAdapter {
       body = switch (path) {
         '/patients/me' => _profile,
         '/patients/me/profiles' => [_profile],
-        '/patients/me/appointments' => _appointments(query['status']),
+        '/patients/me/appointments' => _appointments(query['status'], home),
         '/notifications' =>
           query.containsKey('before_id') || query.containsKey('after_id')
               ? const <Object>[]
@@ -286,17 +355,27 @@ Future<void> main() async {
             child: Text('The design preview is not available in release.'))));
     return;
   }
+  runApp(await designPreviewApp(home: PreviewHome.values.byName(_home)));
+}
+
+/// The preview app, also pumped by the emulator screenshot test
+/// (integration_test/e2e_home_states_test.dart).
+Future<Widget> designPreviewApp(
+    {PreviewHome home = PreviewHome.consult,
+    String language = _language}) async {
+  assert(!kReleaseMode);
   final store = _MemoryTokenStore();
-  await store.write('patient_locale_v1', _language);
+  await store.write('patient_locale_v1', language);
   final api = ApiClient(
       dio: Dio(BaseOptions(baseUrl: 'http://preview.invalid/api/v1'))
-        ..httpClientAdapter = _FixtureAdapter(),
+        ..httpClientAdapter = _FixtureAdapter(home),
       tokenStore: store);
-  final connectivity = ConnectivityService();
+  final connectivity =
+      ConnectivityService(home == PreviewHome.offline ? _NoConnection() : null);
   final cache = PatientCacheStore(store);
   final locale = LocaleController(store);
   await locale.load();
-  runApp(ListenableBuilder(
+  return ListenableBuilder(
     listenable: locale,
     builder: (_, __) => ChangeNotifierProvider<LocaleController>.value(
       value: locale,
@@ -311,7 +390,9 @@ Future<void> main() async {
           BlocProvider(
               create: (_) => HomeCubit(
                   HomeRepository(api, cache: cache, connectivity: connectivity),
-                  connectivity: connectivity)),
+                  connectivity: connectivity,
+                  reminders:
+                      home == PreviewHome.reminder ? _TodayReminder() : null)),
           BlocProvider(
               create: (_) => FamilyProfilesCubit(
                   FamilyProfilesRepository(api,
@@ -340,5 +421,5 @@ Future<void> main() async {
         ),
       ),
     ),
-  ));
+  );
 }

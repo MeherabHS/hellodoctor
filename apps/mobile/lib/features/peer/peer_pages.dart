@@ -1,16 +1,24 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
+
+import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/legal/care_legal_page.dart';
-import '../../core/theme/tokens.dart';
+import '../../core/l10n/doctor_locale.dart';
+import '../../core/theme/care_theme.dart';
+import '../../core/widgets/appearance_switch.dart';
 import '../../core/widgets/afya_auth_widgets.dart';
 import '../../core/widgets/pill_bottom_nav.dart';
 import '../auth/auth_cubit.dart';
 import '../../core/network/api_client.dart';
 import '../../core/notifications/battery_optimization.dart';
 import '../../core/notifications/local_notification_service.dart';
+import '../../core/notifications/background_sync_worker.dart';
+import '../../core/notifications/push_notification_service.dart';
+import '../notifications/notification_cubit.dart';
 import '../notifications/notification_repository.dart';
 import '../onboarding/peer_onboarding_page.dart';
 import 'peer_chats.dart';
@@ -149,7 +157,7 @@ class _Message extends StatelessWidget {
   final VoidCallback? onSecondary;
   @override
   Widget build(BuildContext context) => Scaffold(
-      backgroundColor: DoctorTokens.screen,
+      backgroundColor: context.care.screen,
       body: SafeArea(
           child: Center(
               child: Padding(
@@ -157,21 +165,21 @@ class _Message extends StatelessWidget {
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     const AfyaLogoMark(size: 58),
                     const SizedBox(height: 22),
-                    Icon(icon, size: 42, color: PeerTokens.green),
+                    Icon(icon, size: 42, color: context.care.peerGreenInk),
                     const SizedBox(height: 12),
                     Text(title,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 21,
                             fontWeight: FontWeight.w800,
-                            color: PeerTokens.navy)),
+                            color: context.care.navy)),
                     const SizedBox(height: 8),
                     Text(body,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 14.5,
                             height: 1.45,
-                            color: PeerTokens.grey)),
+                            color: context.care.grey)),
                     const SizedBox(height: 22),
                     AfyaPrimaryButton(label: action, onPressed: onAction),
                     if (secondary != null)
@@ -200,9 +208,19 @@ class PeerShell extends StatefulWidget {
 class _PeerShellState extends State<PeerShell> {
   int tab = 0;
 
+  /// Phone notifications for Peer Navigators, delivered as for doctors: a
+  /// one-minute poll that shows each new item on the phone, the background
+  /// sync worker, and push registration (bug audit Care H4: peers only had
+  /// the in-app list, so a new request or message never reached the phone).
+  late final NotificationCubit _alerts = NotificationCubit(widget.notifications)
+    ..load()
+    ..startPolling(interval: const Duration(minutes: 1));
+  PushNotificationService? _push;
+
   @override
   void initState() {
     super.initState();
+    _alerts; // starts the poll now
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
         // The Care app's max-importance channels, for peers too.
@@ -212,7 +230,25 @@ class _PeerShellState extends State<PeerShell> {
               requestPermission: LocalNotificationService.requestPermission);
         }
       } catch (_) {/* best effort; the Home banner remains */}
+      // Each step on its own: one failing must not stop the others.
+      try {
+        await registerBackgroundSync();
+      } catch (_) {}
+      if (!mounted) return;
+      try {
+        _push = PushNotificationService(
+            repository: widget.notifications,
+            onNotificationReceived: _alerts.load);
+        await _push!.initialize();
+      } catch (_) {}
     });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_alerts.close());
+    unawaited(_push?.dispose());
+    super.dispose();
   }
 
   /// Bumped to make the Schedule tab open on "Create Slots" or "My Schedule".
@@ -260,7 +296,7 @@ class _PeerShellState extends State<PeerShell> {
           onManageSlots: () => openSchedule(1)),
     ];
     return Scaffold(
-        backgroundColor: DoctorTokens.screen,
+        backgroundColor: context.care.screen,
         // The glass nav bar shows the page scrolling under it.
         extendBody: true,
         body: SafeArea(bottom: false, child: pages[tab]),
@@ -274,9 +310,9 @@ class _PeerShellState extends State<PeerShell> {
                 ],
                 selected: tab,
                 onSelected: go,
-                activeColor: PeerTokens.green,
-                activeFill: PeerTokens.mint,
-                inactiveColor: PeerTokens.navy)));
+                activeColor: context.care.peerGreenInk,
+                activeFill: context.care.mint,
+                inactiveColor: context.care.navy)));
   }
 }
 
@@ -343,12 +379,12 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
               child: Row(children: [
                 const AfyaLogoMark(size: 44),
                 const SizedBox(width: 10),
-                const Expanded(
+                Expanded(
                     child: Text('AfyaMkononi',
                         style: TextStyle(
                             fontSize: 25,
                             fontWeight: FontWeight.w800,
-                            color: PeerTokens.navy))),
+                            color: context.care.navy))),
                 IconButton(
                     key: const ValueKey('peer-bell'),
                     tooltip: 'Notifications',
@@ -357,8 +393,8 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
                       _loadUnread();
                     },
                     icon: Stack(clipBehavior: Clip.none, children: [
-                      const Icon(Icons.notifications_none_rounded,
-                          size: 30, color: PeerTokens.navy),
+                      Icon(Icons.notifications_none_rounded,
+                          size: 30, color: context.care.navy),
                       if (_unreadNotices > 0)
                         Positioned(
                             right: 0,
@@ -371,7 +407,8 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
                                     color: const Color(0xFF16A34A),
                                     shape: BoxShape.circle,
                                     border: Border.all(
-                                        color: Colors.white, width: 1.5)))),
+                                        color: context.care.surface,
+                                        width: 1.5)))),
                     ])),
                 const SizedBox(width: 6),
                 PeerOwnPhoto(
@@ -379,7 +416,7 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
                     size: 46,
                     fallback: CircleAvatar(
                         radius: 23,
-                        backgroundColor: PeerTokens.green,
+                        backgroundColor: context.care.peerGreen,
                         child: Text(peerInitials(widget.profile.fullName),
                             style: const TextStyle(
                                 color: Colors.white,
@@ -394,8 +431,12 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
                   clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(26),
-                      gradient: const LinearGradient(
-                          colors: [Color(0xFFE9F7EE), Color(0xFFDDF3E5)])),
+                      gradient: LinearGradient(colors: [
+                        context.care.pick(
+                            const Color(0xFFE9F7EE), CareDark.highlightSoft),
+                        context.care
+                            .pick(const Color(0xFFDDF3E5), CareDark.highlight)
+                      ])),
                   child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -415,11 +456,11 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
                                           fit: BoxFit.scaleDown,
                                           alignment: Alignment.centerLeft,
                                           child: Text('Welcome,\n$first 👋',
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                   fontSize: 23,
                                                   height: 1.2,
                                                   fontWeight: FontWeight.w800,
-                                                  color: PeerTokens.navy))),
+                                                  color: context.care.navy))),
                                       const SizedBox(height: 8),
                                       Container(
                                           width: 34,
@@ -429,18 +470,20 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
                                               borderRadius:
                                                   BorderRadius.circular(2))),
                                       const SizedBox(height: 8),
-                                      const Text(
+                                      Text(
                                           'Thank you for supporting others on their health journey.',
                                           maxLines: 3,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
                                               fontSize: 12.5,
                                               height: 1.4,
-                                              color: PeerTokens.grey)),
+                                              color: context.care.grey)),
                                     ]))),
                         Expanded(
                             flex: 9,
-                            child: Image.asset('assets/peer/hero_people.webp',
+                            child: Image.asset(
+                                context.care.illustration(
+                                    'assets/peer/hero_people.webp'),
                                 fit: BoxFit.cover,
                                 alignment: Alignment.centerLeft)),
                       ]))),
@@ -468,24 +511,25 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
                                   width: 52,
                                   height: 48,
                                   decoration: BoxDecoration(
-                                      color: PeerTokens.mint,
+                                      color: context.care.mint,
                                       borderRadius: BorderRadius.circular(14)),
                                   child: Icon(icon,
-                                      size: 26, color: PeerTokens.green)),
+                                      size: 26,
+                                      color: context.care.peerGreenInk)),
                               const SizedBox(height: 10),
                               Text('$value',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                       fontSize: 32,
                                       height: 1.1,
                                       fontWeight: FontWeight.w800,
-                                      color: PeerTokens.navy)),
+                                      color: context.care.navy)),
                               const SizedBox(height: 4),
                               Text(label,
                                   textAlign: TextAlign.center,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                       fontSize: 13.5,
                                       height: 1.25,
-                                      color: PeerTokens.grey)),
+                                      color: context.care.grey)),
                             ])));
                 return Padding(
                     padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
@@ -507,7 +551,8 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
           Padding(
               padding: const EdgeInsets.fromLTRB(14, 18, 14, 0),
               child: PeerCard(
-                  color: const Color(0xFFE8F7EE),
+                  color: context.care
+                      .pick(const Color(0xFFE8F7EE), CareDark.highlightSoft),
                   wave: true,
                   padding: const EdgeInsets.fromLTRB(14, 16, 16, 18),
                   child: IntrinsicHeight(
@@ -515,10 +560,10 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
                     Image.asset('assets/peer/mission_people.webp',
                         width: 62, fit: BoxFit.contain),
                     const SizedBox(width: 10),
-                    const VerticalDivider(
-                        width: 1, thickness: 1.2, color: PeerTokens.mintLine),
+                    VerticalDivider(
+                        width: 1, thickness: 1.2, color: context.care.mintLine),
                     const SizedBox(width: 14),
-                    const Expanded(
+                    Expanded(
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -526,43 +571,51 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
                               style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w800,
-                                  color: PeerTokens.navy)),
-                          SizedBox(height: 6),
+                                  color: context.care.navy)),
+                          const SizedBox(height: 6),
                           Text(
                               'Be a trusted peer, share experiences, and help others stay on their health journey.',
                               style: TextStyle(
                                   fontSize: 12.5,
                                   height: 1.4,
-                                  color: PeerTokens.grey)),
+                                  color: context.care.grey)),
                         ])),
                   ])))),
-          const Padding(
-              padding: EdgeInsets.fromLTRB(18, 24, 18, 12),
+          Padding(
+              padding: const EdgeInsets.fromLTRB(18, 24, 18, 12),
               child: Text('Quick Actions',
                   style: TextStyle(
                       fontSize: 21,
                       fontWeight: FontWeight.w800,
-                      color: PeerTokens.navy))),
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: IntrinsicHeight(
-                  child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                    Expanded(
-                        child: _QuickAction(
-                            key: const ValueKey('peer-quick-availability'),
-                            icon: Icons.event_available_outlined,
-                            label: 'Manage\nAvailability',
-                            onTap: () => widget.onOpenSchedule(1))),
-                    const SizedBox(width: 10),
-                    Expanded(
-                        child: _QuickAction(
-                            key: const ValueKey('peer-quick-slots'),
-                            icon: Icons.add_circle_outline_rounded,
-                            label: 'Create\nSupport Slots',
-                            onTap: () => widget.onOpenSchedule(0))),
-                  ]))),
+                      color: context.care.navy))),
+          Builder(builder: (context) {
+            const labels = ['Manage\nAvailability', 'Create\nSupport Slots'];
+            final tiles = _QuickAction.layout(context, labels);
+            return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: IntrinsicHeight(
+                    child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                      Expanded(
+                          child: _QuickAction(
+                              key: const ValueKey('peer-quick-availability'),
+                              icon: Icons.event_available_outlined,
+                              label: labels[0],
+                              chevron: tiles.chevron,
+                              fit: tiles.fit,
+                              onTap: () => widget.onOpenSchedule(1))),
+                      const SizedBox(width: 10),
+                      Expanded(
+                          child: _QuickAction(
+                              key: const ValueKey('peer-quick-slots'),
+                              icon: Icons.add_circle_outline_rounded,
+                              label: labels[1],
+                              chevron: tiles.chevron,
+                              fit: tiles.fit,
+                              onTap: () => widget.onOpenSchedule(0))),
+                    ])));
+          }),
         ]));
   }
 }
@@ -572,32 +625,72 @@ class _QuickAction extends StatelessWidget {
       {super.key,
       required this.icon,
       required this.label,
-      required this.onTap});
+      required this.onTap,
+      this.chevron = true,
+      this.fit = 1.0});
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final bool chevron;
+  final double fit;
+
+  /// The pair of tiles decides together (same chevron, same size): the
+  /// longest word of any label must fit its line whole. On narrow phones the
+  /// decorative chevron goes first, then the text shrinks (tiles stay
+  /// tappable either way).
+  static ({bool chevron, double fit}) layout(
+      BuildContext context, List<String> labels) {
+    final style = _style(context);
+    var longest = 0.0;
+    for (final word in labels.expand((l) => l.split(RegExp(r'\s+')))) {
+      final painter = TextPainter(
+          text: TextSpan(text: word, style: style),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1)
+        ..layout();
+      if (painter.width > longest) longest = painter.width;
+      painter.dispose();
+    }
+    // 14 px page padding each side and a 10 px gap between the tiles;
+    // inside: 24 px padding, 34 px icon + 10 px gap, 6 px gap + 30 px chevron.
+    final room = (MediaQuery.sizeOf(context).width - 38) / 2 - 104;
+    final chevron = longest <= room;
+    final space = chevron ? room : room + 36;
+    return (
+      chevron: chevron,
+      fit: longest > space ? (space / longest).clamp(0.8, 1.0) : 1.0
+    );
+  }
+
+  static TextStyle _style(BuildContext context) =>
+      DefaultTextStyle.of(context).style.merge(TextStyle(
+          fontSize: 15,
+          height: 1.25,
+          fontWeight: FontWeight.w700,
+          color: context.care.navy));
+
   @override
   Widget build(BuildContext context) => PeerCard(
       wave: true,
       onTap: onTap,
       padding: const EdgeInsets.fromLTRB(14, 18, 10, 18),
       child: Row(children: [
-        Icon(icon, size: 34, color: PeerTokens.green),
+        Icon(icon, size: 34, color: context.care.peerGreenInk),
         const SizedBox(width: 10),
         Expanded(
             child: Text(label,
-                style: const TextStyle(
-                    fontSize: 15,
-                    height: 1.25,
-                    fontWeight: FontWeight.w700,
-                    color: PeerTokens.navy))),
-        Container(
-            width: 30,
-            height: 30,
-            decoration: const BoxDecoration(
-                color: PeerTokens.mint, shape: BoxShape.circle),
-            child: const Icon(Icons.chevron_right_rounded,
-                size: 22, color: PeerTokens.navy)),
+                style: _style(context).copyWith(fontSize: 15 * fit))),
+        if (chevron) ...[
+          const SizedBox(width: 6),
+          Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                  color: context.care.mint, shape: BoxShape.circle),
+              child: Icon(Icons.chevron_right_rounded,
+                  size: 22, color: context.care.navy)),
+        ],
       ]));
 }
 
@@ -662,7 +755,7 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
                       RadioListTile<String>(
                           key: ValueKey('peer-county-$county'),
                           value: county,
-                          activeColor: PeerTokens.green,
+                          activeColor: context.care.peerGreen,
                           title: Text(county)),
                   ])),
             ]));
@@ -703,26 +796,27 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
                     height: 50,
                     decoration: BoxDecoration(
                         color: color == Colors.white
-                            ? PeerTokens.mintSoft
-                            : PeerTokens.mint,
+                            ? context.care.mintSoft
+                            : context.care.mint,
                         borderRadius: BorderRadius.circular(14)),
-                    child: Icon(icon, size: 26, color: PeerTokens.green)),
+                    child:
+                        Icon(icon, size: 26, color: context.care.peerGreenInk)),
                 const SizedBox(width: 14),
                 Expanded(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                       Text(title,
-                          style: const TextStyle(
+                          style: TextStyle(
                               fontSize: 16.5,
                               fontWeight: FontWeight.w800,
-                              color: PeerTokens.navy)),
+                              color: context.care.navy)),
                       const SizedBox(height: 3),
                       Text(value,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              fontSize: 14, color: PeerTokens.grey)),
+                          style: TextStyle(
+                              fontSize: 14, color: context.care.grey)),
                     ])),
                 if (trailing != null) trailing,
               ])));
@@ -732,13 +826,15 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
       OutlinedButton.icon(
           key: key,
           style: OutlinedButton.styleFrom(
-              foregroundColor: PeerTokens.green,
-              backgroundColor: Colors.white,
-              side: const BorderSide(color: PeerTokens.green, width: 1.3),
+              foregroundColor: context.care.peerGreenInk,
+              backgroundColor: context.care.surface,
+              side: BorderSide(color: context.care.peerGreenInk, width: 1.3),
               shape: const StadiumBorder(),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              textStyle:
-                  const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800)),
+              textStyle: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w800)),
           onPressed: onTap,
           icon: Icon(icon, size: 19),
           label: Text(label));
@@ -752,7 +848,8 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
         Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
             child: PeerCard(
-                color: const Color(0xFFEAF7EF),
+                color: context.care
+                    .pick(const Color(0xFFEAF7EF), CareDark.highlightSoft),
                 wave: true,
                 padding: const EdgeInsets.fromLTRB(18, 20, 18, 20),
                 child: Row(children: [
@@ -763,27 +860,29 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
                           width: 72,
                           height: 72,
                           alignment: Alignment.center,
-                          decoration: const BoxDecoration(
-                              color: Color(0xFFD6F1E1), shape: BoxShape.circle),
+                          decoration: BoxDecoration(
+                              color: context.care.pick(
+                                  const Color(0xFFD6F1E1), CareDark.highlight),
+                              shape: BoxShape.circle),
                           child: Text(peerInitials(p.fullName),
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 27,
                                   fontWeight: FontWeight.w800,
-                                  color: PeerTokens.green)))),
+                                  color: context.care.peerGreenInk)))),
                   const SizedBox(width: 16),
                   Expanded(
                       child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                         Text(p.fullName,
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 20,
                                 fontWeight: FontWeight.w800,
-                                color: PeerTokens.navy)),
+                                color: context.care.navy)),
                         const SizedBox(height: 2),
-                        const Text('Peer Navigator',
+                        Text('Peer Navigator',
                             style: TextStyle(
-                                fontSize: 15, color: PeerTokens.grey)),
+                                fontSize: 15, color: context.care.grey)),
                         const SizedBox(height: 8),
                         const PeerStatusPill('ACCEPTED', label: 'Approved'),
                       ])),
@@ -794,7 +893,7 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
             title: 'Location',
             value: p.county,
             trailing:
-                const Icon(Icons.chevron_right_rounded, color: PeerTokens.navy),
+                Icon(Icons.chevron_right_rounded, color: context.care.navy),
             onTap: _editCounty),
         _row(
             key: const ValueKey('peer-profile-organization'),
@@ -802,7 +901,7 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
             title: 'Facility / Organization',
             value: p.organization ?? 'Not set',
             trailing:
-                const Icon(Icons.chevron_right_rounded, color: PeerTokens.navy),
+                Icon(Icons.chevron_right_rounded, color: context.care.navy),
             onTap: () => _edit(
                 title: 'Facility / Organization',
                 initial: p.organization ?? '',
@@ -830,7 +929,7 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
             icon: Icons.calendar_month_outlined,
             title: 'Availability',
             value: 'Create and manage your support slots.',
-            color: const Color(0xFFEDF8F1),
+            color: context.care.pick(const Color(0xFFEDF8F1), CareDark.subtle),
             trailing: _pillButton(
                 'Manage Slots',
                 Icons.event_note_outlined,
@@ -842,31 +941,40 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
             title: 'Legal, privacy & account',
             value: 'Privacy policy, terms, delete account',
             trailing:
-                const Icon(Icons.chevron_right_rounded, color: PeerTokens.navy),
+                Icon(Icons.chevron_right_rounded, color: context.care.navy),
             onTap: _openLegal),
+        if (careDarkModeEnabled)
+          _row(
+              key: const ValueKey('peer-profile-appearance'),
+              icon: Icons.contrast,
+              title: doctorL10n(context).appearanceTitle,
+              value: appearanceSummary(context),
+              trailing: const AppearanceSwitch()),
         Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             child: Material(
-                color: PeerTokens.redSoft,
+                color: context.care.redSoft,
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(18),
-                    side: const BorderSide(color: Color(0xFFF3B7B7))),
+                    side: BorderSide(
+                        color: context.care.pick(
+                            const Color(0xFFF3B7B7), const Color(0x66F47C7C)))),
                 child: InkWell(
                     key: const ValueKey('peer-sign-out'),
                     borderRadius: BorderRadius.circular(18),
                     onTap: () => context.read<AuthCubit>().logout(),
-                    child: const Padding(
-                        padding:
-                            EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+                    child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 20, vertical: 20),
                         child: Row(children: [
                           Icon(Icons.logout_rounded,
-                              color: PeerTokens.red, size: 26),
-                          SizedBox(width: 16),
+                              color: context.care.red, size: 26),
+                          const SizedBox(width: 16),
                           Text('Sign Out',
                               style: TextStyle(
                                   fontSize: 17,
                                   fontWeight: FontWeight.w800,
-                                  color: PeerTokens.red)),
+                                  color: context.care.red)),
                         ]))))),
       ]);
 }

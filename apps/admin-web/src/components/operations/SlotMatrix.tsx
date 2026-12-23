@@ -6,7 +6,7 @@ import {useMemo,useState} from 'react';
 import {Ban,CalendarCheck,CalendarClock,RefreshCw} from 'lucide-react';
 import type {AdminSlot} from '../../lib/api';
 import {scheduleLabel} from '../../lib/schedule';
-import {Card,EmptyState,PageHead,StatTile} from '../ui/afya';
+import {Card,EmptyState,PageHead,StatTile,dateLocale} from '../ui/afya';
 
 /**
  * Operations & Safety → Slot Matrix & Locks (Operations board, panel 2).
@@ -18,9 +18,13 @@ const LABEL:Record<AdminSlot['status'],string>={get AVAILABLE(){return tr('ui2.a
 const time=(iso:string)=>new Date(iso).toLocaleTimeString('en-KE',{timeZone:'Africa/Nairobi',hour:'2-digit',minute:'2-digit',hour12:false});
 
 export function SlotMatrix({slots,date,setDate,loading,error,updatedAt,busyId,onRefresh,onToggle}:{slots:AdminSlot[];date:string;setDate:(d:string)=>void;loading:boolean;error:string|null;updatedAt:string|null;busyId:string|null;onRefresh:()=>void;onToggle:(id:string,action:'BLOCK'|'UNBLOCK')=>void}){
-  const [doctor,setDoctor]=useState('');
-  const doctors=useMemo(()=>[...new Map(slots.map(s=>[s.doctor_id,s.doctor_name])).entries()].sort((a,b)=>a[1].localeCompare(b[1])),[slots]);
-  const visible=doctor?slots.filter(s=>s.doctor_id===doctor):slots;
+  // The chosen doctor stays in the list after a date change even with no
+  // slots that day, so the dropdown always names the filter in use (bug audit
+  // AW-12: it fell back to "All doctors" while still filtering).
+  const [doctor,setDoctor]=useState<{id:string;name:string}|null>(null);
+  const doctors=useMemo(()=>{const m=new Map(slots.map(s=>[s.doctor_id,s.doctor_name]));if(doctor&&!m.has(doctor.id))m.set(doctor.id,doctor.name);
+    return [...m.entries()].sort((a,b)=>a[1].localeCompare(b[1]));},[slots,doctor]);
+  const visible=doctor?slots.filter(s=>s.doctor_id===doctor.id):slots;
   const count=(st:AdminSlot['status'])=>visible.filter(s=>s.status===st).length;
   const groups=useMemo(()=>{const g=new Map<string,AdminSlot[]>();for(const s of visible){const list=g.get(s.doctor_id)??[];list.push(s);g.set(s.doctor_id,list);}
     return [...g.values()].map(list=>list.sort((a,b)=>a.start_time.localeCompare(b.start_time))).sort((a,b)=>a[0].doctor_name.localeCompare(b[0].doctor_name));},[visible]);
@@ -32,13 +36,13 @@ export function SlotMatrix({slots,date,setDate,loading,error,updatedAt,busyId,on
       <StatTile icon={Ban} tone="neutral" value={count('BLOCKED')} label={tr('ui.blocked')}/>
       <StatTile icon={CalendarClock} tone="blue" value={count('BOOKED')} label={tr('ui.booked')}/>
     </div>
-    <Card title={`${tr('tpl.scheduleSlots')}${date?` — ${new Date(`${date}T12:00:00+03:00`).toLocaleDateString('en-US',{timeZone:'Africa/Nairobi',weekday:'short',month:'short',day:'numeric',year:'numeric'})} (EAT)`:tr('tpl.allDates')}`}
+    <Card title={`${tr('tpl.scheduleSlots')}${date?` — ${new Date(`${date}T12:00:00+03:00`).toLocaleDateString(dateLocale(),{timeZone:'Africa/Nairobi',weekday:'short',month:'short',day:'numeric',year:'numeric'})} (EAT)`:tr('tpl.allDates')}`}
       subtitle={tr('ui4.clickAnAvailableSlotToBlock')}
       actions={<div className="afya-slot-legend">{(['AVAILABLE','BLOCKED','BOOKED'] as const).map(s=><span key={s} className={`slot-chip ${CHIP[s]}`}>{LABEL[s]}</span>)}</div>}>
       <div className="afya-filter-bar">
         <label className="afya-check" style={{gap:10}}>{tr('ui.scheduleDate')}<input className="afya-input" style={{width:170}} type="date" aria-label={tr('ui.scheduleDate')} value={date} onChange={e=>setDate(e.target.value)}/></label>
         <button type="button" className="afya-btn-secondary" onClick={()=>setDate('')}>{tr('ui.allDates')}</button>
-        <select className="afya-select" aria-label={tr('ui.doctor')} value={doctor} onChange={e=>setDoctor(e.target.value)}><option value="">{tr('ui.allDoctors')}</option>{doctors.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
+        <select className="afya-select" aria-label={tr('ui.doctor')} value={doctor?.id??''} onChange={e=>{const id=e.target.value;setDoctor(id?{id,name:doctors.find(([d])=>d===id)?.[1]??''}:null);}}><option value="">{tr('ui.allDoctors')}</option>{doctors.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
         <button type="button" className="afya-btn-secondary" disabled={loading||Boolean(busyId)} onClick={onRefresh}><RefreshCw size={15} aria-hidden/>{tr('ui.refresh')}</button>
         <span className="afya-stat-note" role="status" aria-live="polite" style={{marginTop:0}}>{loading?tr('ui2.refreshingSchedule'):updatedAt?tr('tpl.lastSynced', { time: scheduleLabel(updatedAt) }):tr('ui2.scheduleNotLoaded')}</span>
       </div>
