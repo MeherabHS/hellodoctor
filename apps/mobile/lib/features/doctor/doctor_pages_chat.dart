@@ -651,8 +651,11 @@ class _ChatThreadState extends State<ChatThreadPage> {
         } catch (_) {/* best-effort cleanup */}
       }
       if (!mounted) return;
-      pendingAttachment = bytes;
-      pendingMime = png ? 'image/png' : 'image/jpeg';
+      final photo =
+          await reviewPhoto(context, bytes, png ? 'image/png' : 'image/jpeg');
+      if (photo == null || !mounted) return;
+      pendingAttachment = photo.bytes;
+      pendingMime = photo.mimeType;
       pendingUploadKey = List.generate(
           16,
           (_) => Random.secure()

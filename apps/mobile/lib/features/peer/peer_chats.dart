@@ -17,6 +17,7 @@ import '../doctor/agora_page.dart';
 import 'peer_referral.dart';
 import 'peer_repository.dart';
 import 'peer_ui.dart';
+import '../../core/widgets/photo_review.dart';
 
 /// Voice/video for an accepted request, on the shared Agora screen with the
 /// peer join-window and token endpoints (no doctor close-out). [chat] is the
@@ -369,9 +370,18 @@ class _PeerChatPageState extends State<PeerChatPage> {
     }
   }
 
+  /// The picked photo, after the person has checked it and turned it upright
+  /// if needed (product owner, 2026-12-23).
+  Future<(Uint8List, String)?> _pick(ImageSource source) async {
+    final picked = await _read(source);
+    if (picked == null || !mounted) return null;
+    final photo = await reviewPhoto(context, picked.$1, picked.$2);
+    return photo == null ? null : (photo.bytes, photo.mimeType);
+  }
+
   /// Camera or gallery; the picker's own copy is deleted once read so the
   /// photo is not left in a generic disk cache.
-  Future<(Uint8List, String)?> _pick(ImageSource source) async {
+  Future<(Uint8List, String)?> _read(ImageSource source) async {
     final file = await ImagePicker().pickImage(
         source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
     if (file == null) return null;

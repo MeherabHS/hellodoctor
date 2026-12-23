@@ -41,6 +41,7 @@ import '../peer/peer_ui.dart'
         PeerHeader,
         PeerPillTabs,
         peerListTime;
+import '../../core/widgets/photo_review.dart';
 
 part 'doctor_pages_queue.dart';
 part 'doctor_pages_schedule.dart';
