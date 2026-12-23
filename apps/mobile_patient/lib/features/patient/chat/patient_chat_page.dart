@@ -440,7 +440,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
                           constraints:
                               const BoxConstraints(minWidth: 48, minHeight: 48),
                           icon: const Icon(Icons.attach_file,
-                              color: PatientTokens.primary)),
+                              color: PatientTokens.primaryDark)),
                       Expanded(
                         child: Container(
                           decoration: BoxDecoration(
@@ -483,10 +483,13 @@ class _PatientChatPageState extends State<PatientChatPage> {
                               : _send,
                           style: IconButton.styleFrom(
                               minimumSize: const Size(48, 48),
-                              backgroundColor: PatientTokens.primary,
+                              backgroundColor: PatientTokens.primaryDark,
                               foregroundColor: Colors.white,
+                              // The spinner and the tick are white.
                               disabledBackgroundColor:
-                                  PatientTokens.surfaceSubtle),
+                                  state.sending || _justSent
+                                      ? PatientTokens.primaryDark
+                                      : PatientTokens.surfaceSubtle),
                           icon: state.sending
                               ? const SizedBox(
                                   width: 20,

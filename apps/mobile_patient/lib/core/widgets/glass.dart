@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -117,8 +118,8 @@ class _Lift extends CustomPainter {
 }
 
 /// Presses its child in a little while a finger is down, with a light
-/// haptic tick, and springs back on release. Still when the phone's
-/// "remove animations" is on.
+/// haptic tick, and springs back on release or once the finger scrolls.
+/// Still when the phone's "remove animations" is on.
 class Pressable extends StatefulWidget {
   const Pressable(
       {super.key, required this.child, this.scale = .97, this.enabled = true});
@@ -134,6 +135,7 @@ class Pressable extends StatefulWidget {
 
 class _PressableState extends State<Pressable> {
   bool _down = false;
+  Offset _touch = Offset.zero;
 
   void _set(bool down) {
     if (!widget.enabled) down = false;
@@ -146,7 +148,13 @@ class _PressableState extends State<Pressable> {
   Widget build(BuildContext context) {
     final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     return Listener(
-      onPointerDown: (_) => _set(true),
+      onPointerDown: (event) {
+        _touch = event.position;
+        _set(true);
+      },
+      onPointerMove: (event) {
+        if ((event.position - _touch).distance > kTouchSlop) _set(false);
+      },
       onPointerUp: (_) => _set(false),
       onPointerCancel: (_) => _set(false),
       child: AnimatedScale(
