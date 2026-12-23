@@ -597,3 +597,35 @@ async fn missing_profile_picture_creates_no_incident(pool: PgPool) {
         "GET /api/v1/patients/me/photo"
     ));
 }
+
+// Bug audit backend 6 (2026-12-23): incidents are stored under their request
+// id, which a client chooses (X-Request-Id). Sending one id on every request
+// made every later incident's insert fail, hiding it and its alert.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_reused_request_id_does_not_hide_later_incidents(pool: PgPool) {
+    let (_app, pool, state) = test_app_and_state(pool).await;
+    let reused = Uuid::new_v4().to_string();
+    let event = |code: &'static str| {
+        ErrorEvent::new(
+            ErrorSeverity::Error,
+            "SECURITY",
+            "test::reused_request_id",
+            code,
+            "synthetic incident under a reused request id",
+            reused.clone(),
+        )
+    };
+    let first = report_sync(&state.system_db, event("TEST_REUSED_ID_A")).await.unwrap();
+    let second = report_sync(&state.system_db, event("TEST_REUSED_ID_B"))
+        .await
+        .expect("a later incident under the same request id is stored");
+    assert_ne!(first, second);
+    let traces: Vec<String> =
+        sqlx::query_scalar("SELECT trace_id FROM system_error_logs WHERE id = ANY($1)")
+            .bind(vec![first, second])
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(traces.len(), 2);
+    assert!(traces.iter().all(|t| t.starts_with(&reused)), "{traces:?}");
+}

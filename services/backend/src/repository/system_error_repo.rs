@@ -43,9 +43,13 @@ pub async fn bump_occurrence<'e, E: PgExecutor<'e>>(
     Ok(())
 }
 
+/// Stores one incident. Its trace id is the request id, which a client
+/// chooses (`X-Request-Id`) and can send on every request; when that trace id
+/// is already taken the incident is still stored, under a trace id that keeps
+/// the request id as its prefix (bug audit backend 6).
 #[allow(clippy::too_many_arguments)]
-pub async fn insert<'e, E: PgExecutor<'e>>(
-    executor: E,
+pub async fn insert(
+    conn: &mut sqlx::PgConnection,
     id: Uuid,
     trace_id: &str,
     subsystem: &str,
@@ -62,31 +66,42 @@ pub async fn insert<'e, E: PgExecutor<'e>>(
     client_context: Option<&serde_json::Value>,
     occurred_at: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO system_error_logs \
-         (id, trace_id, subsystem, component, severity, action_attempted, error_message, \
-          stack_trace, impacted_user_id, error_code, fingerprint, http_status, endpoint, \
-          occurrence_count, first_seen_at, last_seen_at, status, logged_at, client_context) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1,$14,$14,'OPEN',$14,$15)",
-    )
-    .bind(id)
-    .bind(trace_id)
-    .bind(subsystem)
-    .bind(component)
-    .bind(severity)
-    .bind(action_attempted)
-    .bind(error_message)
-    .bind(stack_trace)
-    .bind(impacted_user_id)
-    .bind(error_code)
-    .bind(fingerprint)
-    .bind(http_status)
-    .bind(endpoint)
-    .bind(occurred_at)
-    .bind(client_context)
-    .execute(executor)
-    .await?;
-    Ok(())
+    let mut trace = trace_id.to_owned();
+    for _ in 0..3 {
+        let stored = sqlx::query(
+            "INSERT INTO system_error_logs \
+             (id, trace_id, subsystem, component, severity, action_attempted, error_message, \
+              stack_trace, impacted_user_id, error_code, fingerprint, http_status, endpoint, \
+              occurrence_count, first_seen_at, last_seen_at, status, logged_at, client_context) \
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1,$14,$14,'OPEN',$14,$15) \
+             ON CONFLICT (trace_id) DO NOTHING",
+        )
+        .bind(id)
+        .bind(&trace)
+        .bind(subsystem)
+        .bind(component)
+        .bind(severity)
+        .bind(action_attempted)
+        .bind(error_message)
+        .bind(stack_trace)
+        .bind(impacted_user_id)
+        .bind(error_code)
+        .bind(fingerprint)
+        .bind(http_status)
+        .bind(endpoint)
+        .bind(occurred_at)
+        .bind(client_context)
+        .execute(&mut *conn)
+        .await?;
+        if stored.rows_affected() == 1 {
+            return Ok(());
+        }
+        // trace_id is VARCHAR(64): prefix, "~" and 8 hex characters.
+        let prefix: String = trace_id.chars().take(55).collect();
+        let suffix = Uuid::new_v4().simple().to_string();
+        trace = format!("{prefix}~{}", &suffix[..8]);
+    }
+    Err(sqlx::Error::Protocol("no free trace id for the incident".into()))
 }
 
 pub struct SystemErrorFilter {
