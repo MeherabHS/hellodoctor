@@ -2541,3 +2541,16 @@ async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
             .unwrap();
     assert_eq!(stored, 1, "nothing was stored after the suspension");
 }
+
+// Bug audit backend 9 (2026-12-23): Peer Navigators use the Care app, which
+// reports as DOCTOR_FLUTTER; their crash reports were refused and filed as
+// security incidents.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_peer_care_app_crash_report_is_accepted(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let (peer, _peer_id, _) =
+        approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220061", 0).await;
+    let payload = client_incident_fixture("DOCTOR_FLUTTER");
+    let response = post(&app, "/api/v1/client-errors", Some(&peer), &payload).await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+}

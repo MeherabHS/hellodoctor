@@ -346,12 +346,15 @@ pub async fn submit_client_error(
     if !matches!(
         (ctx.role, payload.client.as_str()),
         (UserRole::Doctor, "DOCTOR_WEB" | "DOCTOR_FLUTTER")
+            // Peer Navigators use the Care app, which reports as
+            // DOCTOR_FLUTTER (bug audit backend 9).
+            | (UserRole::Peer, "DOCTOR_FLUTTER")
             | (UserRole::Patient, "PATIENT_FLUTTER")
             | (UserRole::Admin, "ADMIN_WEB")
     ) {
         return rejected(
             StatusCode::FORBIDDEN,
-            "Patient, Doctor, or Admin session required.",
+            "Patient, Doctor, Peer Navigator or Admin session required.",
             IncidentDisposition::Security,
             false,
         );
