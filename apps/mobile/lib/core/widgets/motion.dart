@@ -6,16 +6,18 @@ import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../device/light_mode.dart';
 import '../theme/care_glass.dart';
 
 /// Motion for the Care app, Doctor and Peer Navigator (product owner,
 /// 2026-12-24). Short, played once and only ever decorative: content is there
 /// from the first frame, nothing waits for an animation, and everything holds
-/// still when the phone's "remove animations" setting is on. Every effect
+/// still when the phone's "remove animations" setting is on or the phone is
+/// weak (see [LightMode]). Every effect
 /// ends by itself (no timers, no endless loops except [Skeleton], which only
 /// shows while loading).
 bool motionOff(BuildContext context) =>
-    MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    LightMode.on || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
 
 /// Fades its child in with a small rise when it first appears. [index]
 /// staggers the items of a list; items past the first screenful do not wait.
@@ -71,8 +73,9 @@ class _AppearState extends State<Appear> with SingleTickerProviderStateMixin {
               offset: Offset(0, 14 * (1 - _t.value)), child: child)));
 }
 
-/// Presses its child in a little while a finger is down, with a light haptic
-/// tick, and springs back on release or once the finger scrolls.
+/// Presses its child in a little while a finger is down and springs back on
+/// release or once the finger scrolls. A completed press gives a light haptic
+/// tick; a scroll that starts on the child gives none.
 class Pressable extends StatefulWidget {
   const Pressable(
       {super.key, required this.child, this.scale = .97, this.enabled = true});
@@ -92,8 +95,8 @@ class _PressableState extends State<Pressable> {
 
   void _set(bool down) {
     if (!widget.enabled) down = false;
-    if (_down == down) return;
-    if (down) HapticFeedback.selectionClick();
+    // Moves and releases still arrive after the child has gone.
+    if (!mounted || _down == down) return;
     setState(() => _down = down);
   }
 
@@ -106,7 +109,12 @@ class _PressableState extends State<Pressable> {
       onPointerMove: (event) {
         if ((event.position - _touch).distance > kTouchSlop) _set(false);
       },
-      onPointerUp: (_) => _set(false),
+      onPointerUp: (_) {
+        if (mounted && _down && !motionOff(context)) {
+          HapticFeedback.selectionClick();
+        }
+        _set(false);
+      },
       onPointerCancel: (_) => _set(false),
       child: AnimatedScale(
           scale: _down && !motionOff(context) ? widget.scale : 1,

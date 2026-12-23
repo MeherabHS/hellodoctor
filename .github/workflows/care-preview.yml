@@ -53,6 +53,7 @@ jobs:
           - { name: doctor-ended, defines: '--dart-define=PREVIEW_SCREEN=CALL_ENDED' }
           - { name: doctor-pending, defines: '--dart-define=PREVIEW_VERIFICATION=PENDING' }
           - { name: doctor-360, defines: '', width: 360 }
+          - { name: rx, defines: '', test: test/smart_rx_screenshots_test.dart }
           - { name: peer, defines: '--dart-define=PREVIEW_ROLE=PEER' }
           - { name: peer-before, defines: '--dart-define=PREVIEW_ROLE=PEER', ref: main }
     name: shots ${{ matrix.name }}
@@ -70,15 +71,17 @@ jobs:
       - run: flutter pub get --enforce-lockfile && flutter gen-l10n
       - env:
           THEME_SHOTS: ${{ runner.temp }}/shots
+          RX_SHOTS: ${{ runner.temp }}/shots
           SHOT_WIDTH: ${{ matrix.width || 390 }}
           TZ: Africa/Nairobi
         run: |
           # A fixed weekday morning, so "before" and "after" show the same day.
           sudo systemctl stop chrony systemd-timesyncd 2>/dev/null || true
           real=$(date +%s) up=$(cut -d. -f1 /proc/uptime)
+          mkdir -p "$THEME_SHOTS"
           trap 'sudo date -s "@$((real + $(cut -d. -f1 /proc/uptime) - up))"' EXIT
           sudo date -s '2026-12-28 10:05:00 +0300'
-          flutter test --no-pub ${{ matrix.defines }} test/theme_screenshots_test.dart
+          flutter test --no-pub ${{ matrix.defines }} ${{ matrix.test || 'test/theme_screenshots_test.dart' }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: 'shots-${{ matrix.name }}', path: '${{ runner.temp }}/shots/', retention-days: 5 }

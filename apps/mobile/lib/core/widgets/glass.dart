@@ -4,6 +4,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import '../device/light_mode.dart';
 import '../theme/care_glass.dart';
 import 'motion.dart';
 
@@ -28,7 +29,7 @@ class GlassCard extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final double radius;
 
-  /// Blurs what is behind the card (use sparingly).
+  /// Blurs what is behind the card (use sparingly; never on a weak phone).
   final bool live;
 
   /// The greeting card: a stronger green tint.
@@ -80,7 +81,7 @@ class GlassCard extends StatelessWidget {
                   onTap: onTap,
                   child: Padding(padding: padding, child: child))),
     );
-    if (live) {
+    if (live && !LightMode.on) {
       card = ClipRRect(
           borderRadius: shape,
           child: BackdropFilter(filter: blur, child: card));

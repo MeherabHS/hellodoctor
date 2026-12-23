@@ -1,10 +1,12 @@
 import 'package:flutter/services.dart';
 import 'dart:io';
 import 'package:dio/dio.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
+import 'package:hellodoctor_mobile/core/widgets/motion.dart';
 import 'package:hellodoctor_mobile/features/doctor/call_close_out_page.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_cubit.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_models.dart';
@@ -25,6 +27,9 @@ class _Repo extends StubDoctorRepository {
 
   /// The server already holds a decision for a1 (recorded elsewhere).
   bool alreadyDecided = false;
+
+  /// The server cannot complete the consultation now.
+  bool refuseComplete = false;
 
   /// Rx pages already uploaded for a1 (an earlier visit that did not finish).
   int serverPages = 0;
@@ -60,6 +65,7 @@ class _Repo extends StubDoctorRepository {
 
   @override
   Future<Json> complete(String id, String outcome) async {
+    if (refuseComplete) throw const ApiException(503, 'Unavailable.');
     completed[id] = outcome;
     return {};
   }
@@ -115,6 +121,45 @@ Future<_Repo> _pump(WidgetTester tester, Widget home,
   return repo;
 }
 
+/// Takes a photo for the first page and accepts it. The picked page is read
+/// from disk and shown first, so it can be turned upright (product owner,
+/// 2026-12-23); it waits in real time, so it is accepted there.
+Future<void> _addPhoto(WidgetTester tester) async {
+  for (final step in [
+    find.text('Take a photo of the prescription'),
+    find.byKey(const ValueKey('photo-review-use')),
+  ]) {
+    await tester.runAsync(() async {
+      await tester.tap(step);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+}
+
+/// Counts how often a file is asked for; none is ever chosen.
+class _NoFiles extends FilePicker {
+  int asked = 0;
+  @override
+  Future<FilePickerResult?> pickFiles(
+      {String? dialogTitle,
+      String? initialDirectory,
+      FileType type = FileType.any,
+      List<String>? allowedExtensions,
+      Function(FilePickerStatus)? onFileLoading,
+      bool allowCompression = true,
+      int compressionQuality = 30,
+      bool allowMultiple = false,
+      bool withData = false,
+      bool withReadStream = false,
+      bool lockParentWindow = false,
+      bool readSequential = false}) async {
+    asked++;
+    return null;
+  }
+}
+
 void main() {
   final now = DateTime.utc(2026, 11, 13, 12);
 
@@ -158,9 +203,10 @@ void main() {
                     .subtract(const Duration(hours: 1)))));
     expect(find.textContaining('is already recorded and cannot be changed'),
         findsOneWidget);
-    expect(find.text('Select Consultation'), findsOneWidget,
+    expect(find.text('Step 1 of 2 • Choose the patient'), findsOneWidget,
         reason: 'the consultation is not preselected');
-    expect(find.text('Capture Pages (Max 5)'), findsNothing);
+    expect(
+        find.text('Step 2 of 2 • Add the prescription photos'), findsNothing);
   });
 
   testWidgets('the close-out cannot be dismissed with back', (tester) async {
@@ -258,22 +304,8 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
 
     await _pump(tester, ScannerPage(initialAppointment: _apt()));
-    // The picked page is read from disk and shown first, so it can be turned
-    // upright (product owner, 2026-12-23).
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Camera').first);
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    });
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-    // The page waits in real time (it was read from disk), so accept it there.
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(const ValueKey('photo-review-use')));
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    });
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Add page'), findsNWidgets(4),
+    await _addPhoto(tester);
+    expect(find.text('1/5 pages'), findsOneWidget,
         reason: 'the page is listed');
     await tester.tap(find.text('Dispatch Prescription to Patient'));
     await tester.pump(); // sending: the page upload is under way
@@ -285,6 +317,73 @@ void main() {
         find.text(
             'Sending the prescription. Stay on this screen until it finishes.'),
         findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('camera, gallery and files can add the first and the next page',
+      (tester) async {
+    final dir = Directory.systemTemp.createTempSync('rx_sources_');
+    addTearDown(() {
+      try {
+        dir.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    final photo = File('${dir.path}/page1.jpg')..writeAsBytesSync([1, 2, 3]);
+    const picker = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final asked = <String>[];
+    messenger.setMockMethodCallHandler(picker, (call) async {
+      asked.add(call.method);
+      return call.method == 'pickImage' ? photo.path : null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+    final files = _NoFiles();
+    FilePicker.platform = files;
+
+    await _pump(tester, ScannerPage(initialAppointment: _apt()));
+    // No page yet: the area is the camera, the other two are below it.
+    await tester.tap(find.text('Gallery'));
+    await tester.pump();
+    expect(asked, ['pickMultiImage']);
+    await tester.tap(find.text('Choose File'));
+    await tester.pump();
+    expect(files.asked, 1);
+    expect(find.text('Add page'), findsNothing);
+    await _addPhoto(tester);
+    expect(asked, ['pickMultiImage', 'pickImage']);
+    expect(find.text('1/5 pages'), findsOneWidget);
+    expect(find.text('Take a photo of the prescription'), findsNothing);
+
+    // With a page listed, "Add page" offers the same three.
+    Future<void> add(String source) async {
+      await tester.tap(find.text('Add page'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      for (final label in ['Camera', 'Gallery', 'Choose File']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      await tester.tap(find.text(source));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    await add('Gallery');
+    expect(asked.last, 'pickMultiImage');
+    await add('Choose File');
+    expect(files.asked, 2);
+
+    // Removing is easy to hit; the last page gone, the area is back.
+    final remove = find
+        .ancestor(
+            of: find.byIcon(Icons.close),
+            matching: find.byType(GestureDetector))
+        .first;
+    expect(tester.getSize(remove), const Size(48, 48));
+    await tester.tap(remove);
+    await tester.pump();
+    expect(find.text('0/5 pages'), findsOneWidget);
+    expect(find.text('Take a photo of the prescription'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -308,7 +407,7 @@ void main() {
 
     await _pump(tester, ScannerPage(initialAppointment: _apt()));
     await tester.runAsync(() async {
-      await tester.tap(find.text('Camera').first);
+      await tester.tap(find.text('Take a photo of the prescription'));
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await tester.pump();
@@ -318,14 +417,14 @@ void main() {
     await tester.runAsync(() async {
       await tester.tap(find.byKey(const ValueKey('photo-review-use')));
       for (var i = 0;
-          i < 50 && find.text('Add page').evaluate().length != 4;
+          i < 50 && find.text('1/5 pages').evaluate().isEmpty;
           i++) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
         await tester.pump();
       }
     });
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Add page'), findsNWidgets(4),
+    expect(find.text('1/5 pages'), findsOneWidget,
         reason: 'the page is listed');
     final saved = img.decodeJpg(photo.readAsBytesSync())!;
     expect((saved.width, saved.height), (2, 4));
@@ -346,5 +445,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(repo.uploads, 0);
     expect(repo.completed['a1'], 'COMPLETED_WITH_RX');
+  });
+
+  testWidgets('the sent tick waits for the server', (tester) async {
+    final repo = await _pump(tester, ScannerPage(initialAppointment: _apt()),
+        serverPages: 1);
+    repo.refuseComplete = true;
+    await tester.tap(find.text('Finish Dispatch'));
+    await tester.pumpAndSettle();
+    expect(find.text('Prescription Submitted!'), findsNothing);
+    expect(find.byType(SuccessTick), findsNothing);
+
+    repo.refuseComplete = false;
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+    await tester.tap(find.text('Finish Dispatch'));
+    await tester.pumpAndSettle();
+    expect(repo.completed['a1'], 'COMPLETED_WITH_RX');
+    expect(find.text('Prescription Submitted!'), findsOneWidget);
+    expect(find.byType(SuccessTick), findsOneWidget);
   });
 }

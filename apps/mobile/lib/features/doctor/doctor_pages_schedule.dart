@@ -273,7 +273,9 @@ class _ScheduleState extends State<SchedulePage> {
   /// recorded as missed, it no longer counts even if its slot time is not over.
   bool _stillToSee(DoctorState s, SlotDto slot, DateTime now) {
     final a = _matchingAppointment(s, slot);
-    if (a?.status == 'IN_CONSULTATION') return true;
+    if (a?.status == 'IN_CONSULTATION') {
+      return a!.consultationRecoveryState != 'NEEDS_REVIEW';
+    }
     return slot.end != null &&
         slot.end!.isAfter(now) &&
         (a == null ||
@@ -722,8 +724,7 @@ class _SlotLegend extends StatelessWidget {
             decoration: BoxDecoration(
                 color: color,
                 borderRadius: BorderRadius.circular(3),
-                border:
-                    Border.all(color: Colors.black.withValues(alpha: .04)))),
+                border: Border.all(color: context.care.muted))),
         const SizedBox(width: 8),
         Text(label,
             style: TextStyle(
@@ -810,11 +811,13 @@ class _ScheduleSlotCard extends StatelessWidget {
     final now = kenyaTime(DateTime.now());
     final blocked = slot.status == 'BLOCKED';
     final booked = slot.status == 'BOOKED';
+    // One that runs over its slot time is still in progress.
     final live = booked &&
-        slot.start != null &&
-        slot.end != null &&
-        now.isAfter(slot.start!) &&
-        now.isBefore(slot.end!);
+        (appointment?.status == 'IN_CONSULTATION' ||
+            slot.start != null &&
+                slot.end != null &&
+                now.isAfter(slot.start!) &&
+                now.isBefore(slot.end!));
     final past = slot.end != null && !slot.end!.isAfter(now);
     final done =
         booked && (appointment?.status == 'COMPLETED' || (past && !live));

@@ -265,7 +265,15 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
         appBar: _controller.state == CallScreenState.connected ||
                 _controller.state == CallScreenState.reconnecting
             ? null
-            : AppBar(title: const Text('Consultation call')),
+            : AppBar(
+                // White on the call's black page, in every theme.
+                backgroundColor: Colors.black,
+                foregroundColor: Colors.white,
+                titleTextStyle: Theme.of(context)
+                    .appBarTheme
+                    .titleTextStyle
+                    ?.copyWith(color: Colors.white),
+                title: const Text('Consultation call')),
         body: _buildBody(context),
       ),
     );

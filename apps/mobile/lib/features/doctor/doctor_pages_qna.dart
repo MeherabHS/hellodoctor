@@ -11,11 +11,13 @@ const _qnaSuggestions = <_QnaSuggestion>[
   (
     label: 'How PrEP works',
     text: 'PrEP is medicine that people who do not have HIV take to prevent '
-        'it. It works very well when taken as prescribed. You need an HIV '
-        'test before starting and regular tests, usually every 3 months, '
-        'while using it. PrEP does not prevent other STIs or pregnancy, so '
-        'condoms still help. A clinic can help you choose the option that '
-        'suits you.',
+        'it. It works very well when taken as prescribed. Protection takes '
+        'several days of daily tablets to build up, so use condoms until '
+        'your clinic says you are covered. You need an HIV test before '
+        'starting and regular tests, usually every 3 months, while using '
+        'it. PrEP does not prevent other STIs or pregnancy, so condoms '
+        'still help. A clinic can help you choose the option that suits '
+        'you.',
     keywords: 'prep prevent prevention protect',
   ),
   (
@@ -30,10 +32,11 @@ const _qnaSuggestions = <_QnaSuggestion>[
   (
     label: 'HIV testing',
     text: 'A test is the only way to know your HIV status. If you may have '
-        'been exposed, test now and again after 3 months, because a very '
-        'recent infection may not show yet. If you have ongoing risk, test '
-        'every 3 months; otherwise test once a year. Testing is private, and '
-        'support is available whatever the result.',
+        'been exposed in the last 72 hours, go to a clinic now and ask for '
+        'PEP, which can prevent HIV. Test now and again after 3 months, '
+        'because a very recent infection may not show yet. If you have '
+        'ongoing risk, test every 3 months; otherwise test once a year. '
+        'Testing is private, and support is available whatever the result.',
     keywords: 'test tested testing status results window',
   ),
   (
@@ -43,7 +46,8 @@ const _qnaSuggestions = <_QnaSuggestion>[
         'as soon as possible and is taken every day for 28 days. You will '
         'need an HIV test before and after. If you may be exposed often, ask '
         'about PrEP.',
-    keywords: 'pep exposed exposure condom broke burst rape emergency hours',
+    keywords: 'pep exposed exposure condom broke burst rape raped unprotected '
+        'assault assaulted emergency hours',
   ),
   (
     label: 'Undetectable (U=U)',
@@ -58,9 +62,11 @@ const _qnaSuggestions = <_QnaSuggestion>[
     label: 'Missed a dose',
     text: 'If you miss a dose, take it as soon as you remember, unless it is '
         'almost time for the next one. Do not take a double dose. A daily '
-        'alarm or the reminders in this app can help. If you often miss '
-        'doses, or have missed several days, talk to your clinic before '
-        'continuing.',
+        'alarm or the reminders in this app can help. If you take ART and '
+        'have missed several days, do not wait: take your next dose and '
+        'contact your clinic the same day. If you take PrEP and have missed '
+        'several days, use condoms and ask your clinic about an HIV test '
+        'before you restart.',
     keywords: 'miss missed forgot forget dose late',
   ),
   (
@@ -74,12 +80,15 @@ const _qnaSuggestions = <_QnaSuggestion>[
 ];
 
 /// The suggestions that share a whole word with [question] first, then the
-/// others; both in the order above.
+/// others; both in the order above. PEP leads whenever it fits: it only works
+/// within 72 hours.
 List<_QnaSuggestion> _qnaSuggestionsFor(String question) {
   final words = question.toLowerCase().split(RegExp(r'[^a-z0-9]+')).toSet();
   bool fits(_QnaSuggestion s) => s.keywords.split(' ').any(words.contains);
+  bool urgent(_QnaSuggestion s) => s.label.startsWith('PEP') && fits(s);
   return [
-    ..._qnaSuggestions.where(fits),
+    ..._qnaSuggestions.where(urgent),
+    ..._qnaSuggestions.where((s) => fits(s) && !urgent(s)),
     ..._qnaSuggestions.where((s) => !fits(s)),
   ];
 }
@@ -230,6 +239,7 @@ class QnaPage extends StatefulWidget {
 }
 
 class _QnaPageState extends State<QnaPage> {
+  final _drafts = <String, String>{};
   static const _filters = ['OPEN', 'ANSWERED', 'ALL'];
   String filter = 'OPEN';
   @override
@@ -318,7 +328,8 @@ class _QnaPageState extends State<QnaPage> {
                                                   child: q.status == 'OPEN'
                                                       ? _QnaOpenCard(
                                                           key: ValueKey(q.id),
-                                                          question: q)
+                                                          question: q,
+                                                          drafts: _drafts)
                                                       : _QnaAnsweredCard(
                                                           question: q)))
                                       ]))
@@ -359,8 +370,11 @@ class _QnaEmpty extends StatelessWidget {
 }
 
 class _QnaOpenCard extends StatefulWidget {
-  const _QnaOpenCard({super.key, required this.question});
+  const _QnaOpenCard({super.key, required this.question, required this.drafts});
   final QnaDto question;
+
+  /// Unpublished text by question, so changing tabs does not lose it.
+  final Map<String, String> drafts;
   @override
   State<_QnaOpenCard> createState() => _QnaOpenCardState();
 }
@@ -396,7 +410,10 @@ class _QnaAnsweredCard extends StatelessWidget {
 
 class _QnaOpenCardState extends State<_QnaOpenCard> {
   static const _maxLength = 2000;
-  final controller = TextEditingController();
+  late final controller =
+      TextEditingController(text: widget.drafts[widget.question.id])
+        ..addListener(
+            () => widget.drafts[widget.question.id] = controller.text);
   late final suggestions = _qnaSuggestionsFor(widget.question.question);
 
   /// [answerPublished] also when another doctor answered first; [ownAnswer]
@@ -420,6 +437,7 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
     setState(() => publishing = true);
     try {
       await cubit.repo.answer(widget.question.id, text);
+      widget.drafts.remove(widget.question.id);
       if (mounted) setState(() => answerPublished = ownAnswer = true);
       await cubit.refreshQuestions();
       if (messenger.mounted) {
@@ -482,8 +500,10 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
                 SuccessTick(color: c.care.primaryInk, size: 28),
                 const SizedBox(width: 10)
               ],
-              const Expanded(
-                  child: Text('This question has already been answered.'))
+              Expanded(
+                  child: Text(ownAnswer
+                      ? 'Your answer is published.'
+                      : 'This question has already been answered.'))
             ]),
             TextButton(
                 onPressed: c.read<DoctorCubit>().refreshQuestions,

@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
+import 'package:hellodoctor_mobile/core/theme/tokens.dart';
 import 'package:hellodoctor_mobile/core/time/server_clock.dart';
+import 'package:hellodoctor_mobile/core/widgets/glass.dart';
+import 'package:hellodoctor_mobile/core/widgets/motion.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_cubit.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_models.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_pages.dart';
@@ -14,9 +17,12 @@ import 'package:hellodoctor_mobile/features/notifications/notification_repositor
 
 import 'doctor_cubit_test.dart' show StubDoctorRepository;
 
-// Smart Rx redesign (2026-11-24, docs/design/doctor-ui/smart-rx-dispatch-flow.png):
-// pick a consultation (All / Live / Late Rx / Locked), then capture and
-// dispatch. The rules are unchanged: a prescription decision is final.
+// Prescriptions (redesigned 2026-12-24): choose a patient (All / Awaiting Rx /
+// Locked), then photograph and dispatch. The rules are unchanged: a
+// prescription decision is final.
+
+const _step1 = 'Step 1 of 2 • Choose the patient';
+const _step2 = 'Step 2 of 2 • Add the prescription photos';
 
 class _QuietNotifications extends NotificationCubit {
   _QuietNotifications(super.repo);
@@ -59,17 +65,24 @@ final _queue = [
       completed: _now.subtract(const Duration(days: 5))),
 ];
 
+/// [pending] leaves the first load under way until the test completes it.
 Future<void> _pump(WidgetTester tester, Widget home,
-    {Size size = const Size(412, 1800)}) async {
+    {Size size = const Size(412, 1800),
+    double textScale = 1,
+    bool dark = false,
+    List<AppointmentDto>? queue,
+    Completer<List<AppointmentDto>>? pending}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   final repo = StubDoctorRepository()
-    ..queueResponse = (Completer<List<AppointmentDto>>()..complete(_queue));
+    ..queueResponse = pending ??
+        (Completer<List<AppointmentDto>>()..complete(queue ?? _queue));
   final cubit = DoctorCubit(repo);
   addTearDown(cubit.close);
-  await cubit.loadAll();
+  final load = cubit.loadAll();
+  if (pending == null) await load;
   final notifications =
       _QuietNotifications(NotificationRepository(ApiClient(dio: Dio())));
   addTearDown(notifications.close);
@@ -79,6 +92,13 @@ Future<void> _pump(WidgetTester tester, Widget home,
         BlocProvider<NotificationCubit>.value(value: notifications),
       ],
       child: MaterialApp(
+          theme: dark
+              ? DoctorTokens.doctorDarkTheme()
+              : DoctorTokens.doctorTheme(),
+          builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(textScale)),
+              child: child!),
           home: Builder(
               builder: (c) => Scaffold(
                   body: Center(
@@ -87,6 +107,20 @@ Future<void> _pump(WidgetTester tester, Widget home,
                               c, MaterialPageRoute(builder: (_) => home)),
                           child: const Text('origin'))))))));
   await tester.tap(find.text('origin'));
+  if (pending == null) {
+    await tester.pumpAndSettle();
+  } else {
+    // The loading placeholders move until the list arrives.
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+  }
+}
+
+/// Chooses Sarah's consultation and opens the photos step.
+Future<void> _continueWithSarah(WidgetTester tester) async {
+  await tester.tap(find.text('Sarah Nditiru'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
   await tester.pumpAndSettle();
 }
 
@@ -140,7 +174,9 @@ void main() {
   testWidgets('picker: filters, locked rows and Continue', (tester) async {
     await _pump(tester, const ScannerPage());
     expect(tester.takeException(), isNull);
-    expect(find.text('Select Consultation'), findsOneWidget);
+    expect(find.text('Prescriptions'), findsOneWidget);
+    expect(find.text(_step1), findsOneWidget);
+    expect(find.byTooltip('Past prescriptions'), findsOneWidget);
     expect(find.text('All (2)'), findsOneWidget);
     expect(find.text('Awaiting Rx (1)'), findsOneWidget);
     expect(find.text('Locked (1)'), findsOneWidget);
@@ -196,11 +232,16 @@ void main() {
     expect(continueButton().onPressed, isNotNull);
     await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
     await tester.pumpAndSettle();
-    expect(find.text('Capture Pages (Max 5)'), findsOneWidget);
-    expect(find.text('#AM-sn'), findsOneWidget);
+    expect(find.text('Prescription'), findsOneWidget);
+    expect(find.text(_step2), findsOneWidget);
+    expect(find.text('Dr. Test Doctor'), findsOneWidget);
+    expect(find.text('KMPDC Reg. No. 12345'), findsOneWidget);
+    expect(find.text('Appointment #AM-sn'), findsOneWidget);
     expect(find.text('Patient Case History'), findsOneWidget);
-    expect(find.text('Add page'), findsNWidgets(5));
     expect(find.text('0/5 pages'), findsOneWidget);
+    expect(find.text('Handwritten Rx only'), findsOneWidget);
+    expect(find.text('Changing consultation clears pages and notes.'),
+        findsOneWidget);
     expect(find.text('Dispatch Prescription to Patient'), findsOneWidget);
     expect(
         find.text(
@@ -215,14 +256,97 @@ void main() {
     // Back returns to the picker (pages and notes cleared), not to origin.
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(find.text('Select Consultation'), findsOneWidget);
+    expect(find.text(_step1), findsOneWidget);
     expect(find.text('origin'), findsNothing);
+  });
+
+  // The box used to come back empty while the list was still filtered.
+  testWidgets('the search box and the list agree after coming back',
+      (tester) async {
+    await _pump(tester, const ScannerPage());
+    await tester.enterText(find.byKey(const ValueKey('rx-search')), 'sarah');
+    await tester.pumpAndSettle();
+    await _continueWithSarah(tester);
+    expect(find.text(_step2), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    final box =
+        tester.widget<TextField>(find.byKey(const ValueKey('rx-search')));
+    expect(box.controller!.text, 'sarah');
+    expect(find.text('All (1)'), findsOneWidget);
+    expect(find.text('David Kimani'), findsNothing);
+    // Clearing the box brings everyone back.
+    await tester.enterText(find.byKey(const ValueKey('rx-search')), '');
+    await tester.pumpAndSettle();
+    expect(find.text('David Kimani'), findsOneWidget);
+  });
+
+  testWidgets('the first load shows placeholders, not an empty list',
+      (tester) async {
+    final load = Completer<List<AppointmentDto>>();
+    await _pump(tester, const ScannerPage(), pending: load);
+    expect(find.byType(Skeleton), findsOneWidget);
+    expect(find.text('No consultations here.'), findsNothing);
+    load.complete(_queue);
+    await tester.pumpAndSettle();
+    expect(find.byType(Skeleton), findsNothing);
+    expect(find.text('Sarah Nditiru'), findsOneWidget);
+  });
+
+  testWidgets('with nothing to choose there is no Continue', (tester) async {
+    // Only consultations that are not completed.
+    await _pump(tester, const ScannerPage(), queue: _queue.sublist(0, 3));
+    expect(find.text('No consultations here.'), findsOneWidget);
+    expect(find.text('Past prescriptions'), findsOneWidget);
+    expect(find.text('Continue'), findsNothing);
+    expect(find.byKey(const ValueKey('rx-search')), findsNothing);
+  });
+
+  testWidgets('a sent prescription alone cannot be continued with',
+      (tester) async {
+    await _pump(tester, const ScannerPage(), queue: [_queue[4]]);
+    expect(find.text('David Kimani'), findsOneWidget);
+    expect(find.text('Sent. Tap to add a correction note.'), findsOneWidget);
+    expect(find.text('Continue'), findsNothing);
+  });
+
+  testWidgets('choosing a card does not change its size', (tester) async {
+    await _pump(tester, const ScannerPage());
+    final card = find.ancestor(
+        of: find.text('Sarah Nditiru'), matching: find.byType(GlassCard));
+    final before = tester.getSize(card);
+    expect(find.byIcon(Icons.check), findsNothing);
+    await tester.tap(find.text('Sarah Nditiru'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(tester.getSize(card), before);
+  });
+
+  testWidgets('the minute refresh does not replay the list entrance',
+      (tester) async {
+    await _pump(tester, const ScannerPage());
+    // Another consultation finishes; it is listed above Sarah's.
+    _queue.add(_apt('gw', 'Grace Wanjiru', 'COMPLETED',
+        outcome: 'REFERRED',
+        completed: _now.subtract(const Duration(hours: 1)),
+        start: _now.subtract(const Duration(hours: 2))));
+    addTearDown(_queue.removeLast);
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pump();
+    expect(find.text('Grace Wanjiru'), findsOneWidget);
+    final row = tester.widget<FadeTransition>(find
+        .ancestor(
+            of: find.text('Sarah Nditiru'),
+            matching: find.byType(FadeTransition))
+        .first);
+    expect(row.opacity.value, 1);
+    await tester.pumpAndSettle();
   });
 
   testWidgets('dispatching with no pages asks for a page first',
       (tester) async {
     await _pump(tester, ScannerPage(initialAppointment: _queue[0]));
-    expect(find.text('Capture Pages (Max 5)'), findsOneWidget,
+    expect(find.text(_step2), findsOneWidget,
         reason: 'opened for one consultation: straight to capture');
     await tester.tap(find.text('Dispatch Prescription to Patient'));
     await tester.pump();
@@ -302,17 +426,17 @@ void main() {
         find.text(
             'A prescription for Peter Kariuki can be sent once the consultation has started.'),
         findsOneWidget);
-    expect(find.text('Capture Pages (Max 5)'), findsNothing);
+    expect(find.text(_step1), findsOneWidget);
+    expect(find.text(_step2), findsNothing);
   });
 
   for (final size in const [Size(320, 568), Size(412, 915)]) {
     testWidgets('both steps lay out without overflow at $size', (tester) async {
       await _pump(tester, const ScannerPage(), size: size);
       expect(tester.takeException(), isNull);
-      // Centre the row (clear of the fixed Continue bar) before tapping.
-      await tester.runAsync(() => Scrollable.ensureVisible(
-          tester.element(find.text('Sarah Nditiru')),
-          alignment: .5));
+      // Below the fold on small phones: scroll down like a doctor would.
+      await tester.scrollUntilVisible(find.text('Sarah Nditiru'), 100,
+          scrollable: find.byType(Scrollable).first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sarah Nditiru'));
       await tester.pump();
@@ -320,11 +444,53 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('Patient Case History'), findsOneWidget);
-      // Below the fold on small phones: scroll down like a doctor would.
-      await tester.scrollUntilVisible(find.text('Add page').last, 200,
+      await tester.scrollUntilVisible(find.text('Choose File'), 200,
           scrollable: find.byType(Scrollable).first);
       expect(tester.takeException(), isNull);
-      expect(find.text('Capture Pages (Max 5)'), findsOneWidget);
+      expect(find.text('Prescription photos'), findsOneWidget);
+    });
+  }
+
+  for (final dark in [false, true]) {
+    testWidgets(
+        'both steps fit very large text and the keyboard '
+        '(${dark ? 'dark' : 'light'})', (tester) async {
+      await _pump(tester, const ScannerPage(),
+          size: const Size(360, 640), textScale: 2, dark: dark);
+      final page = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(find.text('Sarah Nditiru'), 200,
+          scrollable: page);
+      await tester.pumpAndSettle();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Sarah Nditiru'));
+      await tester.pumpAndSettle();
+      await _continueWithSarah(tester);
+      expect(find.text(_step2), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('rx-advice')));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the summary fits very large text (${dark ? 'dark' : 'light'})',
+        (tester) async {
+      await _pump(
+          tester,
+          Scaffold(
+              body: rxSubmittedPreview(
+                  patient: 'Sarah Nditiru', pages: 2, at: DateTime.now())),
+          size: const Size(360, 640),
+          textScale: 2,
+          dark: dark);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Prescription Submitted!'), findsOneWidget);
     });
   }
 }

@@ -266,6 +266,8 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
                   else ...[
                     if (tab == 0)
                       AnimatedSize(
+                          // Keeps its place when the search field opens.
+                          key: const ValueKey('peer-requests-banner'),
                           // 1 ms, not zero: ending at once would ask for a
                           // new layout during its own.
                           duration: Duration(

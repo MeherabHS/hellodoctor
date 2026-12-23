@@ -261,8 +261,10 @@ class HomePage extends StatelessWidget {
                           offline: s.offline,
                           refreshing: s.refreshing,
                           lastUpdated: null),
-                      if (s.error != null)
-                        InlineError(s.error!, onRetry: cubit.loadAll),
+                      // Always takes this place, so the cards below stay put.
+                      s.error != null
+                          ? InlineError(s.error!, onRetry: cubit.loadAll)
+                          : const SizedBox.shrink(),
                       Padding(
                           padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
                           child: GlassCard(
@@ -512,15 +514,28 @@ class AppointmentsPage extends StatefulWidget {
 class _AppointmentsState extends State<AppointmentsPage> {
   int tab = 0;
 
-  /// The consultation under way, else the next one today still to be seen.
+  /// The consultation under way, else the next one today still to be seen,
+  /// else a late one whose room is still open.
   static AppointmentDto? _next(List<AppointmentDto> today, DateTime now) {
     for (final a in today) {
-      if (a.status == 'IN_CONSULTATION') return a;
+      // One interrupted for review can no longer be rejoined.
+      if (a.status == 'IN_CONSULTATION' &&
+          a.consultationRecoveryState != 'NEEDS_REVIEW') {
+        return a;
+      }
     }
     for (final a in today) {
       if (_open.contains(a.status) &&
           !a.isMissed &&
           (a.end == null || a.end!.isAfter(now))) {
+        return a;
+      }
+    }
+    for (final a in today) {
+      if (_open.contains(a.status) &&
+          !a.isMissed &&
+          !a.isChat &&
+          !a.joinBlocked) {
         return a;
       }
     }
@@ -689,6 +704,9 @@ class _NextConsultation extends StatelessWidget {
     if (a.status == 'IN_CONSULTATION') return 'In progress';
     final minutes = a.start?.difference(DateTime.now()).inMinutes;
     if (minutes == null) return 'Next patient';
+    if (a.end != null && !a.end!.isAfter(DateTime.now())) {
+      return 'Late • room still open';
+    }
     if (minutes <= 0) return 'Starting now';
     if (minutes < 60) return 'Next patient • in $minutes min';
     return 'Next patient • at ${_clock(a.start!)}';
