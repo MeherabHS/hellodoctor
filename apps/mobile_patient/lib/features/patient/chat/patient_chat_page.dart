@@ -620,7 +620,7 @@ const _avatarPalette = <(Color, Color)>[
   (Color(0xFFFEE2E2), Color(0xFFDC2626)),
   (Color(0xFFF3E8FF), Color(0xFF7E22CE)),
   (Color(0xFFFEF3C7), Color(0xFFB45309)),
-  (Color(0xFFECFDF5), Color(0xFF059669)),
+  (Color(0xFFECFDF5), Color(0xFF047857)),
   (Color(0xFFEFF6FF), Color(0xFF2563EB)),
 ];
 (Color, Color) _avatarColors(String seed) {

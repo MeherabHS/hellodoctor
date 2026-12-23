@@ -17,6 +17,7 @@ abstract final class PatientTokens {
   static const surface = Colors.white;
   static const surfaceSubtle = Color(0xFFF1F5F3);
   static const surfaceAlt = Color(0xFFEEF4F1);
+
   /// Buttons, links and active pills. Darker than the reference's #009A73,
   /// on which white text read at 3.6:1 (product owner, 2026-12-24).
   static const primary = Color(0xFF00765A);

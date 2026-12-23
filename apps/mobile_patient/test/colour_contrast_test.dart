@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile_patient/core/theme/patient_glass.dart';
 import 'package:hellodoctor_mobile_patient/core/theme/tokens.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/auth_scene.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/facilities/facility_widgets.dart';
 
 double contrast(Color a, Color b) {
   final (x, y) = (a.computeLuminance(), b.computeLuminance());
@@ -20,6 +21,7 @@ void main() {
       AuthColors.buttonTop,
       AuthColors.buttonBottom,
       AuthColors.resetButton,
+      FacColors.chipOn,
     ]) {
       expect(contrast(Colors.white, green), greaterThanOrEqualTo(4.5));
     }
@@ -36,7 +38,13 @@ void main() {
       PatientTokens.mintCard,
       PatientTokens.amberCard,
     ]) {
-      for (final ink in [PatientTokens.primary, PatientTokens.textSub]) {
+      for (final ink in [
+        PatientTokens.primary,
+        PatientTokens.textSub,
+        AuthColors.link,
+        FacColors.open,
+        FacColors.muted,
+      ]) {
         expect(contrast(ink, behind), greaterThanOrEqualTo(4.5),
             reason: '$ink on $behind');
       }

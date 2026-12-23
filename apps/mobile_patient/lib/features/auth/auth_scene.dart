@@ -143,7 +143,7 @@ abstract final class AuthColors {
   static const title = Color(0xFF0B3D33);
   static const label = Color(0xFF0A4A3C);
   static const body = Color(0xFF3C5A52);
-  static const link = Color(0xFF0A7D5F);
+  static const link = Color(0xFF00684F);
   static const buttonTop = Color(0xFF008562);
   static const buttonBottom = Color(0xFF00765A);
   static const darkCard = Color(0xFF065041);
