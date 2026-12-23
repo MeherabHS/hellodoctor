@@ -32,12 +32,25 @@ permissions:
   contents: read
 
 jobs:
-  migrate-and-test:
-    name: Apply migrations to a fresh Postgres and run the backend test suite
+  # The suite runs on five machines at once (product owner, 2026-12-23: one
+  # machine took ~53 minutes). "checks" runs the format, lint, unit and
+  # production-upgrade steps; each API part runs every fourth test of the
+  # sorted list, still one at a time against its own Postgres and Redis. The
+  # job below with the original name passes only when all five passed, so
+  # the image-publish gate and branch rules see the same check as before.
+  backend-suite:
+    name: Backend suite (${{ matrix.part.name }})
     runs-on: ubuntu-latest
-    # ~13 min to compile plus ~35 min of tests (640 tests, single-threaded);
-    # 50 minutes cancelled busy runs that would have passed.
-    timeout-minutes: 75
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { id: checks, name: "format, lint, unit tests, upgrade" }
+          - { id: "1", name: "API tests 1 of 4" }
+          - { id: "2", name: "API tests 2 of 4" }
+          - { id: "3", name: "API tests 3 of 4" }
+          - { id: "4", name: "API tests 4 of 4" }
 
     services:
       postgres:
@@ -103,6 +116,7 @@ jobs:
           fetch-depth: 0
 
       - name: Migration immutability guard (applied migrations never change)
+        if: matrix.part.id == 'checks'
         # SQLx refuses to start when an applied migration's bytes change
         # (VersionMismatch); a comment-only edit did exactly that in
         # production on 2026-12-14. Fails before anything is compiled.
@@ -134,10 +148,12 @@ jobs:
           echo "TOTP_ENCRYPTION_KEY_B64=$key" >> "$GITHUB_ENV"
 
       - name: cargo fmt --check
+        if: matrix.part.id == 'checks'
         working-directory: services/backend
         run: cargo fmt --all -- --check
 
       - name: cargo clippy -- -D warnings
+        if: matrix.part.id == 'checks'
         # docs/SYSTEM_POLICY.md documents this as the project's lint gate, but nothing
         # in CI actually ran it before this — a plain cargo build/test only
         # ever treats lint-level issues (including the rust_2024_compatibility
@@ -148,10 +164,12 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: cargo check --all-targets
+        if: matrix.part.id == 'checks'
         working-directory: services/backend
         run: cargo check --all-targets --locked
 
       - name: cargo test --lib (unit tests, no database)
+        if: matrix.part.id == 'checks'
         # --locked: fails closed if this resolves a dependency graph that
         # differs from the committed Cargo.lock, instead of silently
         # re-resolving — the same lockfile cargo-audit scans in
@@ -160,6 +178,7 @@ jobs:
         run: cargo test --lib --locked
 
       - name: Incremental upgrade from the production schema
+        if: matrix.part.id == 'checks'
         # The api_tests suite only ever migrates empty databases. This replays
         # the migrations production applied (PRODUCTION_BASELINE_REVISION),
         # adds data, checks SQLx's checksum rule and upgrades with this build.
@@ -178,6 +197,7 @@ jobs:
           MIGRATION_BASELINE_DIR="${baseline}" cargo test --test migration_upgrade --locked -- --nocapture
 
       - name: Bootstrap the disposable test-Redis fixture ownership marker
+        if: matrix.part.id != 'checks'
         # One-time safety handshake `reset_owned_redis` requires before it
         # will ever FLUSHDB this fixture — see the comment on the Redis
         # service above. Never touches the real dev Redis (there isn't one
@@ -188,12 +208,43 @@ jobs:
           sudo apt-get update -y && sudo apt-get install -y redis-tools argon2 postgresql-client
           redis-cli -h 127.0.0.1 -p 16380 -n 14 SET hd:test-fixture:owner "final-remediation-ci"
 
-      - name: cargo test --test api_tests (every migration applied fresh, real HTTP against it)
+      - name: cargo test --test api_tests, part ${{ matrix.part.id }} of 4 (every migration applied fresh, real HTTP against it)
+        if: matrix.part.id != 'checks'
         working-directory: services/backend
         # Single-threaded — see the warning comment at the top of
         # tests/api_tests.rs: the five capability roles are cluster-wide
         # Postgres objects, so parallel test threads race on shared
         # pg_authid catalog rows across the one Postgres service container.
+        # Each part has its own Postgres and Redis and runs every fourth test
+        # of the sorted list, so every test runs in exactly one part.
         env:
           PLAY_REVIEW_PROVISION_TEST: "1"
-        run: timeout 55m cargo test --test api_tests --locked -- --test-threads=1
+          PART: ${{ matrix.part.id }}
+        run: |
+          set -euo pipefail
+          cargo test --test api_tests --locked --no-run
+          mapfile -t all < <(cargo test --test api_tests --locked -- --list --format terse | sed -n 's/: test$//p' | sort)
+          mine=()
+          for i in "${!all[@]}"; do
+            if [ $(( i % 4 + 1 )) -eq "${PART}" ]; then mine+=("${all[$i]}"); fi
+          done
+          echo "part ${PART} of 4: ${#mine[@]} of ${#all[@]} tests"
+          [ "${#mine[@]}" -gt 0 ]
+          timeout 40m cargo test --test api_tests --locked -- --test-threads=1 --exact "${mine[@]}"
+
+  # The check the image-publish gate (.github/scripts/verify_required_checks.py)
+  # and branch rules require, by this exact name: green only when every part
+  # above passed.
+  migrate-and-test:
+    name: Apply migrations to a fresh Postgres and run the backend test suite
+    needs: backend-suite
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part of the backend suite passed
+        env:
+          RESULT: ${{ needs.backend-suite.result }}
+        run: |
+          echo "backend suite: ${RESULT}"
+          [ "${RESULT}" = "success" ]
