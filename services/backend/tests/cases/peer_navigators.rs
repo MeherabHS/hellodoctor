@@ -2683,3 +2683,66 @@ async fn a_peer_photo_with_an_invalid_key_leaves_nothing_stored(pool: PgPool) {
     let stored = test_object_storage().list(Some(&prefix)).count().await;
     assert_eq!(stored, 0, "no photo is left in storage");
 }
+
+// Bug audit backend services S-3 (2026-12-23): one person joining a support
+// call early and leaving started the empty-room grace period, and the sweep
+// then ended the call before the other person had joined.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_lone_early_peer_call_join_does_not_end_the_call(pool: PgPool) {
+    use hellodoctor_backend::services::agora_token_service::derive_uid;
+    use hellodoctor_backend::services::peer_call_service::PeerCallService;
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let (peer, _peer_id, slots) =
+        approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220101", 1).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let request = json_body(
+        post(
+            &app,
+            "/api/v1/peer-requests",
+            Some(&patient),
+            &serde_json::json!({"slot_id": slots[0], "support_type": "CALL", "topic": "Talking things through"}),
+        )
+        .await,
+    )
+    .await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    post(
+        &app,
+        &format!("/api/v1/peer/requests/{request}/accept"),
+        Some(&peer),
+        &serde_json::json!({}),
+    )
+    .await;
+    let call_token = json_body(
+        post(
+            &app,
+            &format!("/api/v1/peer-requests/{request}/rtc-token"),
+            Some(&patient),
+            &serde_json::json!({}),
+        )
+        .await,
+    )
+    .await;
+    let channel = call_token["data"]["channel_name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let patient_uid = derive_uid(&channel, uid(PATIENT_USER_ID).into());
+    assert!(peer_presence(&state, &channel, patient_uid, "lone-1", true, 1).await);
+    assert!(peer_presence(&state, &channel, patient_uid, "lone-2", false, 2).await);
+    let (status, recovery): (String, String) = sqlx::query_as(
+        "SELECT status, recovery_state FROM peer_call_sessions WHERE channel_name=$1",
+    )
+    .bind(&channel)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "ACTIVE");
+    assert_eq!(recovery, "NONE");
+    assert_eq!(
+        PeerCallService::expire_empty_rooms(&state).await.unwrap(),
+        0
+    );
+}

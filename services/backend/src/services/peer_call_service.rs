@@ -228,16 +228,32 @@ impl PeerCallService {
         let query = if role == "PATIENT" {
             "UPDATE peer_call_sessions
                 SET patient_present = $2, patient_presence_sequence = $3,
-                    recovery_state = CASE WHEN $2 OR peer_present THEN 'NONE' ELSE 'GRACE_PERIOD' END,
-                    empty_room_deadline = CASE WHEN $2 OR peer_present THEN NULL ELSE clock_timestamp() + $4 * interval '1 second' END,
+                    connected_at = CASE WHEN $2 AND peer_present
+                                        THEN COALESCE(connected_at, clock_timestamp()) ELSE connected_at END,
+                    recovery_state = CASE WHEN $2 OR peer_present THEN 'NONE'
+                                          WHEN connected_at IS NULL OR status NOT IN ('INITIALIZED', 'ACTIVE')
+                                          THEN recovery_state
+                                          ELSE 'GRACE_PERIOD' END,
+                    empty_room_deadline = CASE WHEN $2 OR peer_present THEN NULL
+                                               WHEN connected_at IS NULL OR status NOT IN ('INITIALIZED', 'ACTIVE')
+                                               THEN empty_room_deadline
+                                               ELSE clock_timestamp() + $4 * interval '1 second' END,
                     status = CASE WHEN $2 AND status = 'INITIALIZED' THEN 'ACTIVE' ELSE status END,
                     started_at = CASE WHEN $2 THEN COALESCE(started_at, clock_timestamp()) ELSE started_at END
               WHERE request_id = $1"
         } else {
             "UPDATE peer_call_sessions
                 SET peer_present = $2, peer_presence_sequence = $3,
-                    recovery_state = CASE WHEN $2 OR patient_present THEN 'NONE' ELSE 'GRACE_PERIOD' END,
-                    empty_room_deadline = CASE WHEN $2 OR patient_present THEN NULL ELSE clock_timestamp() + $4 * interval '1 second' END,
+                    connected_at = CASE WHEN $2 AND patient_present
+                                        THEN COALESCE(connected_at, clock_timestamp()) ELSE connected_at END,
+                    recovery_state = CASE WHEN $2 OR patient_present THEN 'NONE'
+                                          WHEN connected_at IS NULL OR status NOT IN ('INITIALIZED', 'ACTIVE')
+                                          THEN recovery_state
+                                          ELSE 'GRACE_PERIOD' END,
+                    empty_room_deadline = CASE WHEN $2 OR patient_present THEN NULL
+                                               WHEN connected_at IS NULL OR status NOT IN ('INITIALIZED', 'ACTIVE')
+                                               THEN empty_room_deadline
+                                               ELSE clock_timestamp() + $4 * interval '1 second' END,
                     status = CASE WHEN $2 AND status = 'INITIALIZED' THEN 'ACTIVE' ELSE status END,
                     started_at = CASE WHEN $2 THEN COALESCE(started_at, clock_timestamp()) ELSE started_at END
               WHERE request_id = $1"
@@ -279,6 +295,7 @@ impl PeerCallService {
              WHERE request_id IN (SELECT request_id FROM peer_call_sessions \
                    WHERE recovery_state = 'GRACE_PERIOD' AND empty_room_deadline <= clock_timestamp() \
                      AND NOT patient_present AND NOT peer_present \
+                     AND status IN ('INITIALIZED', 'ACTIVE') \
                    FOR UPDATE SKIP LOCKED LIMIT 100)",
         )
         .execute(&mut *tx)
