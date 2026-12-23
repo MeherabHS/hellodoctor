@@ -93,7 +93,7 @@ jobs:
       # backend image it runs). The upgrade test replays exactly these files,
       # then upgrades with this build. Move it forward after each production
       # deploy.
-      PRODUCTION_BASELINE_REVISION: 12f50f5e1ef447518f3e59bf702fede3d280946f
+      PRODUCTION_BASELINE_REVISION: dea180d00a79fc4ff23436e979ed3feccd295946
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
