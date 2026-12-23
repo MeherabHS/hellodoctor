@@ -413,13 +413,13 @@ abstract class AppLocalizations {
   /// No description provided for @settingsAnnouncements.
   ///
   /// In en, this message translates to:
-  /// **'Announcements'**
+  /// **'Tips and updates'**
   String get settingsAnnouncements;
 
   /// No description provided for @settingsAnnouncementsHelp.
   ///
   /// In en, this message translates to:
-  /// **'Optional engagement and announcement notices'**
+  /// **'Optional notices such as health tips and new articles. Announcements from AfyaMkononi always reach you.'**
   String get settingsAnnouncementsHelp;
 
   /// No description provided for @settingsQuietHours.
@@ -431,7 +431,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsQuietHoursHelp.
   ///
   /// In en, this message translates to:
-  /// **'Hold non-urgent notifications during this window. Consultation reminders and time-sensitive alerts are never delayed.'**
+  /// **'Hold non-urgent notifications during this window. Consultation reminders, AfyaMkononi announcements and time-sensitive alerts are never delayed.'**
   String get settingsQuietHoursHelp;
 
   /// No description provided for @settingsStartsAt.

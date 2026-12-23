@@ -18,7 +18,7 @@ use crate::auth_context::AuthContext;
 use crate::domain::ids::{PatientProfileId, UserId};
 use crate::domain::models::Notification;
 use crate::error::AppError;
-use crate::repository::{notification_repo, AppState};
+use crate::repository::{notification_repo, session_repo, AppState};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use uuid::Uuid;
 
@@ -268,6 +268,11 @@ impl NotificationService {
         platform: &str,
         push_token: &str,
     ) -> Result<(), AppError> {
+        // Which sign-in this phone belongs to, so signing out mutes only it.
+        let session_family = match ctx.session_id {
+            Some(session) => session_repo::family_of(&state.auth_db, session).await?,
+            None => None,
+        };
         let mut tx = state.begin_authed(ctx).await?;
         super::data_rights_service::guard_device_registration(&mut tx, ctx.user_id).await?;
         notification_repo::device_tokens::upsert(
@@ -276,9 +281,19 @@ impl NotificationService {
             ctx.user_id,
             platform,
             push_token,
+            session_family,
         )
         .await?;
         tx.commit().await?;
+        // A sign-out that ran meanwhile could not see this phone yet.
+        let signed_out = match session_family {
+            Some(family) => !session_repo::family_signed_in(&state.auth_db, family).await?,
+            None => false,
+        };
+        if signed_out {
+            Self::revoke_device(state, ctx, Some(device_id), None).await?;
+            return Err(AppError::Unauthorized("This session has ended.".into()));
+        }
         Ok(())
     }
 

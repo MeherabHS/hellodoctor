@@ -1122,8 +1122,11 @@ async fn test_campaign_stats_endpoint_buckets_correctly_and_never_claims_deliver
     assert!(!raw.to_lowercase().contains("\"read\""));
 }
 
+/// Product owner, 2026-12-24: a campaign reaches every phone, whatever the
+/// Announcements switch or quiet hours say. Other optional notices still
+/// respect both.
 #[sqlx::test(migrations = "./migrations")]
-async fn test_campaign_delivery_respects_engagement_optout_and_quiet_hours(pool: PgPool) {
+async fn test_campaign_ignores_optout_and_quiet_hours_but_other_notices_do_not(pool: PgPool) {
     use async_trait::async_trait;
     use hellodoctor_backend::services::notification_transport::{
         NotificationTransport, PushOptions, PushOutcome,
@@ -1161,25 +1164,42 @@ async fn test_campaign_delivery_respects_engagement_optout_and_quiet_hours(pool:
     .execute(&pool)
     .await
     .unwrap();
-    // Doctor 2 is always in quiet hours (nearly the full day), so delivery
-    // must be deferred rather than suppressed or sent.
+    // Doctor 2 is always in quiet hours (nearly the full day).
     sqlx::query(
         "INSERT INTO notification_preferences(user_id,operational_enabled,engagement_enabled,quiet_hours_enabled,quiet_hours_start_local,quiet_hours_end_local,greeting_notifications_enabled,religious_greetings_enabled) \
-         VALUES($1,true,true,true,'00:00','23:59',true,false)",
+         VALUES($1,true,true,true,'00:00','23:59:59',true,false)",
     )
     .bind(uid(DOCTOR2_USER_ID))
     .execute(&pool)
     .await
     .unwrap();
-    // A device token is required for the normal (Patient) recipient to reach
-    // `SENT_TO_PROVIDER` at all.
-    post(
-        &app,
-        "/api/v1/notifications/devices",
-        Some(&make_token(uid(PATIENT_USER_ID), "PATIENT")),
-        &serde_json::json!({"platform": "android", "push_token": "campaign-optout-test-token"}),
-    )
-    .await;
+    for (user, role) in [
+        (PATIENT_USER_ID, "PATIENT"),
+        (DOCTOR1_USER_ID, "DOCTOR"),
+        (DOCTOR2_USER_ID, "DOCTOR"),
+    ] {
+        let registered = post(
+            &app,
+            "/api/v1/notifications/devices",
+            Some(&make_token(uid(user), role)),
+            &serde_json::json!({"platform": "android", "push_token": format!("campaign-{user}")}),
+        )
+        .await;
+        assert_eq!(registered.status(), StatusCode::CREATED);
+    }
+    // An ordinary optional notice for each doctor, for contrast.
+    let (optout_notice, quiet_notice) = (Uuid::new_v4(), Uuid::new_v4());
+    for (id, user) in [
+        (optout_notice, DOCTOR1_USER_ID),
+        (quiet_notice, DOCTOR2_USER_ID),
+    ] {
+        sqlx::query("INSERT INTO notifications(id,user_id,type,title,body,dedup_key) VALUES($1,$2,'HEALTH_EDUCATION','Tips','Tips',$1::text)")
+            .bind(id)
+            .bind(uid(user))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
 
     let approved = approved_campaign(&app, &admin, "BOTH").await;
     let id = approved["id"].as_str().unwrap().to_string();
@@ -1199,38 +1219,36 @@ async fn test_campaign_delivery_respects_engagement_optout_and_quiet_hours(pool:
         .unwrap();
 
     let campaign_id = Uuid::parse_str(&id).unwrap();
-    let (optout_status, optout_error): (String, Option<String>) = sqlx::query_as(
-        "SELECT delivery_status,last_delivery_error FROM notifications WHERE related_entity_id=$1 AND user_id=$2",
-    )
-    .bind(campaign_id)
-    .bind(uid(DOCTOR1_USER_ID))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    for user in [PATIENT_USER_ID, DOCTOR1_USER_ID, DOCTOR2_USER_ID] {
+        let status: String = sqlx::query_scalar(
+            "SELECT delivery_status FROM notifications WHERE related_entity_id=$1 AND user_id=$2",
+        )
+        .bind(campaign_id)
+        .bind(uid(user))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(status, "SENT_TO_PROVIDER", "campaign for {user}");
+    }
+
+    let (optout_status, optout_error): (String, Option<String>) =
+        sqlx::query_as("SELECT delivery_status,last_delivery_error FROM notifications WHERE id=$1")
+            .bind(optout_notice)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(optout_status, "SUPPRESSED");
     assert!(optout_error.unwrap().starts_with("Suppressed:"));
 
-    let (quiet_status, quiet_next): (String, Option<DateTime<Utc>>) = sqlx::query_as(
-        "SELECT delivery_status,next_delivery_at FROM notifications WHERE related_entity_id=$1 AND user_id=$2",
-    )
-    .bind(campaign_id)
-    .bind(uid(DOCTOR2_USER_ID))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (quiet_status, quiet_next): (String, Option<DateTime<Utc>>) =
+        sqlx::query_as("SELECT delivery_status,next_delivery_at FROM notifications WHERE id=$1")
+            .bind(quiet_notice)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(quiet_status, "FAILED");
     assert!(
         quiet_next.is_some(),
         "a deferred row must keep a future retry time, never a terminal failure"
     );
-
-    let (normal_status,): (String,) = sqlx::query_as(
-        "SELECT delivery_status FROM notifications WHERE related_entity_id=$1 AND user_id=$2",
-    )
-    .bind(campaign_id)
-    .bind(uid(PATIENT_USER_ID))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(normal_status, "SENT_TO_PROVIDER");
 }

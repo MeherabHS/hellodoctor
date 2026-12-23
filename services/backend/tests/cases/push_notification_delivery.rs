@@ -435,3 +435,317 @@ async fn test_push_delivery_pass_still_sends_genuinely_eligible_ready(pool: PgPo
             .unwrap();
     assert_eq!(status, "SENT_TO_PROVIDER");
 }
+
+// ---------------------------------------------------------------------------
+// A campaign reached 2 of 7 accounts (production, 2026-12-23).
+// ---------------------------------------------------------------------------
+
+/// Signs `user` in on one more phone: a live sign-in of its own. Returns its
+/// session family, access token and refresh token.
+async fn sign_in_phone(pool: &PgPool, user: Uuid, role: &str) -> (Uuid, String, String) {
+    let (family, refresh) = (Uuid::new_v4(), Uuid::new_v4().to_string());
+    add_session(pool, user, family, &refresh).await;
+    let access = hellodoctor_backend::crypto::create_access_token(
+        user,
+        role,
+        family,
+        TEST_JWT_PRIVATE_KEY_B64,
+    )
+    .unwrap();
+    (family, access, refresh)
+}
+
+async fn add_session(pool: &PgPool, user: Uuid, family: Uuid, refresh: &str) {
+    sqlx::query("INSERT INTO auth_sessions(id,user_id,token_family_id,refresh_token_hash,created_at,last_used_at,expires_at) VALUES(gen_random_uuid(),$1,$2,$3,NOW(),NOW(),NOW()+INTERVAL '7 days')")
+        .bind(user)
+        .bind(family)
+        .bind(hellodoctor_backend::crypto::hash_code(refresh))
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn register_phone(app: &axum::Router, access: &str, device: Uuid, push_token: &str) {
+    let response = post(
+        app,
+        "/api/v1/notifications/devices",
+        Some(access),
+        &serde_json::json!({"platform": "android", "device_id": device, "push_token": push_token}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED, "{push_token}");
+}
+
+/// Every registered phone as (push token, account, gets pushes).
+async fn phones(pool: &PgPool) -> Vec<(String, Uuid, bool)> {
+    sqlx::query_as(
+        "SELECT push_token,user_id,enabled FROM notification_device_tokens ORDER BY push_token",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// The phone's push token stays the same when another account signs in on it.
+/// That registration used to be refused, so the phone got no pushes at all.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_phone_moves_to_the_account_signed_in_on_it(pool: PgPool) {
+    let (app, pool, _state) = test_app_and_state(pool).await;
+    let (doctor, patient) = (uid(DOCTOR1_USER_ID), uid(PATIENT_USER_ID));
+    let doctor_access = make_token(doctor, "DOCTOR");
+    let patient_access = make_token(patient, "PATIENT");
+    register_phone(&app, &doctor_access, Uuid::new_v4(), "a-other-phone").await;
+    register_phone(&app, &doctor_access, Uuid::new_v4(), "b-shared-phone").await;
+
+    // The apps forget the device id at sign-out: same push token, new id.
+    let shared = Uuid::new_v4();
+    register_phone(&app, &patient_access, shared, "b-shared-phone").await;
+    assert_eq!(
+        phones(&pool).await,
+        [
+            ("a-other-phone".to_string(), doctor, true),
+            ("b-shared-phone".to_string(), patient, true),
+        ],
+        "the phone moves; the first account's other phone stays"
+    );
+
+    // Same device id, new push token, back to the first account.
+    register_phone(&app, &doctor_access, shared, "c-shared-phone").await;
+    // The same account again: an ordinary app restart.
+    register_phone(&app, &doctor_access, shared, "c-shared-phone").await;
+    assert_eq!(
+        phones(&pool).await,
+        [
+            ("a-other-phone".to_string(), doctor, true),
+            ("c-shared-phone".to_string(), doctor, true),
+        ]
+    );
+}
+
+/// A campaign that failed because the account had no phone registered goes out
+/// once when one registers. Nothing else is sent again.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_missed_campaign_goes_out_when_a_phone_registers(pool: PgPool) {
+    let (app, pool, mut state) = test_app_and_state(pool).await;
+    let (patient, doctor) = (uid(PATIENT_USER_ID), uid(DOCTOR1_USER_ID));
+    for (key, owner, kind, change) in [
+        ("missed", patient, "ADMIN_CAMPAIGN", "read_at=NULL"),
+        ("read-in-app", patient, "ADMIN_CAMPAIGN", "read_at=NOW()"),
+        (
+            "maybe-sent",
+            patient,
+            "ADMIN_CAMPAIGN",
+            "delivery_uncertain=TRUE",
+        ),
+        (
+            "still-retrying",
+            patient,
+            "ADMIN_CAMPAIGN",
+            "next_delivery_at=NOW()+INTERVAL '1 hour'",
+        ),
+        (
+            "too-old",
+            patient,
+            "ADMIN_CAMPAIGN",
+            "created_at=NOW()-INTERVAL '4 days'",
+        ),
+        (
+            "other-type",
+            patient,
+            "SERVICE_ANNOUNCEMENT",
+            "read_at=NULL",
+        ),
+        ("other-account", doctor, "ADMIN_CAMPAIGN", "read_at=NULL"),
+    ] {
+        assert!(notification_repo::insert_if_new(
+            &pool,
+            Uuid::new_v4(),
+            UserId::from(owner),
+            kind,
+            "Test",
+            "Test body",
+            None,
+            None,
+            None,
+            key,
+            None,
+        )
+        .await
+        .unwrap());
+        sqlx::query(&format!(
+            "UPDATE notifications SET delivery_status='FAILED',delivery_attempts=5,\
+             last_delivery_error='FCM delivery retry budget exhausted',{change} WHERE dedup_key='{key}'"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    state.notification_transport = std::sync::Arc::new(ScriptedTransport {
+        outcomes: HashMap::from([(
+            "patient-phone".to_string(),
+            PushOutcome::SentToProvider {
+                provider_message_id: None,
+            },
+        )]),
+    });
+    let sent = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT dedup_key FROM notifications WHERE delivery_status='SENT_TO_PROVIDER' ORDER BY 1",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+
+    notification_scheduler::run_push_delivery_pass(&state)
+        .await
+        .unwrap();
+    assert!(sent().await.is_empty(), "no phone is registered yet");
+
+    let access = make_token(patient, "PATIENT");
+    let device = Uuid::new_v4();
+    register_phone(&app, &access, device, "patient-phone").await;
+    notification_scheduler::run_push_delivery_pass(&state)
+        .await
+        .unwrap();
+    assert_eq!(sent().await, ["missed"]);
+
+    // An app restart registers again and must not send it a second time.
+    register_phone(&app, &access, device, "patient-phone").await;
+    let waiting: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM notifications WHERE delivery_status='CREATED'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(waiting, 0);
+}
+
+/// Signing out used to mute every phone of the account.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_signing_out_mutes_only_the_phones_signed_out(pool: PgPool) {
+    let (app, pool, _state) = test_app_and_state(pool).await;
+    let user = uid(DOCTOR1_USER_ID);
+    let (_, access_a, refresh_a) = sign_in_phone(&pool, user, "DOCTOR").await;
+    let (family_b, access_b, _) = sign_in_phone(&pool, user, "DOCTOR").await;
+    let (family_c, access_c, _) = sign_in_phone(&pool, user, "DOCTOR").await;
+    register_phone(&app, &access_a, Uuid::new_v4(), "phone-a").await;
+    register_phone(&app, &access_b, Uuid::new_v4(), "phone-b").await;
+    register_phone(&app, &access_c, Uuid::new_v4(), "phone-c").await;
+    // Registered before the sign-in was recorded.
+    sqlx::query("INSERT INTO notification_device_tokens(user_id,platform,push_token) VALUES($1,'ANDROID','phone-old')")
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Nobody has opened phone C since its session expired.
+    sqlx::query("UPDATE auth_sessions SET created_at=NOW()-INTERVAL '9 days',expires_at=NOW()-INTERVAL '2 days' WHERE token_family_id=$1")
+        .bind(family_c)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Phone B's session has rotated since it registered.
+    sqlx::query("UPDATE auth_sessions SET rotated_at=NOW() WHERE token_family_id=$1")
+        .bind(family_b)
+        .execute(&pool)
+        .await
+        .unwrap();
+    add_session(&pool, user, family_b, "phone-b-rotated").await;
+    let muted = || async {
+        phones(&pool)
+            .await
+            .into_iter()
+            .filter(|(_, _, enabled)| !enabled)
+            .map(|(phone, _, _)| phone)
+            .collect::<Vec<_>>()
+    };
+
+    let logout = post(
+        &app,
+        "/api/v1/auth/logout",
+        None,
+        &serde_json::json!({ "refresh_token": refresh_a }),
+    )
+    .await;
+    assert_eq!(logout.status(), StatusCode::OK);
+    assert_eq!(muted().await, ["phone-a"]);
+
+    // A password change on phone B signs every other phone out.
+    let change = post(
+        &app,
+        "/api/v1/auth/change-password",
+        Some(&access_b),
+        &serde_json::json!({
+            "current_password": SEED_DOCTOR1_PASSWORD,
+            "new_password": "Str0ng!NewPassw0rd",
+        }),
+    )
+    .await;
+    assert_eq!(change.status(), StatusCode::OK);
+    assert_eq!(muted().await, ["phone-a", "phone-c", "phone-old"]);
+}
+
+/// A registration still on its way when the phone signs out must not switch
+/// that phone's pushes back on.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_registration_that_overlaps_a_sign_out_stays_muted(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let user = uid(DOCTOR1_USER_ID);
+    let (family, _, refresh) = sign_in_phone(&pool, user, "DOCTOR").await;
+    let session: Uuid = sqlx::query_scalar("SELECT id FROM auth_sessions WHERE token_family_id=$1")
+        .bind(family)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    // The request passed the session check, then the sign-out finished first.
+    let ctx = hellodoctor_backend::auth_context::AuthContext {
+        user_id: user.into(),
+        role: UserRole::Doctor,
+        permissions: vec![],
+        session_id: Some(session),
+        request_id: None,
+    };
+    let logout = post(
+        &app,
+        "/api/v1/auth/logout",
+        None,
+        &serde_json::json!({ "refresh_token": refresh }),
+    )
+    .await;
+    assert_eq!(logout.status(), StatusCode::OK);
+    let late = hellodoctor_backend::services::NotificationService::register_device(
+        &state,
+        &ctx,
+        Uuid::new_v4(),
+        "ANDROID",
+        "late-phone",
+    )
+    .await;
+    assert!(late.is_err());
+    assert_eq!(
+        phones(&pool).await,
+        [("late-phone".to_string(), user, false)]
+    );
+}
+
+/// Production got the triggers by hand before this migration existed, so it
+/// must run on a database that already has them, or the backend cannot start.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_campaign_push_migration_runs_on_an_already_patched_database(pool: PgPool) {
+    sqlx::raw_sql(include_str!(
+        "../../migrations/20261224000001_campaign_push_every_phone.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let triggers: Vec<String> = sqlx::query_scalar(
+        "SELECT tgname::text FROM pg_trigger \
+          WHERE tgrelid='notification_device_tokens'::regclass AND NOT tgisinternal ORDER BY 1",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        triggers,
+        ["notification_device_claim", "notification_device_requeue"]
+    );
+}

@@ -10079,6 +10079,15 @@ async fn test_push_token_ownership_and_logout_disable(pool: PgPool) {
     assert_eq!(verified.status(), StatusCode::OK);
     let tokens = json_body(verified).await["data"].clone();
     let refresh_token = tokens["refresh_token"].as_str().unwrap().to_string();
+    // The app registers its phone on every start, under the current sign-in.
+    let registered_again = post(
+        &app,
+        "/api/v1/notifications/devices",
+        Some(tokens["access_token"].as_str().unwrap()),
+        &serde_json::json!({ "platform": "android", "push_token": "fcm-test-token-abc123" }),
+    )
+    .await;
+    assert_eq!(registered_again.status(), StatusCode::CREATED);
 
     let logout = post(
         &app,

@@ -813,9 +813,10 @@ pub mod device_tokens {
         user_id: UserId,
         platform: &str,
         push_token: &str,
+        session_family: Option<Uuid>,
     ) -> Result<(), sqlx::Error> {
         let updated = sqlx::query(
-            "UPDATE notification_device_tokens SET push_token=$4, platform=$3,\
+            "UPDATE notification_device_tokens SET push_token=$4, platform=$3, session_family_id=$5,\
                     enabled=TRUE, last_seen_at=clock_timestamp(), updated_at=clock_timestamp() \
                WHERE device_id=$1 AND user_id=$2",
         )
@@ -823,6 +824,7 @@ pub mod device_tokens {
         .bind(user_id)
         .bind(platform)
         .bind(push_token)
+        .bind(session_family)
         .execute(&mut *executor)
         .await?;
         if updated.rows_affected() > 0 {
@@ -830,34 +832,58 @@ pub mod device_tokens {
         }
         sqlx::query(
             "INSERT INTO notification_device_tokens \
-             (device_id, user_id, platform, push_token, enabled, last_seen_at, updated_at) \
-             VALUES ($1,$2,$3,$4,TRUE,now(),now()) \
+             (device_id, user_id, platform, push_token, session_family_id, enabled, last_seen_at, updated_at) \
+             VALUES ($1,$2,$3,$4,$5,TRUE,now(),now()) \
              ON CONFLICT (user_id, push_token) DO UPDATE SET \
                device_id = EXCLUDED.device_id, enabled = TRUE,\
+               session_family_id = EXCLUDED.session_family_id,\
                platform = EXCLUDED.platform, last_seen_at = now(), updated_at = now()",
         )
         .bind(device_id)
         .bind(user_id)
         .bind(platform)
         .bind(push_token)
+        .bind(session_family)
         .execute(&mut *executor)
         .await?;
         Ok(())
     }
 
-    /// Disables every device registration for a user — called on logout, so a
-    /// revoked session's device no longer receives push for this account.
-    /// Never deletes the row (keeps the registration history for the
-    /// eventual real-provider integration to re-enable on a fresh login).
-    pub async fn disable_all_for_user<'e, E: PgExecutor<'e>>(
+    /// Turns push off on the phone that signs out. Call it where its sign-in
+    /// is revoked, in the same transaction, with `app.current_user_id` set to
+    /// `user_id`. The account's other phones keep their pushes, including one
+    /// nobody has opened since its session expired. The row is kept.
+    pub async fn disable_sign_in<'e, E: PgExecutor<'e>>(
         executor: E,
         user_id: UserId,
+        session_family: Uuid,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
             "UPDATE notification_device_tokens SET enabled = FALSE, updated_at = now() \
-             WHERE user_id = $1",
+             WHERE user_id = $1 AND enabled AND session_family_id = $2",
         )
         .bind(user_id)
+        .bind(session_family)
+        .execute(executor)
+        .await?;
+        Ok(())
+    }
+
+    /// Turns push off on every phone of this account except the one on the
+    /// sign-in `keep`: a password change or reset signed all the others out.
+    /// Same calling rules as [`disable_sign_in`].
+    pub async fn disable_all_but<'e, E: PgExecutor<'e>>(
+        executor: E,
+        user_id: UserId,
+        keep: Option<Uuid>,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE notification_device_tokens SET enabled = FALSE, updated_at = now() \
+             WHERE user_id = $1 AND enabled \
+               AND ($2::uuid IS NULL OR session_family_id IS DISTINCT FROM $2)",
+        )
+        .bind(user_id)
+        .bind(keep)
         .execute(executor)
         .await?;
         Ok(())
