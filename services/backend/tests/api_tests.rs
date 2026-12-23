@@ -4056,7 +4056,9 @@ async fn test_completing_with_a_prescription_needs_a_page(pool: PgPool) {
     let complete = format!("/api/v1/consultations/{appointment}/complete");
     let with_rx = serde_json::json!({"outcome": "COMPLETED_WITH_RX"});
     assert_eq!(
-        post(&app, &complete, Some(&doctor), &with_rx).await.status(),
+        post(&app, &complete, Some(&doctor), &with_rx)
+            .await
+            .status(),
         StatusCode::UNPROCESSABLE_ENTITY
     );
     let page = post(
@@ -4068,7 +4070,9 @@ async fn test_completing_with_a_prescription_needs_a_page(pool: PgPool) {
     .await;
     assert_eq!(page.status(), StatusCode::CREATED);
     assert_eq!(
-        post(&app, &complete, Some(&doctor), &with_rx).await.status(),
+        post(&app, &complete, Some(&doctor), &with_rx)
+            .await
+            .status(),
         StatusCode::OK
     );
 }
