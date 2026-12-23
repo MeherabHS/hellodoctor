@@ -844,3 +844,57 @@ async fn test_doctor_language_preference_is_configurable(pool: PgPool) {
             .unwrap();
     assert_eq!(language, "sw");
 }
+
+async fn birthday_greetings(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM notifications WHERE type = 'BIRTHDAY_GREETING'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn birthday_pass_at(state: &AppState, when: &str) {
+    let when = DateTime::parse_from_rfc3339(when)
+        .unwrap()
+        .with_timezone(&Utc);
+    notification_scheduler::run_birthday_pass(state, when)
+        .await
+        .unwrap();
+}
+
+// Bug audit backend services S-13 (2026-12-23): a 29 February birthday got no
+// greeting in a year without that date. It now comes on 28 February then, and
+// on the day itself in a leap year.
+#[sqlx::test(migrations = "./migrations")]
+async fn leap_day_birthdays_are_greeted_on_28_february_otherwise(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let opt_in = put(
+        &app,
+        "/api/v1/notifications/preferences",
+        Some(&patient_token),
+        &serde_json::json!({
+            "operational_enabled": true,
+            "engagement_enabled": true,
+            "quiet_hours_enabled": false,
+            "quiet_hours_start_local": "22:00",
+            "quiet_hours_end_local": "07:00",
+            "greeting_notifications_enabled": true,
+            "religious_greetings_enabled": false
+        }),
+    )
+    .await;
+    assert_eq!(opt_in.status(), StatusCode::OK);
+    sqlx::query("UPDATE patient_profiles SET date_of_birth = '2004-02-29' WHERE id = $1")
+        .bind(uid(PATIENT_PROFILE_ID))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    birthday_pass_at(&state, "2026-02-28T09:00:00Z").await;
+    assert_eq!(birthday_greetings(&pool).await, 1);
+    // A leap year has the day itself: not on the 28th, on the 29th.
+    birthday_pass_at(&state, "2028-02-28T09:00:00Z").await;
+    assert_eq!(birthday_greetings(&pool).await, 1);
+    birthday_pass_at(&state, "2028-02-29T09:00:00Z").await;
+    assert_eq!(birthday_greetings(&pool).await, 2);
+}

@@ -1884,6 +1884,11 @@ pub async fn run_health_education_pass(
 /// fabricated default, never a genuinely provided one.
 pub async fn run_birthday_pass(state: &AppState, now: DateTime<Utc>) -> Result<(), sqlx::Error> {
     let today = nairobi_local_date(now);
+    // A 29 February birthday is greeted on 28 February in a year without that
+    // date; before, it was never greeted then (bug audit backend services S-13).
+    let leap_day_today = today.month() == 2
+        && today.day() == 28
+        && chrono::NaiveDate::from_ymd_opt(today.year(), 2, 29).is_none();
     #[derive(Debug, sqlx::FromRow)]
     struct BirthdayRecipient {
         patient_id: Uuid,
@@ -1897,7 +1902,9 @@ pub async fn run_birthday_pass(state: &AppState, now: DateTime<Utc>) -> Result<(
            LEFT JOIN patient_profiles g ON g.id = p.guardian_patient_id \
            LEFT JOIN users pu ON pu.id = p.user_id AND pu.is_active = TRUE AND pu.deleted_at IS NULL \
            LEFT JOIN users gu ON gu.id = g.user_id AND gu.is_active = TRUE AND gu.deleted_at IS NULL \
-          WHERE EXTRACT(MONTH FROM p.date_of_birth) = $1 AND EXTRACT(DAY FROM p.date_of_birth) = $2 \
+          WHERE (EXTRACT(MONTH FROM p.date_of_birth) = $1 AND EXTRACT(DAY FROM p.date_of_birth) = $2 \
+                 OR $3 AND EXTRACT(MONTH FROM p.date_of_birth) = 2 \
+                       AND EXTRACT(DAY FROM p.date_of_birth) = 29) \
             AND NOT (p.full_name = 'Patient User' AND p.date_of_birth = DATE '1995-01-01' \
                      AND p.gender = 'OTHER') \
             AND COALESCE(p.user_id, g.user_id) IS NOT NULL \
@@ -1905,6 +1912,7 @@ pub async fn run_birthday_pass(state: &AppState, now: DateTime<Utc>) -> Result<(
     )
     .bind(today.month() as i32)
     .bind(today.day() as i32)
+    .bind(leap_day_today)
     .fetch_all(&state.system_db)
     .await?;
 
