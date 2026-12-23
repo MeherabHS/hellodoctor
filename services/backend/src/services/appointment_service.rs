@@ -29,23 +29,27 @@ impl AppointmentService {
     /// CONFIRMED appointment, its intake, notifications and emails. Runs on
     /// the booking-worker pool, the role allowed to write appointments and
     /// doctor_schedule_slots.
-    /// The caller's own live booking of this slot, if there is one: the
-    /// answer to a retried booking whose first answer was lost (bug audit
-    /// backend 4).
+    /// The caller's own live booking of this slot made with this idempotency
+    /// key, if there is one: the answer to a retried booking whose first
+    /// answer was lost (bug audit backend 4). Another key never matches, so
+    /// a second booking attempt for the slot is still a conflict.
     pub async fn own_booking(
         state: &AppState,
         ctx: &AuthContext,
         patient_id: PatientProfileId,
         slot_id: Uuid,
+        booking_key: &str,
     ) -> Result<Option<AppointmentBookingResult>, AppError> {
         let mut tx = state.begin_authed(ctx).await?;
         let row: Option<(Uuid, String, AppointmentStatus)> = sqlx::query_as(
             "SELECT id, appointment_number, status FROM appointments \
              WHERE slot_id = $1 AND patient_id = $2 AND status <> 'CANCELLED' \
+               AND booking_key_hash = $3 \
              ORDER BY created_at DESC LIMIT 1",
         )
         .bind(slot_id)
         .bind(patient_id)
+        .bind(booking_key)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -68,6 +72,7 @@ impl AppointmentService {
         slot_id: Uuid,
         modality: Modality,
         chief_complaint: Option<String>,
+        booking_key: Option<&str>,
     ) -> Result<AppointmentBookingResult, AppError> {
         let doctor = doctor_repo::find_public(&state.db, doctor_id)
             .await?
@@ -125,6 +130,15 @@ impl AppointmentService {
             updated_at: Utc::now(),
         };
         let server_time = appointment_repo::insert_confirmed(&mut *tx, &appointment).await?;
+        // The idempotency key this booking was made with, so a retry with the
+        // same key whose answer was lost finds it (bug audit backend 4).
+        if let Some(key) = booking_key {
+            sqlx::query("UPDATE appointments SET booking_key_hash = $2 WHERE id = $1")
+                .bind(apt_id)
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+        }
 
         appointment_repo::insert_clinical_intake(
             &mut *tx,

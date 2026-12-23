@@ -58,6 +58,7 @@ pub async fn book_appointment(
         return Ok(response);
     }
     let slot_id = payload.slot_id;
+    let booking_key = idempotency.key().map(|key| key.key_hash);
     let res = match AppointmentService::book_appointment(
         &state,
         &ctx,
@@ -66,23 +67,31 @@ pub async fn book_appointment(
         slot_id,
         payload.modality,
         chief_complaint,
+        booking_key.as_deref(),
     )
     .await
     {
         Ok(res) => res,
         Err(error) => {
             // A retried booking (same key) whose first attempt committed: its
-            // recorded answer, or the caller's own booking of the slot when
-            // that answer was lost (bug audit backend 4).
-            let error = match idempotency.replay_or(&state, &ctx, None, error).await {
-                Ok(response) => return Ok(response),
-                Err(error) => error,
+            // recorded answer, allowing a concurrent first attempt a moment to
+            // record it; or, when that answer was lost, the booking this same
+            // key made (bug audit backend 4).
+            let Some(key_hash) = booking_key.as_deref() else {
+                return Err(error);
             };
-            if idempotency.key().is_some() && matches!(error, AppError::Conflict(_)) {
-                let own = AppointmentService::own_booking(&state, &ctx, patient_id, slot_id);
-                if let Some(own) = own.await? {
-                    return Ok(booking_created(&own));
+            if !matches!(error, AppError::Conflict(_)) {
+                return Err(error);
+            }
+            for _ in 0..10 {
+                if let Ok(Some(response)) = idempotency.replay(&state, &ctx, None).await {
+                    return Ok(response);
                 }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            let own = AppointmentService::own_booking(&state, &ctx, patient_id, slot_id, key_hash);
+            if let Some(own) = own.await? {
+                return Ok(booking_created(&own));
             }
             return Err(error);
         }
