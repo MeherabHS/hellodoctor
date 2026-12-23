@@ -1,4 +1,7 @@
 -- Reverses 20261224000001_campaign_push_every_phone.
+-- To go back to the previous image only, do not run this: that image works
+-- with these objects in place, and phones would again be refused. Delete the
+-- version's row from _sqlx_migrations, so that image starts.
 
 UPDATE public.notification_type_registry
    SET category = 'ENGAGEMENT', optional_engagement = TRUE, quiet_hours_allowed = TRUE

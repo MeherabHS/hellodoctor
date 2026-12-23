@@ -285,6 +285,15 @@ impl NotificationService {
         )
         .await?;
         tx.commit().await?;
+        // A sign-out that ran meanwhile could not see this phone yet.
+        let signed_out = match session_family {
+            Some(family) => !session_repo::family_signed_in(&state.auth_db, family).await?,
+            None => false,
+        };
+        if signed_out {
+            Self::revoke_device(state, ctx, Some(device_id), None).await?;
+            return Err(AppError::Unauthorized("This session has ended.".into()));
+        }
         Ok(())
     }
 

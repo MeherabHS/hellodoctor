@@ -627,13 +627,19 @@ async fn test_signing_out_mutes_only_the_phones_signed_out(pool: PgPool) {
     let user = uid(DOCTOR1_USER_ID);
     let (_, access_a, refresh_a) = sign_in_phone(&pool, user, "DOCTOR").await;
     let (family_b, access_b, _) = sign_in_phone(&pool, user, "DOCTOR").await;
-    let (_, access_c, _) = sign_in_phone(&pool, user, "DOCTOR").await;
+    let (family_c, access_c, _) = sign_in_phone(&pool, user, "DOCTOR").await;
     register_phone(&app, &access_a, Uuid::new_v4(), "phone-a").await;
     register_phone(&app, &access_b, Uuid::new_v4(), "phone-b").await;
     register_phone(&app, &access_c, Uuid::new_v4(), "phone-c").await;
-    // Registered before the sign-in was recorded: treated as signed out.
+    // Registered before the sign-in was recorded.
     sqlx::query("INSERT INTO notification_device_tokens(user_id,platform,push_token) VALUES($1,'ANDROID','phone-old')")
         .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Nobody has opened phone C since its session expired.
+    sqlx::query("UPDATE auth_sessions SET created_at=NOW()-INTERVAL '9 days',expires_at=NOW()-INTERVAL '2 days' WHERE token_family_id=$1")
+        .bind(family_c)
         .execute(&pool)
         .await
         .unwrap();
@@ -661,7 +667,7 @@ async fn test_signing_out_mutes_only_the_phones_signed_out(pool: PgPool) {
     )
     .await;
     assert_eq!(logout.status(), StatusCode::OK);
-    assert_eq!(muted().await, ["phone-a", "phone-old"]);
+    assert_eq!(muted().await, ["phone-a"]);
 
     // A password change on phone B signs every other phone out.
     let change = post(
@@ -676,6 +682,49 @@ async fn test_signing_out_mutes_only_the_phones_signed_out(pool: PgPool) {
     .await;
     assert_eq!(change.status(), StatusCode::OK);
     assert_eq!(muted().await, ["phone-a", "phone-c", "phone-old"]);
+}
+
+/// A registration still on its way when the phone signs out must not switch
+/// that phone's pushes back on.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_registration_that_overlaps_a_sign_out_stays_muted(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let user = uid(DOCTOR1_USER_ID);
+    let (family, _, refresh) = sign_in_phone(&pool, user, "DOCTOR").await;
+    let session: Uuid = sqlx::query_scalar("SELECT id FROM auth_sessions WHERE token_family_id=$1")
+        .bind(family)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    // The request passed the session check, then the sign-out finished first.
+    let ctx = hellodoctor_backend::auth_context::AuthContext {
+        user_id: user.into(),
+        role: UserRole::Doctor,
+        permissions: vec![],
+        session_id: Some(session),
+        request_id: None,
+    };
+    let logout = post(
+        &app,
+        "/api/v1/auth/logout",
+        None,
+        &serde_json::json!({ "refresh_token": refresh }),
+    )
+    .await;
+    assert_eq!(logout.status(), StatusCode::OK);
+    let late = hellodoctor_backend::services::NotificationService::register_device(
+        &state,
+        &ctx,
+        Uuid::new_v4(),
+        "ANDROID",
+        "late-phone",
+    )
+    .await;
+    assert!(late.is_err());
+    assert_eq!(
+        phones(&pool).await,
+        [("late-phone".to_string(), user, false)]
+    );
 }
 
 /// Production got the triggers by hand before this migration existed, so it

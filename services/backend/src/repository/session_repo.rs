@@ -70,6 +70,19 @@ pub async fn family_of<'e, E: PgExecutor<'e>>(
         .await
 }
 
+/// Whether a login lineage has not been signed out. Expiry does not count.
+pub async fn family_signed_in<'e, E: PgExecutor<'e>>(
+    executor: E,
+    token_family_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM auth_sessions WHERE token_family_id = $1 AND revoked_at IS NULL)",
+    )
+    .bind(token_family_id)
+    .fetch_one(executor)
+    .await
+}
+
 pub async fn revoke_family<'e, E: PgExecutor<'e>>(
     executor: E,
     token_family_id: Uuid,

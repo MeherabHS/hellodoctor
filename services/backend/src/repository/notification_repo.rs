@@ -849,24 +849,41 @@ pub mod device_tokens {
         Ok(())
     }
 
-    /// Turns push off on every phone of this account whose sign-in is no longer
-    /// live. Call it after revoking sessions, in the same transaction, with
-    /// `app.current_user_id` set to `user_id`. A phone that is still signed in
-    /// keeps its pushes; one whose sign-in is unknown is treated as signed out
-    /// and registers again on its next app start. The row is kept.
-    pub async fn disable_signed_out<'e, E: PgExecutor<'e>>(
+    /// Turns push off on the phone that signs out. Call it where its sign-in
+    /// is revoked, in the same transaction, with `app.current_user_id` set to
+    /// `user_id`. The account's other phones keep their pushes, including one
+    /// nobody has opened since its session expired. The row is kept.
+    pub async fn disable_sign_in<'e, E: PgExecutor<'e>>(
         executor: E,
         user_id: UserId,
+        session_family: Uuid,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "UPDATE notification_device_tokens d SET enabled = FALSE, updated_at = now() \
-             WHERE d.user_id = $1 AND d.enabled AND NOT EXISTS ( \
-                SELECT 1 FROM auth_sessions s \
-                 WHERE s.token_family_id = d.session_family_id AND s.user_id = $1 \
-                   AND s.revoked_at IS NULL AND s.rotated_at IS NULL \
-                   AND s.expires_at > clock_timestamp())",
+            "UPDATE notification_device_tokens SET enabled = FALSE, updated_at = now() \
+             WHERE user_id = $1 AND enabled AND session_family_id = $2",
         )
         .bind(user_id)
+        .bind(session_family)
+        .execute(executor)
+        .await?;
+        Ok(())
+    }
+
+    /// Turns push off on every phone of this account except the one on the
+    /// sign-in `keep`: a password change or reset signed all the others out.
+    /// Same calling rules as [`disable_sign_in`].
+    pub async fn disable_all_but<'e, E: PgExecutor<'e>>(
+        executor: E,
+        user_id: UserId,
+        keep: Option<Uuid>,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE notification_device_tokens SET enabled = FALSE, updated_at = now() \
+             WHERE user_id = $1 AND enabled \
+               AND ($2::uuid IS NULL OR session_family_id IS DISTINCT FROM $2)",
+        )
+        .bind(user_id)
+        .bind(keep)
         .execute(executor)
         .await?;
         Ok(())

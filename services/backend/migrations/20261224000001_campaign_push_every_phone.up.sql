@@ -44,8 +44,8 @@ CREATE TRIGGER notification_device_requeue AFTER INSERT OR UPDATE OF push_token,
     EXECUTE FUNCTION public.requeue_missed_campaigns();
 
 -- 3. The sign-in that registered the phone, so signing out mutes that phone
---    and not the account's other phones. NULL (registered before this) counts
---    as signed out; the app registers again on its next start.
+--    and not the account's other phones. NULL until the phone registers again,
+--    which the app does on every start.
 ALTER TABLE public.notification_device_tokens
     ADD COLUMN IF NOT EXISTS session_family_id UUID;
 

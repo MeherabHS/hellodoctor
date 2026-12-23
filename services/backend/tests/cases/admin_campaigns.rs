@@ -1167,7 +1167,7 @@ async fn test_campaign_ignores_optout_and_quiet_hours_but_other_notices_do_not(p
     // Doctor 2 is always in quiet hours (nearly the full day).
     sqlx::query(
         "INSERT INTO notification_preferences(user_id,operational_enabled,engagement_enabled,quiet_hours_enabled,quiet_hours_start_local,quiet_hours_end_local,greeting_notifications_enabled,religious_greetings_enabled) \
-         VALUES($1,true,true,true,'00:00','23:59',true,false)",
+         VALUES($1,true,true,true,'00:00','23:59:59',true,false)",
     )
     .bind(uid(DOCTOR2_USER_ID))
     .execute(&pool)

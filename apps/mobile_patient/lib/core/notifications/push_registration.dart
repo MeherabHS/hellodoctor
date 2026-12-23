@@ -4,6 +4,8 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import '../network/api_client.dart';
+
 /// Keeps trying until the server has this phone's push token. Without it no
 /// message can appear while the app is closed, and a single refused or offline
 /// attempt used to leave the phone silent until the app was fully restarted
@@ -54,12 +56,14 @@ class PushRegistration {
     try {
       do {
         _again = false;
-        registered = await _register();
+        try {
+          registered = await _register();
+        } catch (error, stack) {
+          registered = false;
+          if (!_reported) onError(error, stack);
+          _reported = true;
+        }
       } while (_again && !_closed);
-    } catch (error, stack) {
-      registered = false;
-      if (!_reported) onError(error, stack);
-      _reported = true;
     } finally {
       _busy = false;
     }
@@ -77,7 +81,13 @@ class PushRegistration {
     final current = await token();
     if (current == null || current.isEmpty || _closed) return false;
     if (current == _sent) return true;
-    await send(current);
+    try {
+      await send(current);
+    } on ApiException catch (error) {
+      // After 15 minutes away the first request only renews the session.
+      if (error.code != 'SESSION_RENEWED') rethrow;
+      await send(current);
+    }
     _sent = current;
     return true;
   }

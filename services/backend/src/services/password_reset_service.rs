@@ -318,7 +318,7 @@ impl PasswordResetService {
             .bind(user.id.to_string())
             .execute(&mut *tx)
             .await?;
-        notification_repo::device_tokens::disable_signed_out(&mut *tx, user.id).await?;
+        notification_repo::device_tokens::disable_all_but(&mut *tx, user.id, None).await?;
         tx.commit().await?;
 
         tracing::info!(

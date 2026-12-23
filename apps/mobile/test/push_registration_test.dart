@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hellodoctor_mobile/core/network/api_client.dart';
 import 'package:hellodoctor_mobile/core/notifications/push_registration.dart';
 
 void main() {
@@ -80,6 +81,34 @@ void main() {
     answer.complete();
     await first;
     expect(sent, ['phone', 'new-token']);
+    registration.close();
+  });
+
+  testWidgets('a session renewed on the way is no reason to wait',
+      (tester) async {
+    server = (_) async {
+      if (sent.length == 1) {
+        throw const ApiException(409, 'Try again', code: 'SESSION_RENEWED');
+      }
+    };
+    await registration.attempt();
+    expect(sent, ['phone', 'phone']);
+    expect(errors, isEmpty);
+    await resume(tester);
+    expect(sent.length, 2, reason: 'registered: nothing more is sent');
+    registration.close();
+  });
+
+  testWidgets('coming back during a try that fails tries again at once',
+      (tester) async {
+    final answer = Completer<void>();
+    server = (_) => sent.length == 1 ? answer.future : Future.value();
+    final first = registration.attempt();
+    await tester.pump();
+    await resume(tester);
+    answer.completeError(StateError('offline'));
+    await first;
+    expect(sent.length, 2);
     registration.close();
   });
 
