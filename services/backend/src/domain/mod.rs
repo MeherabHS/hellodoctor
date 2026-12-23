@@ -7,6 +7,7 @@ pub mod campaigns;
 pub mod facilities;
 pub mod ids;
 pub mod join_window;
+pub mod kenya_time;
 pub mod models;
 pub mod validation;
 

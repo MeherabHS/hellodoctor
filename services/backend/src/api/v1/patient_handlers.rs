@@ -155,7 +155,9 @@ fn validate_profile_fields(
         }
     }
     if let Some(dob) = date_of_birth {
-        if dob > Utc::now().date_naive() {
+        // Kenya's date: between 00:00 and 03:00 the UTC date is still
+        // yesterday (bug audit backend 14).
+        if dob > crate::domain::kenya_time::kenya_today(Utc::now()) {
             return Err(AppError::Validation(
                 "date_of_birth cannot be in the future.".into(),
             ));

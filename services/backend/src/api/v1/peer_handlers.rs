@@ -1147,7 +1147,9 @@ pub async fn create_request(
     }
     let id = Uuid::new_v4();
     let display = peer_display_name(&profile.full_name);
-    let age = peer_age_range(profile.date_of_birth, Utc::now().date_naive());
+    // The age band on Kenya's date (bug audit backend 14).
+    let today = crate::domain::kenya_time::kenya_today(Utc::now());
+    let age = peer_age_range(profile.date_of_birth, today);
     peer_repo::insert_request(
         &mut *tx,
         id,
