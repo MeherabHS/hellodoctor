@@ -2570,3 +2570,53 @@ async fn a_peer_care_app_crash_report_is_accepted(pool: PgPool) {
     let response = post(&app, "/api/v1/client-errors", Some(&peer), &payload).await;
     assert_eq!(response.status(), StatusCode::ACCEPTED);
 }
+
+// Bug audit backend 10 (2026-12-23): peer chat photo uploads had no
+// per-account in-flight limit.
+#[sqlx::test(migrations = "./migrations")]
+async fn peer_chat_photo_uploads_respect_the_in_flight_limit(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let (peer, _peer_id, slots) =
+        approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220071", 1).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let request = json_body(request_slot(&app, &patient, &slots[0]).await).await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    post(
+        &app,
+        &format!("/api/v1/peer/requests/{request}/accept"),
+        Some(&peer),
+        &serde_json::json!({}),
+    )
+    .await;
+    let mine = json_body(get(&app, "/api/v1/peer-requests", Some(&patient)).await).await;
+    let chat = mine["data"][0]["conversation_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Two uploads already in flight for this account.
+    let in_flight = format!("ratelimit:upload:inflight:{}", uid(PATIENT_USER_ID));
+    let mut redis = state.redis.get().await.unwrap();
+    let _: () = deadpool_redis::redis::cmd("SET")
+        .arg(&in_flight)
+        .arg(2)
+        .arg("EX")
+        .arg(60)
+        .query_async(&mut redis)
+        .await
+        .unwrap();
+    drop(redis);
+    let photo = serde_json::json!({
+        "mime_type": "image/png",
+        "base64_content": tiny_png_base64()
+    });
+    let response = post(
+        &app,
+        &format!("/api/v1/peer-chats/{chat}/attachments"),
+        Some(&patient),
+        &photo,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+}

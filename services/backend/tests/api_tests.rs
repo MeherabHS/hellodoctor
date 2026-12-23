@@ -3948,6 +3948,43 @@ async fn test_booking_sent_twice_at_once_with_one_key_books_once(pool: PgPool) {
     assert_eq!(bookings_of_slot(&pool, &payload).await, 1);
 }
 
+// Bug audit backend 10 (2026-12-23): chat photo uploads had no per-account
+// in-flight limit, unlike intake and prescription uploads.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_chat_photo_uploads_respect_the_in_flight_limit(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let conversation = chat_repo::find_conversation_by_appointment(&pool, appointment)
+        .await
+        .unwrap()
+        .unwrap();
+    // Two uploads already in flight for this account.
+    let in_flight = format!("ratelimit:upload:inflight:{}", uid(PATIENT_USER_ID));
+    let mut redis = state.redis.get().await.unwrap();
+    let _: () = deadpool_redis::redis::cmd("SET")
+        .arg(&in_flight)
+        .arg(2)
+        .arg("EX")
+        .arg(60)
+        .query_async(&mut redis)
+        .await
+        .unwrap();
+    drop(redis);
+    let photo = serde_json::json!({
+        "mime_type": "image/jpeg",
+        "base64_content": minimal_jpeg_base64()
+    });
+    let response = post(
+        &app,
+        &format!("/api/v1/chat/{}/attachments", conversation.id),
+        Some(&patient),
+        &photo,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn test_multi_prescription_intake_and_20_photo_limit(pool: PgPool) {
     let (app, _pool) = test_app(pool).await;

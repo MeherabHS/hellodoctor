@@ -135,6 +135,10 @@ async fn upload_authorized(
 ) -> Result<Response, AppError> {
     require_participant(&state, &ctx).await?;
     rate_limit::check_upload_limit(&state.redis, &ctx.user_id.to_string()).await?;
+    // Held for the whole upload: bounds how many of this account's uploads run
+    // at once, as intake and prescription uploads do (bug audit backend 10).
+    let _upload_concurrency_guard =
+        rate_limit::acquire_upload_concurrency(&state.redis, &ctx.user_id.to_string(), 2).await?;
     let mut tx = state.begin_authed(&ctx).await?;
     let conv = chat_repo::find_conversation(&mut *tx, conversation_id)
         .await?

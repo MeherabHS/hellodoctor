@@ -12,6 +12,7 @@ use crate::auth_context::AuthContext;
 use crate::domain::ids::UserId;
 use crate::domain::models::UserRole;
 use crate::error::AppError;
+use crate::rate_limit;
 use crate::repository::AppState;
 use crate::services::document_storage_service::DocumentStorageService;
 use crate::services::upload_security_service::UploadSecurityService;
@@ -564,6 +565,10 @@ pub async fn upload_image(
         ));
     }
     crate::rate_limit::check_upload_limit(&state.redis, &ctx.user_id.to_string()).await?;
+    // Held for the whole upload: bounds how many of this account's uploads run
+    // at once, as intake and prescription uploads do (bug audit backend 10).
+    let _upload_concurrency_guard =
+        rate_limit::acquire_upload_concurrency(&state.redis, &ctx.user_id.to_string(), 2).await?;
     {
         let mut tx = state.begin_authed(&ctx).await?;
         find_conversation(&mut tx, id).await?;
