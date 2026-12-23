@@ -4,6 +4,34 @@ This document records the provenance, capture details, dimensions, and integrati
 
 ---
 
+## Homepage app screens (`assets/app/`, updated 2026-12-24)
+
+These are the only app pictures the homepage uses. They are **rendered from the apps' own code, not captured on a device**: `.github/workflows/website-screenshots.yml` draws the real Flutter screens of `apps/mobile_patient` and `apps/mobile` (`test/website_screenshots_test.dart` in each) with the app's own fonts, artwork and theme. The people, bookings, messages and questions in them are invented and come from an in-process stand-in for the server. No real person, patient record or live service is involved, no fee is shown, and the phone's status bar is left empty.
+
+| Asset File (PNG + WebP) | Size | Screen |
+| :--- | :--- | :--- |
+| `patient-01-home` | 540 &times; 1200 px | Patient: Home |
+| `patient-02-education` | 540 &times; 1200 px | Patient: HIV Prevention & Sexual Health |
+| `patient-03-support-chat` | 540 &times; 1200 px | Patient: HIV Support Chat |
+| `patient-04-peer-navigator` | 540 &times; 1200 px | Patient: Peer Navigator |
+| `patient-05-video-consultation` | 540 &times; 1200 px | Patient: Video Consultation |
+| `doctor-01-home` | 540 &times; 1200 px | Care, doctor: Home |
+| `doctor-02-appointments` | 540 &times; 1200 px | Care, doctor: Appointments |
+| `doctor-03-patient-details` | 540 &times; 1200 px | Care, doctor: Patient Details |
+| `doctor-04-availability` | 540 &times; 1200 px | Care, doctor: Consultation Schedule |
+| `doctor-05-qna` | 540 &times; 1200 px | Care, doctor: Open Health Q&A |
+| `peer-01-home` | 540 &times; 1200 px | Care, peer navigator: Home |
+| `peer-02-requests` | 540 &times; 1200 px | Care, peer navigator: Support Requests |
+| `peer-03-schedule` | 540 &times; 1200 px | Care, peer navigator: Schedule & Availability |
+| `peer-04-chat` | 540 &times; 1200 px | Care, peer navigator: Peer Support Chat |
+| `three-apps-mockup-cutout` | 1612 &times; 1159 px, transparent | Composite: the three Home screens placed in the earlier picture's phone frames |
+
+To refresh them, run the workflow, look at every render, then run `python apps/afyamkononi-website/tools/app_screens.py <artifact folder>`.
+
+`assets/app/three-apps-mockup` and the `assets/*-carousel-*` files in sections 1 and 2 show earlier designs. No published page uses them.
+
+---
+
 ## 1. Patient Flutter Application Screenshots (`hellodoctor_mobile_patient`)
 
 All Patient App screenshots were captured from genuine runs of the `hellodoctor_mobile_patient` Flutter Android client under controlled synthetic testing conditions without real patient data or personal health information (PHI).
