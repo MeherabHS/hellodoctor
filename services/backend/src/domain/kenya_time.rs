@@ -4,7 +4,7 @@
 //! Kenyan day starts at 21:00 UTC the day before. Dates people see or enter
 //! (birthdays, "today") follow Kenya, never the server's UTC date.
 
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 
 /// The date in Kenya at `now`.
 pub fn kenya_today(now: DateTime<Utc>) -> NaiveDate {
@@ -14,6 +14,15 @@ pub fn kenya_today(now: DateTime<Utc>) -> NaiveDate {
 /// The UTC instant at which `day` begins in Kenya.
 pub fn kenya_midnight(day: NaiveDate) -> DateTime<Utc> {
     day.and_hms_opt(0, 0, 0).expect("midnight exists").and_utc() - Duration::hours(3)
+}
+
+/// Whole years from `date_of_birth` to `today`, the birthday counted by month
+/// and day (bug audit backend services S-12: the day of the year is off by
+/// one after 28 February when one of the two years is a leap year).
+pub fn age_on(date_of_birth: NaiveDate, today: NaiveDate) -> i32 {
+    let birthday = (date_of_birth.month(), date_of_birth.day());
+    let had_birthday = (today.month(), today.day()) >= birthday;
+    today.year() - date_of_birth.year() - i32::from(!had_birthday)
 }
 
 #[cfg(test)]
@@ -39,5 +48,17 @@ mod tests {
             kenya_midnight(day),
             "2026-12-23T21:00:00Z".parse::<DateTime<Utc>>().unwrap()
         );
+    }
+
+    // Bug audit backend services S-12 (2026-12-23): born 1 March 2008 (a leap
+    // year, day 61), the old day-of-year check made them 17 on their 18th
+    // birthday (day 60 of 2026).
+    #[test]
+    fn age_counts_the_birthday_by_month_and_day() {
+        let born = NaiveDate::from_ymd_opt(2008, 3, 1).unwrap();
+        let birthday = NaiveDate::from_ymd_opt(2026, 3, 1).unwrap();
+        assert_eq!(age_on(born, birthday), 18);
+        let day_before = NaiveDate::from_ymd_opt(2026, 2, 28).unwrap();
+        assert_eq!(age_on(born, day_before), 17);
     }
 }
