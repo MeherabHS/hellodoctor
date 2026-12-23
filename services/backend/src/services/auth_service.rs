@@ -249,8 +249,11 @@ impl AuthService {
                 .unwrap_or_default()
                 .to_string()
         } else {
+            // The system-worker pool: the API pool runs under row-level
+            // security with no caller here and sees no profile, so this email
+            // always said "Hello there" (bug audit backend services S-15).
             match existing_id {
-                Some(uid) => patient_repo::find_by_user_id(&state.db, uid)
+                Some(uid) => patient_repo::find_by_user_id(&state.system_db, uid)
                     .await
                     .ok()
                     .flatten()

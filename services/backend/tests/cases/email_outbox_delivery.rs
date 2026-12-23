@@ -700,3 +700,35 @@ async fn an_invitation_the_provider_refused_is_not_reported_as_emailed(pool: PgP
     assert_eq!(res.status(), StatusCode::CREATED);
     assert_eq!(json_body(res).await["data"]["email_sent"], false);
 }
+
+// Bug audit backend services S-15 (2026-12-23): the patient sign-in code email
+// always said "Hello there": the name was read on the API pool, which shows no
+// profile rows without a caller.
+#[sqlx::test(migrations = "./migrations")]
+async fn the_patient_sign_in_code_email_greets_by_name(pool: PgPool) {
+    let (_, pool, mut state) = test_app_and_state(pool).await;
+    give_seed_patient_email_credentials(&pool).await;
+    disable_dev_otp_bypass(&mut state);
+    let transport = scripted_with_delay(
+        vec![EmailOutcome::SentToProvider {
+            provider_message_id: None,
+        }],
+        std::time::Duration::ZERO,
+    );
+    state.email_transport = transport.clone();
+    let app = hellodoctor_backend::api::create_router(state);
+    let response = post(
+        &app,
+        "/api/v1/auth/patient/login",
+        None,
+        &serde_json::json!({
+            "email": SEED_PATIENT_TEST_EMAIL,
+            "password": SEED_PATIENT_TEST_PASSWORD
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let sent = transport.sent_bodies.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("Hello Patient"), "{}", sent[0]);
+}
