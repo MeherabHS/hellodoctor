@@ -4112,6 +4112,58 @@ async fn test_a_second_rejection_is_notified_again(pool: PgPool) {
     assert_eq!(emails, 2);
 }
 
+async fn reschedule_email(pool: &PgPool, change: &str) -> String {
+    sqlx::query_scalar("SELECT delivery_status FROM email_outbox WHERE dedup_key=$1")
+        .bind(format!("consultation-rescheduled:{change}"))
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+// Bug audit backend services S-9 (2026-12-23): a second reschedule did not
+// supersede the first one's still-unsent email (that email is keyed by its
+// reschedule, not the appointment), so the patient was sent both times.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_a_second_reschedule_supersedes_the_first_email(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    give_seed_patient_email_credentials(&pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let now = Utc::now();
+    let mut changes = Vec::new();
+    for day in [5, 6] {
+        let slot = Uuid::new_v4();
+        doctor_repo::insert_slot(
+            &pool,
+            &ScheduleSlot {
+                id: slot,
+                doctor_id: DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)),
+                start_time: now + Duration::days(day),
+                end_time: now + Duration::days(day) + Duration::minutes(15),
+                status: SlotStatus::Available,
+                created_at: now,
+            },
+        )
+        .await
+        .unwrap();
+        let response = post(
+            &app,
+            &format!("/api/v1/admin/appointments/{appointment}/reschedule"),
+            Some(&admin),
+            &serde_json::json!({"slot_id": slot, "reason": "Doctor emergency unavailability"}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await;
+        let change = body["data"]["reschedule_id"].as_str().unwrap();
+        changes.push(change.to_string());
+    }
+    // No email provider in tests, so nothing was sent in between.
+    assert_eq!(reschedule_email(&pool, &changes[0]).await, "SUPERSEDED");
+    assert_eq!(reschedule_email(&pool, &changes[1]).await, "CREATED");
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn test_multi_prescription_intake_and_20_photo_limit(pool: PgPool) {
     let (app, _pool) = test_app(pool).await;

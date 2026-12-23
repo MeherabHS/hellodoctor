@@ -167,6 +167,29 @@ pub async fn supersede_pending<'e, E: PgExecutor<'e>>(
     Ok(result.rows_affected())
 }
 
+/// Supersedes the still-unsent reschedule emails of an appointment's earlier
+/// reschedules. Each is keyed by its own reschedule, not the appointment, so
+/// `supersede_pending` never found them and a second reschedule left both
+/// emails to go out (bug audit backend services S-9).
+pub async fn supersede_pending_reschedules<'e, E: PgExecutor<'e>>(
+    executor: E,
+    appointment_id: Uuid,
+    except_dedup_key: &str,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE email_outbox SET delivery_status='SUPERSEDED', updated_at=now() \
+         WHERE delivery_status='CREATED' AND email_type='CONSULTATION_RESCHEDULED' \
+           AND related_entity_type='APPOINTMENT_RESCHEDULE' AND dedup_key <> $2 \
+           AND related_entity_id IN \
+               (SELECT id FROM appointment_reschedules WHERE appointment_id=$1)",
+    )
+    .bind(appointment_id)
+    .bind(except_dedup_key)
+    .execute(executor)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ClaimedTransactionalEmail {
     pub id: Uuid,

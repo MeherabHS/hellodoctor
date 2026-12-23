@@ -410,6 +410,7 @@ pub async fn reschedule(
                 &dedup_key,
             )
             .await?;
+            email_outbox_repo::supersede_pending_reschedules(&mut *tx, id, &dedup_key).await?;
             email_outbox_repo::enqueue_transactional(
                 &mut *tx,
                 outbox_id,
