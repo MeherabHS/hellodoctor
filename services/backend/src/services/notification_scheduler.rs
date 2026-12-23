@@ -1407,6 +1407,7 @@ pub async fn run_consultation_ready_pass(
         crate::services::NotificationService::notify_consultation_ready(
             &mut conn,
             appointment_id,
+            end_time,
             ttl_seconds,
         )
         .await?;

@@ -1331,3 +1331,58 @@ async fn test_close_out_after_the_grace_period_ran_out_still_needs_review(pool: 
         StatusCode::CONFLICT
     );
 }
+
+async fn ready_count(pool: &PgPool, appointment: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notifications WHERE related_entity_id = $1 AND type = 'CONSULTATION_READY'",
+    )
+    .bind(appointment)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+// Bug audit backend services S-5 (2026-12-23): the ready push was keyed by the
+// appointment only, so a consultation moved to a new time after its first
+// ready push never got one for the new time.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_consultation_ready_fires_again_for_a_new_time(pool: PgPool) {
+    use hellodoctor_backend::services::notification_scheduler::run_consultation_ready_pass;
+    let (_app, pool, state) = test_app_and_state(pool).await;
+    let now = Utc::now();
+    let (_slot, appointment_id) = insert_confirmed_appointment_for(
+        &pool,
+        uid(DOCTOR1_PROFILE_ID),
+        uid(PATIENT_PROFILE_ID),
+        now + chrono::Duration::minutes(10),
+    )
+    .await;
+    run_consultation_ready_pass(&state, now).await.unwrap();
+    assert_eq!(ready_count(&pool, appointment_id).await, 2);
+
+    // Moved to a later slot, still inside the (generous) test join window.
+    let new_slot = Uuid::new_v4();
+    doctor_repo::insert_slot(
+        &pool,
+        &ScheduleSlot {
+            id: new_slot,
+            doctor_id: DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)),
+            start_time: now + chrono::Duration::minutes(60),
+            end_time: now + chrono::Duration::minutes(75),
+            status: SlotStatus::Booked,
+            created_at: now,
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE appointments SET slot_id = $2 WHERE id = $1")
+        .bind(appointment_id)
+        .bind(new_slot)
+        .execute(&pool)
+        .await
+        .unwrap();
+    run_consultation_ready_pass(&state, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(ready_count(&pool, appointment_id).await, 4);
+}
