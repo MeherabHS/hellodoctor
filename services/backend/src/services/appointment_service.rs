@@ -29,6 +29,37 @@ impl AppointmentService {
     /// CONFIRMED appointment, its intake, notifications and emails. Runs on
     /// the booking-worker pool, the role allowed to write appointments and
     /// doctor_schedule_slots.
+    /// The caller's own live booking of this slot, if there is one: the
+    /// answer to a retried booking whose first answer was lost (bug audit
+    /// backend 4).
+    pub async fn own_booking(
+        state: &AppState,
+        ctx: &AuthContext,
+        patient_id: PatientProfileId,
+        slot_id: Uuid,
+    ) -> Result<Option<AppointmentBookingResult>, AppError> {
+        let mut tx = state.begin_authed(ctx).await?;
+        let row: Option<(Uuid, String, AppointmentStatus)> = sqlx::query_as(
+            "SELECT id, appointment_number, status FROM appointments \
+             WHERE slot_id = $1 AND patient_id = $2 AND status <> 'CANCELLED' \
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(slot_id)
+        .bind(patient_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let Some((appointment_id, appointment_number, status)) = row else {
+            return Ok(None);
+        };
+        Ok(Some(AppointmentBookingResult {
+            appointment_id,
+            appointment_number,
+            status,
+            server_time: Utc::now(),
+        }))
+    }
+
     pub async fn book_appointment(
         state: &AppState,
         ctx: &AuthContext,

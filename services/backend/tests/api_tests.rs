@@ -3798,6 +3798,156 @@ async fn test_photo_upload_routes_accept_bodies_over_two_mib(pool: PgPool) {
     }
 }
 
+async fn intake_page_count(pool: &PgPool, appointment: Uuid) -> i64 {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM prescription_intake_documents WHERE appointment_id=$1",
+    )
+    .bind(appointment)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    count
+}
+
+/// Makes every idempotency record INSERT fail (a trigger in this test's own
+/// database), or removes that again.
+async fn fail_idempotency_records(pool: &PgPool, fail: bool) {
+    let statements: &[&str] = if fail {
+        &[
+            "CREATE FUNCTION test_fail_idempotency_record() RETURNS trigger LANGUAGE plpgsql \
+             AS $$ BEGIN RAISE EXCEPTION 'synthetic idempotency record failure'; END $$",
+            "CREATE TRIGGER test_fail_idempotency_record BEFORE INSERT ON idempotency_records \
+             FOR EACH ROW EXECUTE FUNCTION test_fail_idempotency_record()",
+        ]
+    } else {
+        &[
+            "DROP TRIGGER test_fail_idempotency_record ON idempotency_records",
+            "DROP FUNCTION test_fail_idempotency_record()",
+        ]
+    };
+    for statement in statements {
+        sqlx::query(statement).execute(pool).await.unwrap();
+    }
+}
+
+/// A booking request for doctor 1's first open slot.
+async fn first_open_slot_booking(app: &axum::Router, patient: &str) -> Value {
+    let slots = get(
+        app,
+        &format!("/api/v1/doctors/{}/slots", DOCTOR1_PROFILE_ID),
+        Some(patient),
+    )
+    .await;
+    let slots = json_body(slots).await;
+    serde_json::json!({
+        "doctor_id": DOCTOR1_PROFILE_ID,
+        "slot_id": slots["data"][0]["id"],
+        "modality": "VIDEO",
+        "chief_complaint": "Synthetic retry fixture"
+    })
+}
+
+async fn bookings_of_slot(pool: &PgPool, booking: &Value) -> i64 {
+    let slot = Uuid::parse_str(booking["slot_id"].as_str().unwrap()).unwrap();
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM appointments WHERE slot_id=$1 AND status <> 'CANCELLED'",
+    )
+    .bind(slot)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    count
+}
+
+// Bug audit backend 4 (2026-12-23): the idempotent answer was stored in its
+// own transaction after the upload committed, so two requests with the same
+// key both stored their pages.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_intake_sent_twice_at_once_with_one_key_stores_once(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let uri = format!("/api/v1/appointments/{appointment}/prescriptions");
+    let body = serde_json::json!({
+        "files": [{"mime_type": "image/jpeg", "base64_content": minimal_jpeg_base64()}]
+    });
+    let key = Uuid::new_v4().to_string();
+    let (first, second) = tokio::join!(
+        post_idem(&app, &uri, Some(&patient), &body, &key),
+        post_idem(&app, &uri, Some(&patient), &body, &key),
+    );
+    assert_eq!(first.status(), StatusCode::CREATED);
+    assert_eq!(second.status(), StatusCode::CREATED);
+    assert_eq!(json_body(first).await, json_body(second).await);
+    assert_eq!(intake_page_count(&pool, appointment).await, 1);
+}
+
+// Bug audit backend 4: when the answer cannot be recorded, no pages stay
+// behind the failed answer, and the retry is the only upload.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_intake_whose_answer_cannot_be_recorded_leaves_no_pages(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let uri = format!("/api/v1/appointments/{appointment}/prescriptions");
+    let body = serde_json::json!({
+        "files": [{"mime_type": "image/jpeg", "base64_content": minimal_jpeg_base64()}]
+    });
+    let key = Uuid::new_v4().to_string();
+    fail_idempotency_records(&pool, true).await;
+    let failed = post_idem(&app, &uri, Some(&patient), &body, &key).await;
+    assert!(failed.status().is_server_error(), "{}", failed.status());
+    assert_eq!(intake_page_count(&pool, appointment).await, 0);
+    fail_idempotency_records(&pool, false).await;
+    let retried = post_idem(&app, &uri, Some(&patient), &body, &key).await;
+    assert_eq!(retried.status(), StatusCode::CREATED);
+    assert_eq!(intake_page_count(&pool, appointment).await, 1);
+}
+
+// Bug audit backend 4: a booking whose answer could not be recorded was
+// reported as failed, and its retry answered "slot unavailable".
+#[sqlx::test(migrations = "./migrations")]
+async fn test_retried_booking_whose_answer_was_lost_gets_its_booking(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let payload = first_open_slot_booking(&app, &patient).await;
+    let key = Uuid::new_v4().to_string();
+    let uri = "/api/v1/appointments/book";
+    fail_idempotency_records(&pool, true).await;
+    let first = post_idem(&app, uri, Some(&patient), &payload, &key).await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first = json_body(first).await;
+    fail_idempotency_records(&pool, false).await;
+    let retried = post_idem(&app, uri, Some(&patient), &payload, &key).await;
+    assert_eq!(retried.status(), StatusCode::CREATED);
+    let retried = json_body(retried).await;
+    assert_eq!(
+        retried["data"]["appointment_id"],
+        first["data"]["appointment_id"]
+    );
+    assert_eq!(bookings_of_slot(&pool, &payload).await, 1);
+}
+
+// Bug audit backend 4: the same booking sent twice at once with one key books
+// once, and both requests are answered with that booking.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_booking_sent_twice_at_once_with_one_key_books_once(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let payload = first_open_slot_booking(&app, &patient).await;
+    let key = Uuid::new_v4().to_string();
+    let uri = "/api/v1/appointments/book";
+    let (a, b) = tokio::join!(
+        post_idem(&app, uri, Some(&patient), &payload, &key),
+        post_idem(&app, uri, Some(&patient), &payload, &key),
+    );
+    assert_eq!(a.status(), StatusCode::CREATED);
+    assert_eq!(b.status(), StatusCode::CREATED);
+    let (a, b) = (json_body(a).await, json_body(b).await);
+    assert_eq!(a["data"]["appointment_id"], b["data"]["appointment_id"]);
+    assert_eq!(bookings_of_slot(&pool, &payload).await, 1);
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn test_multi_prescription_intake_and_20_photo_limit(pool: PgPool) {
     let (app, _pool) = test_app(pool).await;

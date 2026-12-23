@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
-const IDEMPOTENCY_TTL_HOURS: i64 = 24;
+const IDEMPOTENCY_TTL_HOURS: i64 = idempotency_repo::TTL_HOURS;
 
 /// Replay is opt-in at the handler, after ABAC and identity resolution. The
 /// middleware never returns a cached response or skips downstream authorization.
@@ -149,6 +149,34 @@ impl Idempotency {
         ))
     }
 
+    /// Where this request's answer is recorded, for handlers that record it
+    /// inside their own transaction (bug audit backend 4).
+    pub fn key(&self) -> Option<idempotency_repo::RequestKey> {
+        self.request.as_ref().map(|r| idempotency_repo::RequestKey {
+            route: r.route.clone(),
+            key_hash: r.key_hash.clone(),
+            request_hash: r.request_hash.clone(),
+        })
+    }
+
+    /// After a failed attempt: a request with the same key that committed
+    /// first is answered with its recorded result; otherwise the failure
+    /// stands (bug audit backend 4).
+    pub async fn replay_or(
+        &self,
+        state: &AppState,
+        ctx: &AuthContext,
+        expected_appointment: Option<Uuid>,
+        error: AppError,
+    ) -> Result<Response, AppError> {
+        if self.request.is_some() {
+            if let Ok(Some(response)) = self.replay(state, ctx, expected_appointment).await {
+                return Ok(response);
+            }
+        }
+        Err(error)
+    }
+
     /// Only explicitly authorized booking/upload handlers mark their successful
     /// responses as replayable. Reads, credentials, and other mutations never do.
     pub fn finish(&self, appointment_id: Uuid, mut response: Response) -> Response {
@@ -241,27 +269,39 @@ pub async fn idempotency_middleware(
         Ok(bytes) => bytes,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
-    let mut tx = match state.begin_authed(&ctx).await {
-        Ok(tx) => tx,
-        Err(error) => return error.into_response(),
-    };
-    let stored = idempotency_repo::insert(
+    // The action has already committed. An answer that cannot be recorded is
+    // logged, never reported as a failure the client would act on; a retried
+    // booking is still answered from the booking itself (bug audit backend 4).
+    let status = response_parts.status;
+    if let Err(error) =
+        store_answer(&state, &ctx, &identity, resource.0, status, &response_bytes).await
+    {
+        tracing::warn!(%error, route = %identity.route, "idempotent answer not recorded");
+    }
+    Response::from_parts(response_parts, Body::from(response_bytes))
+}
+
+async fn store_answer(
+    state: &AppState,
+    ctx: &AuthContext,
+    identity: &RequestIdentity,
+    appointment_id: Uuid,
+    status: StatusCode,
+    body: &[u8],
+) -> Result<(), AppError> {
+    let mut tx = state.begin_authed(ctx).await?;
+    idempotency_repo::insert(
         &mut *tx,
         &identity.key_hash,
         ctx.user_id,
-        resource.0,
+        appointment_id,
         &identity.route,
         &identity.request_hash,
-        response_parts.status.as_u16() as i16,
-        &String::from_utf8_lossy(&response_bytes),
+        status.as_u16() as i16,
+        &String::from_utf8_lossy(body),
         chrono::Utc::now() + Duration::hours(IDEMPOTENCY_TTL_HOURS),
     )
-    .await;
-    if let Err(error) = stored {
-        return AppError::from(error).into_response();
-    }
-    if let Err(error) = tx.commit().await {
-        return AppError::from(error).into_response();
-    }
-    Response::from_parts(response_parts, Body::from(response_bytes))
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }

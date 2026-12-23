@@ -106,25 +106,30 @@ pub async fn upload_patient_intake(
         files.push((f.mime_type, bytes));
     }
 
-    let uploaded =
-        PrescriptionService::upload_patient_intake_documents(&state, &ctx, id, patient_id, files)
-            .await?;
-
-    Ok(idempotency.finish(
+    let uploaded = match PrescriptionService::upload_patient_intake_documents(
+        &state,
+        &ctx,
         id,
-        (
-            axum::http::StatusCode::CREATED,
-            Json(ApiResponse {
-                success: true,
-                data: serde_json::json!({
-                    "appointment_id": id,
-                    "uploaded_count": uploaded.len(),
-                    "documents": uploaded
-                }),
-            }),
-        )
-            .into_response(),
-    ))
+        patient_id,
+        files,
+        idempotency.key().as_ref(),
+    )
+    .await
+    {
+        Ok(uploaded) => uploaded,
+        // A request with the same key that committed first is answered with
+        // its result (bug audit backend 4).
+        Err(error) => return idempotency.replay_or(&state, &ctx, Some(id), error).await,
+    };
+
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(ApiResponse {
+            success: true,
+            data: prescription_service::intake_response(id, &uploaded),
+        }),
+    )
+        .into_response())
 }
 
 /// Resolves the patient profile an appointment belongs to, authorised as the
