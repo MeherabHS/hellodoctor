@@ -45,9 +45,21 @@ async fn reserve_otp_delivery(
 ) -> Result<(), AppError> {
     let mut budgets = vec![
         ("ratelimit:otp-delivery:global".to_owned(), 30u32, 60u64),
-        (format!("ratelimit:otp-delivery:cooldown:{recipient_hash}"), 1, 60),
-        (format!("ratelimit:otp-delivery:rolling:{recipient_hash}"), 3, 900),
-        (format!("ratelimit:otp-delivery:daily:{recipient_hash}"), 20, 86_400),
+        (
+            format!("ratelimit:otp-delivery:cooldown:{recipient_hash}"),
+            1,
+            60,
+        ),
+        (
+            format!("ratelimit:otp-delivery:rolling:{recipient_hash}"),
+            3,
+            900,
+        ),
+        (
+            format!("ratelimit:otp-delivery:daily:{recipient_hash}"),
+            20,
+            86_400,
+        ),
     ];
     if registration {
         budgets.push((
