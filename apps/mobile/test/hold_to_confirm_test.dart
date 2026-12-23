@@ -1,7 +1,6 @@
 // Decisions that cannot be taken back are held, not tapped (product owner,
 // 2026-12-24): the button fills and acts only when full.
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/theme/care_colors.dart';
 import 'package:hellodoctor_mobile/core/theme/care_glass.dart';
@@ -64,9 +63,7 @@ void main() {
   testWidgets('a screen reader user can act with a double tap', (tester) async {
     final handle = tester.ensureSemantics();
     final done = await _button(tester);
-    final node = tester.getSemantics(find.bySemanticsLabel('Hold to send'));
-    tester.binding.pipelineOwner.semanticsOwner!
-        .performAction(node.id, SemanticsAction.tap);
+    tester.semantics.tap(find.semantics.byLabel('Hold to send'));
     await tester.pumpAndSettle();
     expect(done, ['sent']);
     handle.dispose();
