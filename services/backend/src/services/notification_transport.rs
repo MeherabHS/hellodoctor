@@ -58,7 +58,10 @@ pub fn android_channel_id(notification_type: &str, recipient_role: &str) -> &'st
         // The Care app (Doctors and Peer Navigators). 2026-11-20: every Care
         // channel is max importance (product-owner instruction), and Android
         // fixes importance once a channel exists, so they are new `_V3` ids.
-        "DOCTOR" | "PEER_NAVIGATOR" => match notification_type {
+        // The Peer Navigator role is "PEER" (`UserRole::Peer`); "PEER_NAVIGATOR"
+        // matched nothing, so peers got the Patient app's channel ids, which
+        // the Care app does not have (bug audit backend services S-10).
+        "DOCTOR" | "PEER" | "PEER_NAVIGATOR" => match notification_type {
             "CONSULTATION_REMINDER_15M" => "CONSULTATION_REMINDERS_V3",
             "DAILY_CONSULTATION_SUMMARY" => "DAILY_SCHEDULE_V3",
             "NEW_CHAT_MESSAGE" => "MESSAGES_V3",
@@ -437,8 +440,10 @@ mod m8_g13_channel_routing_tests {
             ("ARTICLE_STATUS_CHANGED", "ACCOUNT_V3"),
             ("SOME_UNMAPPED_FUTURE_TYPE", "GENERAL_V3"),
         ];
-        // Doctors and Peer Navigators both use the Care app's channels.
-        for role in ["DOCTOR", "PEER_NAVIGATOR"] {
+        // Doctors and Peer Navigators both use the Care app's channels; the
+        // Peer role's own string is "PEER" (`UserRole::Peer.as_str()`).
+        let peer = crate::domain::models::UserRole::Peer.as_str();
+        for role in ["DOCTOR", peer, "PEER_NAVIGATOR"] {
             for (notification_type, expected_channel) in cases {
                 assert_eq!(
                     android_channel_id(notification_type, role),
