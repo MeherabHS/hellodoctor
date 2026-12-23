@@ -1361,14 +1361,16 @@ async fn test_consultation_ready_fires_again_for_a_new_time(pool: PgPool) {
     assert_eq!(ready_count(&pool, appointment_id).await, 2);
 
     // Moved to a later slot, still inside the (generous) test join window.
+    // The seed opens this doctor's slots on the hour, so the new one sits in
+    // the free gap before the first of them.
     let new_slot = Uuid::new_v4();
     doctor_repo::insert_slot(
         &pool,
         &ScheduleSlot {
             id: new_slot,
             doctor_id: DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)),
-            start_time: now + chrono::Duration::minutes(60),
-            end_time: now + chrono::Duration::minutes(75),
+            start_time: now + chrono::Duration::minutes(30),
+            end_time: now + chrono::Duration::minutes(45),
             status: SlotStatus::Booked,
             created_at: now,
         },

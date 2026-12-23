@@ -4061,6 +4061,7 @@ async fn test_completing_with_a_prescription_needs_a_page(pool: PgPool) {
             .status(),
         StatusCode::UNPROCESSABLE_ENTITY
     );
+    open_clinical_window(&pool, appointment).await;
     let page = post(
         &app,
         &format!("/api/v1/consultations/{appointment}/prescription"),
@@ -6411,7 +6412,8 @@ async fn test_admin_dashboard_endpoints_resolve_names_correctly(pool: PgPool) {
     assert_eq!(res_grv.status(), StatusCode::CREATED);
 
     // A prescription page first: completing "with prescription" needs one
-    // (bug audit backend services S-6).
+    // (bug audit backend services S-6), sent inside the clinical window.
+    open_clinical_window(&pool, apt_id).await;
     let page = post(
         &app,
         &format!("/api/v1/consultations/{apt_id}/prescription"),
@@ -16484,20 +16486,24 @@ async fn test_pre_e2e_clinical_attachment_shared_private_persistent_and_idempote
         .execute(&pool)
         .await
         .unwrap();
+    // The upload lane admits 8 requests a second per process (admission.rs)
+    // and this test has just sent a burst of them (more since the in-flight
+    // limit, bug audit backend 10, sheds two of the four racing uploads and
+    // they are sent again). Let it refill so the answer below is the chat's.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     // Once the chat has expired, neither side can attach.
-    for token in [&doctor, &patient] {
-        assert_eq!(
-            post_idem(
-                &app,
-                &upload,
-                Some(token),
-                &body,
-                &Uuid::new_v4().to_string()
-            )
-            .await
-            .status(),
-            StatusCode::FORBIDDEN
-        );
+    for (who, token) in [("doctor", &doctor), ("patient", &patient)] {
+        let response = post_idem(
+            &app,
+            &upload,
+            Some(token),
+            &body,
+            &Uuid::new_v4().to_string(),
+        )
+        .await;
+        let status = response.status();
+        let answer = json_body(response).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{who}: {answer}");
     }
     let count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM chat_messages WHERE conversation_id=$1")
@@ -17144,7 +17150,15 @@ async fn test_milestone_admin_reschedule_preserves_time_account_and_conversation
         .unwrap()
         .unwrap();
     assert_eq!(after.id, conversation.id);
-    assert_eq!(after.expires_at, conversation.expires_at);
+    // The chat window follows the new time (bug audit backend services S-4):
+    // a chat consultation's chat stays open 24 hours after its slot ends.
+    let new_end: DateTime<Utc> =
+        sqlx::query_scalar("SELECT end_time FROM doctor_schedule_slots WHERE id = $1")
+            .bind(uid(new_slot))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(after.expires_at, new_end + Duration::hours(24));
     assert_eq!(
         post(&app, &path, Some(&admin), &payload).await.status(),
         StatusCode::CONFLICT
