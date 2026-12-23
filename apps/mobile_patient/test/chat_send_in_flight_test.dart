@@ -30,9 +30,63 @@ class _SlowSendRepository extends FakeChatRepository {
       CancelToken? cancelToken}) async {}
 }
 
-// F2 (bug audit 2026-12-22): the keyboard's Send during a send in flight
-// cleared the new text without sending it.
+double _contrast(Color a, Color b) {
+  final (x, y) = (a.computeLuminance(), b.computeLuminance());
+  return x > y ? (x + .05) / (y + .05) : (y + .05) / (x + .05);
+}
+
 void main() {
+  // Product owner, 2026-12-24: the chat's whites were too faint.
+  testWidgets('every message is readable on its bubble', (tester) async {
+    final sentAt = DateTime.utc(2026, 12, 24, 9);
+    final repo = _SlowSendRepository()
+      ..messagesResult = [
+        ChatMessageDto(
+            id: 'mine',
+            senderId: 'patient-user',
+            content: 'From the patient',
+            sentAt: sentAt),
+        ChatMessageDto(
+            id: 'theirs',
+            senderId: 'doctor-user',
+            content: 'From the doctor',
+            sentAt: sentAt.add(const Duration(minutes: 1))),
+      ];
+    await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: PatientChatPage(
+            conversation: ChatConversationDto(
+                id: 'conv-1',
+                appointmentId: 'apt-1',
+                expiresAt:
+                    DateTime.now().toUtc().add(const Duration(hours: 20)),
+                isLocked: false),
+            doctorDisplayName: 'Dr. Sample',
+            repo: repo,
+            myUserId: 'patient-user')));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    for (final id in ['mine', 'theirs']) {
+      final bubble = find.byKey(ValueKey('message-$id'));
+      final box = tester.widget<Container>(bubble);
+      final fill = (box.decoration! as BoxDecoration).color!;
+      expect(fill.a, 1, reason: '$id: nothing shows through the bubble');
+      final texts = tester.widgetList<Text>(
+          find.descendant(of: bubble, matching: find.byType(Text)));
+      expect(texts.length, 2, reason: '$id: the message and its time');
+      for (final text in texts) {
+        final ink = Color.alphaBlend(text.style!.color!, fill);
+        expect(_contrast(ink, fill), greaterThanOrEqualTo(4.5),
+            reason: '$id: "${text.data}"');
+      }
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  // F2 (bug audit 2026-12-22): the keyboard's Send during a send in flight
+  // cleared the new text without sending it.
   testWidgets('text typed while a message is sending is never lost',
       (tester) async {
     final repo = _SlowSendRepository();

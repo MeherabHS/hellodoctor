@@ -189,6 +189,20 @@ void main() {
       } else {
         expect(scroll.position.maxScrollExtent, greaterThan(0),
             reason: 'a too-small screen scrolls instead of shrinking cards');
+        // The banner's woman stands on its bottom edge and does not slide
+        // up while Home scrolls (product owner, 2026-12-24).
+        const art = AssetImage('assets/illustrations/home_hero_girl.webp');
+        final woman = find.image(art);
+        final line = find.text('Stay in care.');
+        double gap() =>
+            tester.getRect(woman).bottom - tester.getRect(line).bottom;
+        final before = gap();
+        scroll.position
+            .jumpTo(scroll.position.maxScrollExtent.clamp(0.0, 100.0));
+        await tester.pump();
+        expect(gap(), closeTo(before, .01));
+        scroll.position.jumpTo(0);
+        await tester.pump();
       }
 
       final dir = Platform.environment['SNAPSHOT_DIR'];

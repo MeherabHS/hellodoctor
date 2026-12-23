@@ -338,7 +338,7 @@ class _HeroBanner extends StatelessWidget {
               bottom: 0,
               top: 0,
               width: artWidth,
-              child: const _Drift(child: _HeroArt())),
+              child: const _HeroArt()),
           Padding(
             padding: EdgeInsets.fromLTRB(artWidth + 8, 14, 14, 12),
             child: Column(
@@ -378,48 +378,10 @@ class _HeroBanner extends StatelessWidget {
   }
 }
 
-/// Moves its child up a little as the page scrolls, so the banner art
-/// drifts behind its frame (premium layer, 2026-12-22). Still when the
-/// phone's "remove animations" is on.
-class _Drift extends StatefulWidget {
-  const _Drift({required this.child});
-  final Widget child;
-  @override
-  State<_Drift> createState() => _DriftState();
-}
-
-class _DriftState extends State<_Drift> {
-  ScrollPosition? _position;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final position = Scrollable.maybeOf(context)?.position;
-    if (position == _position) return;
-    _position?.removeListener(_moved);
-    _position = position?..addListener(_moved);
-  }
-
-  void _moved() => setState(() {});
-
-  @override
-  void dispose() {
-    _position?.removeListener(_moved);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final offset = _position?.hasPixels ?? false ? _position!.pixels : 0.0;
-    final dy = still ? 0.0 : (offset * .12).clamp(0.0, 18.0);
-    return Transform.translate(offset: Offset(0, -dy), child: widget.child);
-  }
-}
-
 /// The hero character: the product owner's high-resolution regeneration of
 /// the reference's illustration, on a transparent background so it sits on
-/// the banner gradient. Anchored bottom-left and never cropped at the head.
+/// the banner gradient. Anchored bottom-left and never cropped at the head,
+/// and still while Home scrolls (product owner, 2026-12-24).
 class _HeroArt extends StatelessWidget {
   const _HeroArt();
   @override
