@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/widgets/motion.dart';
 import '../../core/widgets/person_photo.dart';
 import 'peer_repository.dart';
 import 'peer_ui.dart';
@@ -160,34 +161,37 @@ class _PeerProfilePhotoPickerState extends State<PeerProfilePhotoPicker> {
   Widget build(BuildContext context) => Semantics(
       button: true,
       label: 'Change profile photo',
-      child: GestureDetector(
-          key: const ValueKey('peer-profile-photo'),
-          onTap: _saving ? null : _open,
-          child: Stack(clipBehavior: Clip.none, children: [
-            PeerOwnPhoto(
-                repo: widget.repo,
-                size: widget.size,
-                fallback: widget.fallback),
-            if (_saving)
-              Positioned.fill(
-                  child: Container(
-                      decoration: const BoxDecoration(
-                          color: Colors.black38, shape: BoxShape.circle),
-                      alignment: Alignment.center,
-                      child: const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white)))),
-            Positioned(
-                bottom: -2,
-                right: -2,
-                child: Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                        color: context.care.surface, shape: BoxShape.circle),
-                    child: Icon(Icons.camera_alt,
-                        size: widget.size * 0.26,
-                        color: context.care.peerGreenInk))),
-          ])));
+      child: Pressable(
+          enabled: !_saving,
+          child: GestureDetector(
+              key: const ValueKey('peer-profile-photo'),
+              onTap: _saving ? null : _open,
+              child: Stack(clipBehavior: Clip.none, children: [
+                PeerOwnPhoto(
+                    repo: widget.repo,
+                    size: widget.size,
+                    fallback: widget.fallback),
+                if (_saving)
+                  Positioned.fill(
+                      child: Container(
+                          decoration: const BoxDecoration(
+                              color: Colors.black38, shape: BoxShape.circle),
+                          alignment: Alignment.center,
+                          child: const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white)))),
+                Positioned(
+                    bottom: -2,
+                    right: -2,
+                    child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                            color: context.care.surface,
+                            shape: BoxShape.circle),
+                        child: Icon(Icons.camera_alt,
+                            size: widget.size * 0.26,
+                            color: context.care.peerGreenInk))),
+              ]))));
 }

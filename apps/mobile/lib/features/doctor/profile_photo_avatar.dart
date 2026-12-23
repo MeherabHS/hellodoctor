@@ -10,6 +10,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'doctor_cubit.dart';
+import '../../core/widgets/motion.dart';
 import '../../core/widgets/photo_review.dart';
 
 /// Best-effort deletion of image_picker's own on-disk cache copy — same
@@ -152,53 +153,56 @@ class _ProfilePhotoAvatarState extends State<ProfilePhotoAvatar> {
           a.photoLoading != b.photoLoading,
       builder: (context, state) {
         final iconSize = widget.radius;
-        return GestureDetector(
-          onTap: state.photoSaving ? null : _openPicker,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              CircleAvatar(
-                radius: widget.radius,
-                backgroundColor: context.care.primaryLight,
-                backgroundImage: state.photoBytes != null
-                    ? MemoryImage(state.photoBytes!)
-                    : null,
-                child: state.photoBytes != null
-                    ? null
-                    : state.photoLoading
-                        ? SizedBox(
-                            width: iconSize,
-                            height: iconSize,
-                            child:
-                                const CircularProgressIndicator(strokeWidth: 2))
-                        : Icon(Icons.person,
-                            size: iconSize, color: context.care.primaryDark),
-              ),
-              if (state.photoSaving)
-                Positioned.fill(
-                  child: CircleAvatar(
-                    radius: widget.radius,
-                    backgroundColor: Colors.black38,
-                    child: const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white)),
+        return Pressable(
+          enabled: !state.photoSaving,
+          child: GestureDetector(
+            onTap: state.photoSaving ? null : _openPicker,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                CircleAvatar(
+                  radius: widget.radius,
+                  backgroundColor: context.care.primaryLight,
+                  backgroundImage: state.photoBytes != null
+                      ? MemoryImage(state.photoBytes!)
+                      : null,
+                  child: state.photoBytes != null
+                      ? null
+                      : state.photoLoading
+                          ? SizedBox(
+                              width: iconSize,
+                              height: iconSize,
+                              child: const CircularProgressIndicator(
+                                  strokeWidth: 2))
+                          : Icon(Icons.person,
+                              size: iconSize, color: context.care.primaryDark),
+                ),
+                if (state.photoSaving)
+                  Positioned.fill(
+                    child: CircleAvatar(
+                      radius: widget.radius,
+                      backgroundColor: Colors.black38,
+                      child: const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white)),
+                    ),
+                  ),
+                Positioned(
+                  bottom: -2,
+                  right: -2,
+                  child: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                        color: context.care.surface, shape: BoxShape.circle),
+                    child: Icon(Icons.camera_alt,
+                        size: widget.radius * 0.5,
+                        color: context.care.primaryDark),
                   ),
                 ),
-              Positioned(
-                bottom: -2,
-                right: -2,
-                child: Container(
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(
-                      color: context.care.surface, shape: BoxShape.circle),
-                  child: Icon(Icons.camera_alt,
-                      size: widget.radius * 0.5,
-                      color: context.care.primaryDark),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },

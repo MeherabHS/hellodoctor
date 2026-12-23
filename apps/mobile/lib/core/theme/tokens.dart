@@ -90,6 +90,29 @@ abstract final class DoctorTokens {
         ),
       );
 
+  /// The signed-in Doctor app: [theme] on the frosted page with the Kenyan
+  /// ring (product owner, 2026-12-24). Peer Navigator, sign-in, registration
+  /// and onboarding screens keep [theme].
+  static ThemeData doctorTheme() => _frosted(theme(), CareColors.lightFrosted);
+
+  /// Dark counterpart of [doctorTheme].
+  static ThemeData doctorDarkTheme() =>
+      _frosted(darkTheme(), CareColors.darkFrosted);
+
+  /// See-through page and app bar over the backdrop every route carries. The
+  /// see-through colour is the page's own, not black: an AppBar picks dark or
+  /// light status bar icons from it.
+  static ThemeData _frosted(ThemeData base, CareColors colors) {
+    final glass = base.extension<CareGlass>()!;
+    final clear = glass.page.withValues(alpha: 0);
+    return base.copyWith(
+      pageTransitionsTheme: frostedPageTransitions,
+      scaffoldBackgroundColor: clear,
+      appBarTheme: base.appBarTheme.copyWith(backgroundColor: clear),
+      extensions: [colors, glass],
+    );
+  }
+
   /// Dark counterpart of [theme], built from the approved [CareDark] roles.
   static ThemeData darkTheme() {
     final scheme = ColorScheme.fromSeed(

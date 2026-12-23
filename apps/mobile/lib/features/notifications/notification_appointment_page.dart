@@ -3,6 +3,10 @@
 import 'package:flutter/material.dart';
 import '../../core/network/api_client.dart';
 import '../../core/l10n/doctor_locale.dart';
+import '../../core/theme/care_colors.dart';
+import '../../core/theme/care_glass.dart';
+import '../../core/widgets/glass.dart';
+import '../../core/widgets/motion.dart';
 
 /// A focused, authenticated appointment destination. Reads current server state
 /// on opening/retry; never auto-enters a clinical room or initiates a payment.
@@ -32,7 +36,9 @@ class _AppointmentState extends State<NotificationAppointmentPage> {
     _future = _load();
   }
 
-  void _refresh() => setState(() => _future = _load());
+  void _refresh() => setState(() {
+        _future = _load();
+      });
   @override
   Widget build(BuildContext context) {
     final l10n = doctorL10n(context);
@@ -57,7 +63,11 @@ class _AppointmentState extends State<NotificationAppointmentPage> {
             future: _future,
             builder: (context, snapshot) {
               if (snapshot.connectionState != ConnectionState.done) {
-                return const Center(child: CircularProgressIndicator());
+                return const Skeleton(
+                    count: 1,
+                    height: 146,
+                    radius: 20,
+                    padding: EdgeInsets.fromLTRB(18, 12, 18, 24));
               }
               if (snapshot.hasError) {
                 return Center(
@@ -72,20 +82,58 @@ class _AppointmentState extends State<NotificationAppointmentPage> {
                         ])));
               }
               final data = snapshot.data!;
-              return ListView(padding: const EdgeInsets.all(24), children: [
-                Text(l10n.appointmentReference,
-                    style: Theme.of(context).textTheme.labelLarge),
-                const SizedBox(height: 8),
-                Text(data['appointment_number']?.toString() ?? '',
-                    style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 24),
-                Text(
-                    // A booking whose time passed unstarted is not "Confirmed".
-                    data['lapsed'] == true
-                        ? l10n.appointmentStatusLapsed
-                        : statuses[data['status']] ?? l10n.appointmentTitle,
-                    style: Theme.of(context).textTheme.titleMedium),
-              ]);
+              final text = Theme.of(context).textTheme;
+              return ListView(
+                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+                  children: [
+                    Appear(
+                        child: GlassCard(
+                            radius: 20,
+                            padding: const EdgeInsets.all(18),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(children: [
+                                    GlassIconTile(Icons.event_note_outlined,
+                                        color: context.care.primaryInk),
+                                    const SizedBox(width: 14),
+                                    Expanded(
+                                        child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                          Text(l10n.appointmentReference,
+                                              style: text.labelLarge?.copyWith(
+                                                  color: context.care.textSub)),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                              data['appointment_number']
+                                                      ?.toString() ??
+                                                  '',
+                                              style: text.titleLarge),
+                                        ])),
+                                  ]),
+                                  const SizedBox(height: 16),
+                                  Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 14, vertical: 12),
+                                      decoration: BoxDecoration(
+                                          color: context.glass.capsule,
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          border: Border.all(
+                                              color:
+                                                  context.glass.capsuleLine)),
+                                      child: Text(
+                                          // A booking whose time passed unstarted is not "Confirmed".
+                                          data['lapsed'] == true
+                                              ? l10n.appointmentStatusLapsed
+                                              : statuses[data['status']] ??
+                                                  l10n.appointmentTitle,
+                                          style: text.titleMedium)),
+                                ]))),
+                  ]);
             }));
   }
 }

@@ -2,7 +2,11 @@
 
 import 'package:flutter/material.dart';
 import '../../core/network/api_client.dart';
+import '../../core/theme/care_colors.dart';
+import '../../core/theme/care_glass.dart';
 import '../../core/widgets/doctor_widgets.dart';
+import '../../core/widgets/glass.dart';
+import '../../core/widgets/motion.dart';
 import 'articles_repository.dart';
 
 Widget doctorArticleEditor(ApiClient api, DoctorArticle article) =>
@@ -77,32 +81,93 @@ class _ArticlesState extends State<DoctorArticlesPage> {
             icon: const Icon(Icons.refresh))
       ]),
       floatingActionButton: FloatingActionButton.extended(
+          backgroundColor: context.care.primary,
+          foregroundColor: Colors.white,
           onPressed: () => open(),
           icon: const Icon(Icons.edit_note),
           label: const Text('New article')),
       body: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
           children: [
-            const Text(
-                'Write educational content related to your specialty. Publish directly to the patient feed.'),
+            Text(
+                'Write educational content related to your specialty. Publish directly to the patient feed.',
+                style: TextStyle(height: 1.4, color: context.care.slate)),
+            const SizedBox(height: 14),
             if (error != null) InlineError(error!, onRetry: () => load()),
-            if (loading) const LinearProgressIndicator(),
-            if (!loading && rows.isEmpty && error == null)
+            if (loading && rows.isEmpty)
+              const Skeleton(padding: EdgeInsets.zero)
+            else if (loading)
               const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('No articles yet. Create your first draft.')),
-            ...rows.map((a) => DoctorCard(
-                child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(a.title),
-                    subtitle: Text('${a.status}\n${a.summary}'),
-                    isThreeLine: true,
-                    onTap: () => open(a)))),
+                  padding: EdgeInsets.only(bottom: 10),
+                  child: LinearProgressIndicator()),
+            if (!loading && rows.isEmpty && error == null)
+              Appear(
+                  child: GlassCard(
+                      padding: const EdgeInsets.all(18),
+                      child: Row(children: [
+                        GlassIconTile(Icons.edit_note,
+                            color: context.care.primaryInk),
+                        const SizedBox(width: 14),
+                        const Expanded(
+                            child: Text(
+                                'No articles yet. Create your first draft.')),
+                      ]))),
+            for (final (i, a) in rows.indexed)
+              Appear(
+                  key: ValueKey('article-${a.id}'),
+                  index: i,
+                  child: Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _ArticleRow(a, onTap: () => open(a)))),
             if (more)
               TextButton(
                   onPressed: loading ? null : () => load(append: true),
                   child: const Text('Load more')),
           ]));
+}
+
+/// One of the doctor's articles: title, status and summary.
+class _ArticleRow extends StatelessWidget {
+  const _ArticleRow(this.article, {required this.onTap});
+  final DoctorArticle article;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final published = article.status == 'PUBLISHED';
+    return GlassCard(
+        onTap: onTap,
+        radius: 18,
+        padding: const EdgeInsets.all(14),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          GlassIconTile(Icons.article_outlined, color: context.care.primaryInk),
+          const SizedBox(width: 14),
+          Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Text(article.title,
+                    style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: context.care.navy)),
+                const SizedBox(height: 6),
+                StatusChip(article.status,
+                    color: published ? null : context.glass.capsule,
+                    textColor: published ? null : context.care.slate),
+                const SizedBox(height: 6),
+                Text(article.summary,
+                    style: TextStyle(
+                        fontSize: 13.5,
+                        height: 1.35,
+                        color: context.care.slate)),
+              ])),
+          const SizedBox(width: 6),
+          Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Icon(Icons.chevron_right, color: context.care.navy)),
+        ]));
+  }
 }
 
 class _ArticleEditor extends StatefulWidget {
@@ -292,8 +357,10 @@ class _EditorState extends State<_ArticleEditor> {
       body: Form(
           key: form,
           child: ListView(padding: const EdgeInsets.all(18), children: [
-            Text(
-                '${article?.status ?? 'DRAFT'}${article == null ? '' : ' · ${article!.specialty}'}'),
+            Align(
+                alignment: Alignment.centerLeft,
+                child: StatusChip(
+                    '${article?.status ?? 'DRAFT'}${article == null ? '' : ' · ${article!.specialty}'}')),
             const SizedBox(height: 16),
             field('Title', title, 160),
             field('Summary', summary, 600, lines: 3),
@@ -305,14 +372,41 @@ class _EditorState extends State<_ArticleEditor> {
                 maxLines: 6,
                 decoration: const InputDecoration(
                     labelText: 'References (optional, one per line)')),
-            const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
-                child: Text(
-                    'Use general educational content without identifiable patient information. Articles do not replace an individual consultation.')),
+            Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: GlassCard(
+                    radius: 16,
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.info_outline,
+                              size: 20, color: context.care.primaryInk),
+                          const SizedBox(width: 10),
+                          Expanded(
+                              child: Text(
+                                  'Use general educational content without identifiable patient information. Articles do not replace an individual consultation.',
+                                  style: TextStyle(
+                                      height: 1.4, color: context.care.slate))),
+                        ]))),
             if (error != null)
               Text(error!,
                   style: TextStyle(color: Theme.of(context).colorScheme.error)),
-            if (notice != null) Text(notice!),
+            if (notice != null)
+              Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Row(children: [
+                    SuccessTick(
+                        key: ValueKey(notice),
+                        size: 26,
+                        color: context.care.primaryInk),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: Text(notice!,
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: context.care.primaryInk))),
+                  ])),
             if (busy) const LinearProgressIndicator(),
             if (article?.editable ?? true)
               OutlinedButton(

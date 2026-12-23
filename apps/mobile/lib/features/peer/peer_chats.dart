@@ -12,6 +12,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/network/api_client.dart';
 import '../../core/network/chat_live.dart';
+import '../../core/widgets/motion.dart';
 import '../../core/widgets/person_photo.dart';
 import '../doctor/agora_page.dart';
 import 'peer_referral.dart';
@@ -97,6 +98,13 @@ class _PeerChatsTabState extends State<PeerChatsTab> {
       child: PeerLoader<List<PeerChatSummary>>(
           future: _load,
           onRetry: _reload,
+          // Starts where the rows will be, below the title and tabs.
+          firstLoad: const Skeleton(
+              count: 5,
+              height: 88,
+              radius: 22,
+              gap: 10,
+              padding: EdgeInsets.fromLTRB(14, 126, 14, 0)),
           builder: (chats) {
             final sorted = [...chats]..sort((a, b) =>
                 (b.lastMessageAt ?? b.start)
@@ -167,33 +175,39 @@ class _PeerChatsTabState extends State<PeerChatsTab> {
                       onSelected: (i) => setState(() => tab = i)),
                   const SizedBox(height: 14),
                   if (chats.isEmpty)
-                    PeerEmptyState(
-                        asset: 'assets/peer/empty_chats.webp',
-                        title: 'No conversations yet',
-                        body:
-                            'Your chats will appear here once you accept a support request or start a session.',
-                        action: 'View Requests',
-                        actionIcon: Icons.chat_bubble_outline_rounded,
-                        onAction: widget.onViewRequests)
+                    Appear(
+                        child: PeerEmptyState(
+                            asset: 'assets/peer/empty_chats.webp',
+                            title: 'No conversations yet',
+                            body:
+                                'Your chats will appear here once you accept a support request or start a session.',
+                            action: 'View Requests',
+                            actionIcon: Icons.chat_bubble_outline_rounded,
+                            onAction: widget.onViewRequests))
                   else if (shown.isEmpty)
-                    Padding(
-                        padding: const EdgeInsets.all(36),
-                        child: Text(
-                            q.isNotEmpty || mode != 'ALL'
-                                ? 'No conversations match your search.'
-                                : tab == 2
-                                    ? 'Conversations move here when you mark a session complete. They stay open.'
-                                    : 'No active conversations.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: context.care.grey)))
+                    Appear(
+                        key: ValueKey('none-$tab-$mode'),
+                        child: Padding(
+                            padding: const EdgeInsets.all(36),
+                            child: Text(
+                                q.isNotEmpty || mode != 'ALL'
+                                    ? 'No conversations match your search.'
+                                    : tab == 2
+                                        ? 'Conversations move here when you mark a session complete. They stay open.'
+                                        : 'No active conversations.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: context.care.grey))))
                   else
-                    for (final c in shown)
-                      Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                          child: _ChatRow(
-                              chat: c,
-                              api: widget.repo.api,
-                              onTap: () => _open(c))),
+                    for (final (i, c) in shown.indexed)
+                      Appear(
+                          key: ValueKey('$tab-$mode-${c.id}'),
+                          index: i,
+                          child: Padding(
+                              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                              child: _ChatRow(
+                                  chat: c,
+                                  api: widget.repo.api,
+                                  onTap: () => _open(c)))),
                 ]);
           }));
 }
@@ -262,7 +276,8 @@ class _ChatRow extends StatelessWidget {
         ]));
     if (!unread) return card;
     // Unread rows carry a green left edge.
-    return Stack(children: [
+    return Pressable(
+        child: Stack(children: [
       card,
       Positioned(
           left: 0,
@@ -273,7 +288,7 @@ class _ChatRow extends StatelessWidget {
               decoration: BoxDecoration(
                   color: context.care.peerGreen,
                   borderRadius: BorderRadius.circular(2)))),
-    ]);
+    ]));
   }
 }
 
@@ -307,6 +322,10 @@ class _PeerChatPageState extends State<PeerChatPage> {
   final _text = TextEditingController();
   List<PeerChatMessage>? _messages;
   String? _error, _me;
+
+  /// The newest message, once it was sent or came in while the chat was open:
+  /// the only one that slides in.
+  String? _arrived;
   bool _sending = false;
   Timer? _poll;
   late final LiveChatHook _live;
@@ -339,8 +358,14 @@ class _PeerChatPageState extends State<PeerChatPage> {
       final messages = await widget.repo.messages(widget.chatId);
       _me ??= peerUserIdFromToken(await widget.repo.api.read('access_token'));
       if (!mounted) return;
-      final grew = messages.length != (_messages?.length ?? -1);
+      final shown = _messages;
+      final grew = messages.length != (shown?.length ?? -1);
       setState(() {
+        if (shown != null &&
+            messages.isNotEmpty &&
+            shown.every((m) => m.id != messages.last.id)) {
+          _arrived = messages.last.id;
+        }
         _messages = messages;
         _error = null;
       });
@@ -355,6 +380,11 @@ class _PeerChatPageState extends State<PeerChatPage> {
     }
   }
 
+  void _add(PeerChatMessage message) => setState(() {
+        _arrived = message.id;
+        _messages = [...?_messages, message];
+      });
+
   Future<void> _send() async {
     final content = _text.text.trim();
     if (content.isEmpty || _sending) return;
@@ -362,7 +392,7 @@ class _PeerChatPageState extends State<PeerChatPage> {
     try {
       final message = await widget.repo.send(widget.chatId, content);
       _text.clear();
-      if (mounted) setState(() => _messages = [...?_messages, message]);
+      if (mounted) _add(message);
     } catch (e) {
       if (mounted) peerToast(context, peerErrorText(e));
     } finally {
@@ -417,8 +447,8 @@ class _PeerChatPageState extends State<PeerChatPage> {
                 chatId: widget.chatId,
                 patientName: widget.name)));
     if (sent == null || !mounted) return;
-    setState(() => _messages = [...?_messages, sent]);
-    peerToast(context, 'Referral sent to ${widget.name}.');
+    _add(sent);
+    peerToast(context, 'Referral sent to ${widget.name}.', success: true);
   }
 
   /// Chat options (+): photo from camera or gallery, or a doctor referral.
@@ -429,33 +459,34 @@ class _PeerChatPageState extends State<PeerChatPage> {
         Expanded(
             child: Padding(
                 padding: const EdgeInsets.all(6),
-                child: Material(
-                    color: highlight ? c.care.mintSoft : c.care.field,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        side: BorderSide(
-                            color: highlight
-                                ? c.care.peerGreenInk
-                                : Colors.transparent)),
-                    child: InkWell(
-                        key: key,
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: () => Navigator.pop(c, value),
-                        child: SizedBox(
-                            height: 92,
-                            child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(icon,
-                                      size: 30, color: c.care.peerGreenInk),
-                                  const SizedBox(height: 8),
-                                  Text(label,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          color: c.care.navy)),
-                                ]))))));
+                child: Pressable(
+                    child: Material(
+                        color: highlight ? c.care.mintSoft : c.care.field,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            side: BorderSide(
+                                color: highlight
+                                    ? c.care.peerGreenInk
+                                    : Colors.transparent)),
+                        child: InkWell(
+                            key: key,
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () => Navigator.pop(c, value),
+                            child: SizedBox(
+                                height: 92,
+                                child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(icon,
+                                          size: 30, color: c.care.peerGreenInk),
+                                      const SizedBox(height: 8),
+                                      Text(label,
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w700,
+                                              color: c.care.navy)),
+                                    ])))))));
     final choice = await showModalBottomSheet<String>(
         context: context,
         builder: (c) => SafeArea(
@@ -495,7 +526,7 @@ class _PeerChatPageState extends State<PeerChatPage> {
               .padLeft(2, '0')).join();
       final message =
           await widget.repo.sendImage(widget.chatId, picked.$1, picked.$2, key);
-      if (mounted) setState(() => _messages = [...?_messages, message]);
+      if (mounted) _add(message);
     } catch (e) {
       if (mounted) peerToast(context, peerErrorText(e));
     } finally {
@@ -522,6 +553,21 @@ class _PeerChatPageState extends State<PeerChatPage> {
       if (mounted) peerToast(context, peerErrorText(e));
     }
   }
+
+  Widget _message(PeerChatMessage m) => m.referral != null
+      ? PeerReferralCard(
+          referral: m.referral!,
+          patientName: widget.name,
+          sentAt: m.sentAt,
+          isRead: m.isRead,
+          api: widget.repo.api)
+      : _Bubble(
+          message: m,
+          mine: m.senderId == _me,
+          name: widget.name,
+          api: widget.repo.api,
+          photoPath: peerRequestCounterpartPhotoPath(widget.requestId),
+          onView: m.hasImage ? () => _viewImage(m) : null);
 
   @override
   Widget build(BuildContext context) {
@@ -563,46 +609,50 @@ class _PeerChatPageState extends State<PeerChatPage> {
                     ])),
                 PeerStatusPill(widget.status),
               ])),
-          Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-              child: PeerCard(
-                  color: context.care
-                      .pick(const Color(0xFFEAF6EF), CareDark.highlightSoft),
-                  wave: true,
-                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-                  child: IntrinsicHeight(
-                      child: Row(children: [
-                    Container(
-                        width: 46,
-                        height: 46,
-                        decoration: BoxDecoration(
-                            color: context.care.pick(
-                                const Color(0xFFD5F0E0), CareDark.highlight),
-                            shape: BoxShape.circle),
-                        child: Icon(Icons.chat_outlined,
-                            color: context.care.peerGreenInk)),
-                    const SizedBox(width: 10),
-                    VerticalDivider(
-                        width: 1, thickness: 1.2, color: context.care.mintLine),
-                    const SizedBox(width: 12),
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                          Text('Peer support conversation active.',
-                              style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w800,
-                                  color: context.care.navy)),
-                          const SizedBox(height: 3),
-                          Text(
-                              'You\'re connected with ${widget.name} for peer support, guidance, and follow-up.',
-                              style: TextStyle(
-                                  fontSize: 13.5,
-                                  height: 1.35,
-                                  color: context.care.grey)),
-                        ])),
-                  ])))),
+          Appear(
+              child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                  child: PeerCard(
+                      color: context.care.pick(
+                          const Color(0xFFEAF6EF), CareDark.highlightSoft),
+                      wave: true,
+                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+                      child: IntrinsicHeight(
+                          child: Row(children: [
+                        Container(
+                            width: 46,
+                            height: 46,
+                            decoration: BoxDecoration(
+                                color: context.care.pick(
+                                    const Color(0xFFD5F0E0),
+                                    CareDark.highlight),
+                                shape: BoxShape.circle),
+                            child: Icon(Icons.chat_outlined,
+                                color: context.care.peerGreenInk)),
+                        const SizedBox(width: 10),
+                        VerticalDivider(
+                            width: 1,
+                            thickness: 1.2,
+                            color: context.care.mintLine),
+                        const SizedBox(width: 12),
+                        Expanded(
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                              Text('Peer support conversation active.',
+                                  style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                      color: context.care.navy)),
+                              const SizedBox(height: 3),
+                              Text(
+                                  'You\'re connected with ${widget.name} for peer support, guidance, and follow-up.',
+                                  style: TextStyle(
+                                      fontSize: 13.5,
+                                      height: 1.35,
+                                      color: context.care.grey)),
+                            ])),
+                      ]))))),
           Expanded(
               child: _error != null && messages == null
                   ? Center(
@@ -618,25 +668,14 @@ class _PeerChatPageState extends State<PeerChatPage> {
                               padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
                               children: [
                                   for (final m in messages.reversed)
-                                    if (m.referral != null)
-                                      PeerReferralCard(
-                                          referral: m.referral!,
-                                          patientName: widget.name,
-                                          sentAt: m.sentAt,
-                                          isRead: m.isRead,
-                                          api: widget.repo.api)
+                                    // The key keeps it still at later polls.
+                                    if (m.id == _arrived &&
+                                        identical(m, messages.last))
+                                      Appear(
+                                          key: ValueKey('arrived-${m.id}'),
+                                          child: _message(m))
                                     else
-                                      _Bubble(
-                                          message: m,
-                                          mine: m.senderId == _me,
-                                          name: widget.name,
-                                          api: widget.repo.api,
-                                          photoPath:
-                                              peerRequestCounterpartPhotoPath(
-                                                  widget.requestId),
-                                          onView: m.hasImage
-                                              ? () => _viewImage(m)
-                                              : null),
+                                      _message(m),
                                 ])),
           if (widget.status == 'ACCEPTED' && !widget.callClosed)
             Padding(
@@ -707,18 +746,21 @@ class _PeerChatPageState extends State<PeerChatPage> {
                                       hintText: 'Type a message...'))),
                         ]))),
                 const SizedBox(width: 10),
-                Material(
-                    color: context.care.peerGreen,
-                    shape: const CircleBorder(),
-                    child: InkWell(
-                        key: const ValueKey('peer-send'),
-                        customBorder: const CircleBorder(),
-                        onTap: _sending ? null : _send,
-                        child: const SizedBox(
-                            width: 56,
-                            height: 56,
-                            child: Icon(Icons.send_rounded,
-                                color: Colors.white, size: 26)))),
+                Pressable(
+                    scale: .92,
+                    enabled: !_sending,
+                    child: Material(
+                        color: context.care.peerGreen,
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                            key: const ValueKey('peer-send'),
+                            customBorder: const CircleBorder(),
+                            onTap: _sending ? null : _send,
+                            child: const SizedBox(
+                                width: 56,
+                                height: 56,
+                                child: Icon(Icons.send_rounded,
+                                    color: Colors.white, size: 26))))),
               ])),
         ])));
   }

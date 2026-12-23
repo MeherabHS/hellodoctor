@@ -184,31 +184,40 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
                     value: auth!,
                     child:
                         BlocBuilder<AuthCubit, AuthState>(builder: (_, state) {
-                      Widget application(Widget home) => MaterialApp(
-                          key: ValueKey(state is SignedIn),
-                          locale: locale!.locale,
-                          localizationsDelegates:
-                              AppLocalizations.localizationsDelegates,
-                          supportedLocales: AppLocalizations.supportedLocales,
-                          navigatorObservers: [screenRouteObserver],
-                          debugShowCheckedModeBanner: false,
-                          theme: DoctorTokens.theme(),
-                          darkTheme: DoctorTokens.darkTheme(),
-                          // Sign-in and registration stay light; the restoring
-                          // splash and the signed-in app follow Appearance.
-                          themeMode: careDarkModeEnabled &&
-                                  (state is SignedIn ||
-                                      state is SessionRestoring)
-                              ? appearance!.mode
-                              : ThemeMode.light,
-                          builder: careDarkModeEnabled
-                              ? (context, child) =>
-                                  AnnotatedRegion<SystemUiOverlayStyle>(
-                                      value: careOverlayStyle(
-                                          Theme.of(context).brightness),
-                                      child: child ?? const SizedBox.shrink())
-                              : null,
-                          home: home);
+                      Widget application(Widget home, {bool doctor = false}) =>
+                          MaterialApp(
+                              key: ValueKey(state is SignedIn),
+                              locale: locale!.locale,
+                              localizationsDelegates:
+                                  AppLocalizations.localizationsDelegates,
+                              supportedLocales:
+                                  AppLocalizations.supportedLocales,
+                              navigatorObservers: [screenRouteObserver],
+                              debugShowCheckedModeBanner: false,
+                              // Every signed-in Doctor screen sits on the frosted
+                              // page with the Kenyan ring (2026-12-24).
+                              theme: doctor
+                                  ? DoctorTokens.doctorTheme()
+                                  : DoctorTokens.theme(),
+                              darkTheme: doctor
+                                  ? DoctorTokens.doctorDarkTheme()
+                                  : DoctorTokens.darkTheme(),
+                              // Sign-in and registration stay light; the restoring
+                              // splash and the signed-in app follow Appearance.
+                              themeMode: careDarkModeEnabled &&
+                                      (state is SignedIn ||
+                                          state is SessionRestoring)
+                                  ? appearance!.mode
+                                  : ThemeMode.light,
+                              builder: careDarkModeEnabled
+                                  ? (context, child) =>
+                                      AnnotatedRegion<SystemUiOverlayStyle>(
+                                          value: careOverlayStyle(
+                                              Theme.of(context).brightness),
+                                          child:
+                                              child ?? const SizedBox.shrink())
+                                  : null,
+                              home: home);
                       if (state is SignedIn && state.isPeer) {
                         // Peer Navigators get their own screens; no doctor data.
                         return application(PeerApp(
@@ -232,13 +241,16 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
                                     ..startPolling(
                                         interval: const Duration(minutes: 1))),
                             ],
-                            child: application(Builder(
-                                builder: (context) =>
-                                    NotificationNavigationHost(
-                                        cubit:
-                                            context.read<NotificationCubit>(),
-                                        child: DoctorShell(
-                                            onboardingStore: secureStore)))));
+                            child: application(
+                                doctor: true,
+                                Builder(
+                                    builder: (context) =>
+                                        NotificationNavigationHost(
+                                            cubit: context
+                                                .read<NotificationCubit>(),
+                                            child: DoctorShell(
+                                                onboardingStore:
+                                                    secureStore)))));
                       }
                       return application(state is SessionRestoring
                           ? const CareSplash()
@@ -289,7 +301,21 @@ class _LoginState extends State<LoginPage> {
                             // Built to
                             // docs/design/afyamkononi-doctor-signin-reference.png;
                             // the scene is cut from that design.
-                            const SizedBox(height: 16),
+                            if (Navigator.of(context).canPop())
+                              Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Padding(
+                                      padding: const EdgeInsets.only(left: 6),
+                                      child: IconButton(
+                                          tooltip: 'Back',
+                                          onPressed: busy
+                                              ? null
+                                              : () => Navigator.of(context)
+                                                  .maybePop(),
+                                          icon: Icon(Icons.arrow_back,
+                                              color: c.care.navy))))
+                            else
+                              const SizedBox(height: 16),
                             const Padding(
                                 padding: EdgeInsets.symmetric(horizontal: 72),
                                 child: AfyaBrandLockup()),
@@ -527,7 +553,11 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
   int tab = 0;
   bool _schedule = false;
 
+  /// The tab the schedule was opened from, for its back arrow.
+  int _scheduleFrom = 1;
+
   void openSchedule() => setState(() {
+        if (!_schedule) _scheduleFrom = tab;
         tab = 1;
         _schedule = true;
         ClientErrorReporter.current?.screen = 'Schedule';
@@ -689,7 +719,10 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
     final pages = [
       HomePage(onOpenTab: selectTab),
       _schedule
-          ? SchedulePage(header: DoctorTopBar(onMenu: () => selectTab(3)))
+          ? SchedulePage(
+              header: DoctorTopBar(
+                  onMenu: () => selectTab(3),
+                  onBack: () => selectTab(_scheduleFrom)))
           : AppointmentsPage(
               onBack: () => selectTab(0), onOpenSchedule: openSchedule),
       ConsultationHistoryTab(

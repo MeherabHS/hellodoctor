@@ -78,106 +78,131 @@ class _ChatListState extends State<ChatListPage> {
     final closedCount = all.length - activeCount;
     final cubit = c.read<DoctorCubit>();
     const filters = ['all', 'active', 'closed'];
-    // The Peer Navigator chat list's look (product owner, 2026-11-20).
+    PeerHeader header([List<Widget> actions = const []]) => PeerHeader(
+        title: 'Consultation Chats',
+        subtitle: 'Your patient conversations',
+        onBack: Navigator.canPop(c) ? () => Navigator.maybePop(c) : null,
+        actions: [...actions, ..._notificationBellActions(c)]);
+    final Widget search = searching
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+            child: TextField(
+                key: const ValueKey('doctor-chats-query'),
+                autofocus: true,
+                onChanged: (v) => setState(() => query = v),
+                decoration: InputDecoration(
+                    hintText: 'Search patient conversations…',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    filled: true,
+                    fillColor: c.care.surface,
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(24),
+                        borderSide: BorderSide(color: c.care.line)))))
+        : const SizedBox(width: double.infinity);
+    // The Peer Navigator chat list's look (product owner, 2026-11-20), on the
+    // frosted page (2026-12-24).
     // No AppBar here, so without SafeArea the header renders straight under
     // the status bar (confirmed on-device).
     return SafeArea(
         bottom: false,
         child: Scaffold(
-            backgroundColor: c.care.bg,
             body: s.loading && s.chats.isEmpty
-                ? const Center(child: CircularProgressIndicator())
+                ? Column(children: [
+                    header(),
+                    const Expanded(
+                        child: Skeleton(
+                            height: 90,
+                            radius: 22,
+                            gap: 10,
+                            padding: EdgeInsets.symmetric(horizontal: 14)))
+                  ])
                 : s.error != null && s.chats.isEmpty
-                    ? ErrorPanel(s.error!, onRetry: cubit.refreshChats)
+                    ? Column(children: [
+                        header(),
+                        Expanded(
+                            child: ErrorPanel(s.error!,
+                                onRetry: cubit.refreshChats))
+                      ])
                     : RefreshIndicator(
                         onRefresh: cubit.refreshChats,
                         child: ListView(
                             padding: const EdgeInsets.only(bottom: 24),
                             children: [
-                              PeerHeader(
-                                  title: 'Consultation Chats',
-                                  subtitle: 'Your patient conversations',
-                                  actions: [
-                                    PeerCircleButton(
-                                        key: const ValueKey(
-                                            'doctor-chats-search'),
-                                        icon: Icons.search_rounded,
-                                        tooltip: 'Search',
-                                        active: searching,
-                                        onTap: () => setState(() {
-                                              searching = !searching;
-                                              if (!searching) query = '';
-                                            })),
-                                    ..._notificationBellActions(c),
-                                  ]),
+                              header([
+                                _ChatSearchButton(
+                                    key: const ValueKey('doctor-chats-search'),
+                                    active: searching,
+                                    onTap: () => setState(() {
+                                          searching = !searching;
+                                          if (!searching) query = '';
+                                        })),
+                              ]),
                               CacheStatusBar(
                                   offline: s.offline,
                                   refreshing: s.refreshing,
                                   lastUpdated: s.lastUpdatedAt),
-                              if (s.error != null)
-                                InlineError(s.error!,
-                                    onRetry: cubit.refreshChats),
-                              if (searching)
-                                Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                        18, 0, 18, 12),
-                                    child: TextField(
-                                        key: const ValueKey(
-                                            'doctor-chats-query'),
-                                        autofocus: true,
-                                        onChanged: (v) =>
-                                            setState(() => query = v),
-                                        decoration: InputDecoration(
-                                            hintText:
-                                                'Search patient conversations…',
-                                            prefixIcon: const Icon(
-                                                Icons.search_rounded),
-                                            filled: true,
-                                            fillColor: c.care.surface,
-                                            border: OutlineInputBorder(
-                                                borderRadius:
-                                                    BorderRadius.circular(24),
-                                                borderSide: BorderSide(
-                                                    color: c.care.line))))),
-                              PeerPillTabs(
+                              // Always takes this place, so the search field
+                              // and the rows below keep theirs.
+                              s.error != null
+                                  ? InlineError(s.error!,
+                                      onRetry: cubit.refreshChats)
+                                  : const SizedBox.shrink(),
+                              motionOff(c)
+                                  ? search
+                                  : AnimatedSize(
+                                      duration:
+                                          const Duration(milliseconds: 220),
+                                      curve: Curves.easeOutCubic,
+                                      alignment: Alignment.topCenter,
+                                      child: search),
+                              _ChatFilterTabs(
                                   labels: const [
                                     'All Chats',
                                     'Active',
                                     'Expired'
                                   ],
+                                  counts: [
+                                    all.length,
+                                    activeCount,
+                                    closedCount
+                                  ],
                                   selected: filters.indexOf(filter),
-                                  counts: {
-                                    0: all.length,
-                                    1: activeCount,
-                                    2: closedCount
-                                  },
                                   onSelected: (i) =>
                                       setState(() => filter = filters[i])),
                               const SizedBox(height: 14),
                               if (chats.isEmpty)
-                                Padding(
-                                    padding: const EdgeInsets.all(36),
-                                    child: Text(
-                                        query.trim().isNotEmpty
-                                            ? 'No conversations match your search.'
-                                            : filter == 'closed'
-                                                ? 'Conversations move here when their consultation time is over. The history stays readable.'
-                                                : 'No conversations found',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(color: c.care.grey)))
+                                Appear(
+                                    key: ValueKey('chats-$filter-none'),
+                                    child: Padding(
+                                        padding: const EdgeInsets.all(36),
+                                        child: Text(
+                                            query.trim().isNotEmpty
+                                                ? 'No conversations match your search.'
+                                                : filter == 'closed'
+                                                    ? 'Conversations move here when their consultation time is over. The history stays readable.'
+                                                    : 'No conversations found',
+                                            textAlign: TextAlign.center,
+                                            style:
+                                                TextStyle(color: c.care.grey))))
                               else
-                                for (final chat in chats)
-                                  Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                          14, 0, 14, 10),
-                                      child: _ConvCard(
-                                          chat: chat,
-                                          onTap: () => Navigator.push(
-                                              c,
-                                              MaterialPageRoute(
-                                                  builder: (_) =>
-                                                      ChatThreadPage(
-                                                          chat: chat))))),
+                                // Keyed by place, not by chat: the 30 s
+                                // refresh never replays the entrance, a new
+                                // filter does.
+                                for (final (i, chat) in chats.indexed)
+                                  Appear(
+                                      key: ValueKey('chats-$filter-$i'),
+                                      index: i,
+                                      child: Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                              14, 0, 14, 10),
+                                          child: _ConvCard(
+                                              chat: chat,
+                                              onTap: () => Navigator.push(
+                                                  c,
+                                                  MaterialPageRoute(
+                                                      builder: (_) =>
+                                                          ChatThreadPage(
+                                                              chat: chat)))))),
                               if (s.hasMoreChats)
                                 TextButton(
                                     onPressed: s.loadingMoreChats
@@ -188,6 +213,112 @@ class _ChatListState extends State<ChatListPage> {
                                         : 'Load more conversations'))
                             ]))));
   }
+}
+
+/// The round search button in the list's header: glass, tinted green while
+/// the search field is open.
+class _ChatSearchButton extends StatelessWidget {
+  const _ChatSearchButton(
+      {super.key, required this.active, required this.onTap});
+  final bool active;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return Pressable(
+        scale: .92,
+        child: Tooltip(
+            message: 'Search',
+            child: Material(
+                color: active ? g.selected : g.capsule,
+                shape: CircleBorder(
+                    side: BorderSide(
+                        color: active ? g.selectedLine : g.capsuleLine)),
+                child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: onTap,
+                    child: SizedBox(
+                        width: 46,
+                        height: 46,
+                        child: Icon(Icons.search_rounded,
+                            size: 22,
+                            color: active
+                                ? g.selectedText
+                                : context.care.navy))))));
+  }
+}
+
+/// All, Active and Expired with their counts: the chosen one is solid green,
+/// the others are glass.
+class _ChatFilterTabs extends StatelessWidget {
+  const _ChatFilterTabs(
+      {required this.labels,
+      required this.counts,
+      required this.selected,
+      required this.onSelected});
+  final List<String> labels;
+  final List<int> counts;
+  final int selected;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: Row(children: [
+        for (var i = 0; i < labels.length; i++) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(child: _tab(context, i, active: i == selected)),
+        ],
+      ]));
+
+  Widget _tab(BuildContext context, int i, {required bool active}) => Pressable(
+      child: Material(
+          color: active ? context.care.primary : context.glass.capsule,
+          shape: StadiumBorder(
+              side: BorderSide(
+                  color: active
+                      ? context.care.primaryInk
+                      : context.glass.capsuleLine)),
+          child: InkWell(
+              key: ValueKey('peer-pill-${labels[i]}'),
+              customBorder: const StadiumBorder(),
+              onTap: () => onSelected(i),
+              child: SizedBox(
+                  height: 40,
+                  child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Flexible(
+                            child: Text(labels[i],
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: active
+                                        ? FontWeight.w800
+                                        : FontWeight.w600,
+                                    color: active
+                                        ? Colors.white
+                                        : context.care.navy))),
+                        const SizedBox(width: 6),
+                        Container(
+                            constraints: const BoxConstraints(minWidth: 22),
+                            height: 22,
+                            alignment: Alignment.center,
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            decoration: BoxDecoration(
+                                color: active
+                                    ? context.care.surface
+                                    : context.glass.selected,
+                                borderRadius: BorderRadius.circular(11)),
+                            child: RollingNumber(counts[i],
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: active
+                                        ? context.care.primaryInk
+                                        : context.glass.selectedText))),
+                      ])))));
 }
 
 /// One conversation in the Peer Navigator chat list's look: photo, name,
@@ -204,9 +335,8 @@ class _ConvCard extends StatelessWidget {
         ?.toUtc()
         .add(const Duration(hours: 3));
     final now = DateTime.now().toUtc().add(const Duration(hours: 3));
-    return PeerCard(
+    return GlassCard(
         key: ValueKey('doctor-chat-${chat.id}'),
-        radius: 22,
         onTap: onTap,
         padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
         child: Row(children: [
@@ -289,6 +419,20 @@ class _ChatThreadState extends State<ChatThreadPage> {
   String? _pendingText;
   DateTime? _lastActivity;
   String? _lastMarkedRead;
+
+  /// The newest message on screen, and whether it came in while the chat was
+  /// open. Only such a message rises into place, once: history, polling and a
+  /// reload never play it again.
+  String? _newestId;
+  bool _arrived = false;
+
+  bool _justArrived(String newestId) {
+    if (newestId != _newestId) {
+      _arrived = _newestId != null;
+      _newestId = newestId;
+    }
+    return _arrived;
+  }
 
   /// 3 s while active (a message in the last 2 minutes), 10 s for the next
   /// 10 minutes, then 30 s — instead of a fixed 10 s for every open chat.
@@ -512,6 +656,7 @@ class _ChatThreadState extends State<ChatThreadPage> {
     setState(() {
       sending = true;
       _pendingText = text;
+      _arrived = false;
     });
     _lastActivity = DateTime.now();
     try {
@@ -710,7 +855,9 @@ class _ChatThreadState extends State<ChatThreadPage> {
     final name = chat.patientName ?? 'Patient';
     final myUserId = c.watch<DoctorCubit>().state.profile?.userId;
     return Scaffold(
-        backgroundColor: c.care.bg,
+        // Over a call it sits in a sheet with no frosted page behind it, so
+        // it brings its own.
+        backgroundColor: widget.inCall ? c.glass.page : null,
         body: SafeArea(
             child: Column(children: [
           _ChatTopBar(
@@ -720,12 +867,13 @@ class _ChatThreadState extends State<ChatThreadPage> {
               inCall: widget.inCall),
           if (chat.expiresAt != null || chat.isClosed)
             _ChatExpiryBar(chat: chat),
-          // The spinner and the error page only while nothing is shown yet;
+          // The placeholder and the error page only while nothing is shown yet;
           // a reload (after every send) keeps the conversation on screen
           // (bug audit Care L3: it flickered to a spinner after each send).
           Expanded(
               child: loading && messages.isEmpty
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const Skeleton(
+                      height: 56, radius: 12, padding: EdgeInsets.all(16))
                   : error != null && messages.isEmpty
                       ? ErrorPanel(error!, onRetry: load)
                       : messages.isEmpty
@@ -743,7 +891,10 @@ class _ChatThreadState extends State<ChatThreadPage> {
                               itemBuilder: (_, index) {
                                 final pending = _pendingText;
                                 if (pending != null && index == 0) {
-                                  return _PendingDoctorBubble(text: pending);
+                                  return Appear(
+                                      key: const ValueKey('sending'),
+                                      child:
+                                          _PendingDoctorBubble(text: pending));
                                 }
                                 final i = pending != null ? index - 1 : index;
                                 if (i == messages.length) {
@@ -762,7 +913,7 @@ class _ChatThreadState extends State<ChatThreadPage> {
                                   WidgetsBinding.instance.addPostFrameCallback(
                                       (_) => acknowledgeDisplayed());
                                 }
-                                return ClinicalMessageBubble(
+                                final bubble = ClinicalMessageBubble(
                                     message: m,
                                     myUserId: myUserId,
                                     receipt:
@@ -776,6 +927,16 @@ class _ChatThreadState extends State<ChatThreadPage> {
                                                     .repo
                                                     .clinicalImage(
                                                         chat.id, m.id)))));
+                                // The doctor's own text already rose into
+                                // place as the "Sending…" bubble.
+                                return index == 0 &&
+                                        _justArrived(m.id) &&
+                                        (m.senderId != myUserId ||
+                                            m.attachmentId != null)
+                                    ? Appear(
+                                        key: ValueKey('arrived-${m.id}'),
+                                        child: bubble)
+                                    : bubble;
                               })),
           if (chat.isClosed || serverClosed)
             Padding(
@@ -787,8 +948,8 @@ class _ChatThreadState extends State<ChatThreadPage> {
             Container(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                 decoration: BoxDecoration(
-                    color: c.care.surface,
-                    border: Border(top: BorderSide(color: c.care.border))),
+                    color: c.glass.nav,
+                    border: Border(top: BorderSide(color: c.glass.navLine))),
                 child: Column(children: [
                   if (notSent)
                     Padding(
@@ -807,22 +968,27 @@ class _ChatThreadState extends State<ChatThreadPage> {
                         onPressed: uploadAttachment,
                         child: const Text('Retry image upload')),
                   Row(children: [
-                    IconButton(
-                        tooltip: 'Attach clinical image',
-                        onPressed: uploadingAttachment ? null : pickAttachment,
-                        icon: uploadingAttachment
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2))
-                            : Icon(Icons.attach_file, color: c.care.primaryInk),
-                        constraints:
-                            const BoxConstraints(minWidth: 48, minHeight: 48)),
+                    Pressable(
+                        scale: .92,
+                        enabled: !uploadingAttachment,
+                        child: IconButton(
+                            tooltip: 'Attach clinical image',
+                            onPressed:
+                                uploadingAttachment ? null : pickAttachment,
+                            icon: uploadingAttachment
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2))
+                                : Icon(Icons.attach_file,
+                                    color: c.care.primaryInk),
+                            constraints: const BoxConstraints(
+                                minWidth: 48, minHeight: 48))),
                     Expanded(
                         child: Container(
                             decoration: BoxDecoration(
-                                color: c.care.surfaceSubtle,
+                                color: c.care.surface,
                                 borderRadius: BorderRadius.circular(20),
                                 border: Border.all(color: c.care.border)),
                             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -846,22 +1012,26 @@ class _ChatThreadState extends State<ChatThreadPage> {
                                     contentPadding:
                                         EdgeInsets.symmetric(vertical: 10))))),
                     const SizedBox(width: 8),
-                    IconButton.filled(
-                        tooltip: 'Send message',
-                        onPressed:
-                            sending || input.text.trim().isEmpty ? null : send,
-                        style: IconButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                            backgroundColor: c.care.primary,
-                            foregroundColor: Colors.white,
-                            disabledBackgroundColor: c.care.surfaceSubtle),
-                        icon: sending
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: Colors.white))
-                            : const Icon(Icons.send, size: 20)),
+                    Pressable(
+                        scale: .92,
+                        enabled: !sending && input.text.trim().isNotEmpty,
+                        child: IconButton.filled(
+                            tooltip: 'Send message',
+                            onPressed: sending || input.text.trim().isEmpty
+                                ? null
+                                : send,
+                            style: IconButton.styleFrom(
+                                minimumSize: const Size(48, 48),
+                                backgroundColor: c.care.primary,
+                                foregroundColor: Colors.white,
+                                disabledBackgroundColor: c.care.surfaceSubtle),
+                            icon: sending
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2, color: Colors.white))
+                                : const Icon(Icons.send, size: 20))),
                   ])
                 ]))
           ]
@@ -887,21 +1057,24 @@ class _ChatTopBar extends StatelessWidget {
     return Container(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
         decoration: BoxDecoration(
-            color: c.care.surface,
-            border: Border(bottom: BorderSide(color: c.care.border))),
+            border: Border(bottom: BorderSide(color: c.glass.cardLine))),
         child: Row(children: [
-          InkWell(
-              onTap: () => Navigator.pop(c),
-              borderRadius: BorderRadius.circular(11),
-              child: Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                      color: c.care.surfaceSubtle,
+          Tooltip(
+              message: 'Back',
+              child: Pressable(
+                  scale: .92,
+                  child: InkWell(
+                      onTap: () => Navigator.pop(c),
                       borderRadius: BorderRadius.circular(11),
-                      border: Border.all(color: c.care.border)),
-                  alignment: Alignment.center,
-                  child: const Icon(Icons.arrow_back, size: 18))),
+                      child: Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                              color: c.glass.capsule,
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(color: c.glass.capsuleLine)),
+                          alignment: Alignment.center,
+                          child: const Icon(Icons.arrow_back, size: 20))))),
           const SizedBox(width: 8),
           PersonPhoto(
               api: c.read<DoctorCubit>().repo.api,
@@ -941,24 +1114,27 @@ class _ChatTopBar extends StatelessWidget {
                     color: closed ? c.care.surfaceSubtle : c.care.primaryLight,
                     textColor: closed ? c.care.textSub : c.care.primaryDark)
               ])),
-          InkWell(
-              onTap: chat.appointmentId == null
-                  ? null
-                  : () => Navigator.push(
-                      c,
-                      MaterialPageRoute(
-                          builder: (_) =>
-                              HistoryPage(appointmentId: chat.appointmentId!))),
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                      color: c.care.surfaceSubtle,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: c.care.border)),
-                  alignment: Alignment.center,
-                  child: const Icon(Icons.history, size: 17))),
+          Pressable(
+              scale: .92,
+              enabled: chat.appointmentId != null,
+              child: InkWell(
+                  onTap: chat.appointmentId == null
+                      ? null
+                      : () => Navigator.push(
+                          c,
+                          MaterialPageRoute(
+                              builder: (_) => HistoryPage(
+                                  appointmentId: chat.appointmentId!))),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                          color: c.glass.capsule,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: c.glass.capsuleLine)),
+                      alignment: Alignment.center,
+                      child: const Icon(Icons.history, size: 17)))),
           const SizedBox(width: 6),
           if (chat.modality == 'VIDEO' && !closed && !inCall)
             _ChatIconBtn(
@@ -1001,24 +1177,27 @@ class _ChatIconBtn extends StatelessWidget {
   final VoidCallback? onTap;
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-        message: tooltip,
-        child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(10),
-            child: Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                    color: context.care.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: context.care.border)),
-                alignment: Alignment.center,
-                child: Icon(icon,
-                    size: 17,
-                    color: onTap == null
-                        ? context.care.textSub.withValues(alpha: 0.5)
-                        : null))));
+    return Pressable(
+        scale: .92,
+        enabled: onTap != null,
+        child: Tooltip(
+            message: tooltip,
+            child: InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                        color: context.glass.capsule,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: context.glass.capsuleLine)),
+                    alignment: Alignment.center,
+                    child: Icon(icon,
+                        size: 17,
+                        color: onTap == null
+                            ? context.care.textSub.withValues(alpha: 0.5)
+                            : null)))));
   }
 }
 
