@@ -126,8 +126,9 @@ class _ConsultCard extends StatelessWidget {
                             color: Color(0xFF166534),
                             fontWeight: FontWeight.w800))),
                 FilledButton(
-                    style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF16A34A)),
+                    // The theme's full width cannot be laid out in a row.
+                    style:
+                        FilledButton.styleFrom(minimumSize: const Size(0, 44)),
                     onPressed: onOpen,
                     child: Text(l10n.homeRejoin))
               ])),

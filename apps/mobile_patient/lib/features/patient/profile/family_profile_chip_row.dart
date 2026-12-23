@@ -94,7 +94,7 @@ class _ProfileChip extends StatelessWidget {
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
-                color: active ? PatientTokens.primaryDark : PatientTokens.text,
+                color: active ? context.glass.selectedText : PatientTokens.text,
               ),
             ),
           ],

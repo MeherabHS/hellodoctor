@@ -1,6 +1,5 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-import '../../../core/theme/patient_glass.dart';
 import '../../../core/network/chat_live.dart';
 import '../../../core/network/screen_refresh.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
@@ -29,6 +28,13 @@ import 'chat_repository.dart';
 import '../../../core/utils/initials.dart';
 import '../../../core/widgets/success_check.dart';
 import '../../../core/widgets/photo_review.dart';
+
+/// The chat's own colours (product owner, 2026-12-24: its whites were too
+/// faint). White parts are solid with a clear outline; the page behind them
+/// still shows the beadwork ring. White text on the patient's own messages
+/// reads at 4.5:1 or better.
+const _whiteLine = Color(0x73009A73);
+const _onMine = Color(0xE6FFFFFF);
 
 /// `docs/design/prototype/index.html` view-6 — "Consultation Chat & Digital Rx". Scoped
 /// to plain-text messaging plus a real "Report Issue" grievance shortcut
@@ -434,14 +440,13 @@ class _PatientChatPageState extends State<PatientChatPage> {
                           constraints:
                               const BoxConstraints(minWidth: 48, minHeight: 48),
                           icon: const Icon(Icons.attach_file,
-                              color: PatientTokens.primary)),
+                              color: PatientTokens.primaryDark)),
                       Expanded(
                         child: Container(
                           decoration: BoxDecoration(
-                              color: context.glass.card,
+                              color: Colors.white,
                               borderRadius: BorderRadius.circular(20),
-                              border:
-                                  Border.all(color: context.glass.cardLine)),
+                              border: Border.all(color: _whiteLine)),
                           padding: const EdgeInsets.symmetric(horizontal: 14),
                           child: TextField(
                             controller: _input,
@@ -478,10 +483,13 @@ class _PatientChatPageState extends State<PatientChatPage> {
                               : _send,
                           style: IconButton.styleFrom(
                               minimumSize: const Size(48, 48),
-                              backgroundColor: PatientTokens.primary,
+                              backgroundColor: PatientTokens.primaryDark,
                               foregroundColor: Colors.white,
+                              // The spinner and the tick are white.
                               disabledBackgroundColor:
-                                  PatientTokens.surfaceSubtle),
+                                  state.sending || _justSent
+                                      ? PatientTokens.primaryDark
+                                      : PatientTokens.surfaceSubtle),
                           icon: state.sending
                               ? const SizedBox(
                                   width: 20,
@@ -540,9 +548,9 @@ class _ChatTopBar extends StatelessWidget {
             width: 34,
             height: 34,
             decoration: BoxDecoration(
-                color: context.glass.card,
+                color: Colors.white,
                 borderRadius: BorderRadius.circular(11),
-                border: Border.all(color: context.glass.cardLine)),
+                border: Border.all(color: _whiteLine)),
             alignment: Alignment.center,
             child: const Icon(Icons.arrow_back, size: 18),
           ),
@@ -612,7 +620,7 @@ const _avatarPalette = <(Color, Color)>[
   (Color(0xFFFEE2E2), Color(0xFFDC2626)),
   (Color(0xFFF3E8FF), Color(0xFF7E22CE)),
   (Color(0xFFFEF3C7), Color(0xFFB45309)),
-  (Color(0xFFECFDF5), Color(0xFF059669)),
+  (Color(0xFFECFDF5), Color(0xFF047857)),
   (Color(0xFFEFF6FF), Color(0xFF2563EB)),
 ];
 (Color, Color) _avatarColors(String seed) {
@@ -642,9 +650,9 @@ class _ChatIconBtn extends StatelessWidget {
                 width: 34,
                 height: 34,
                 decoration: BoxDecoration(
-                    color: context.glass.card,
+                    color: Colors.white,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: context.glass.cardLine)),
+                    border: Border.all(color: _whiteLine)),
                 alignment: Alignment.center,
                 child: Icon(icon,
                     size: 17,
@@ -731,9 +739,8 @@ class _ChatBubble extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          // The doctor's messages are frosted glass, not white.
-          color: fromMe ? PatientTokens.primary : context.glass.card,
-          border: fromMe ? null : Border.all(color: context.glass.cardLine),
+          color: fromMe ? PatientTokens.primaryDark : Colors.white,
+          border: fromMe ? null : Border.all(color: _whiteLine),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(
@@ -769,8 +776,7 @@ class _ChatBubble extends StatelessWidget {
                 Text(time,
                     style: TextStyle(
                         fontSize: 11,
-                        color:
-                            fromMe ? Colors.white70 : PatientTokens.textSub)),
+                        color: fromMe ? _onMine : PatientTokens.textSub)),
                 if (receipt != null) ...[
                   const SizedBox(width: 4),
                   ReceiptTick(receipt: receipt!),
@@ -794,12 +800,12 @@ class ReceiptTick extends StatelessWidget {
     final (icon, color, label) = switch (receipt) {
       MessageReceipt.sending => (
           Icons.schedule_rounded,
-          Colors.white70,
+          _onMine,
           l10n.chatReceiptSending
         ),
       MessageReceipt.sent => (
           Icons.done_rounded,
-          Colors.white70,
+          _onMine,
           l10n.chatReceiptSent
         ),
       MessageReceipt.read => (
@@ -831,7 +837,7 @@ class _PendingBubble extends StatelessWidget {
           margin: const EdgeInsets.only(bottom: 12),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: PatientTokens.primary.withValues(alpha: .75),
+            color: PatientTokens.primaryDark.withValues(alpha: .9),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Column(

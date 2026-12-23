@@ -14,15 +14,15 @@ import 'facility_repository.dart';
 class FacColors {
   static const ink = Color(0xFF0E1A36); // titles, names
   static const body = Color(0xFF3B465C);
-  static const muted = Color(0xFF6B7287); // "Testing · PrEP · ART"
+  static const muted = Color(0xFF55635F); // "Testing · PrEP · ART"
   static const green = Color(0xFF0A7A2A); // pill and badge text
-  static const chipOn = Color(0xFF0B9344); // selected chip
+  static const chipOn = green; // selected chip
   static const pillBg = Color(0xFFE2F8F0); // Get Directions pill, row icons
   static const youthBg = Color(0xFFCEF8E0);
   static const field = Color(0xFFF1F4F8); // search field
   static const card = Color(0xFFF5F7F9); // Services Available card
   static const divider = Color(0xFFE6EAEE);
-  static const open = Color(0xFF0B8A3B);
+  static const open = green;
   static const closed = Color(0xFFB4232F);
 }
 

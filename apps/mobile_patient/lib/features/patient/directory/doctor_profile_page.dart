@@ -327,6 +327,8 @@ class _TabButton extends StatelessWidget {
           decoration: BoxDecoration(
             color: active ? PatientTokens.primaryLight : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+                color: active ? PatientTokens.primary : Colors.transparent),
           ),
           child: Text(label,
               style: TextStyle(
