@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AgoraCallSession, CallPhase, listMediaDevices } from './agora-client';
+import { api } from './client';
+import { reportCallEnded } from './end-call';
 import { deviceLists, rememberDevice, rememberedDevices, type DeviceKind, type DeviceLists, type DevicePrefs } from './media-devices';
 
 export interface AgoraCallState {
@@ -72,8 +74,13 @@ export function useAgoraCall(appointmentId: string | null, opensAt?: string) {
   const leave = useCallback(() => {
     const session = sessionRef.current;
     sessionRef.current = null;
+    // The Doctor ending the call: the empty room is a normal end, not an
+    // interrupted call (product owner decision 2026-12-23).
+    if (session && appointmentId) {
+      void reportCallEnded(appointmentId, path => api(path, { method: 'POST' }));
+    }
     void session?.leave();
-  }, []);
+  }, [appointmentId]);
 
   const toggleMic = useCallback(() => { void sessionRef.current?.setMicEnabled(!state.micEnabled); }, [state.micEnabled]);
   const toggleCamera = useCallback(() => { void sessionRef.current?.setCameraEnabled(!state.cameraEnabled); }, [state.cameraEnabled]);

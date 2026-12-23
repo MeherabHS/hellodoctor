@@ -42,3 +42,13 @@ test('the prescription correction note passes the BFF allowlist (POST only)', as
   assert.equal(allowed(`consultations/${id}/prescription/corrections`, 'DELETE'), false);
   assert.equal(allowed(`consultations/${id}/prescription/corrections/x`, 'POST'), false);
 });
+
+// Product owner decision (2026-12-23): the Doctor's End call reaches the
+// backend (POST only).
+test('the end-call report passes the BFF allowlist (POST only)', async () => {
+  const { safeBackendPath: allowed } = await import('../src/lib/contracts.ts');
+  const id = '0b1c2d3e-0000-4000-8000-000000000001';
+  assert.equal(allowed(`consultations/${id}/end-call`, 'POST'), true);
+  assert.equal(allowed(`consultations/${id}/end-call`, 'GET'), false);
+  assert.equal(allowed(`consultations/${id}/end-call/x`, 'POST'), false);
+});

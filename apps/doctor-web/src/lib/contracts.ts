@@ -138,7 +138,7 @@ export function safeBackendPath(path: string, method: string): boolean {
     ['GET', `doctor/consultations/${id}/summary`], ['GET', 'doctor/qna/questions'],
     ['POST', `doctor/qna/questions/${id}/answers`],
     ['POST', `chat/${id}/attachments`], ['GET', `chat/${id}/messages/${id}/attachment`],
-    ['GET|POST', `chat/${id}/messages`], ['POST', `chat/${id}/read`], ['POST', `consultations/${id}/(?:complete|complete-no-rx|prescription|prescription/corrections)`],
+    ['GET|POST', `chat/${id}/messages`], ['POST', `chat/${id}/read`], ['POST', `consultations/${id}/(?:complete|complete-no-rx|end-call|prescription|prescription/corrections)`],
     ['POST', `consultations/${id}/(?:rtc-token|telemetry|telemetry/events)`],
     ['GET', `consultations/${id}/join-eligibility`],
     ['GET', 'notifications(?:/unread-count)?'], ['POST', `notifications/(?:read-all|${id}/read)`],

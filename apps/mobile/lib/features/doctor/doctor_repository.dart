@@ -710,6 +710,20 @@ class DoctorRepository {
     }
   }
 
+  /// `POST /consultations/:id/end-call` — the Doctor ended the call, so the
+  /// empty room afterwards is a normal end, not an interrupted call that
+  /// needs review (product owner decision 2026-12-23).
+  Future<void> endCall(String id) async {
+    try {
+      requireOnline();
+      await api.post('/consultations/$id/end-call');
+    } catch (error, stack) {
+      ClientErrorReporter.observe(error, stack,
+          screen: 'Telehealth', operation: 'end_call');
+      rethrow;
+    }
+  }
+
   Future<Json> rtcToken(String id) async {
     try {
       requireOnline();

@@ -226,6 +226,20 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
   }
 
   Future<void> _leaveAndPop() async {
+    // The Doctor ending a consultation call tells the server first, so the
+    // empty room is a normal end rather than an interrupted call that needs
+    // review (product owner decision 2026-12-23). Best effort and short:
+    // leaving never waits long on it, and the server accepts it after the
+    // leave too.
+    if (_started && !widget.isPeerCall) {
+      try {
+        await _repo
+            .endCall(widget.appointmentId)
+            .timeout(const Duration(seconds: 3));
+      } catch (_) {
+        // Already reported by the repository; the call still ends.
+      }
+    }
     if (_started) await _controller.leave();
     if (!mounted) return;
     if (!widget.isPeerCall && (_everConnected || widget.closeOutOnExit)) {
