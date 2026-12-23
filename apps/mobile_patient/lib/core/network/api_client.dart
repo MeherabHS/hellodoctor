@@ -558,7 +558,14 @@ class ApiClient {
             options.path.endsWith('/auth/logout'))) {
       binding = body['refresh_token'] as String?;
     } else if (!options.path.startsWith('/auth/')) {
-      binding = await read('access_token');
+      // Sign for the token this request carries. Reading the store again
+      // could return a token a refresh saved in between; the proof and the
+      // token then differ and the server refuses the request (product owner,
+      // 2026-12-23: a photo upload failed on the first try).
+      final header = options.headers['Authorization'];
+      binding = header is String && header.startsWith('Bearer ')
+          ? header.substring('Bearer '.length)
+          : await read('access_token');
     }
     // Always replace a previous proof when Dio retries the same RequestOptions.
     options.headers.remove('X-Device-Proof');
