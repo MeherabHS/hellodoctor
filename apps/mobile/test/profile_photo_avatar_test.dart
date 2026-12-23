@@ -14,7 +14,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
+import 'package:hellodoctor_mobile/core/theme/tokens.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_cubit.dart';
+import 'package:hellodoctor_mobile/features/doctor/doctor_models.dart';
+import 'package:hellodoctor_mobile/features/doctor/doctor_pages.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_repository.dart';
 import 'package:hellodoctor_mobile/features/doctor/profile_photo_avatar.dart';
 
@@ -37,6 +40,19 @@ class _QuietDoctorRepository extends DoctorRepository {
 
   @override
   Future<Uint8List?> fetchPhotoBytes() async => null;
+}
+
+class _ProfileRepository extends _QuietDoctorRepository {
+  @override
+  Future<ProfileDto?> cachedProfile() async => null;
+  @override
+  Future<ProfileDto> profile() async => const ProfileDto(
+      name: 'Dr. Server Doctor',
+      license: '99999',
+      hospital: 'Test Hospital',
+      specialty: 'General',
+      verificationStatus: 'VERIFIED',
+      qualifications: ['MBChB']);
 }
 
 Widget harness(DoctorState seed) => BlocProvider<DoctorCubit>(
@@ -206,4 +222,29 @@ void main() {
           reason: 'the bottom sheet must have closed');
     });
   });
+
+  // The frosted profile page (2026-12-24) on a narrow phone.
+  for (final (name, theme) in [
+    ('light', DoctorTokens.doctorTheme()),
+    ('dark', DoctorTokens.doctorDarkTheme()),
+  ]) {
+    testWidgets('profile page shows the server details at 320dp ($name)',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 1600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(BlocProvider<DoctorCubit>(
+          create: (_) => DoctorCubit(_ProfileRepository()),
+          child: MaterialApp(theme: theme, home: const ProfilePage())));
+      await tester.pumpAndSettle();
+      expect(find.text('My Articles'), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Dr. Server Doctor'),
+          findsOneWidget);
+      for (final detail in ['99999', 'General', 'Test Hospital', 'Verified']) {
+        expect(find.text(detail), findsOneWidget);
+      }
+      expect(find.text('Save profile'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 }

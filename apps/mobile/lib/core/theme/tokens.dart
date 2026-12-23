@@ -99,14 +99,19 @@ abstract final class DoctorTokens {
   static ThemeData doctorDarkTheme() =>
       _frosted(darkTheme(), CareColors.darkFrosted);
 
-  /// See-through page and app bar over the backdrop every route carries.
-  static ThemeData _frosted(ThemeData base, CareColors colors) => base.copyWith(
-        pageTransitionsTheme: frostedPageTransitions,
-        scaffoldBackgroundColor: Colors.transparent,
-        appBarTheme:
-            base.appBarTheme.copyWith(backgroundColor: Colors.transparent),
-        extensions: [colors, base.extension<CareGlass>()!],
-      );
+  /// See-through page and app bar over the backdrop every route carries. The
+  /// see-through colour is the page's own, not black: an AppBar picks dark or
+  /// light status bar icons from it.
+  static ThemeData _frosted(ThemeData base, CareColors colors) {
+    final glass = base.extension<CareGlass>()!;
+    final clear = glass.page.withValues(alpha: 0);
+    return base.copyWith(
+      pageTransitionsTheme: frostedPageTransitions,
+      scaffoldBackgroundColor: clear,
+      appBarTheme: base.appBarTheme.copyWith(backgroundColor: clear),
+      extensions: [colors, glass],
+    );
+  }
 
   /// Dark counterpart of [theme], built from the approved [CareDark] roles.
   static ThemeData darkTheme() {

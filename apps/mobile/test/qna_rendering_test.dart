@@ -5,6 +5,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
 import 'package:hellodoctor_mobile/core/theme/tokens.dart';
+import 'package:hellodoctor_mobile/core/widgets/kenyan_ring.dart';
+import 'package:hellodoctor_mobile/core/widgets/motion.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_cubit.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_models.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_pages.dart';
@@ -32,7 +34,7 @@ Widget harness(DoctorState state,
         value: cubit ??
             (DoctorCubit(DoctorRepository(ApiClient(dio: Dio())))..emit(state)),
         child: MaterialApp(
-            theme: DoctorTokens.theme(),
+            theme: DoctorTokens.doctorTheme(),
             builder: (context, child) => MediaQuery(
                 data: MediaQuery.of(context)
                     .copyWith(textScaler: TextScaler.linear(textScale)),
@@ -66,6 +68,42 @@ class QnaRepository extends DoctorRepository {
   }
 }
 
+/// Every suggested answer, in its usual order.
+const suggestions = [
+  'How PrEP works',
+  'Daily PrEP safety',
+  'HIV testing',
+  'PEP within 72 hours',
+  'Undetectable (U=U)',
+  'Missed a dose',
+  'Condoms and STIs',
+];
+
+Future<void> openQuestion(WidgetTester tester, String text) async {
+  await tester.binding.setSurfaceSize(const Size(390, 844));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  await tester.pumpWidget(harness(DoctorState(
+      profile: profile,
+      questions: [QnaDto(id: 'q-s', question: text, status: 'OPEN')])));
+  await tester.pumpAndSettle();
+}
+
+/// The suggestions as shown, from left to right.
+List<String> shownOrder(WidgetTester tester) {
+  double left(String label) => tester.getTopLeft(find.text(label)).dx;
+  return [...suggestions]..sort((a, b) => left(a).compareTo(left(b)));
+}
+
+Future<void> tapSuggestion(WidgetTester tester, String label) async {
+  await tester.ensureVisible(find.text(label));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+}
+
+String answerText(WidgetTester tester) =>
+    tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
 void main() {
   // Render with the app's already-bundled font and Flutter's existing icons.
   setUpAll(() async {
@@ -98,7 +136,7 @@ void main() {
 
   for (final width in [360.0, 390.0, 412.0]) {
     testWidgets(
-        'Q&A actual modal editor remains reachable above keyboard at $width',
+        'Q&A editor on the opened page remains reachable above keyboard at $width',
         (tester) async {
       tester.view.physicalSize = Size(width, 844);
       tester.view.devicePixelRatio = 1;
@@ -131,7 +169,8 @@ void main() {
           lessThanOrEqualTo(544));
       expect(tester.takeException(), isNull);
       if (width == 390) {
-        await expectLater(find.byType(QnaPage),
+        // With the page behind it: QnaPage itself is see-through.
+        await expectLater(find.byType(KenyanRingBackdrop),
             matchesGoldenFile('goldens/qna-editor-keyboard.png'));
       }
       await tester.tap(find.byType(FilledButton));
@@ -153,6 +192,7 @@ void main() {
         scrollable: find.byType(Scrollable).first);
     await tester.enterText(find.byType(TextField), 'Community advice');
     await tester.ensureVisible(find.byType(FilledButton));
+    await tester.pumpAndSettle();
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
     expect(
@@ -179,9 +219,11 @@ void main() {
         scrollable: find.byType(Scrollable).first);
     await tester.enterText(find.byType(TextField), 'Community information');
     await tester.ensureVisible(find.byType(FilledButton));
+    await tester.pumpAndSettle();
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
     expect(find.text('Answer published.'), findsOneWidget);
+    expect(find.byType(SuccessTick), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
     expect(find.byType(FilledButton), findsNothing);
     expect(find.text('Refresh answer'), findsOneWidget);
@@ -229,27 +271,98 @@ void main() {
         scrollable: find.byType(Scrollable).first);
     await tester.enterText(find.byType(TextField), 'Community information');
     await tester.ensureVisible(find.byType(FilledButton));
+    await tester.pumpAndSettle();
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsNothing);
     expect(find.byType(FilledButton), findsNothing);
+    // Another doctor answered first: no success mark for this one.
+    expect(find.byType(SuccessTick), findsNothing);
     expect(find.text('Refresh answer'), findsOneWidget);
     expect(find.textContaining('Internal Redis'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('suggestions that match the question come first', (tester) async {
+    await openQuestion(tester, 'The condom broke last night. What can I do?');
+    expect(shownOrder(tester), [
+      'PEP within 72 hours',
+      'Condoms and STIs',
+      'How PrEP works',
+      'Daily PrEP safety',
+      'HIV testing',
+      'Undetectable (U=U)',
+      'Missed a dose',
+    ]);
+  });
+
+  testWidgets('suggestions match whole words only', (tester) async {
+    // "latest", "contest" and "party" hold "late", "test" and "art".
+    await openQuestion(tester, 'Is the latest contest at the party healthy?');
+    expect(shownOrder(tester), suggestions);
+  });
+
+  testWidgets('a suggestion never replaces text the doctor typed',
+      (tester) async {
+    await openQuestion(tester, 'How can I stay well?');
+    await tester.enterText(find.byType(TextField), 'Please visit our clinic.');
+    await tapSuggestion(tester, 'HIV testing');
+    final joined = answerText(tester);
+    expect(joined,
+        startsWith('Please visit our clinic.\n\nA test is the only way'));
+    // A second tap adds nothing.
+    await tapSuggestion(tester, 'HIV testing');
+    expect(answerText(tester), joined);
+
+    // An untouched suggestion gives way to the next one.
+    await tester.enterText(find.byType(TextField), '');
+    await tapSuggestion(tester, 'HIV testing');
+    await tapSuggestion(tester, 'Missed a dose');
+    expect(answerText(tester), startsWith('If you miss a dose'));
+    expect(answerText(tester), isNot(contains('A test is the only way')));
+
+    // One that does not fit whole is not added, and the doctor is told.
+    final long = 'word ' * 380;
+    await tester.enterText(find.byType(TextField), long);
+    await tapSuggestion(tester, 'HIV testing');
+    expect(answerText(tester), long);
+    expect(find.text('${long.length}/2000'), findsOneWidget);
+    expect(find.textContaining('does not fit'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('no suggestion mentions ORS or Paracetamol', (tester) async {
+    await openQuestion(tester, 'How can I stay well?');
+    final texts = <String>{};
+    for (final label in suggestions) {
+      await tapSuggestion(tester, label);
+      texts.add(answerText(tester));
+    }
+    expect(texts, hasLength(suggestions.length));
+    final old = RegExp(r'\bORS\b|paracetamol', caseSensitive: false);
+    for (final text in texts) {
+      expect(old.hasMatch(text), isFalse, reason: text);
+    }
+  });
+
   for (final entry in states.entries) {
     testWidgets('Q&A ${entry.key} rendered state', (tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(harness(entry.value,
           child: const RepaintBoundary(
-              key: ValueKey('qna-render'), child: QnaPage())));
-      await tester.pump(const Duration(milliseconds: 200));
+              key: ValueKey('qna-render'),
+              child: KenyanRingBackdrop(child: QnaPage()))));
+      // Lets the entrance finish; "loading" never settles.
+      await tester.pump(const Duration(milliseconds: 900));
+      expect(find.byType(Skeleton),
+          entry.key == 'loading' ? findsOneWidget : findsNothing);
       if (entry.key == 'answered') {
         await tester.tap(find.text('Answered'));
         await tester.pump();
         expect(
             find.textContaining('General health information'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 900));
       }
       expect(find.textContaining('Internal SQL'), findsNothing);
       expect(tester.takeException(), isNull);

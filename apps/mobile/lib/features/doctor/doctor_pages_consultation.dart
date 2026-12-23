@@ -151,10 +151,10 @@ class _ConsultationState extends State<ConsultationPage> {
 
   @override
   Widget build(BuildContext c) {
-    final a = widget.appointment;
     final doctorOffline = c.watch<DoctorCubit>().state.offline;
     if (loading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const Scaffold(
+          body: SafeArea(child: Skeleton(padding: EdgeInsets.all(18))));
     }
     // The full error page only when nothing is saved: saved details stay
     // on screen with the error above them, which is what makes them useful
@@ -171,80 +171,112 @@ class _ConsultationState extends State<ConsultationPage> {
               offline: offline,
               refreshing: refreshing,
               lastUpdated: lastUpdated),
-          if (error != null) InlineError(error!, onRetry: load),
-          DoctorCard(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Text(a.patientName ?? 'Patient',
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w800)),
-                Text('Status: ${a.status}'),
-                if (summary?['chief_complaint'] != null)
-                  Text('Chief complaint: ${summary!['chief_complaint']}'),
-                if (summary?['clinical_notes'] != null)
-                  Text('Patient intake note: ${summary!['clinical_notes']}'),
-                const SizedBox(height: 12),
-                // Panel 7 also draws clinical notes, diagnosis, plan and
-                // follow-up fields. Nothing on the server stores them, so
-                // they are not offered: typing them here would lose them.
-                Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                        color: c.care.noticeBg,
-                        borderRadius: BorderRadius.circular(12)),
-                    child: Text(
-                        'Record the consultation outcome below. Written clinical notes, diagnosis, plan and follow-up cannot be saved in the app yet.',
-                        style: TextStyle(
-                            fontSize: 13.5,
-                            height: 1.4,
-                            color: c.care.fieldText))),
-                const SizedBox(height: 14),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  OutlinedButton.icon(
-                      onPressed: () => showModalBottomSheet(
-                          context: c,
-                          isScrollControlled: true,
-                          builder: (_) => HistoryPage(appointmentId: a.id)),
-                      icon: const Icon(Icons.history),
-                      label: const Text('Patient history')),
-                  FilledButton.icon(
-                      onPressed: a.joinBlocked
-                          ? null
-                          : () => _callScreenGuard.push(
-                              c, (_) => AgoraPage(appointmentId: a.id)),
-                      icon: const Icon(Icons.video_call),
-                      label: Text(a.joinLockedLabel ?? 'Join video call')),
-                  OutlinedButton.icon(
-                      onPressed: rxDispatchAllowed(a)
-                          ? () => Navigator.push(
-                              c,
-                              MaterialPageRoute(
-                                  builder: (_) =>
-                                      ScannerPage(initialAppointment: a)))
-                          : null,
-                      icon: const Icon(Icons.receipt_long),
-                      label: const Text('Prescription'))
-                ]),
-                const SizedBox(height: 12),
-                if (offline || doctorOffline)
-                  Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Text(
-                          'Internet connection is required to complete this consultation.',
-                          style: TextStyle(color: c.care.danger))),
-                SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                        onPressed: completing || offline || doctorOffline
-                            ? null
-                            : chooseCompletion,
-                        child: completing
-                            ? const CircularProgressIndicator()
-                            : const Text('Complete consultation')))
-              ]))
+          // Always takes this place, so an error coming or going does not
+          // make the cards below appear again.
+          error != null
+              ? InlineError(error!, onRetry: load)
+              : const SizedBox.shrink(),
+          Appear(child: _patientCard(c)),
+          const SizedBox(height: 12),
+          // Panel 7 also draws clinical notes, diagnosis, plan and
+          // follow-up fields. Nothing on the server stores them, so
+          // they are not offered: typing them here would lose them.
+          Appear(
+              index: 1,
+              child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                      color: c.care.noticeBg,
+                      borderRadius: BorderRadius.circular(12)),
+                  child: Text(
+                      'Record the consultation outcome below. Written clinical notes, diagnosis, plan and follow-up cannot be saved in the app yet.',
+                      style: TextStyle(
+                          fontSize: 13.5,
+                          height: 1.4,
+                          color: c.care.fieldText)))),
+          const SizedBox(height: 12),
+          Appear(index: 2, child: _outcomeCard(c, doctorOffline)),
         ]));
+  }
+
+  /// Who the consultation is with and what they reported.
+  Widget _patientCard(BuildContext c) {
+    final a = widget.appointment;
+    final name = a.patientName ?? 'Patient';
+    final (avatar, ink) = _avatarColors(c, a.patientId ?? a.id);
+    final detail = TextStyle(height: 1.4, color: c.care.slate);
+    return DoctorCard(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      CircleAvatar(
+          radius: 22,
+          backgroundColor: avatar,
+          child: Text(_personInitials(name),
+              style: TextStyle(fontWeight: FontWeight.w800, color: ink))),
+      const SizedBox(width: 12),
+      Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(name,
+            style: TextStyle(
+                fontSize: 18, fontWeight: FontWeight.w800, color: c.care.navy)),
+        Text('Status: ${a.status}', style: detail),
+        if (summary?['chief_complaint'] != null)
+          Text('Chief complaint: ${summary!['chief_complaint']}',
+              style: detail),
+        if (summary?['clinical_notes'] != null)
+          Text('Patient intake note: ${summary!['clinical_notes']}',
+              style: detail),
+      ])),
+    ]));
+  }
+
+  Widget _outcomeCard(BuildContext c, bool doctorOffline) {
+    final a = widget.appointment;
+    return DoctorCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        OutlinedButton.icon(
+            onPressed: () => showModalBottomSheet(
+                context: c,
+                isScrollControlled: true,
+                builder: (_) => HistoryPage(appointmentId: a.id)),
+            icon: const Icon(Icons.history),
+            label: const Text('Patient history')),
+        FilledButton.icon(
+            onPressed: a.joinBlocked
+                ? null
+                : () => _callScreenGuard.push(
+                    c, (_) => AgoraPage(appointmentId: a.id)),
+            icon: const Icon(Icons.video_call),
+            label: Text(a.joinLockedLabel ?? 'Join video call')),
+        OutlinedButton.icon(
+            onPressed: rxDispatchAllowed(a)
+                ? () => Navigator.push(
+                    c,
+                    MaterialPageRoute(
+                        builder: (_) => ScannerPage(initialAppointment: a)))
+                : null,
+            icon: const Icon(Icons.receipt_long),
+            label: const Text('Prescription'))
+      ]),
+      const SizedBox(height: 12),
+      if (offline || doctorOffline)
+        Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+                'Internet connection is required to complete this consultation.',
+                style: TextStyle(color: c.care.danger))),
+      SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+              onPressed: completing || offline || doctorOffline
+                  ? null
+                  : chooseCompletion,
+              child: completing
+                  ? const CircularProgressIndicator()
+                  : const Text('Complete consultation')))
+    ]));
   }
 }
 
@@ -284,32 +316,33 @@ class _HistoryState extends State<HistoryPage> {
   Widget build(BuildContext c) {
     Widget body;
     if (loading) {
-      body = const Center(child: CircularProgressIndicator());
+      body = const Skeleton(padding: EdgeInsets.all(18));
     } else if (error != null) {
       body = ErrorPanel(error!, onRetry: load);
     } else if (episodes.isEmpty) {
-      body = const Center(child: Text('No authorized historical episodes.'));
+      body = const Appear(
+          child: Center(child: Text('No authorized historical episodes.')));
     } else {
-      body = ListView(
-          padding: const EdgeInsets.all(18),
-          children: episodes
-              .map((e) => DoctorCard(
-                  child: ListTile(
-                      title: Text(textOf(
-                          e['date'] ??
-                              e['scheduled_at'] ??
-                              e['historical_consultation_id'],
-                          'Episode')),
-                      subtitle: Text(textOf(
-                          e['summary'] ?? e['presenting_problem'],
-                          'Summary available')),
-                      onTap: () => openHistoryDetail(
-                          c,
-                          widget.appointmentId,
-                          textOf(e['historical_consultation_id'] ??
-                              e['historical_appointment_id'] ??
-                              e['id'])))))
-              .toList());
+      body = ListView(padding: const EdgeInsets.all(18), children: [
+        for (final (i, e) in episodes.indexed)
+          Appear(
+              index: i,
+              child: _EncounterHistoryRow(
+                  icon: Icons.assignment_outlined,
+                  title: textOf(
+                      e['date'] ??
+                          e['scheduled_at'] ??
+                          e['historical_consultation_id'],
+                      'Episode'),
+                  subtitle: textOf(e['summary'] ?? e['presenting_problem'],
+                      'Summary available'),
+                  onTap: () => openHistoryDetail(
+                      c,
+                      widget.appointmentId,
+                      textOf(e['historical_consultation_id'] ??
+                          e['historical_appointment_id'] ??
+                          e['id']))))
+      ]);
     }
     return SizedBox(
         height: MediaQuery.sizeOf(c).height * .85,

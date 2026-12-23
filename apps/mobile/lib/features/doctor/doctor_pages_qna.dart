@@ -3,102 +3,223 @@
 // Patient Q&A and the no-prescription reason dialog. Part of doctor_pages.dart.
 part of 'doctor_pages.dart';
 
-/// Q&A deliberately does not reuse `.dir-header`/`DoctorPageHeader` — the
-/// prototype gives it its own `.flow-top`/`.flow-back-btn` structure
-/// (docs/design/prototype/index.html line ~7533), which this ports directly rather than
-/// forcing component reuse.
+typedef _QnaSuggestion = ({String label, String text, String keywords});
+
+/// Starting points for an answer (HIV and PrEP, product owner 2026-12-24).
+/// The Doctor web page offers the same texts: change both together.
+const _qnaSuggestions = <_QnaSuggestion>[
+  (
+    label: 'How PrEP works',
+    text: 'PrEP is medicine that people who do not have HIV take to prevent '
+        'it. It works very well when taken as prescribed. You need an HIV '
+        'test before starting and regular tests, usually every 3 months, '
+        'while using it. PrEP does not prevent other STIs or pregnancy, so '
+        'condoms still help. A clinic can help you choose the option that '
+        'suits you.',
+    keywords: 'prep prevent prevention protect',
+  ),
+  (
+    label: 'Daily PrEP safety',
+    text: 'Daily oral PrEP is safe for most people. Some feel mild nausea, '
+        'headache or tiredness in the first weeks, and this usually passes. '
+        'A clinician checks your health, including your kidneys when needed, '
+        'before and during use. Please talk to a provider before you stop or '
+        'restart PrEP.',
+    keywords: 'prep safe daily side effects every pill kidney',
+  ),
+  (
+    label: 'HIV testing',
+    text: 'A test is the only way to know your HIV status. If you may have '
+        'been exposed, test now and again after 3 months, because a very '
+        'recent infection may not show yet. If you have ongoing risk, test '
+        'every 3 months; otherwise test once a year. Testing is private, and '
+        'support is available whatever the result.',
+    keywords: 'test tested testing status results window',
+  ),
+  (
+    label: 'PEP within 72 hours',
+    text: 'If you think you were exposed to HIV in the last 72 hours, go to a '
+        'clinic or hospital now and ask for PEP. It works best when started '
+        'as soon as possible and is taken every day for 28 days. You will '
+        'need an HIV test before and after. If you may be exposed often, ask '
+        'about PrEP.',
+    keywords: 'pep exposed exposure condom broke burst rape emergency hours',
+  ),
+  (
+    label: 'Undetectable (U=U)',
+    text: 'A person with HIV who takes ART as prescribed and keeps an '
+        'undetectable viral load does not pass HIV to their sexual partners. '
+        'This is called U=U: undetectable equals untransmittable. Regular '
+        'viral load tests show whether treatment is working. Please do not '
+        'stop ART without talking to your clinic.',
+    keywords: 'undetectable viral load art arv arvs partner transmit',
+  ),
+  (
+    label: 'Missed a dose',
+    text: 'If you miss a dose, take it as soon as you remember, unless it is '
+        'almost time for the next one. Do not take a double dose. A daily '
+        'alarm or the reminders in this app can help. If you often miss '
+        'doses, or have missed several days, talk to your clinic before '
+        'continuing.',
+    keywords: 'miss missed forgot forget dose late',
+  ),
+  (
+    label: 'Condoms and STIs',
+    text: 'Condoms used correctly every time lower the risk of HIV, many '
+        'other STIs and pregnancy. Sores, unusual discharge or pain when '
+        'passing urine need a check at a clinic, for you and your partner. '
+        'Many STIs show no signs, so regular checks matter.',
+    keywords: 'condom condoms sti stis std discharge sore sores pregnancy',
+  ),
+];
+
+/// The suggestions that share a whole word with [question] first, then the
+/// others; both in the order above.
+List<_QnaSuggestion> _qnaSuggestionsFor(String question) {
+  final words = question.toLowerCase().split(RegExp(r'[^a-z0-9]+')).toSet();
+  bool fits(_QnaSuggestion s) => s.keywords.split(' ').any(words.contains);
+  return [
+    ..._qnaSuggestions.where(fits),
+    ..._qnaSuggestions.where((s) => !fits(s)),
+  ];
+}
+
+/// Q&A deliberately does not reuse `.dir-header`/`DoctorPageHeader`: its back
+/// button names the queue and the registration chip sits below the title.
 class _QnaFlowTop extends StatelessWidget {
   const _QnaFlowTop({this.license});
   final String? license;
   @override
   Widget build(BuildContext c) => Container(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      padding: const EdgeInsets.fromLTRB(6, 4, 18, 12),
       decoration: BoxDecoration(
-          color: c.care.surface,
-          border: Border(bottom: BorderSide(color: c.care.border))),
+          border: Border(bottom: BorderSide(color: c.glass.cardLine))),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         IconButton(
             tooltip: 'Back to Queue',
             onPressed: () => Navigator.maybePop(c),
-            icon: const Icon(Icons.arrow_back, size: 18)),
-        const SizedBox(width: 6),
+            icon: const Icon(Icons.arrow_back, size: 22),
+            color: c.care.navy),
         Expanded(
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Open Health Q&A Triage',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-          Text('Answer anonymous community questions',
-              style: TextStyle(fontSize: 10.5, color: c.care.textSub)),
-          if (license != null)
-            Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: StatusChip('KMPDC #$license',
-                    color: c.care.primaryLight, textColor: c.care.primaryDark))
-        ]))
+            child: Padding(
+                // Puts the first line of the title level with the arrow.
+                padding: const EdgeInsets.only(top: 10),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Open Health Q&A Triage',
+                          style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              color: c.care.text,
+                              letterSpacing: -0.3)),
+                      const SizedBox(height: 2),
+                      Text('Answer anonymous community questions',
+                          style:
+                              TextStyle(fontSize: 12, color: c.care.textSub)),
+                      if (license != null)
+                        Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: StatusChip('KMPDC #$license',
+                                color: c.care.primaryLight,
+                                textColor: c.care.primaryDark))
+                    ])))
       ]));
 }
 
-/// Both Queue entry points use a bounded, keyboard-aware full-height route.
+/// Both Queue entry points open Q&A as a normal page, so it sits on the
+/// frosted page like every other Doctor screen.
 Future<void> showDoctorQna(BuildContext context) {
   unawaited(context.read<DoctorCubit>().refreshQuestions());
-  return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => const QnaPage());
+  return Navigator.push<void>(
+      context, MaterialPageRoute<void>(builder: (_) => const QnaPage()));
 }
 
 class _QnaHeroBanner extends StatelessWidget {
-  const _QnaHeroBanner();
+  const _QnaHeroBanner(this.waiting);
+
+  /// Questions nobody has answered yet.
+  final int waiting;
   @override
   Widget build(BuildContext c) => Container(
       margin: const EdgeInsets.fromLTRB(18, 12, 18, 4),
-      padding: const EdgeInsets.all(16),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
           // Deep greens behind white text: the same in both themes.
           gradient: const LinearGradient(
               colors: [Color(0xFF064E3B), Color(0xFF047857)]),
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: const [
-            BoxShadow(
-                color: Color(0x33047857), blurRadius: 14, offset: Offset(0, 4))
-          ]),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                  color: c.care
-                      .pick(const Color(0xFFA7F3D0), CareDark.highlightLine),
-                  borderRadius: BorderRadius.circular(6)),
-              child: Text('Physician Community Care',
-                  style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      color: c.care.pick(
-                          const Color(0xFF064E3B), CareDark.primaryText)))),
-          const SizedBox(height: 7),
-          const Text('Resolve Open Patient Inquiries',
-              style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: Colors.white,
-                  height: 1.3)),
-          const SizedBox(height: 2),
-          const Text('Answers are shared with the community',
-              style: TextStyle(fontSize: 11, color: Colors.white70))
-        ])),
-        Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-                color: c.care.surface.withValues(alpha: .18),
-                borderRadius: BorderRadius.circular(12)),
-            alignment: Alignment.center,
-            child: const Icon(Icons.question_answer_outlined,
-                color: Colors.white, size: 22))
+          borderRadius: BorderRadius.circular(24)),
+      child: Stack(children: [
+        // Centred on the count, so the number sits in the ring's opening.
+        const Positioned(
+            right: -62,
+            top: 0,
+            bottom: 0,
+            width: 200,
+            child: OverflowBox(
+                minHeight: 200,
+                maxHeight: 200,
+                child: CustomPaint(
+                    painter: KenyanRingPainter(Color(0x24FFFFFF))))),
+        Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(children: [
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                            color: c.care.pick(const Color(0xFFA7F3D0),
+                                CareDark.highlightLine),
+                            borderRadius: BorderRadius.circular(6)),
+                        child: Text('Physician Community Care',
+                            style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: c.care.pick(const Color(0xFF064E3B),
+                                    CareDark.primaryText)))),
+                    const SizedBox(height: 8),
+                    const Text('Resolve Open Patient Inquiries',
+                        style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                            height: 1.3)),
+                    const SizedBox(height: 3),
+                    const Text('Answers are shared with the community',
+                        style:
+                            TextStyle(fontSize: 12, color: Color(0xE6FFFFFF)))
+                  ])),
+              const SizedBox(width: 12),
+              if (waiting > 0)
+                MergeSemantics(
+                    child: Column(children: [
+                  RollingNumber(waiting,
+                      style: const TextStyle(
+                          fontSize: 32,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                          height: 1.1)),
+                  const Text('waiting',
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white))
+                ]))
+              else
+                Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                        color: c.care.surface.withValues(alpha: .18),
+                        borderRadius: BorderRadius.circular(12)),
+                    alignment: Alignment.center,
+                    child: const Icon(Icons.question_answer_outlined,
+                        color: Colors.white, size: 22))
+            ]))
       ]));
 }
 
@@ -109,6 +230,7 @@ class QnaPage extends StatefulWidget {
 }
 
 class _QnaPageState extends State<QnaPage> {
+  static const _filters = ['OPEN', 'ANSWERED', 'ALL'];
   String filter = 'OPEN';
   @override
   Widget build(BuildContext c) {
@@ -119,23 +241,26 @@ class _QnaPageState extends State<QnaPage> {
         .toList();
     final unanswered = allQuestions.where((q) => q.status == 'OPEN').length;
     return Scaffold(
-        backgroundColor: c.care.bg,
-        // QnaPage is presented as a full-bleed modal sheet (showModalBottomSheet),
-        // not a normal pushed route, so nothing else gives its custom
-        // flow-header a top inset — without this it renders straight under
-        // the status bar.
+        // No AppBar here, so nothing else gives the custom flow-header a top
+        // inset: without this it renders straight under the status bar.
         body: SafeArea(
             child: Column(children: [
           _QnaFlowTop(license: s.profile?.license),
           Expanded(
               child: s.loading && questions.isEmpty
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const Skeleton(
+                      count: 3,
+                      height: 180,
+                      radius: 20,
+                      padding: EdgeInsets.fromLTRB(18, 12, 18, 8))
                   : s.error != null && questions.isEmpty
                       ? ErrorPanel(
                           'Questions could not be loaded. Please retry.',
                           onRetry: c.read<DoctorCubit>().refreshQuestions)
                       : RefreshIndicator(
                           onRefresh: c.read<DoctorCubit>().refreshQuestions,
+                          // The keys keep each part (and the answers being
+                          // typed) in place when a notice appears above it.
                           child: ListView(
                               keyboardDismissBehavior:
                                   ScrollViewKeyboardDismissBehavior.onDrag,
@@ -151,55 +276,92 @@ class _QnaPageState extends State<QnaPage> {
                                       onRetry: c
                                           .read<DoctorCubit>()
                                           .refreshQuestions),
-                                const _QnaHeroBanner(),
-                                SingleChildScrollView(
-                                    scrollDirection: Axis.horizontal,
-                                    padding: const EdgeInsets.fromLTRB(
-                                        18, 12, 18, 0),
-                                    child: Row(children: [
-                                      for (final choice in const [
-                                        ('Unanswered', 'OPEN'),
-                                        ('Answered', 'ANSWERED'),
-                                        ('All', 'ALL')
-                                      ])
-                                        _QueueFilter(
-                                            choice.$1,
-                                            choice.$2,
-                                            filter,
-                                            (value) =>
-                                                setState(() => filter = value)),
-                                    ])),
-                                Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                        18, 10, 18, 4),
-                                    child: Text(
-                                        questions.isEmpty
-                                            ? (filter == 'ANSWERED'
-                                                ? 'No answered questions on this page'
-                                                : 'No open questions')
-                                            : '$unanswered unanswered · ${questions.length} shown',
-                                        style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                            color: c.care.textSub))),
-                                if (questions.isNotEmpty)
+                                Appear(
+                                    key: const ValueKey('qna-banner'),
+                                    child: _QnaHeroBanner(unanswered)),
+                                Appear(
+                                    key: const ValueKey('qna-filters'),
+                                    index: 1,
+                                    child: _tabs(c)),
+                                if (questions.isEmpty)
+                                  Appear(
+                                      key: ValueKey('qna-empty-$filter'),
+                                      index: 2,
+                                      child: _QnaEmpty(filter == 'ANSWERED'
+                                          ? 'No answered questions on this page'
+                                          : 'No open questions'))
+                                else ...[
+                                  Padding(
+                                      key: const ValueKey('qna-count'),
+                                      padding: const EdgeInsets.fromLTRB(
+                                          18, 12, 18, 8),
+                                      child: Text(
+                                          '$unanswered unanswered · ${questions.length} shown',
+                                          style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: c.care.textSub))),
                                   Padding(
                                       key: const ValueKey(
                                           'qna-question-container'),
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 18),
                                       child: Column(
-                                          children: questions
-                                              .map((q) => q.status == 'OPEN'
-                                                  ? _QnaOpenCard(
-                                                      key: ValueKey(q.id),
-                                                      question: q)
-                                                  : _QnaAnsweredCard(
-                                                      question: q))
-                                              .toList()))
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                            for (final (i, q)
+                                                in questions.indexed)
+                                              Appear(
+                                                  key: ValueKey(
+                                                      'qna-card-${q.id}'),
+                                                  index: i + 2,
+                                                  child: Padding(
+                                                      padding:
+                                                          const EdgeInsets.only(
+                                                              bottom: 12),
+                                                      child: q.status == 'OPEN'
+                                                          ? _QnaOpenCard(
+                                                              key: ValueKey(
+                                                                  q.id),
+                                                              question: q)
+                                                          : _QnaAnsweredCard(
+                                                              question: q)))
+                                          ]))
+                                ]
                               ])))
         ])));
   }
+
+  // Whole tab names even with very large text: three share one row.
+  Widget _tabs(BuildContext c) => Padding(
+      padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
+      child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.25,
+          child: SlidingTabs(
+              labels: const ['Unanswered', 'Answered', 'All'],
+              index: _filters.indexOf(filter),
+              onChanged: (i) => setState(() => filter = _filters[i]),
+              track: c.glass.capsule,
+              trackLine: c.glass.capsuleLine,
+              pill: c.care.primary,
+              active: Colors.white,
+              inactive: c.care.fieldText)));
+}
+
+class _QnaEmpty extends StatelessWidget {
+  const _QnaEmpty(this.text);
+  final String text;
+  @override
+  Widget build(BuildContext c) => Padding(
+      padding: const EdgeInsets.fromLTRB(18, 48, 18, 0),
+      child: Column(children: [
+        GlassIconTile(Icons.inbox_outlined, color: c.care.primaryInk),
+        const SizedBox(height: 14),
+        Text(text,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 15, color: c.care.slate)),
+      ]));
 }
 
 class _QnaOpenCard extends StatefulWidget {
@@ -213,34 +375,39 @@ class _QnaAnsweredCard extends StatelessWidget {
   const _QnaAnsweredCard({required this.question});
   final QnaDto question;
   @override
-  Widget build(BuildContext context) => Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-          color: context.care.surface,
-          border: Border.all(color: context.care.border),
-          borderRadius: BorderRadius.circular(16)),
+  Widget build(BuildContext context) => GlassCard(
+      radius: 20,
+      padding: const EdgeInsets.all(16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         StatusChip('Answered',
             color: context.care.primaryLight,
             textColor: context.care.primaryDark),
-        const SizedBox(height: 8),
-        Text(question.question,
-            style: const TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w700, height: 1.35)),
         const SizedBox(height: 10),
-        Text(question.answer ?? 'Answer unavailable.',
-            style: const TextStyle(fontSize: 12, height: 1.45)),
+        Text(question.question,
+            style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                height: 1.4,
+                color: context.care.navy)),
         const SizedBox(height: 8),
+        Text(question.answer ?? 'Answer unavailable.',
+            style: TextStyle(
+                fontSize: 14, height: 1.5, color: context.care.slate)),
+        const SizedBox(height: 10),
         Text(
             '${question.answeringDoctor ?? 'Doctor'} · ${_mediumDateTime(question.answeredAt)}',
-            style: TextStyle(fontSize: 10, color: context.care.textSub)),
+            style: TextStyle(fontSize: 12, color: context.care.textSub)),
       ]));
 }
 
 class _QnaOpenCardState extends State<_QnaOpenCard> {
+  static const _maxLength = 2000;
   final controller = TextEditingController();
-  bool publishing = false, answerPublished = false;
+  late final suggestions = _qnaSuggestionsFor(widget.question.question);
+
+  /// [answerPublished] also when another doctor answered first; [ownAnswer]
+  /// only when this doctor's answer was accepted.
+  bool publishing = false, answerPublished = false, ownAnswer = false;
 
   @override
   void dispose() {
@@ -259,7 +426,7 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
     setState(() => publishing = true);
     try {
       await cubit.repo.answer(widget.question.id, text);
-      if (mounted) setState(() => answerPublished = true);
+      if (mounted) setState(() => answerPublished = ownAnswer = true);
       await cubit.refreshQuestions();
       if (messenger.mounted) {
         messenger
@@ -281,113 +448,246 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
     }
   }
 
-  Widget _preset(String label, String text) => Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: InkWell(
-          onTap: () => setState(() => controller.text = text),
-          borderRadius: BorderRadius.circular(14),
-          child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                  color: context.care.surfaceSubtle,
-                  border: Border.all(color: context.care.border),
-                  borderRadius: BorderRadius.circular(14)),
-              child: Text(label,
-                  style: const TextStyle(
-                      fontSize: 10, fontWeight: FontWeight.w700)))));
+  /// Puts a suggestion in the field. The doctor's own words are never
+  /// replaced: the suggestion then goes under them, and only when all of it
+  /// fits, because half a sentence of advice could mislead.
+  void suggest(String text) {
+    final typed = controller.text.trimRight();
+    if (typed.contains(text)) return;
+    final replace =
+        typed.isEmpty || _qnaSuggestions.any((s) => s.text == typed);
+    final next = replace ? text : '$typed\n\n$text';
+    if (next.length > _maxLength) {
+      showMessage(context,
+          'This suggestion does not fit. An answer can have up to $_maxLength characters.');
+      return;
+    }
+    controller.value = TextEditingValue(
+        text: next, selection: TextSelection.collapsed(offset: next.length));
+  }
 
   @override
   Widget build(BuildContext c) {
     final q = widget.question;
+    final questionText = Text(q.question,
+        style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            height: 1.4,
+            color: c.care.navy));
     if (answerPublished) {
-      return DoctorCard(
+      return GlassCard(
+          radius: 20,
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(q.question),
-        const SizedBox(height: 8),
-        const Text('This question has already been answered.'),
-        TextButton(
-            onPressed: c.read<DoctorCubit>().refreshQuestions,
-            child: const Text('Refresh answer')),
-      ]));
+            questionText,
+            const SizedBox(height: 12),
+            Row(children: [
+              if (ownAnswer) ...[
+                SuccessTick(color: c.care.primaryInk, size: 28),
+                const SizedBox(width: 10)
+              ],
+              const Expanded(
+                  child: Text('This question has already been answered.'))
+            ]),
+            TextButton(
+                onPressed: c.read<DoctorCubit>().refreshQuestions,
+                child: const Text('Refresh answer')),
+          ]));
     }
-    return Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-            color: c.care.surface,
-            border: Border.all(color: const Color(0xFFF59E0B), width: 1.5),
-            borderRadius: BorderRadius.circular(16)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Flexible(
-                child: StatusChip(q.category ?? 'General',
-                    color: c.care.infoLight, textColor: c.care.info)),
-            const SizedBox(width: 6),
-            Flexible(
-                child: Text(
-                    'Needs Doctor Advice • ${_relativeAge(q.createdAt)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.end,
-                    style: const TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFFD97706))))
-          ]),
-          const SizedBox(height: 6),
-          Text(q.question,
-              style: const TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w700, height: 1.35)),
-          const SizedBox(height: 10),
-          Text('QUICK PRESETS',
-              style: TextStyle(
-                  fontSize: 9.5,
-                  fontWeight: FontWeight.w700,
-                  color: c.care.muted)),
-          const SizedBox(height: 4),
-          SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(children: [
-                _preset('Hydration & ORS',
-                    'Oral hydration with ORS + Paracetamol 500mg (max 4/day). Avoid antibiotics without blood test.'),
-                _preset('Fasting Lab',
-                    'Fasting blood glucose & HbA1c test recommended at a verified lab. Cut refined sugars.'),
-                _preset('Pediatric Care',
-                    'Keep room humidified and provide warm fluids. If symptoms worsen, please visit hospital.')
-              ])),
-          const SizedBox(height: 10),
-          TextField(
-              controller: controller,
-              maxLines: 3,
-              maxLength: 2000,
-              style: const TextStyle(fontSize: 11.5),
-              decoration: const InputDecoration(
-                  hintText: 'Write general health information…',
-                  isDense: true,
-                  counterText: '')),
-          const SizedBox(height: 10),
-          SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                  key: ValueKey('qna-publish-${q.id}'),
-                  onPressed: publishing ? null : publish,
-                  child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Row(children: [
-                        publishing
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: Colors.white))
-                            : const Icon(Icons.send, size: 15),
-                        const SizedBox(width: 8),
-                        const Expanded(
-                            child: Text('Publish Verified Doctor Answer',
-                                textAlign: TextAlign.center))
-                      ]))))
+    final amber = c.care.pick(const Color(0xFF92400E), CareDark.onWarning);
+    return GlassCard(
+        radius: 20,
+        padding: EdgeInsets.zero,
+        child: Stack(children: [
+          Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // The age moves to its own line when a long
+                              // category leaves no room beside it.
+                              Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 10,
+                                  runSpacing: 8,
+                                  children: [
+                                    StatusChip(q.category ?? 'General',
+                                        color: c.care.infoLight,
+                                        textColor: c.care.info),
+                                    Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Container(
+                                              width: 7,
+                                              height: 7,
+                                              decoration: BoxDecoration(
+                                                  color: c.care.warning,
+                                                  shape: BoxShape.circle)),
+                                          const SizedBox(width: 6),
+                                          Flexible(
+                                              child: Text(
+                                                  'Needs Doctor Advice • ${_relativeAge(q.createdAt)}',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: amber)))
+                                        ])
+                                  ]),
+                              const SizedBox(height: 10),
+                              questionText,
+                              const SizedBox(height: 14),
+                              Text('SUGGESTED ANSWERS',
+                                  style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: .5,
+                                      color: c.care.textSub)),
+                              const SizedBox(height: 8),
+                            ])),
+                    // Runs to both edges of the card, to show it scrolls.
+                    ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: controller,
+                        builder: (_, value, __) => SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: Row(children: [
+                              for (final (i, s) in suggestions.indexed) ...[
+                                if (i > 0) const SizedBox(width: 8),
+                                _QnaSuggestionChip(s.label,
+                                    selected: value.text.contains(s.text),
+                                    onTap: () => suggest(s.text))
+                              ]
+                            ]))),
+                    Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              TextField(
+                                  controller: controller,
+                                  minLines: 3,
+                                  maxLines: 12,
+                                  maxLength: _maxLength,
+                                  style: const TextStyle(
+                                      fontSize: 14, height: 1.45),
+                                  // Only once the limit is near.
+                                  buildCounter: (context,
+                                          {required currentLength,
+                                          required isFocused,
+                                          required maxLength}) =>
+                                      currentLength > 1800
+                                          ? Text('$currentLength/$maxLength',
+                                              style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: context.care.textSub))
+                                          : null,
+                                  decoration: const InputDecoration(
+                                      hintText:
+                                          'Write general health information…',
+                                      isDense: true)),
+                              const SizedBox(height: 8),
+                              Text(
+                                  'Check and edit before publishing. Your name appears with the answer.',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      height: 1.35,
+                                      color: c.care.textSub)),
+                              const SizedBox(height: 12),
+                              FilledButton(
+                                  key: ValueKey('qna-publish-${q.id}'),
+                                  style: FilledButton.styleFrom(
+                                      minimumSize: const Size(0, 50),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 14, vertical: 10)),
+                                  onPressed: publishing ? null : publish,
+                                  child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        publishing
+                                            ? const SizedBox(
+                                                width: 14,
+                                                height: 14,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                        strokeWidth: 2,
+                                                        color: Colors.white))
+                                            : const Icon(Icons.send, size: 16),
+                                        const SizedBox(width: 8),
+                                        const Flexible(
+                                            child: Text(
+                                                'Publish Verified Doctor Answer',
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(fontSize: 15)))
+                                      ]))
+                            ]))
+                  ])),
+          // Still waiting for an answer.
+          Positioned(
+              left: 0,
+              top: 20,
+              bottom: 20,
+              width: 3,
+              child: DecoratedBox(
+                  decoration: BoxDecoration(
+                      color: c.care.warning,
+                      borderRadius: const BorderRadius.horizontal(
+                          right: Radius.circular(3)))))
         ]));
+  }
+}
+
+class _QnaSuggestionChip extends StatelessWidget {
+  const _QnaSuggestionChip(this.label,
+      {required this.selected, required this.onTap});
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext c) {
+    final g = c.glass;
+    final color = selected ? g.selectedText : c.care.slate;
+    return Semantics(
+        button: true,
+        selected: selected,
+        child: Pressable(
+            child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                    onTap: onTap,
+                    borderRadius: BorderRadius.circular(18),
+                    child: Container(
+                        constraints: const BoxConstraints(minHeight: 36),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                            color: selected ? g.selected : g.capsule,
+                            border: Border.all(
+                                color:
+                                    selected ? g.selectedLine : g.capsuleLine),
+                            borderRadius: BorderRadius.circular(18)),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.auto_awesome_outlined,
+                              size: 15, color: color),
+                          const SizedBox(width: 6),
+                          Text(label,
+                              style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: color))
+                        ]))))));
   }
 }
 

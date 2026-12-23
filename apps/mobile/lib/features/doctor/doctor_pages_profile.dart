@@ -98,7 +98,10 @@ class _ProfileState extends State<ProfilePage> {
   @override
   Widget build(BuildContext c) {
     if (loading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return Scaffold(
+          appBar: AppBar(title: const Text('Profile & Settings')),
+          body: const Skeleton(
+              count: 3, height: 120, padding: EdgeInsets.all(18)));
     }
     if (profile == null) {
       return Scaffold(
@@ -116,37 +119,53 @@ class _ProfileState extends State<ProfilePage> {
               offline: offline,
               refreshing: refreshing,
               lastUpdated: lastUpdated),
-          if (error != null) InlineError(error!, onRetry: load),
-          DoctorCard(
-              child: ListTile(
-                  leading: const Icon(Icons.article_outlined),
-                  title: const Text('My Articles'),
-                  subtitle:
-                      const Text('Write and publish educational articles'),
-                  trailing: const Icon(Icons.chevron_right),
+          // Always takes this place, so the cards below keep theirs and the
+          // name field keeps its focus.
+          error != null
+              ? InlineError(error!, onRetry: load)
+              : const SizedBox.shrink(),
+          Appear(
+              child: GlassCard(
+                  radius: DoctorTokens.radius,
                   onTap: () => Navigator.of(c).push(MaterialPageRoute(
                       builder: (_) => DoctorArticlesPage(
-                          api: c.read<DoctorCubit>().repo.api))))),
+                          api: c.read<DoctorCubit>().repo.api))),
+                  child: const ListTile(
+                      contentPadding: EdgeInsets.symmetric(horizontal: 4),
+                      leading: Icon(Icons.article_outlined),
+                      title: Text('My Articles'),
+                      subtitle: Text('Write and publish educational articles'),
+                      trailing: Icon(Icons.chevron_right)))),
+          const SizedBox(height: 12),
           DoctorCard(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                const Center(child: ProfilePhotoAvatar(radius: 36)),
+                const Center(
+                    child: Appear(
+                        index: 1, child: ProfilePhotoAvatar(radius: 36))),
                 const SizedBox(height: 14),
                 TextField(
                     controller: name,
                     maxLength: 150,
                     decoration: const InputDecoration(labelText: 'Full name')),
                 const SizedBox(height: 12),
-                readOnly('Regulatory authority',
-                    'Kenya Medical Practitioners and Dentists Council (${profile!.licenseAuthority})'),
-                readOnly('Country', 'Kenya (${profile!.licenseCountry})'),
-                readOnly('KMPDC Registration Number', profile!.license),
-                readOnly('Specialty', profile!.specialty),
-                readOnly('Current hospital (verified)', profile!.hospital),
-                readOnly('Qualifications (verified)',
-                    profile!.qualifications.join(', ')),
-                readOnly('Verification', profile!.verificationLabel),
+                Appear(
+                    index: 2,
+                    child: Column(children: [
+                      readOnly(c, 'Regulatory authority',
+                          'Kenya Medical Practitioners and Dentists Council (${profile!.licenseAuthority})'),
+                      readOnly(
+                          c, 'Country', 'Kenya (${profile!.licenseCountry})'),
+                      readOnly(
+                          c, 'KMPDC Registration Number', profile!.license),
+                      readOnly(c, 'Specialty', profile!.specialty),
+                      readOnly(
+                          c, 'Current hospital (verified)', profile!.hospital),
+                      readOnly(c, 'Qualifications (verified)',
+                          profile!.qualifications.join(', ')),
+                      readOnly(c, 'Verification', profile!.verificationLabel),
+                    ])),
                 const SizedBox(height: 14),
                 SizedBox(
                     width: double.infinity,
@@ -160,10 +179,17 @@ class _ProfileState extends State<ProfilePage> {
   }
 }
 
-Widget readOnly(String label, String value) => Padding(
+/// A detail the doctor cannot change here: glass, where the name field above
+/// it is solid.
+Widget readOnly(BuildContext context, String label, String value) => Padding(
     padding: const EdgeInsets.only(bottom: 10),
     child: InputDecorator(
-        decoration: InputDecoration(labelText: label),
+        decoration: InputDecoration(
+            labelText: label,
+            fillColor: context.glass.capsule,
+            enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: context.glass.capsuleLine))),
         child: Text(value.isEmpty ? '—' : value)));
 
 /// The doctor's message being sent, until the server stores it.
@@ -183,7 +209,9 @@ class _PendingDoctorBubble extends StatelessWidget {
           decoration: BoxDecoration(
               // The bubble green, so white text reads in dark mode too
               // (primaryInk is a light green there: 3.4:1; bug audit Care L4).
-              color: context.care.primary.withValues(alpha: .75),
+              // Solid and a shade deeper until it is stored: see-through, the
+              // page made it too pale to read (3.4:1).
+              color: Color.alphaBlend(Colors.black26, context.care.primary),
               borderRadius: BorderRadius.circular(12)),
           child: Column(
               mainAxisSize: MainAxisSize.min,

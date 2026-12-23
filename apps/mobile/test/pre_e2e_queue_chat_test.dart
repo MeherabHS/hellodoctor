@@ -9,7 +9,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
+import 'package:hellodoctor_mobile/core/theme/care_glass.dart';
 import 'package:hellodoctor_mobile/core/theme/tokens.dart';
+import 'package:hellodoctor_mobile/core/widgets/motion.dart';
 import 'package:hellodoctor_mobile/features/doctor/clinical_message_bubble.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_cubit.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_models.dart';
@@ -369,6 +371,122 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpWidget(const SizedBox());
   });
+
+  // Motion (2026-12-24): only a message that comes in while the chat is open
+  // moves, and polling never plays it again.
+  testWidgets('a message that comes in rises into place once', (tester) async {
+    final repo = _IncomingRepository();
+    await tester.pumpWidget(_frostedThread(repo));
+    await tester.pumpAndSettle();
+    final entrance = find.descendant(
+        of: find.byType(ListView), matching: find.byType(Appear));
+    expect(find.text('Hello, I received your message.'), findsOneWidget);
+    expect(entrance, findsNothing, reason: 'the history is simply there');
+    repo.incoming = const [
+      MessageDto(
+          id: 'n',
+          content: 'It still hurts.',
+          sentAt: '2026-10-16T00:03:00Z',
+          senderId: 'patient-user')
+    ];
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(find.text('It still hurts.'), findsOneWidget);
+    expect(entrance, findsOneWidget);
+    final played = tester.state(entrance);
+    final polls = repo.polls;
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump();
+    expect(repo.polls, greaterThan(polls), reason: 'it polled again');
+    expect(tester.state(entrance), same(played),
+        reason: 'the same entrance, already finished');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  // A sheet over a live call has no frosted page behind it (2026-12-24).
+  for (final inCall in [false, true]) {
+    testWidgets(
+        'the chat ${inCall ? 'over a call has a solid page' : 'page lets the frosted page through'}',
+        (tester) async {
+      await tester
+          .pumpWidget(_frostedThread(VisualChatRepository(), inCall: inCall));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+          inCall ? CareGlass.light.page : isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('chat list filters, and a failed refresh keeps the search',
+      (tester) async {
+    await tester.pumpWidget(repoHarness(const ChatListPage(),
+        const DoctorState(chats: _listedChats), _ChatListRepository()));
+    await tester.pumpAndSettle();
+    expect(find.text('Open Patient'), findsOneWidget);
+    expect(find.text('Past Patient'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('peer-pill-Expired')));
+    await tester.pumpAndSettle();
+    expect(find.text('Open Patient'), findsNothing);
+    expect(find.text('Past Patient'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('peer-pill-All Chats')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('doctor-chats-search')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byKey(const ValueKey('doctor-chats-query')), 'past');
+    await tester.pumpAndSettle();
+    expect(find.text('Open Patient'), findsNothing);
+    final cubit = tester.element(find.byType(ChatListPage)).read<DoctorCubit>();
+    cubit.emit(cubit.state.copyWith(error: 'Service unavailable'));
+    await tester.pump();
+    expect(find.text('Service unavailable'), findsOneWidget);
+    expect(find.text('past'), findsOneWidget);
+    expect(find.text('Past Patient'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+}
+
+/// The chat thread in the signed-in Doctor theme.
+Widget _frostedThread(DoctorRepository repo, {bool inCall = false}) =>
+    BlocProvider<DoctorCubit>(
+        create: (_) => DoctorCubit(repo),
+        child: MaterialApp(
+            theme: DoctorTokens.doctorTheme(),
+            home: ChatThreadPage(
+                inCall: inCall,
+                chat: const ChatDto(
+                    id: 'c',
+                    patientName: 'Patient Test Account',
+                    expiresAt: '2099-01-01T00:00:00Z',
+                    locked: false,
+                    modality: 'CHAT'))));
+
+const _listedChats = [
+  ChatDto(
+      id: 'open',
+      patientName: 'Open Patient',
+      expiresAt: '2099-01-01T00:00:00Z',
+      locked: false,
+      modality: 'CHAT'),
+  ChatDto(id: 'past', patientName: 'Past Patient', locked: true),
+];
+
+class _ChatListRepository extends DoctorRepository {
+  _ChatListRepository() : super(ApiClient(dio: Dio()));
+  @override
+  Future<List<ChatDto>> chats({int limit = 25, int offset = 0}) async =>
+      _listedChats;
+}
+
+class _IncomingRepository extends VisualChatRepository {
+  List<MessageDto> incoming = const [];
+  int polls = 0;
+  @override
+  Future<List<MessageDto>> newerMessages(String id, MessageDto after) async {
+    polls++;
+    return incoming;
+  }
 }
 
 class _SlowReloadRepository extends VisualChatRepository {

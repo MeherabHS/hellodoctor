@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/widgets/doctor_widgets.dart';
+import '../../core/widgets/motion.dart';
 import 'agora_page.dart';
 import 'doctor_cubit.dart';
 import 'doctor_models.dart';
@@ -122,13 +123,13 @@ class _CallCloseOutPageState extends State<CallCloseOutPage> {
           }
         },
         child: Scaffold(
-            backgroundColor: context.care.bg,
             appBar: AppBar(
                 automaticallyImplyLeading: false,
                 title: const Text('Close consultation')),
             body: ListView(padding: const EdgeInsets.all(18), children: [
-              DoctorCard(
-                  child: Column(children: [
+              Appear(
+                  child: DoctorCard(
+                      child: Column(children: [
                 CircleAvatar(
                     radius: 30,
                     backgroundColor: context.care.noticeBg,
@@ -154,25 +155,30 @@ class _CallCloseOutPageState extends State<CallCloseOutPage> {
                     textAlign: TextAlign.center,
                     style: TextStyle(
                         fontSize: 14, height: 1.4, color: context.care.slate)),
-              ])),
+              ]))),
               const SizedBox(height: 16),
-              FilledButton.icon(
-                  onPressed: busy ? null : _dispatchRx,
-                  icon: const Icon(Icons.receipt_long),
-                  label: const Text('Dispatch prescription')),
+              Appear(
+                  index: 1,
+                  child: FilledButton.icon(
+                      onPressed: busy ? null : _dispatchRx,
+                      icon: const Icon(Icons.receipt_long),
+                      label: const Text('Dispatch prescription'))),
               const SizedBox(height: 10),
-              OutlinedButton.icon(
-                  onPressed: busy ? null : _noRx,
-                  icon: const Icon(Icons.do_not_disturb_alt_outlined),
-                  label: const Text('No prescription needed')),
+              Appear(
+                  index: 2,
+                  child: OutlinedButton.icon(
+                      onPressed: busy ? null : _noRx,
+                      icon: const Icon(Icons.do_not_disturb_alt_outlined),
+                      label: const Text('No prescription needed'))),
               const SizedBox(height: 18),
-              if (busy)
-                const Center(child: CircularProgressIndicator())
-              else
-                TextButton.icon(
-                    onPressed: _rejoin,
-                    icon: const Icon(Icons.videocam_outlined),
-                    label: const Text('Call dropped? Rejoin call')),
+              Appear(
+                  index: 3,
+                  child: busy
+                      ? const Center(child: CircularProgressIndicator())
+                      : TextButton.icon(
+                          onPressed: _rejoin,
+                          icon: const Icon(Icons.videocam_outlined),
+                          label: const Text('Call dropped? Rejoin call'))),
             ])));
   }
 }

@@ -6,6 +6,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
 import 'package:hellodoctor_mobile/core/theme/tokens.dart';
+import 'package:hellodoctor_mobile/core/widgets/glass.dart';
+import 'package:hellodoctor_mobile/core/widgets/kenyan_ring.dart';
+import 'package:hellodoctor_mobile/core/widgets/motion.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_center_page.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_cubit.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_models.dart';
@@ -30,7 +33,7 @@ NotificationDto _n(String id, {bool read = false, String? relatedEntityType}) =>
 /// overwritten the instant `load()`'s own transient "loading" state is
 /// emitted for any fixture with no cached items yet (`empty`/`error`).
 /// [hang] is for the one case that deliberately wants to freeze mid-load, to
-/// capture the loading spinner before it resolves.
+/// capture the loading placeholder before it resolves.
 class _StubRepository extends NotificationRepository {
   _StubRepository(
       {this.items = const [], this.unread = 0, this.error, this.hang = false})
@@ -73,7 +76,8 @@ class _StubRepository extends NotificationRepository {
 Widget harness(NotificationCubit cubit) => BlocProvider.value(
     value: cubit,
     child: MaterialApp(
-        theme: DoctorTokens.theme(), home: const NotificationCenterPage()));
+        theme: DoctorTokens.doctorTheme(),
+        home: const NotificationCenterPage()));
 
 void main() {
   // Render with the app's already-bundled font and Flutter's existing icons
@@ -109,10 +113,12 @@ void main() {
       addTearDown(cubit.close);
       await tester.pumpWidget(harness(cubit));
       await tester.pump(const Duration(milliseconds: 200));
+      // Let the entrance finish, so the image shows the page at rest.
+      await tester.pump(const Duration(milliseconds: 900));
       expect(tester.takeException(), isNull);
       switch (entry.key) {
         case 'loading':
-          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          expect(find.byType(Skeleton), findsOneWidget);
           break;
         case 'empty':
           expect(find.text('No notifications yet'), findsOneWidget);
@@ -127,7 +133,9 @@ void main() {
           expect(find.text('Mark all read'), findsOneWidget);
           break;
       }
-      await expectLater(find.byType(NotificationCenterPage),
+      // The page is see-through: captured with the frosted page and ring that
+      // its route puts behind it.
+      await expectLater(find.byType(KenyanRingBackdrop),
           matchesGoldenFile('goldens/notifications-${entry.key}.png'));
     });
   }
@@ -159,6 +167,57 @@ void main() {
     await tester.pumpWidget(harness(cubit));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Mark all read'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an unread notification stands out from a read one on the glass',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final cubit = NotificationCubit(_StubRepository(
+        unread: 1, items: [_n('n-unread'), _n('n-read', read: true)]));
+    addTearDown(cubit.close);
+    await tester.pumpWidget(harness(cubit));
+    await tester.pump(const Duration(milliseconds: 200));
+    GlassCard card(String id) => tester.widget<GlassCard>(find.ancestor(
+        of: find.textContaining('($id)'), matching: find.byType(GlassCard)));
+    expect(card('n-unread').tint, isNotNull);
+    expect(card('n-unread').line, isNotNull);
+    expect(card('n-read').tint, isNull);
+    expect(card('n-read').line, isNull);
+    expect(find.byKey(const ValueKey('notification-unread-n-unread')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey('notification-unread-n-read')),
+        findsNothing);
+  });
+
+  testWidgets('a refresh animates only the new row, not the rows already shown',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final items = [_n('n-old', read: true)];
+    final cubit = NotificationCubit(_StubRepository(items: items));
+    addTearDown(cubit.close);
+    await tester.pumpWidget(harness(cubit));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 900));
+    double shown(String id) => tester
+        .widget<FadeTransition>(find
+            .ancestor(
+                of: find.textContaining('($id)'),
+                matching: find.byType(FadeTransition))
+            .first)
+        .opacity
+        .value;
+    expect(shown('n-old'), 1);
+
+    items.insert(0, _n('n-new', read: true));
+    await cubit.refresh();
+    await tester.pump();
+    expect(shown('n-new'), lessThan(1));
+    expect(shown('n-old'), 1);
+    await tester.pump(const Duration(milliseconds: 900));
+    expect(shown('n-new'), 1);
     expect(tester.takeException(), isNull);
   });
 }

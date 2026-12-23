@@ -1,11 +1,13 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import '../../core/theme/care_colors.dart';
+import '../../core/theme/care_glass.dart';
 import '../../core/l10n/doctor_locale.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/utils/time_format.dart';
 import '../../core/widgets/doctor_widgets.dart';
+import '../../core/widgets/motion.dart';
 import '../doctor/doctor_pages.dart' show showMessage;
 import '../notifications/notification_cubit.dart';
 import '../notifications/notification_models.dart';
@@ -133,29 +135,30 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final prefs = _prefs;
+    final l10n = doctorL10n(context);
     return Scaffold(
-        backgroundColor: context.care.bg,
-        appBar: AppBar(title: Text(doctorL10n(context).settingsTitle)),
+        appBar: AppBar(title: Text(l10n.settingsTitle)),
         body: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? const Skeleton(gap: 10, padding: EdgeInsets.all(16))
             : _error != null
                 ? Center(
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Text(doctorL10n(context).settingsLoadError,
+                    Text(l10n.settingsLoadError,
                         style: TextStyle(color: context.care.textSub)),
                     const SizedBox(height: 12),
                     OutlinedButton(
-                        onPressed: _load,
-                        child: Text(doctorL10n(context).retryButton)),
+                        onPressed: _load, child: Text(l10n.retryButton)),
                   ]))
                 : prefs == null
                     ? const SizedBox.shrink()
                     : ListView(padding: const EdgeInsets.all(16), children: [
-                        DoctorCard(
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                              Text(doctorL10n(context).notificationLanguage,
+                        Appear(
+                            child: DoctorCard(
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                              Text(l10n.notificationLanguage,
                                   style: const TextStyle(
                                       fontWeight: FontWeight.w700)),
                               const SizedBox(height: 10),
@@ -180,127 +183,169 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                             : () => _save(prefs.copyWith(
                                                 preferredLanguage: 'sw')))),
                               ]),
-                            ])),
+                            ]))),
                         const SizedBox(height: 10),
-                        DoctorCard(
-                            child: SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(
-                                    doctorL10n(context).settingsGreetings,
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700)),
-                                subtitle: Text(
-                                    doctorL10n(context).settingsGreetingsHelp,
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        color: context.care.textSub)),
-                                value: prefs.greetingNotificationsEnabled,
-                                onChanged: _saving
-                                    ? null
-                                    : (value) => _save(prefs.copyWith(
-                                        greetingNotificationsEnabled: value)))),
-                        if (prefs.greetingNotificationsEnabled) ...[
-                          const SizedBox(height: 10),
-                          DoctorCard(
-                              child: SwitchListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text(
-                                      doctorL10n(context).settingsReligious,
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w700)),
-                                  subtitle: Text(
-                                      doctorL10n(context).settingsReligiousHelp,
-                                      style: TextStyle(
-                                          fontSize: 12,
-                                          color: context.care.textSub)),
-                                  value: prefs.religiousGreetingsEnabled,
+                        Appear(
+                            index: 1,
+                            child: DoctorCard(
+                                child: _SettingSwitch(
+                                    title: l10n.settingsGreetings,
+                                    help: l10n.settingsGreetingsHelp,
+                                    value: prefs.greetingNotificationsEnabled,
+                                    onChanged: _saving
+                                        ? null
+                                        : (value) => _save(prefs.copyWith(
+                                            greetingNotificationsEnabled:
+                                                value))))),
+                        Appear(
+                            index: 2,
+                            child: _Reveal(
+                                open: prefs.greetingNotificationsEnabled,
+                                child: Padding(
+                                    padding: const EdgeInsets.only(top: 10),
+                                    child: DoctorCard(
+                                        child: _SettingSwitch(
+                                            title: l10n.settingsReligious,
+                                            help: l10n.settingsReligiousHelp,
+                                            value:
+                                                prefs.religiousGreetingsEnabled,
+                                            onChanged: _saving
+                                                ? null
+                                                : (value) => _save(
+                                                    prefs.copyWith(
+                                                        religiousGreetingsEnabled:
+                                                            value))))))),
+                        const SizedBox(height: 10),
+                        Appear(
+                            index: 3,
+                            child: DoctorCard(
+                                child: _SettingSwitch(
+                                    title: l10n.settingsRoutine,
+                                    help: l10n.settingsRoutineHelp,
+                                    value: prefs.operationalEnabled,
+                                    onChanged: _saving
+                                        ? null
+                                        : (value) => _save(prefs.copyWith(
+                                            operationalEnabled: value))))),
+                        const SizedBox(height: 10),
+                        Appear(
+                            index: 4,
+                            child: DoctorCard(
+                                child: _SettingSwitch(
+                                    title: l10n.settingsAnnouncements,
+                                    help: l10n.settingsAnnouncementsHelp,
+                                    value: prefs.engagementEnabled,
+                                    onChanged: _saving
+                                        ? null
+                                        : (value) => _save(prefs.copyWith(
+                                            engagementEnabled: value))))),
+                        const SizedBox(height: 10),
+                        Appear(
+                            index: 5,
+                            child: DoctorCard(
+                                child: Column(children: [
+                              _SettingSwitch(
+                                  title: l10n.settingsQuietHours,
+                                  help: l10n.settingsQuietHoursHelp,
+                                  value: prefs.quietHoursEnabled,
                                   onChanged: _saving
                                       ? null
                                       : (value) => _save(prefs.copyWith(
-                                          religiousGreetingsEnabled: value)))),
-                        ],
-                        const SizedBox(height: 10),
-                        DoctorCard(
-                            child: SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(doctorL10n(context).settingsRoutine,
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700)),
-                                subtitle: Text(
-                                    doctorL10n(context).settingsRoutineHelp,
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        color: context.care.textSub)),
-                                value: prefs.operationalEnabled,
-                                onChanged: _saving
-                                    ? null
-                                    : (value) => _save(prefs.copyWith(
-                                        operationalEnabled: value)))),
-                        const SizedBox(height: 10),
-                        DoctorCard(
-                            child: SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(
-                                    doctorL10n(context).settingsAnnouncements,
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700)),
-                                subtitle: Text(
-                                    doctorL10n(context)
-                                        .settingsAnnouncementsHelp,
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        color: context.care.textSub)),
-                                value: prefs.engagementEnabled,
-                                onChanged: _saving
-                                    ? null
-                                    : (value) => _save(prefs.copyWith(
-                                        engagementEnabled: value)))),
-                        const SizedBox(height: 10),
-                        DoctorCard(
-                            child: Column(children: [
-                          SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(
-                                  doctorL10n(context).settingsQuietHours,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700)),
-                              subtitle: Text(
-                                  doctorL10n(context).settingsQuietHoursHelp,
-                                  style: TextStyle(
-                                      fontSize: 12,
-                                      color: context.care.textSub)),
-                              value: prefs.quietHoursEnabled,
-                              onChanged: _saving
-                                  ? null
-                                  : (value) => _save(prefs.copyWith(
-                                      quietHoursEnabled: value))),
-                          if (prefs.quietHoursEnabled) ...[
-                            ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title:
-                                    Text(doctorL10n(context).settingsStartsAt),
-                                trailing: Text(
-                                    _displayTime(prefs.quietHoursStartLocal),
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700)),
-                                onTap: _saving
-                                    ? null
-                                    : () => _pickTime(
-                                        isStart: true, current: prefs)),
-                            ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(doctorL10n(context).settingsEndsAt),
-                                trailing: Text(
-                                    _displayTime(prefs.quietHoursEndLocal),
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700)),
-                                onTap: _saving
-                                    ? null
-                                    : () => _pickTime(
-                                        isStart: false, current: prefs)),
-                          ]
-                        ])),
+                                          quietHoursEnabled: value))),
+                              _Reveal(
+                                  open: prefs.quietHoursEnabled,
+                                  child: Padding(
+                                      padding: const EdgeInsets.only(top: 6),
+                                      child: Material(
+                                          color: context.glass.capsule,
+                                          shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                              side: BorderSide(
+                                                  color: context
+                                                      .glass.capsuleLine)),
+                                          clipBehavior: Clip.antiAlias,
+                                          child: Column(children: [
+                                            ListTile(
+                                                title:
+                                                    Text(l10n.settingsStartsAt),
+                                                trailing: Text(
+                                                    _displayTime(prefs
+                                                        .quietHoursStartLocal),
+                                                    style: const TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.w700)),
+                                                onTap: _saving
+                                                    ? null
+                                                    : () => _pickTime(
+                                                        isStart: true,
+                                                        current: prefs)),
+                                            Divider(
+                                                height: 1,
+                                                color: context
+                                                    .glass.capsuleLine),
+                                            ListTile(
+                                                title:
+                                                    Text(l10n.settingsEndsAt),
+                                                trailing: Text(
+                                                    _displayTime(prefs
+                                                        .quietHoursEndLocal),
+                                                    style: const TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.w700)),
+                                                onTap: _saving
+                                                    ? null
+                                                    : () => _pickTime(
+                                                        isStart: false,
+                                                        current: prefs)),
+                                          ])))),
+                            ]))),
                       ]));
+  }
+}
+
+/// One on/off setting inside a card. The see-through [Material] keeps the
+/// tile's press effect visible on the glass.
+class _SettingSwitch extends StatelessWidget {
+  const _SettingSwitch(
+      {required this.title,
+      required this.help,
+      required this.value,
+      required this.onChanged});
+  final String title, help;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) => Material(
+      type: MaterialType.transparency,
+      child: SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title:
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text(help,
+              style: TextStyle(fontSize: 12, color: context.care.textSub)),
+          value: value,
+          onChanged: onChanged));
+}
+
+/// Opens and closes the part of the page that depends on a switch.
+class _Reveal extends StatelessWidget {
+  const _Reveal({required this.open, required this.child});
+  final bool open;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final part = open ? child : const SizedBox(width: double.infinity);
+    // Not a zero duration: AnimatedSize cannot finish inside its own layout.
+    return motionOff(context)
+        ? part
+        : AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: part);
   }
 }
 
@@ -312,25 +357,25 @@ class _LanguageChip extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-              color: selected
-                  ? context.care.primaryDark.withValues(alpha: 0.12)
-                  : Colors.transparent,
+  Widget build(BuildContext context) => Pressable(
+      enabled: onTap != null,
+      child: Material(
+          color: selected ? context.care.primary : context.glass.capsule,
+          shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(
+              side: BorderSide(
                   color: selected
-                      ? context.care.primaryDark
-                      : context.care.textSub)),
-          child: Text(label,
-              style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: selected
-                      ? context.care.primaryDark
-                      : context.care.text))));
+                      ? context.care.primaryInk
+                      : context.glass.capsuleLine)),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+              onTap: onTap,
+              child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  alignment: Alignment.center,
+                  child: Text(label,
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color:
+                              selected ? Colors.white : context.care.navy))))));
 }

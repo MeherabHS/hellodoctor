@@ -4,6 +4,7 @@ import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/network/api_client.dart';
+import '../../core/widgets/motion.dart';
 import '../../core/widgets/person_photo.dart';
 
 export '../../core/theme/peer_tokens.dart';
@@ -71,8 +72,76 @@ String peerInitials(String name) {
 String peerErrorText(Object e) =>
     e is ApiException ? e.userMessage : 'Something went wrong. Please retry.';
 
-void peerToast(BuildContext context, String text) =>
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+/// A short message at the bottom. [success] puts a tick before it, only for
+/// something the server has confirmed.
+void peerToast(BuildContext context, String text, {bool success = false}) =>
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: success
+            ? Row(children: [
+                SuccessTick(
+                    color: Theme.of(context).colorScheme.inversePrimary,
+                    size: 20),
+                const SizedBox(width: 10),
+                Expanded(child: Text(text)),
+              ])
+            : Text(text)));
+
+// ---------------------------------------------------------------------------
+// Selected-state motion (tabs, dates, presets, doctor cards)
+// ---------------------------------------------------------------------------
+
+Duration _selectTime(BuildContext context) =>
+    Duration(milliseconds: motionOff(context) ? 0 : 200);
+
+/// A [Material] whose fill eases to its new colour when it is selected; its
+/// outline already does so by itself.
+class PeerSelectFill extends StatelessWidget {
+  const PeerSelectFill(
+      {super.key,
+      required this.color,
+      required this.shape,
+      required this.child});
+  final Color color;
+  final ShapeBorder shape;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<Color?>(
+      tween: ColorTween(end: color),
+      duration: _selectTime(context),
+      curve: Curves.fastOutSlowIn,
+      child: child,
+      builder: (context, fill, child) => Material(
+          color: fill,
+          shape: shape,
+          animationDuration: _selectTime(context),
+          child: child));
+}
+
+/// Text below it eases to its new [style] when it is selected.
+class PeerSelectStyle extends StatelessWidget {
+  const PeerSelectStyle({super.key, required this.style, required this.child});
+  final TextStyle style;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => AnimatedDefaultTextStyle(
+      duration: _selectTime(context),
+      curve: Curves.fastOutSlowIn,
+      style: DefaultTextStyle.of(context).style.merge(style),
+      child: child);
+}
+
+class _SelectIcon extends StatelessWidget {
+  const _SelectIcon(this.icon, {required this.size, required this.color});
+  final IconData icon;
+  final double size;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<Color?>(
+      tween: ColorTween(end: color),
+      duration: _selectTime(context),
+      curve: Curves.fastOutSlowIn,
+      builder: (_, color, __) => Icon(icon, size: size, color: color));
+}
 
 // ---------------------------------------------------------------------------
 // Widgets
@@ -177,28 +246,30 @@ class PeerCircleButton extends StatelessWidget {
   final VoidCallback onTap;
   final bool filled, active;
   @override
-  Widget build(BuildContext context) => Tooltip(
-      message: tooltip,
-      child: Material(
-          color: active
-              ? context.care.mint
-              : filled
-                  ? context.care.mintSoft
-                  : context.care.surface,
-          shape: CircleBorder(
-              side: BorderSide(
-                  color: filled ? Colors.transparent : context.care.line)),
-          child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: onTap,
-              child: SizedBox(
-                  width: 46,
-                  height: 46,
-                  child: Icon(icon,
-                      size: 22,
-                      color: filled
-                          ? context.care.peerGreenInk
-                          : context.care.navy)))));
+  Widget build(BuildContext context) => Pressable(
+      scale: .92,
+      child: Tooltip(
+          message: tooltip,
+          child: PeerSelectFill(
+              color: active
+                  ? context.care.mint
+                  : filled
+                      ? context.care.mintSoft
+                      : context.care.surface,
+              shape: CircleBorder(
+                  side: BorderSide(
+                      color: filled ? Colors.transparent : context.care.line)),
+              child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: onTap,
+                  child: SizedBox(
+                      width: 46,
+                      height: 46,
+                      child: Icon(icon,
+                          size: 22,
+                          color: filled
+                              ? context.care.peerGreenInk
+                              : context.care.navy))))));
 }
 
 /// Pill tabs: the selected one is solid green with a white count badge.
@@ -222,7 +293,7 @@ class PeerPillTabs extends StatelessWidget {
         for (var i = 0; i < labels.length; i++) ...[
           if (i > 0) const SizedBox(width: 8),
           Expanded(
-              child: Material(
+              child: PeerSelectFill(
                   color: i == selected
                       ? context.care.peerGreen
                       : context.care.surface,
@@ -241,7 +312,7 @@ class PeerPillTabs extends StatelessWidget {
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
                                 if (icons[i] != null) ...[
-                                  Icon(icons[i],
+                                  _SelectIcon(icons[i]!,
                                       size: 18,
                                       color: i == selected
                                           ? Colors.white
@@ -249,9 +320,7 @@ class PeerPillTabs extends StatelessWidget {
                                   const SizedBox(width: 6),
                                 ],
                                 Flexible(
-                                    child: Text(labels[i],
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                                    child: PeerSelectStyle(
                                         style: TextStyle(
                                             fontSize: 13.5,
                                             fontWeight: i == selected
@@ -259,10 +328,15 @@ class PeerPillTabs extends StatelessWidget {
                                                 : FontWeight.w600,
                                             color: i == selected
                                                 ? Colors.white
-                                                : context.care.navy))),
+                                                : context.care.navy),
+                                        child: Text(labels[i],
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis))),
                                 if (counts[i] != null) ...[
                                   const SizedBox(width: 6),
-                                  Container(
+                                  AnimatedContainer(
+                                      duration: _selectTime(context),
+                                      curve: Curves.fastOutSlowIn,
                                       constraints:
                                           const BoxConstraints(minWidth: 22),
                                       height: 22,
@@ -275,13 +349,14 @@ class PeerPillTabs extends StatelessWidget {
                                               : context.care.field,
                                           borderRadius:
                                               BorderRadius.circular(11)),
-                                      child: Text('${counts[i]}',
+                                      child: PeerSelectStyle(
                                           style: TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.w800,
                                               color: i == selected
                                                   ? context.care.peerGreenInk
-                                                  : context.care.navy))),
+                                                  : context.care.navy),
+                                          child: RollingNumber(counts[i]!))),
                                 ],
                               ]))))),
         ],
@@ -314,32 +389,36 @@ class PeerSegment extends StatelessWidget {
                       key: ValueKey('peer-segment-${items[i].$2}'),
                       borderRadius: BorderRadius.circular(25),
                       onTap: () => onSelected(i),
-                      child: Container(
+                      child: AnimatedContainer(
+                          duration: _selectTime(context),
+                          curve: Curves.fastOutSlowIn,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                              color: i == selected
-                                  ? context.care.peerGreen
-                                  : Colors.transparent,
+                              // See-through green, so it does not pass
+                              // through grey on its way.
+                              color: context.care.peerGreen
+                                  .withValues(alpha: i == selected ? 1 : 0),
                               borderRadius: BorderRadius.circular(25)),
                           child: Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Icon(items[i].$1,
+                                _SelectIcon(items[i].$1,
                                     size: 20,
                                     color: i == selected
                                         ? Colors.white
                                         : context.care.navy),
                                 const SizedBox(width: 8),
                                 Flexible(
-                                    child: Text(items[i].$2,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                                    child: PeerSelectStyle(
                                         style: TextStyle(
                                             fontSize: 15,
                                             fontWeight: FontWeight.w700,
                                             color: i == selected
                                                 ? Colors.white
-                                                : context.care.navy))),
+                                                : context.care.navy),
+                                        child: Text(items[i].$2,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis))),
                               ])))),
           ])));
 }
@@ -433,7 +512,7 @@ class PeerCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final plain = color == null || color == Colors.white;
     final fill = plain ? context.care.surface : color!;
-    return Container(
+    final card = Container(
         decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(radius),
             // Shadows do not read on dark; the hairline separates the card.
@@ -466,6 +545,12 @@ class PeerCard extends StatelessWidget {
                                         CareDark.highlight))))),
                   Padding(padding: padding, child: child),
                 ]))));
+    // An unread row presses in as a whole, with its green edge, so there is
+    // already a Pressable around the card.
+    return onTap == null ||
+            context.findAncestorWidgetOfExactType<Pressable>() != null
+        ? card
+        : Pressable(child: card);
   }
 }
 
@@ -626,15 +711,27 @@ class PeerLoader<T> extends StatelessWidget {
       {super.key,
       required this.future,
       required this.builder,
-      required this.onRetry});
+      required this.onRetry,
+      this.firstLoad,
+      this.keepShown = false});
   final Future<T> future;
   final Widget Function(T data) builder;
   final VoidCallback onRetry;
+
+  /// Shown instead of the spinner while nothing has loaded yet (lists).
+  final Widget? firstLoad;
+
+  /// Keeps the last result on screen while it is fetched again. Only where
+  /// nothing can be decided from it: elsewhere old rows must not stay.
+  final bool keepShown;
   @override
   Widget build(BuildContext context) => FutureBuilder<T>(
       future: future,
       builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) {
+        if (snap.connectionState != ConnectionState.done &&
+            !(keepShown && snap.hasData)) {
+          final first = firstLoad;
+          if (first != null && !snap.hasData) return first;
           return const Padding(
               padding: EdgeInsets.all(40),
               child: Center(child: CircularProgressIndicator()));

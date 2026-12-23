@@ -40,10 +40,7 @@ import '../../core/video/call_screen_guard.dart';
 import '../peer/peer_ui.dart'
     show
         PeerAvatar,
-        PeerCard,
-        PeerCircleButton,
         PeerHeader,
-        PeerPillTabs,
         peerListTime;
 import '../../core/widgets/photo_review.dart';
 

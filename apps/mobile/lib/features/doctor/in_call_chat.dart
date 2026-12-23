@@ -1,6 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-import '../../core/theme/care_colors.dart';
+import '../../core/theme/care_glass.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/network/api_client.dart';
@@ -39,7 +39,9 @@ class _InCallChatState extends State<_InCallChat> {
 
   @override
   Widget build(BuildContext context) => ColoredBox(
-        color: context.care.surface,
+        // Solid: a sheet has no frosted page behind it, and the call must not
+        // show through the conversation.
+        color: context.glass.page,
         child: FutureBuilder<Widget>(
           future: _chat,
           builder: (context, snapshot) {

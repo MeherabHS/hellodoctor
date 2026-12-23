@@ -209,6 +209,29 @@ void main() {
     expect(find.text('Retry'), findsOneWidget);
   });
 
+  // The error used to push every row down by one, which rebuilt the search
+  // field empty and would replay the entrance of the whole page.
+  testWidgets('a failed refresh keeps the typed queue search', (tester) async {
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    final appointment = AppointmentDto.fromJson({
+      'id': 'a',
+      'patient_display_name': 'Server patient',
+      'status': 'CONFIRMED',
+      'queue_actionable': true,
+      'doctor_lifecycle': 'CONFIRMED'
+    });
+    await tester.pumpWidget(
+        harness(const QueuePage(), DoctorState(queue: [appointment])));
+    await tester.enterText(find.byType(TextField), 'server');
+    await tester.pump();
+    final cubit = tester.element(find.byType(QueuePage)).read<DoctorCubit>();
+    cubit.emit(cubit.state.copyWith(error: 'Service unavailable'));
+    await tester.pump();
+    expect(find.text('Service unavailable'), findsOneWidget);
+    expect(find.text('server'), findsOneWidget);
+    expect(find.text('Server patient'), findsOneWidget);
+  });
+
   testWidgets('queue action toolbar stays on one line at common Android widths',
       (tester) async {
     addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
@@ -418,6 +441,63 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // The banner counted free slots as patients, and passed free slots as
+  // completed consultations (2026-12-24).
+  testWidgets("today's figures count booked patients only", (tester) async {
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    await tester.binding.setSurfaceSize(const Size(412, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final now = kenyaTime(DateTime.now());
+    SlotDto slot(String id, String status, int hour, int minute,
+        {String? appointment}) {
+      final start = kenyaWallTime(now.year, now.month, now.day, hour, minute);
+      return SlotDto(
+          id: id,
+          status: status,
+          start: start,
+          end: start.add(const Duration(minutes: 1)),
+          appointmentId: appointment);
+    }
+
+    AppointmentDto appointment(String id, String status,
+            {DateTime? missedAt}) =>
+        AppointmentDto(
+            id: id,
+            status: status,
+            lifecycle: status,
+            modality: 'VIDEO',
+            missedAt: missedAt);
+
+    // In the last minutes of the day, so they are still ahead at any hour.
+    await tester.pumpWidget(harness(
+        const SchedulePage(),
+        DoctorState(slots: [
+          slot('passed-free', 'AVAILABLE', 0, 0),
+          slot('booked-1', 'BOOKED', 23, 50, appointment: 'a1'),
+          slot('free-1', 'AVAILABLE', 23, 51),
+          slot('blocked', 'BLOCKED', 23, 52),
+          // Ended early: done although its slot time is not over.
+          slot('done', 'BOOKED', 23, 53, appointment: 'a2'),
+          slot('missed', 'BOOKED', 23, 54, appointment: 'a3'),
+          slot('cancelled', 'CANCELLED', 23, 55),
+          slot('free-2', 'AVAILABLE', 23, 56),
+          slot('booked-2', 'BOOKED', 23, 57, appointment: 'a4'),
+        ], queue: [
+          appointment('a1', 'CONFIRMED'),
+          appointment('a2', 'COMPLETED'),
+          appointment('a3', 'CONFIRMED', missedAt: now),
+          appointment('a4', 'WAITING'),
+        ])));
+    await tester.pumpAndSettle();
+    expect(find.text('2 Left To See'), findsOneWidget);
+    expect(find.text('(1 Completed)'), findsOneWidget);
+    // A missed visit is labelled as missed, never as completed.
+    await tester.scrollUntilVisible(find.text('Missed'), 300,
+        scrollable: find.byType(Scrollable).first);
+    expect(find.text('Missed'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
       'booked slot cannot be self-cancelled; open slot cancel requires confirmation',
       (tester) async {
@@ -477,7 +557,8 @@ void main() {
     expect(find.text('Cancel Slot ✕'), findsOneWidget);
   });
 
-  testWidgets('Q&A shows real unanswered questions, quick presets, no overflow',
+  testWidgets(
+      'Q&A shows real unanswered questions, suggested answers, no overflow',
       (tester) async {
     addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
     final question = QnaDto.fromJson({
@@ -516,11 +597,13 @@ void main() {
           reason: 'width=$width');
       expect(find.text('Publish Verified Doctor Answer'), findsOneWidget,
           reason: 'width=$width');
-      // Tap a preset and confirm it actually lands in the answer field.
+      // Tap a suggestion and confirm it actually lands in the answer field.
       await tester.enterText(find.byType(TextField), '');
-      await tester.tap(find.text('Hydration & ORS'));
+      await tester.ensureVisible(find.text('How PrEP works'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('How PrEP works'));
       await tester.pump();
-      expect(find.textContaining('Oral hydration with ORS'), findsOneWidget,
+      expect(find.textContaining('PrEP is medicine that'), findsOneWidget,
           reason: 'width=$width');
     }
     await tester.binding.setSurfaceSize(null);

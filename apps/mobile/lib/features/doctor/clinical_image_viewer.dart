@@ -2,6 +2,7 @@
 
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import '../../core/theme/care_glass.dart';
 
 /// Bytes exist only in this route's memory, never in a generic image disk cache.
 class ClinicalImageViewer extends StatefulWidget {
@@ -29,6 +30,8 @@ class _ClinicalImageViewerState extends State<ClinicalImageViewer> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
+      // Solid, so the Kenyan ring never shows behind a clinical picture.
+      backgroundColor: context.glass.page,
       appBar: AppBar(title: const Text('Clinical image')),
       body: SafeArea(
           child: FutureBuilder<Uint8List>(

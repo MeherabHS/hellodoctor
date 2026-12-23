@@ -34,8 +34,11 @@ class _QueuePageState extends State<QueuePage> {
           offline: s.offline,
           refreshing: s.refreshing,
           lastUpdated: s.lastUpdatedAt),
-      if (s.error != null && s.queue.isNotEmpty)
-        InlineError(s.error!, onRetry: cubit.loadAll),
+      // Always takes this place: an error coming or going would otherwise
+      // rebuild everything below it, the typed search included.
+      s.error != null && s.queue.isNotEmpty
+          ? InlineError(s.error!, onRetry: cubit.loadAll)
+          : const SizedBox.shrink(),
       _DoctorProfileBar(
           profile: s.profile,
           duty: s.duty,
@@ -48,27 +51,30 @@ class _QueuePageState extends State<QueuePage> {
                 onPressed: () => openDoctorArticleEditor(c, cubit.repo.api)),
             ..._notificationBellActions(c)
           ]),
-      _QnaBanner(
-          unansweredCount: s.questions
-              .whereType<QnaDto>()
-              .where((q) => q.status == 'OPEN')
-              .length,
-          onTap: () => showDoctorQna(c)),
-      Padding(
-          padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
-          child: Row(children: [
-            const Expanded(
-                child: Text("Current and remaining today",
-                    style:
-                        TextStyle(fontSize: 15, fontWeight: FontWeight.w800))),
-            InkWell(
-                onTap: cubit.loadAll,
-                child: Text('↻ Refresh',
-                    style: TextStyle(
-                        color: c.care.primaryDark,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700)))
-          ])),
+      Appear(
+          child: _QnaBanner(
+              unansweredCount: s.questions
+                  .whereType<QnaDto>()
+                  .where((q) => q.status == 'OPEN')
+                  .length,
+              onTap: () => showDoctorQna(c))),
+      Appear(
+          index: 1,
+          child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
+              child: Row(children: [
+                const Expanded(
+                    child: Text("Current and remaining today",
+                        style: TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w800))),
+                InkWell(
+                    onTap: cubit.loadAll,
+                    child: Text('↻ Refresh',
+                        style: TextStyle(
+                            color: c.care.primaryDark,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700)))
+              ]))),
       Padding(
           padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
           child: TextField(
@@ -80,32 +86,40 @@ class _QueuePageState extends State<QueuePage> {
                   prefixIcon: Icon(Icons.search, size: 18),
                   isDense: true,
                   contentPadding: EdgeInsets.symmetric(vertical: 10)))),
-      Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-          child: Row(children: [
-            Expanded(
-                child: OutlinedButton.icon(
-                    icon: const Icon(Icons.history),
-                    label: const Text('Consultation History'),
-                    onPressed: () => Navigator.push(
-                        c,
-                        MaterialPageRoute(
-                            builder: (_) => const ConsultationHistoryPage())))),
-          ]))
+      Appear(
+          index: 2,
+          child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+              child: Row(children: [
+                Expanded(
+                    child: OutlinedButton.icon(
+                        icon: const Icon(Icons.history),
+                        label: const Text('Consultation History'),
+                        onPressed: () => Navigator.push(
+                            c,
+                            MaterialPageRoute(
+                                builder: (_) =>
+                                    const ConsultationHistoryPage())))),
+              ])))
     ];
     if (s.error != null && s.queue.isEmpty) {
       body.add(ErrorPanel(s.error!, onRetry: cubit.loadAll));
     } else if (s.queue.isEmpty) {
-      body.add(const Padding(
-          padding: EdgeInsets.all(32),
-          child: Center(child: Text('No scheduled consultations'))));
+      body.add(const Appear(
+          index: 3,
+          child: Padding(
+              padding: EdgeInsets.all(32),
+              child: Center(child: Text('No scheduled consultations')))));
     } else {
-      body.addAll(appointments.map((a) => AppointmentCard(a)));
+      body.addAll([
+        for (final (i, a) in appointments.indexed)
+          Appear(index: 3 + i, child: AppointmentCard(a))
+      ]);
     }
     return Scaffold(
         appBar: AppBar(toolbarHeight: 0, elevation: 0),
         body: s.loading && s.queue.isEmpty
-            ? const Center(child: CircularProgressIndicator())
+            ? const Skeleton()
             : RefreshIndicator(
                 onRefresh: cubit.loadAll, child: ListView(children: body)));
   }
@@ -159,32 +173,107 @@ class _ConsultationHistoryState extends State<ConsultationHistoryPage> {
       body: SafeArea(
           child: RefreshIndicator(
               onRefresh: () => load(reset: true),
-              child: ListView(children: [
-                const Padding(
-                    padding: EdgeInsets.all(18),
-                    child: Text(
-                        'Your past encounters. Closed chat consultations remain available as read-only history.')),
-                if (error != null) ErrorPanel(error!, onRetry: () => load()),
-                ...items.map((a) => ListTile(
-                    leading: const Icon(Icons.assignment_outlined),
-                    title: Text(a.patientName ?? 'Patient'),
-                    subtitle: Text(
-                        '${a.isChat ? 'Chat' : 'Video'} consultation · ${_mediumDateTime(a.start?.toIso8601String())} · ${a.status.replaceAll('_', ' ').toLowerCase()}'),
-                    onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) =>
-                                EncounterHistoryPage(appointment: a))))),
-                if (loading) const Center(child: CircularProgressIndicator()),
+              child: ListView(padding: const EdgeInsets.all(18), children: [
+                Text(
+                    'Your past encounters. Closed chat consultations remain available as read-only history.',
+                    style: TextStyle(height: 1.4, color: context.care.slate)),
+                const SizedBox(height: 14),
+                // Always takes this place, so the rows below keep theirs and
+                // do not appear again.
+                error != null
+                    ? ErrorPanel(error!, onRetry: () => load())
+                    : const SizedBox.shrink(),
+                for (final (i, a) in items.indexed)
+                  Appear(
+                      index: i,
+                      child: _EncounterHistoryRow(
+                          icon: Icons.assignment_outlined,
+                          title: a.patientName ?? 'Patient',
+                          subtitle:
+                              '${a.isChat ? 'Chat' : 'Video'} consultation · ${_mediumDateTime(a.start?.toIso8601String())} · ${a.status.replaceAll('_', ' ').toLowerCase()}',
+                          onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) =>
+                                      EncounterHistoryPage(appointment: a))))),
+                if (loading)
+                  items.isEmpty
+                      ? const Skeleton(padding: EdgeInsets.zero)
+                      : const Center(child: CircularProgressIndicator()),
                 if (!loading && items.isEmpty && error == null)
-                  const Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text('No consultation history yet.')),
+                  const Appear(
+                      child: Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Text('No consultation history yet.'))),
                 if (hasMore && !loading && items.isNotEmpty)
                   TextButton(
                       onPressed: () => load(),
                       child: const Text('Load more history'))
               ]))));
+}
+
+/// One past consultation or episode as a tappable glass row.
+class _EncounterHistoryRow extends StatelessWidget {
+  const _EncounterHistoryRow(
+      {required this.icon,
+      required this.title,
+      required this.subtitle,
+      required this.onTap});
+  final IconData icon;
+  final String title, subtitle;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Semantics(
+          container: true,
+          button: true,
+          child: GlassCard(
+              radius: DoctorTokens.radius,
+              padding: const EdgeInsets.all(12),
+              onTap: onTap,
+              child: Row(children: [
+                GlassIconTile(icon, color: context.care.primaryInk),
+                const SizedBox(width: 12),
+                Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      Text(title,
+                          style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: context.care.navy)),
+                      const SizedBox(height: 2),
+                      Text(subtitle,
+                          style: TextStyle(
+                              fontSize: 13,
+                              height: 1.35,
+                              color: context.care.slate)),
+                    ])),
+                const SizedBox(width: 6),
+                Icon(Icons.chevron_right, color: context.care.textSub),
+              ]))));
+}
+
+/// What the patient reported, or their intake note, on its own glass card.
+class _EncounterHistoryNote extends StatelessWidget {
+  const _EncounterHistoryNote(this.title, this.text);
+  final String title, text;
+  @override
+  Widget build(BuildContext context) => Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: DoctorCard(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title,
+            style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w700,
+                color: context.care.navy)),
+        const SizedBox(height: 4),
+        Text(text, style: TextStyle(height: 1.4, color: context.care.slate)),
+      ])));
 }
 
 /// The server accepts a doctor's prescription pages until 24 hours after a
@@ -268,7 +357,8 @@ class _EncounterHistoryState extends State<EncounterHistoryPage> {
                       color: context.care.navy))),
         ];
         if (snap.connectionState != ConnectionState.done) {
-          children.add(const LinearProgressIndicator());
+          children.add(const Skeleton(
+              count: 1, height: 68, radius: 16, padding: EdgeInsets.zero));
         } else if (snap.hasError) {
           children.add(const Text('Unable to load previous consultations.'));
         } else {
@@ -277,23 +367,24 @@ class _EncounterHistoryState extends State<EncounterHistoryPage> {
             children.add(Text('No previous consultations.',
                 style: TextStyle(color: context.care.slate)));
           }
-          for (final p in earlier) {
-            children.add(Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                    leading: Icon(p.isChat ? Icons.chat_bubble_outline : Icons.videocam_outlined,
-                        color: context.care.primaryInk),
-                    title: Text(
-                        '${p.isChat ? 'Chat' : 'Video'} consultation · ${_mediumDateTime(p.start?.toIso8601String())}'),
-                    subtitle: Text([
+          for (final (i, p) in earlier.indexed) {
+            children.add(Appear(
+                index: i,
+                child: _EncounterHistoryRow(
+                    icon: p.isChat
+                        ? Icons.chat_bubble_outline
+                        : Icons.videocam_outlined,
+                    title:
+                        '${p.isChat ? 'Chat' : 'Video'} consultation · ${_mediumDateTime(p.start?.toIso8601String())}',
+                    subtitle: [
                       p.status.replaceAll('_', ' ').toLowerCase(),
                       if (p.number != null) p.number!
-                    ].join(' · ')),
-                    trailing: const Icon(Icons.chevron_right),
+                    ].join(' · '),
                     onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
-                            builder: (_) => EncounterHistoryPage(appointment: p, previous: [
+                            builder: (_) =>
+                                EncounterHistoryPage(appointment: p, previous: [
                                   ...snap.data!.where((x) => x.id != p.id),
                                   widget.appointment
                                 ]))))));
@@ -311,7 +402,7 @@ class _EncounterHistoryState extends State<EncounterHistoryPage> {
               future: details,
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
+                  return const Skeleton(padding: EdgeInsets.all(18));
                 }
                 if (snapshot.hasError) {
                   return const Center(
@@ -324,51 +415,55 @@ class _EncounterHistoryState extends State<EncounterHistoryPage> {
                   'prescriptions': data['prescriptions']
                 });
                 return ListView(padding: const EdgeInsets.all(18), children: [
-                  Text(widget.appointment.patientName ?? 'Patient',
-                      style: Theme.of(context).textTheme.titleLarge),
-                  Text(
-                      '${widget.appointment.isChat ? 'Chat' : 'Video'} consultation · ${widget.appointment.status.replaceAll('_', ' ').toLowerCase()}'),
-                  Text(_mediumDateTime(
-                      widget.appointment.start?.toIso8601String())),
+                  Appear(child: _encounterCard(context)),
                   if (data['chief_complaint'] != null)
-                    ListTile(
-                        title: const Text('Presenting concern'),
-                        subtitle: Text('${data['chief_complaint']}')),
+                    Appear(
+                        index: 1,
+                        child: _EncounterHistoryNote(
+                            'Presenting concern',
+                            '${data['chief_complaint']}')),
                   if (data['clinical_notes'] != null)
-                    ListTile(
-                        title: const Text('Clinical notes'),
-                        subtitle: Text('${data['clinical_notes']}')),
+                    Appear(
+                        index: 2,
+                        child: _EncounterHistoryNote(
+                            'Clinical notes', '${data['clinical_notes']}')),
                   const SizedBox(height: 16),
-                  OutlinedButton.icon(
-                      icon: const Icon(Icons.forum_outlined),
-                      label: const Text('View chat transcript'),
-                      onPressed: () async {
-                        try {
-                          final chat = await context
-                              .read<DoctorCubit>()
-                              .repo
-                              .conversationForAppointment(widget.appointment);
-                          if (context.mounted) {
-                            Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                    builder: (_) =>
-                                        ChatThreadPage(chat: chat)));
-                          }
-                        } catch (e) {
-                          if (context.mounted) showError(context, e);
-                        }
-                      }),
+                  Appear(
+                      index: 3,
+                      child: OutlinedButton.icon(
+                          icon: const Icon(Icons.forum_outlined),
+                          label: const Text('View chat transcript'),
+                          onPressed: () async {
+                            try {
+                              final chat = await context
+                                  .read<DoctorCubit>()
+                                  .repo
+                                  .conversationForAppointment(
+                                      widget.appointment);
+                              if (context.mounted) {
+                                Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                        builder: (_) =>
+                                            ChatThreadPage(chat: chat)));
+                              }
+                            } catch (e) {
+                              if (context.mounted) showError(context, e);
+                            }
+                          })),
                   if (rxWindowOpen(widget.appointment)) ...[
                     const SizedBox(height: 10),
-                    FilledButton.icon(
-                        icon: const Icon(Icons.receipt_long),
-                        label: const Text('Send prescription'),
-                        onPressed: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (_) => ScannerPage(
-                                    initialAppointment: widget.appointment)))),
+                    Appear(
+                        index: 4,
+                        child: FilledButton.icon(
+                            icon: const Icon(Icons.receipt_long),
+                            label: const Text('Send prescription'),
+                            onPressed: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                    builder: (_) => ScannerPage(
+                                        initialAppointment:
+                                            widget.appointment))))),
                     Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
@@ -376,20 +471,59 @@ class _EncounterHistoryState extends State<EncounterHistoryPage> {
                             style: TextStyle(
                                 fontSize: 12, color: context.care.textSub))),
                   ],
-                  const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 12),
-                      child: Text('Clinical attachments and prescriptions')),
+                  Padding(
+                      padding: const EdgeInsets.only(top: 20, bottom: 8),
+                      child: Text('Clinical attachments and prescriptions',
+                          style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: context.care.navy))),
                   if (documents.isEmpty)
-                    Text(filesAccessEnded(data)
-                        ? kFilesAccessEnded
-                        : 'No clinical documents recorded.'),
-                  ...documents.map((doc) => DocumentButton(
-                      appointmentId: widget.appointment.id,
-                      documentId: doc.id,
-                      mimeType: doc.mimeType)),
+                    Text(
+                        filesAccessEnded(data)
+                            ? kFilesAccessEnded
+                            : 'No clinical documents recorded.',
+                        style: TextStyle(color: context.care.slate))
+                  else
+                    Appear(
+                        index: 5,
+                        child: DoctorCard(
+                            padding: const EdgeInsets.all(6),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  for (final doc in documents)
+                                    DocumentButton(
+                                        appointmentId: widget.appointment.id,
+                                        documentId: doc.id,
+                                        mimeType: doc.mimeType)
+                                ]))),
                   _previousSection(),
                 ]);
               })));
+
+  /// Who the consultation was with, how and when.
+  Widget _encounterCard(BuildContext context) {
+    final a = widget.appointment;
+    final detail = TextStyle(height: 1.4, color: context.care.slate);
+    return DoctorCard(
+        child: Row(children: [
+      GlassIconTile(
+          a.isChat ? Icons.chat_bubble_outline : Icons.videocam_outlined,
+          color: context.care.primaryInk),
+      const SizedBox(width: 12),
+      Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(a.patientName ?? 'Patient',
+            style: Theme.of(context).textTheme.titleLarge),
+        Text(
+            '${a.isChat ? 'Chat' : 'Video'} consultation · ${a.status.replaceAll('_', ' ').toLowerCase()}',
+            style: detail),
+        Text(_mediumDateTime(a.start?.toIso8601String()), style: detail),
+      ])),
+    ]));
+  }
 }
 
 class _DoctorProfileBar extends StatelessWidget {
@@ -423,8 +557,7 @@ class _DoctorProfileBar extends StatelessWidget {
     return Container(
         padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
         decoration: BoxDecoration(
-            color: context.care.surface,
-            border: Border(bottom: BorderSide(color: context.care.border))),
+            border: Border(bottom: BorderSide(color: context.glass.cardLine))),
         child: Row(children: [
           DoctorOwnPhoto(
               size: 42,
@@ -476,14 +609,11 @@ class _DoctorProfileBar extends StatelessWidget {
               child: InkWell(
                   onTap: updating ? null : () => onDutyChanged(!duty),
                   child: Row(children: [
-                    Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                            color: duty
-                                ? const Color(0xFF10B981)
-                                : context.care.warningFill,
-                            shape: BoxShape.circle)),
+                    PulseDot(
+                        size: 8,
+                        color: duty
+                            ? const Color(0xFF10B981)
+                            : context.care.warningFill),
                     const SizedBox(width: 6),
                     Text(duty ? 'Online' : 'Break',
                         style: TextStyle(
@@ -504,107 +634,91 @@ class _QnaBanner extends StatelessWidget {
   final VoidCallback onTap;
   final int unansweredCount;
   @override
-  Widget build(BuildContext context) => InkWell(
-      onTap: onTap,
-      child: Container(
-          margin: const EdgeInsets.fromLTRB(18, 10, 18, 4),
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
-          decoration: BoxDecoration(
-              // Deep greens behind white text: the same in both themes.
-              gradient: const LinearGradient(
-                  colors: [Color(0xFF064E3B), Color(0xFF047857)]),
+  Widget build(BuildContext context) => Padding(
+      padding: const EdgeInsets.fromLTRB(18, 10, 18, 4),
+      child: Pressable(
+          child: InkWell(
+              onTap: onTap,
               borderRadius: BorderRadius.circular(16),
-              boxShadow: const [
-                BoxShadow(
-                    color: Color(0x22059669),
-                    blurRadius: 12,
-                    offset: Offset(0, 3))
-              ]),
-          child: Row(children: [
-            Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                    color: context.care.surface.withValues(alpha: .18),
-                    borderRadius: BorderRadius.circular(12)),
-                alignment: Alignment.center,
-                child: const Text('❓', style: TextStyle(fontSize: 18))),
-            const SizedBox(width: 12),
-            Expanded(
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                  Row(children: [
-                    const Flexible(
-                        child: Text('Open Patient Q&A',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800))),
-                    if (unansweredCount > 0) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 1),
-                          decoration: BoxDecoration(
-                              color: context.care.pick(
-                                  const Color(0xFFFEF08A), CareDark.available),
-                              borderRadius: BorderRadius.circular(4)),
-                          child: Text('$unansweredCount Unanswered',
-                              style: TextStyle(
-                                  color: context.care.pick(
-                                      const Color(0xFF854D0E),
-                                      CareDark.onWarning),
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w800)))
-                    ]
-                  ]),
-                  const SizedBox(height: 2),
-                  const Text(
-                      'Review anonymous questions & publish verified advice',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: Colors.white, fontSize: 10.5))
-                ])),
-            const SizedBox(width: 6),
-            const Text('Answer →',
-                style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700))
-          ])));
-}
+              child: _panel(context))));
 
-class _QueueFilter extends StatelessWidget {
-  const _QueueFilter(this.label, this.value, this.current, this.onTap);
-  final String label, value, current;
-  final ValueChanged<String> onTap;
-  @override
-  Widget build(BuildContext context) {
-    final active = current == value;
-    return Padding(
-        padding: const EdgeInsets.only(right: 6),
-        child: InkWell(
-            onTap: () => onTap(value),
-            child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-                decoration: BoxDecoration(
-                    color: active ? context.care.primary : context.care.surface,
-                    border: Border.all(
-                        color: active
-                            ? context.care.primaryInk
-                            : context.care.border),
-                    borderRadius: BorderRadius.circular(20)),
-                child: Text(label,
+  Widget _panel(BuildContext context) => Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+          // Deep greens behind white text: the same in both themes.
+          gradient: const LinearGradient(
+              colors: [Color(0xFF064E3B), Color(0xFF047857)]),
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x22059669), blurRadius: 12, offset: Offset(0, 3))
+          ]),
+      child: Stack(children: [
+        // Around "Answer", whose small text stays clear of the pattern.
+        const Positioned(
+            right: -36,
+            top: -48,
+            child: RepaintBoundary(
+                child: CustomPaint(
+                    size: Size.square(160),
+                    painter: KenyanRingPainter(Color(0x24FFFFFF))))),
+        Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
+            child: _content(context)),
+      ]));
+
+  Widget _content(BuildContext context) => Row(children: [
+        Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+                color: context.care.surface.withValues(alpha: .18),
+                borderRadius: BorderRadius.circular(12)),
+            alignment: Alignment.center,
+            child: const Text('❓', style: TextStyle(fontSize: 18))),
+        const SizedBox(width: 12),
+        Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Flexible(
+                child: Text('Open Patient Q&A',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color:
-                            active ? Colors.white : context.care.textSub)))));
-  }
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800))),
+            if (unansweredCount > 0) ...[
+              const SizedBox(width: 6),
+              Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                      color: context.care
+                          .pick(const Color(0xFFFEF08A), CareDark.available),
+                      borderRadius: BorderRadius.circular(4)),
+                  child: Text('$unansweredCount Unanswered',
+                      style: TextStyle(
+                          color: context.care.pick(
+                              const Color(0xFF854D0E), CareDark.onWarning),
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800)))
+            ]
+          ]),
+          const SizedBox(height: 2),
+          const Text('Review anonymous questions & publish verified advice',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: Colors.white, fontSize: 10.5))
+        ])),
+        const SizedBox(width: 6),
+        const Text('Answer →',
+            style: TextStyle(
+                color: Colors.white,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700))
+      ]);
 }
 
 class AppointmentCard extends StatelessWidget {
@@ -690,7 +804,8 @@ class AppointmentCard extends StatelessWidget {
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
-                color: c.care.surfaceSubtle,
+                color: c.glass.capsule,
+                border: Border.all(color: c.glass.capsuleLine),
                 borderRadius: BorderRadius.circular(10)),
             child: Text(
                 'Chief Complaint: ${a.complaint ?? 'Consultation details are available from the backend.'}',
