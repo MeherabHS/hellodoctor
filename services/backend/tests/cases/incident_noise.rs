@@ -187,11 +187,13 @@ async fn reauth_required_creates_no_incident_and_keeps_its_audit(pool: PgPool) {
     assert_eq!(audited, 1, "wrong-password audit kept");
 }
 
-/// Phase 8 items 8 and 9: a tampered token stays visible, and repeated wrong
-/// passwords escalate once, through the existing account lock, without the
-/// email address reaching the incident log.
+/// Phase 8 item 8: a tampered token stays visible. Repeated wrong passwords
+/// still lock the account, but a lock on one account is not an incident
+/// (product owner, 2026-12-23): a user who forgot their password locks their
+/// own account the same way. One address failing across many accounts still
+/// alerts every Admin (the address-breadth jail).
 #[sqlx::test(migrations = "./migrations")]
-async fn tampered_tokens_and_account_locks_stay_visible(pool: PgPool) {
+async fn tampered_tokens_stay_visible_but_one_lock_is_not_an_incident(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
     let tampered = format!("{}x", make_token(uid(PATIENT_USER_ID), "PATIENT"));
     let res = get(&app, "/api/v1/patients/me", Some(&tampered)).await;
@@ -215,16 +217,32 @@ async fn tampered_tokens_and_account_locks_stay_visible(pool: PgPool) {
         .find(|r| r.0 == "CLIENT_REQUEST" && r.3.as_deref() == Some("GET /api/v1/patients/me"))
         .unwrap_or_else(|| panic!("the tampered token is recorded: {rows:?}"));
     assert_eq!(token_row.1, "WARNING");
-    let locks: Vec<_> = rows.iter().filter(|r| r.0 == "SECURITY").collect();
-    assert_eq!(locks.len(), 1, "one escalation row for the lock: {rows:?}");
-    assert_eq!(locks[0].1, "WARNING");
-    assert_eq!(locks[0].2.as_deref(), Some("SECURITY_EVENT"));
-    let lock = &locks[0].4;
-    assert!(lock.contains("account temporarily locked"), "{lock}");
-    assert!(!lock.contains('@'), "no email address: {lock}");
+    assert!(
+        rows.iter().all(|r| r.0 != "SECURITY"),
+        "a lock on one account is not an incident: {rows:?}"
+    );
     assert!(
         !has_endpoint(&rows, "POST /api/v1/auth/patient/login"),
         "the wrong passwords themselves are not incidents: {rows:?}"
+    );
+}
+
+/// Product owner (2026-12-23): a request with no token at all (a signed-out
+/// app, a web scanner) gets the same 401 as before and creates no incident.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_request_without_a_token_is_not_an_incident(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let res = get(&app, "/api/v1/patients/me", None).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let body = json_body(res).await;
+    assert_eq!(body["error"]["code"], "UNAUTHORIZED");
+    assert_eq!(body["error"]["message"], "Missing Authorization header.");
+
+    settle().await;
+    let rows = request_incidents(&pool).await;
+    assert!(
+        !has_endpoint(&rows, "GET /api/v1/patients/me"),
+        "no incident for a request without a token: {rows:?}"
     );
 }
 

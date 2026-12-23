@@ -693,3 +693,7 @@ Product-owner checklist, checked against the code. "Changed" items were fixed on
 No patient names, complaint text, error messages or stack traces are returned. Admin Web (`components/shell/NotificationCenter.tsx`) polls every 15 s while visible, pops up each new item with a **View** link to its page, and keeps a bell list with an unread count (doctor applications still waiting are always listed first).
 
 The App Errors & Incidents page no longer offers "Simulate failure"; Admin Web has no client for `/admin/system-errors/simulate` or `/admin/logs/simulate`. Those backend routes remain refused in production and are used only by backend tests.
+
+## Email pictures (2026-12-23)
+
+`GET /api/v1/email-assets/{name}`, no sign-in: the pictures transactional emails show (`email-logo.png`, `email-beads.png` and the `hero-*.png` header pictures). Built into the backend from a fixed list of names; `image/png` with `Cache-Control: public, max-age=604800`; any other name is a 404. Production sets `EMAIL_ASSET_BASE_URL=https://<API_HOST>/api/v1/email-assets`.

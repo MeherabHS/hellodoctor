@@ -280,6 +280,7 @@ mod tests {
             Refusal::VerificationPending,
             Refusal::AttemptsLocked,
             Refusal::StepUpPasswordIncorrect,
+            Refusal::NotSignedIn,
         ];
         for reason in refusals {
             let error = AppError::refused(reason, "Fixed message.");
@@ -306,12 +307,14 @@ mod tests {
         }
     }
 
-    /// Phase 8 item 9: forged, tampered or missing tokens stay visible.
+    /// Phase 8 item 9: forged, tampered or malformed tokens stay visible. A
+    /// request with no token at all is `Refusal::NotSignedIn` instead (product
+    /// owner, 2026-12-23; covered above).
     #[test]
-    fn forged_and_missing_tokens_keep_security_visibility() {
+    fn forged_and_malformed_tokens_keep_security_visibility() {
         for message in [
             "Invalid or expired access token: InvalidSignature",
-            "Missing Authorization header.",
+            "Authorization header must be a Bearer token.",
             "Malformed session identifier.",
         ] {
             let error = AppError::Unauthorized(message.into());

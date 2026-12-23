@@ -113,14 +113,14 @@ pub async fn record_failure(pool: &Pool, ip: &str, account_key: &str) -> Result<
             )
             .await
             .map_err(redis_unavailable)?;
-        // Security escalation, aggregated by the existing counter: one row
-        // per lock (grouped per hour by the incident log), not one per wrong
-        // password. WARNING, because a user who forgot their password locks
-        // their own account the same way. The account is named only by its
+        // A lock on one account is the protection working: a user who forgot
+        // their password locks their own account the same way, so it is not
+        // an incident (product owner, 2026-12-23); it goes to the server log
+        // only. The credential-stuffing signal is the address-breadth jail
+        // below, which alerts every Admin. The account is named only by its
         // realm and a short hash: the key embeds the email address, which
-        // must not reach the incident log or the server log.
-        tracing::warn!(
-            incident = crate::system_error::log_class::SECURITY,
+        // must not reach the server log.
+        tracing::info!(
             realm = account_realm(account_key),
             account_ref = %account_ref(account_key),
             failures = acct_count,

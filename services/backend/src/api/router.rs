@@ -383,6 +383,9 @@ async fn recovery_status(State(state): State<AppState>, headers: HeaderMap) -> R
 fn public_routes() -> Router<AppState> {
     Router::new()
         .route("/recovery/status", get(recovery_status))
+        // Pictures in transactional emails; no sign-in (product owner,
+        // 2026-12-23).
+        .route("/email-assets/:name", get(crate::email_assets::serve))
         .route(
             "/documents/download",
             get(prescription_handlers::download_document),

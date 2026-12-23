@@ -3948,6 +3948,21 @@ async fn test_booking_sent_twice_at_once_with_one_key_books_once(pool: PgPool) {
     assert_eq!(bookings_of_slot(&pool, &payload).await, 1);
 }
 
+// Product owner (2026-12-23): the pictures in transactional emails are served
+// by the API with no sign-in, so every email shows them.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_email_pictures_are_served_without_sign_in(pool: PgPool) {
+    let (app, _pool) = test_app(pool).await;
+    let res = get(&app, "/api/v1/email-assets/hero-security.png", None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-type"], "image/png");
+    assert_eq!(res.headers()["cache-control"], "public, max-age=604800");
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+    let missing = get(&app, "/api/v1/email-assets/missing.png", None).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
 // Bug audit backend 10 (2026-12-23): chat photo uploads had no per-account
 // in-flight limit, unlike intake and prescription uploads.
 #[sqlx::test(migrations = "./migrations")]
