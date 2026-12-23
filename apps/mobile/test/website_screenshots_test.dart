@@ -61,12 +61,10 @@ class _MemoryTokenStore implements TokenStore {
 /// Today at [h]:[m] in Kenya, as the server sends it.
 String _today(int h, int m) {
   final now = kenyaTime(DateTime.now());
-  return DateTime.utc(now.year, now.month, now.day, h - 3, m)
-      .toIso8601String();
+  return DateTime.utc(now.year, now.month, now.day, h - 3, m).toIso8601String();
 }
 
-String _ago(Duration d) =>
-    DateTime.now().toUtc().subtract(d).toIso8601String();
+String _ago(Duration d) => DateTime.now().toUtc().subtract(d).toIso8601String();
 
 // ---------------------------------------------------------------------------
 // Doctor sample day. Invented people; no diagnosis, HIV status or treatment is
@@ -379,7 +377,8 @@ Future<void> _open(WidgetTester tester, Size pixels, double width,
 
 Future<void> _tab(WidgetTester tester, int index) async {
   await tester.tap(find
-      .descendant(of: find.byType(PillBottomNav), matching: find.byType(Tooltip))
+      .descendant(
+          of: find.byType(PillBottomNav), matching: find.byType(Tooltip))
       .at(index));
   await _settle(tester);
 }
@@ -416,8 +415,8 @@ void main() {
         (FontLoader(family)..addFont(data)).load();
     await load('Plus Jakarta Sans',
         rootBundle.load('assets/fonts/PlusJakartaSans.ttf'));
-    await load('MaterialIcons',
-        rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+    await load(
+        'MaterialIcons', rootBundle.load('fonts/MaterialIcons-Regular.otf'));
     for (final MapEntry(key: family, value: file) in _fallback.entries) {
       await load(
           family,

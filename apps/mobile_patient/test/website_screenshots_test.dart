@@ -209,8 +209,7 @@ Future<void> _open(WidgetTester tester, Size pixels, double width,
   final dpr = pixels.width / width;
   tester.view.physicalSize = pixels;
   tester.view.devicePixelRatio = dpr;
-  tester.view.padding =
-      FakeViewPadding(top: top * dpr, bottom: bottom * dpr);
+  tester.view.padding = FakeViewPadding(top: top * dpr, bottom: bottom * dpr);
   tester.view.viewPadding =
       FakeViewPadding(top: top * dpr, bottom: bottom * dpr);
   addTearDown(tester.view.reset);
@@ -246,8 +245,8 @@ void main() {
         (FontLoader(family)..addFont(data)).load();
     await load('Plus Jakarta Sans',
         rootBundle.load('assets/fonts/PlusJakartaSans.ttf'));
-    await load('MaterialIcons',
-        rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+    await load(
+        'MaterialIcons', rootBundle.load('fonts/MaterialIcons-Regular.otf'));
     for (final MapEntry(key: family, value: file) in _fallback.entries) {
       await load(
           family,

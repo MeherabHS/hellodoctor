@@ -41,12 +41,11 @@ jobs:
           flutter-version: '3.47.6'
           cache: true
           cache-key: flutter-${{ runner.os }}-${{ runner.arch }}-3.47.6-${{ matrix.app }}-${{ hashFiles(format('apps/{0}/pubspec.lock', matrix.app)) }}
-      # The fallback fonts Android uses for emoji and symbols, and faketime so
-      # the sample day is always a weekday morning in Kenya.
-      - name: Fallback fonts and faketime
+      # The fallback fonts Android uses for emoji and symbols.
+      - name: Fallback fonts
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq fonts-noto-color-emoji fonts-noto-core faketime
+          sudo apt-get install -yq fonts-noto-color-emoji fonts-noto-core
           mkdir -p "$RUNNER_TEMP/fonts"
           for f in NotoColorEmoji.ttf NotoSansSymbols-Regular.ttf NotoSansSymbols2-Regular.ttf; do
             cp "$(find /usr/share/fonts -name "$f" | head -1)" "$RUNNER_TEMP/fonts/"
@@ -60,13 +59,22 @@ jobs:
           dart format test/website_screenshots_test.dart
           cp test/website_screenshots_test.dart "$RUNNER_TEMP/shots/"
           flutter analyze --no-pub || true
+      # The screens show today's date and appointments, so this disposable
+      # runner's clock is set to a weekday morning in Kenya while they are
+      # drawn, then put back.
       - name: Render the screens
+        timeout-minutes: 8
         env:
           TZ: Africa/Nairobi
-          FAKETIME_DONT_FAKE_MONOTONIC: '1'
           WEBSITE_SHOTS: ${{ runner.temp }}/shots
           WEBSITE_FONTS: ${{ runner.temp }}/fonts
-        run: faketime -f '@2026-12-28 10:05:00' flutter test --no-pub test/website_screenshots_test.dart
+        run: |
+          sudo systemctl stop chrony systemd-timesyncd 2>/dev/null || true
+          real=$(date +%s) up=$(cut -d. -f1 /proc/uptime)
+          restore() { sudo date -s "@$((real + $(cut -d. -f1 /proc/uptime) - up))"; }
+          trap restore EXIT
+          sudo date -s '2026-12-28 10:05:00 +0300'
+          flutter test --no-pub test/website_screenshots_test.dart
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
