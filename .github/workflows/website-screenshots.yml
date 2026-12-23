@@ -1,0 +1,76 @@
+# Renders the app pictures shown on https://afyamkononi.app from the real
+# Flutter widgets and uploads them as an artifact for review. It publishes
+# nothing: the pictures are checked by eye, then committed by hand with
+#   python apps/afyamkononi-website/tools/app_screens.py <artifact folder>
+name: Website app screenshots
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/website-screenshots]
+    paths:
+      - .github/workflows/website-screenshots.yml
+      - apps/mobile/test/website_screenshots_test.dart
+      - apps/mobile_patient/test/website_screenshots_test.dart
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    name: ${{ matrix.app }} website screens
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [mobile_patient, mobile]
+    defaults:
+      run:
+        working-directory: apps/${{ matrix.app }}
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: '3.47.6'
+          cache: true
+          cache-key: flutter-${{ runner.os }}-${{ runner.arch }}-3.47.6-${{ matrix.app }}-${{ hashFiles(format('apps/{0}/pubspec.lock', matrix.app)) }}
+      # The fallback fonts Android uses for emoji and symbols, and faketime so
+      # the sample day is always a weekday morning in Kenya.
+      - name: Fallback fonts and faketime
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq fonts-noto-color-emoji fonts-noto-core faketime
+          mkdir -p "$RUNNER_TEMP/fonts"
+          for f in NotoColorEmoji.ttf NotoSansSymbols-Regular.ttf NotoSansSymbols2-Regular.ttf; do
+            cp "$(find /usr/share/fonts -name "$f" | head -1)" "$RUNNER_TEMP/fonts/"
+          done
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter gen-l10n
+      - name: Dart format and analysis (temporary)
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          dart format test/website_screenshots_test.dart
+          cp test/website_screenshots_test.dart "$RUNNER_TEMP/shots/"
+          flutter analyze --no-pub || true
+      - name: Render the screens
+        env:
+          TZ: Africa/Nairobi
+          FAKETIME_DONT_FAKE_MONOTONIC: '1'
+          WEBSITE_SHOTS: ${{ runner.temp }}/shots
+          WEBSITE_FONTS: ${{ runner.temp }}/fonts
+        run: faketime -f '@2026-12-28 10:05:00' flutter test --no-pub test/website_screenshots_test.dart
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: website-screens-${{ matrix.app }}
+          path: ${{ runner.temp }}/shots/
+          if-no-files-found: error
+          retention-days: 14
