@@ -325,10 +325,9 @@ impl AppointmentService {
         let session_exists = consultation_repo::find_by_appointment(&mut *check_tx, apt.id)
             .await?
             .is_some();
-        let conversation_exists =
-            chat_repo::find_conversation_by_appointment(&mut *check_tx, apt.id)
-                .await?
-                .is_some();
+        let conversation =
+            chat_repo::find_conversation_by_appointment(&mut *check_tx, apt.id).await?;
+        let conversation_exists = conversation.is_some();
         check_tx.commit().await?;
 
         if !session_exists {
@@ -394,6 +393,59 @@ impl AppointmentService {
             system_tx.commit().await?;
         }
 
+        // A rescheduled consultation's chat window follows its slot; this also
+        // repairs a move that did not run after the reschedule (bug audit
+        // backend services S-4).
+        let now = Utc::now();
+        let wanted = chat_window_end(apt.modality, slot_end, now);
+        if conversation.is_some_and(|c| c.expires_at != wanted) && slot_end > now {
+            Self::move_chat_window(state, apt.id).await?;
+        }
+
+        Ok(())
+    }
+
+    /// Moves a consultation's chat window to its current slot while the
+    /// consultation is still ahead (bug audit backend services S-4: the
+    /// window was set from the booked slot and never moved, so a consultation
+    /// rescheduled later had a chat that closed before it began). A chat that
+    /// closed on the old time reopens. Only the system worker may change a
+    /// conversation's window.
+    pub async fn move_chat_window(state: &AppState, appointment_id: Uuid) -> Result<(), AppError> {
+        let ctx = AuthContext::system();
+        let mut check_tx = state.begin_authed(&ctx).await?;
+        let Some(apt) = appointment_repo::find_by_id(&mut *check_tx, appointment_id).await? else {
+            check_tx.commit().await?;
+            return Ok(());
+        };
+        let slot_end: chrono::DateTime<Utc> =
+            sqlx::query_scalar("SELECT end_time FROM doctor_schedule_slots WHERE id = $1")
+                .bind(apt.slot_id)
+                .fetch_one(&mut *check_tx)
+                .await?;
+        check_tx.commit().await?;
+        let now = Utc::now();
+        let pending = matches!(
+            apt.status,
+            AppointmentStatus::Confirmed | AppointmentStatus::Waiting
+        );
+        if !pending || slot_end <= now {
+            return Ok(());
+        }
+        let mut system_tx = state.begin_authed_as(&ctx, DbRole::SystemWorker).await?;
+        sqlx::query(
+            "UPDATE chat_conversations \
+                SET expires_at = $2, \
+                    is_locked = CASE WHEN lock_reason = 'WINDOW_EXPIRED' THEN FALSE ELSE is_locked END, \
+                    locked_at = CASE WHEN lock_reason = 'WINDOW_EXPIRED' THEN NULL ELSE locked_at END, \
+                    lock_reason = CASE WHEN lock_reason = 'WINDOW_EXPIRED' THEN NULL ELSE lock_reason END \
+              WHERE appointment_id = $1",
+        )
+        .bind(appointment_id)
+        .bind(chat_window_end(apt.modality, slot_end, now))
+        .execute(&mut *system_tx)
+        .await?;
+        system_tx.commit().await?;
         Ok(())
     }
 

@@ -3985,6 +3985,64 @@ async fn test_chat_photo_uploads_respect_the_in_flight_limit(pool: PgPool) {
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
 }
 
+// Bug audit backend services S-4 (2026-12-23): a reschedule moved the
+// appointment but not its chat window, so a consultation moved later had a
+// chat that closed before it began (or had already closed).
+#[sqlx::test(migrations = "./migrations")]
+async fn test_reschedule_moves_the_chat_window(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    // Closed on the old time.
+    sqlx::query(
+        "UPDATE chat_conversations SET is_locked=TRUE, locked_at=clock_timestamp(), \
+         lock_reason='WINDOW_EXPIRED' WHERE appointment_id=$1",
+    )
+    .bind(appointment)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let now = Utc::now();
+    let new_slot = Uuid::new_v4();
+    let new_end = now + Duration::days(5) + Duration::minutes(15);
+    doctor_repo::insert_slot(
+        &pool,
+        &ScheduleSlot {
+            id: new_slot,
+            doctor_id: DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)),
+            start_time: now + Duration::days(5),
+            end_time: new_end,
+            status: SlotStatus::Available,
+            created_at: now,
+        },
+    )
+    .await
+    .unwrap();
+    let response = post(
+        &app,
+        &format!("/api/v1/admin/appointments/{appointment}/reschedule"),
+        Some(&admin),
+        &serde_json::json!({"slot_id": new_slot, "reason": "Doctor emergency unavailability"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let (expires_at, locked): (DateTime<Utc>, bool) = sqlx::query_as(
+        "SELECT expires_at, is_locked FROM chat_conversations WHERE appointment_id=$1",
+    )
+    .bind(appointment)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!locked, "the chat closed on the old time reopens");
+    // A video consultation's chat runs one hour past its slot.
+    let wanted = new_end + Duration::hours(1);
+    assert!(
+        (expires_at - wanted).num_seconds().abs() <= 1,
+        "{expires_at} vs {wanted}"
+    );
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn test_multi_prescription_intake_and_20_photo_limit(pool: PgPool) {
     let (app, _pool) = test_app(pool).await;
