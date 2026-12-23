@@ -150,6 +150,51 @@ pub async fn submit_telemetry_events(
     }))
 }
 
+/// `POST /consultations/:appointment_id/end-call` — the Doctor ended the call
+/// (product owner decision 2026-12-23, after bug audit backend services S-1).
+/// An empty room after it starts no grace period and is never flagged as
+/// interrupted, so the close-out can be recorded any time. Idempotent.
+pub async fn end_call(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path(appointment_id): Path<Uuid>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::CompleteConsultation)?;
+    let mut tx = state.begin_authed(&ctx).await?;
+    let result: String = sqlx::query_scalar("SELECT doctor_end_call($1)")
+        .bind(appointment_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    match result.as_str() {
+        "ENDED" => {}
+        "NOT_FOUND" => {
+            return Err(AppError::NotFound("Consultation not found.".into()));
+        }
+        "FORBIDDEN" => {
+            return Err(AppError::Forbidden(
+                "Only the assigned Doctor can end this call.".into(),
+            ));
+        }
+        _ => {
+            return Err(AppError::Conflict(
+                "This call is no longer live and needs review.".into(),
+            ));
+        }
+    }
+    crate::services::consultation_trace::record(
+        &mut tx,
+        appointment_id,
+        None,
+        crate::services::consultation_trace::Event::accepted("CALL_ENDED_BY_DOCTOR", None),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(ApiResponse {
+        success: true,
+        data: serde_json::json!({ "appointment_id": appointment_id, "call_ended": true }),
+    }))
+}
+
 pub async fn complete_consultation(
     State(state): State<AppState>,
     ctx: AuthContext,

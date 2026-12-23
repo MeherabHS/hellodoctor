@@ -71,6 +71,7 @@ pub async fn apply_provider_event(
         "SELECT cs.id, cs.appointment_id, cs.recovery_state, cs.empty_room_deadline,
                 cs.patient_present, cs.doctor_present, cs.connected_at,
                 cs.status IN ('INITIALIZED','ACTIVE') AS session_live,
+                cs.call_ended_at IS NULL AS call_open,
                 cs.patient_presence_sequence, cs.doctor_presence_sequence,
                 u.patient_user_id, u.guardian_user_id, u.doctor_user_id
            FROM consultation_sessions cs
@@ -216,22 +217,28 @@ pub async fn apply_provider_event(
     // period (bug audit backend services S-2 and S-3).
     let connected: Option<DateTime<Utc>> = session.get("connected_at");
     let session_live: bool = session.get("session_live");
+    // After the Doctor's End call an empty room is a normal end (product owner
+    // decision 2026-12-23).
+    let call_open: bool = session.get("call_open");
     let entering_grace_period = !present
         && !other_role_present
         && recovery_state == "NONE"
         && connected.is_some()
-        && session_live;
+        && session_live
+        && call_open;
     let query = if role == "PATIENT" {
         "UPDATE consultation_sessions
             SET patient_present=$2, patient_presence_sequence=$3,
                 connected_at=CASE WHEN $2 AND doctor_present
                                   THEN COALESCE(connected_at, clock_timestamp()) ELSE connected_at END,
                 recovery_state=CASE WHEN $2 OR doctor_present THEN 'NONE'
-                                    WHEN connected_at IS NULL OR status NOT IN ('INITIALIZED','ACTIVE')
+                                    WHEN connected_at IS NULL OR call_ended_at IS NOT NULL
+                                         OR status NOT IN ('INITIALIZED','ACTIVE')
                                     THEN recovery_state
                                     ELSE 'GRACE_PERIOD' END,
                 empty_room_deadline=CASE WHEN $2 OR doctor_present THEN NULL
-                                         WHEN connected_at IS NULL OR status NOT IN ('INITIALIZED','ACTIVE')
+                                         WHEN connected_at IS NULL OR call_ended_at IS NOT NULL
+                                              OR status NOT IN ('INITIALIZED','ACTIVE')
                                          THEN empty_room_deadline
                                          ELSE clock_timestamp()+interval '180 seconds' END,
                 status=CASE WHEN $2 AND status='INITIALIZED' THEN 'ACTIVE'::session_status_enum ELSE status END
@@ -241,12 +248,16 @@ pub async fn apply_provider_event(
             SET doctor_present=$2, doctor_presence_sequence=$3,
                 connected_at=CASE WHEN $2 AND patient_present
                                   THEN COALESCE(connected_at, clock_timestamp()) ELSE connected_at END,
+                -- The Doctor rejoining reopens a call they had ended.
+                call_ended_at=CASE WHEN $2 THEN NULL ELSE call_ended_at END,
                 recovery_state=CASE WHEN $2 OR patient_present THEN 'NONE'
-                                    WHEN connected_at IS NULL OR status NOT IN ('INITIALIZED','ACTIVE')
+                                    WHEN connected_at IS NULL OR call_ended_at IS NOT NULL
+                                         OR status NOT IN ('INITIALIZED','ACTIVE')
                                     THEN recovery_state
                                     ELSE 'GRACE_PERIOD' END,
                 empty_room_deadline=CASE WHEN $2 OR patient_present THEN NULL
-                                         WHEN connected_at IS NULL OR status NOT IN ('INITIALIZED','ACTIVE')
+                                         WHEN connected_at IS NULL OR call_ended_at IS NOT NULL
+                                              OR status NOT IN ('INITIALIZED','ACTIVE')
                                          THEN empty_room_deadline
                                          ELSE clock_timestamp()+interval '180 seconds' END,
                 status=CASE WHEN $2 AND status='INITIALIZED' THEN 'ACTIVE'::session_status_enum ELSE status END

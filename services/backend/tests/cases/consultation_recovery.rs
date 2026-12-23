@@ -1386,3 +1386,70 @@ async fn test_consultation_ready_fires_again_for_a_new_time(pool: PgPool) {
         .unwrap();
     assert_eq!(ready_count(&pool, appointment_id).await, 4);
 }
+
+async fn end_call(app: &axum::Router, token: &str, appointment: Uuid) -> StatusCode {
+    post(
+        app,
+        &format!("/api/v1/consultations/{appointment}/end-call"),
+        Some(token),
+        &serde_json::json!({}),
+    )
+    .await
+    .status()
+}
+
+// Product owner decision (2026-12-23): the Doctor's End call ends the call
+// normally. An empty room after it starts no grace period, so a close-out
+// recorded long after both left still completes.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_after_end_call_an_empty_room_needs_no_review(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let (ch, d, p) = channel_and_uids(&pool, appointment).await;
+    assert!(presence(&state, &ch, p, "ec-1", true, 1).await);
+    assert!(presence(&state, &ch, d, "ec-2", true, 1).await);
+    assert_eq!(end_call(&app, &doctor, appointment).await, StatusCode::OK);
+    assert!(presence(&state, &ch, d, "ec-3", false, 2).await);
+    assert!(presence(&state, &ch, p, "ec-4", false, 2).await);
+    assert_eq!(session_state(&pool, appointment).await.1, "NONE");
+    assert_eq!(expire_empty_rooms(&state).await.unwrap(), 0);
+    assert_eq!(
+        complete_no_rx(&app, &doctor, appointment).await,
+        StatusCode::OK
+    );
+}
+
+// End call also clears a grace period already running, only the assigned
+// Doctor can use it, and the Doctor rejoining reopens the call: a later drop
+// starts the grace period again.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_end_call_clears_a_running_grace_period_and_is_doctor_only(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let other = make_token(uid(DOCTOR2_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let (ch, d, p) = channel_and_uids(&pool, appointment).await;
+    assert!(presence(&state, &ch, p, "gc-1", true, 1).await);
+    assert!(presence(&state, &ch, d, "gc-2", true, 1).await);
+    assert!(presence(&state, &ch, p, "gc-3", false, 2).await);
+    assert!(presence(&state, &ch, d, "gc-4", false, 2).await);
+    assert_eq!(session_state(&pool, appointment).await.1, "GRACE_PERIOD");
+
+    assert_eq!(
+        end_call(&app, &patient, appointment).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        end_call(&app, &other, appointment).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(end_call(&app, &doctor, appointment).await, StatusCode::OK);
+    assert_eq!(session_state(&pool, appointment).await.1, "NONE");
+
+    assert!(presence(&state, &ch, d, "gc-5", true, 3).await);
+    assert!(presence(&state, &ch, d, "gc-6", false, 4).await);
+    assert_eq!(session_state(&pool, appointment).await.1, "GRACE_PERIOD");
+}
