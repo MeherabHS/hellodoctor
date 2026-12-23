@@ -13,6 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/widgets/pill_bottom_nav.dart';
 import 'package:hellodoctor_mobile/core/widgets/doctor_widgets.dart';
 import 'package:hellodoctor_mobile/dev/design_preview_main.dart' as preview;
+import 'package:hellodoctor_mobile/features/home/home_pages.dart'
+    show AppointmentRow;
 
 final _out = Platform.environment['THEME_SHOTS'];
 
@@ -117,6 +119,17 @@ void main() {
     }
     await _tab(tester, 1);
     await _shot(tester, '1-appointments');
+    await tester.tap(find.byType(AppointmentRow).at(1));
+    await _shot(tester, '14-patient-details');
+    await tester.tap(find.text('History').last);
+    await _shot(tester, '15-patient-history');
+    await tester.tap(find.text('Files').last);
+    await _shot(tester, '16-patient-files');
+    await _back(tester);
+    for (final name in ['Upcoming', 'Completed']) {
+      await tester.tap(find.text(name).first);
+      await _shot(tester, '1-appointments-${name.toLowerCase()}');
+    }
     await _tab(tester, 2);
     await _shot(tester, '2-history');
     await _tab(tester, 3);

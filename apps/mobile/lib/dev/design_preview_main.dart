@@ -140,8 +140,12 @@ Future<void> main() async {
                       supportedLocales: AppLocalizations.supportedLocales,
                       navigatorObservers: [screenRouteObserver],
                       debugShowCheckedModeBanner: false,
-                      theme: DoctorTokens.theme(),
-                      darkTheme: DoctorTokens.darkTheme(),
+                      theme: _role == 'PEER'
+                          ? DoctorTokens.theme()
+                          : DoctorTokens.doctorTheme(),
+                      darkTheme: _role == 'PEER'
+                          ? DoctorTokens.darkTheme()
+                          : DoctorTokens.doctorDarkTheme(),
                       themeMode: appearance.mode,
                       builder: (context, child) => Banner(
                           message: 'PREVIEW DATA',

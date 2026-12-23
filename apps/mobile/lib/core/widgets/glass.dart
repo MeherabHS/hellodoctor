@@ -5,6 +5,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 
 import '../theme/care_glass.dart';
+import 'motion.dart';
 
 /// Frosted glass from the approved frost design (product owner, 2026-12-22).
 /// Live blur only where the Kenyan ring sits behind ([live]: the greeting
@@ -18,6 +19,8 @@ class GlassCard extends StatelessWidget {
     this.radius = 22,
     this.live = false,
     this.hero = false,
+    this.tint,
+    this.line,
     this.onTap,
   });
 
@@ -30,6 +33,12 @@ class GlassCard extends StatelessWidget {
 
   /// The greeting card: a stronger green tint.
   final bool hero;
+
+  /// A coloured glass instead of the white one (a notice), and the outline
+  /// that goes with it.
+  final Color? tint, line;
+
+  /// Pressed in slightly with a light haptic tick (see [Pressable]).
   final VoidCallback? onTap;
 
   /// The frosted blur, slightly saturated so greens stay alive behind glass.
@@ -38,32 +47,30 @@ class GlassCard extends StatelessWidget {
     inner: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
   );
 
+  /// The glass itself, for a surface that cannot be a [GlassCard].
+  static BoxDecoration decoration(BuildContext context,
+      {double radius = 22, bool hero = false, Color? tint, Color? line}) {
+    final g = context.glass;
+    final base = tint ?? (hero ? g.hero : g.card);
+    return BoxDecoration(
+      borderRadius: BorderRadius.circular(radius),
+      // The light catching the top of the glass.
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color.alphaBlend(g.cardHighlight, base), base],
+        stops: [0, hero ? .6 : .46],
+      ),
+      border: Border.all(color: line ?? g.cardLine),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final g = context.glass;
     final shape = BorderRadius.circular(radius);
-    final base = hero ? g.hero : g.card;
     Widget card = DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: shape,
-        // The light catching the top of the glass.
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color.alphaBlend(g.cardHighlight, base), base],
-          stops: [0, hero ? .6 : .46],
-        ),
-        border: Border.all(color: g.cardLine),
-        // Outside the card only: a shadow under translucent glass would
-        // muddy it.
-        boxShadow: [
-          BoxShadow(
-              color: g.shadow,
-              blurRadius: 25,
-              offset: const Offset(0, 8),
-              blurStyle: BlurStyle.outer),
-        ],
-      ),
+      decoration: decoration(context,
+          radius: radius, hero: hero, tint: tint, line: line),
       child: onTap == null
           ? Padding(padding: padding, child: child)
           : Material(
@@ -78,8 +85,43 @@ class GlassCard extends StatelessWidget {
           borderRadius: shape,
           child: BackdropFilter(filter: blur, child: card));
     }
-    return card;
+    card = CustomPaint(
+        painter: _Lift(radius, context.glass.shadow), child: card);
+    return onTap == null ? card : Pressable(child: card);
   }
+}
+
+/// The soft lift under a glass card, drawn only outside the card: a shadow
+/// seen through the glass would muddy it, and Flutter's BlurStyle.outer with
+/// an offset left a pale second edge below the card.
+class _Lift extends CustomPainter {
+  const _Lift(this.radius, this.color);
+  final double radius;
+  final Color color;
+
+  static const _offset = Offset(0, 8);
+  static final _sigma = Shadow.convertRadiusToSigma(25);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final card =
+        RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius));
+    canvas
+      ..save()
+      ..clipPath(Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect((Offset.zero & size).inflate(_sigma * 3 + _offset.dy))
+        ..addRRect(card))
+      ..drawRRect(
+          card.shift(_offset),
+          Paint()
+            ..color = color
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, _sigma))
+      ..restore();
+  }
+
+  @override
+  bool shouldRepaint(_Lift old) => old.radius != radius || old.color != color;
 }
 
 /// The small rounded tile behind a row's icon: the active-tab tint.

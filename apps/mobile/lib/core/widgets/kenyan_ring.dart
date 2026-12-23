@@ -69,9 +69,11 @@ class KenyanRingPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// Two rings in the screen corners (top-right and bottom-left, partly off
-/// screen), behind the content of a tab screen. Decorative: ignored by touch
-/// and screen readers, and cached so scrolling never repaints it.
+/// The page behind every signed-in Doctor screen (see
+/// [frostedPageTransitions]): the frosted field with two rings in the corners
+/// (top-right and bottom-left, partly off screen). Screens draw on top with
+/// see-through backgrounds. Decorative: ignored by touch and screen readers,
+/// fixed in place and cached, so scrolling never repaints it.
 class KenyanRingBackdrop extends StatelessWidget {
   const KenyanRingBackdrop({super.key, required this.child});
   final Widget child;
@@ -83,16 +85,19 @@ class KenyanRingBackdrop extends StatelessWidget {
     Widget ring(double size) => RepaintBoundary(
         child: CustomPaint(
             size: Size.square(size), painter: KenyanRingPainter(color)));
-    return Stack(children: [
-      Positioned(
-          right: -w * .39,
-          top: -w * .31,
-          child: IgnorePointer(child: ExcludeSemantics(child: ring(w)))),
-      Positioned(
-          left: -w * .40,
-          bottom: w * .10,
-          child: IgnorePointer(child: ExcludeSemantics(child: ring(w * .83)))),
-      Positioned.fill(child: child),
-    ]);
+    return ColoredBox(
+        color: context.glass.page,
+        child: Stack(children: [
+          Positioned(
+              right: -w * .39,
+              top: -w * .31,
+              child: IgnorePointer(child: ExcludeSemantics(child: ring(w)))),
+          Positioned(
+              left: -w * .40,
+              bottom: w * .10,
+              child:
+                  IgnorePointer(child: ExcludeSemantics(child: ring(w * .83)))),
+          Positioned.fill(child: child),
+        ]));
   }
 }

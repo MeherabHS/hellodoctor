@@ -1,6 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import '../../core/theme/care_colors.dart';
+import '../../core/theme/care_glass.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'dart:math';
 import 'dart:typed_data';
@@ -21,6 +22,9 @@ import '../../core/theme/tokens.dart';
 import '../../core/time/kenya_time.dart';
 import '../../core/time/server_clock.dart';
 import '../../core/widgets/doctor_widgets.dart';
+import '../../core/widgets/glass.dart';
+import '../../core/widgets/kenyan_ring.dart';
+import '../../core/widgets/motion.dart';
 import '../../core/widgets/afya_auth_widgets.dart' show AfyaLogoMark;
 import '../../core/widgets/person_photo.dart';
 import '../auth/auth_cubit.dart';

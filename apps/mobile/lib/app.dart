@@ -184,7 +184,8 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
                     value: auth!,
                     child:
                         BlocBuilder<AuthCubit, AuthState>(builder: (_, state) {
-                      Widget application(Widget home) => MaterialApp(
+                      Widget application(Widget home, {bool doctor = false}) =>
+                          MaterialApp(
                           key: ValueKey(state is SignedIn),
                           locale: locale!.locale,
                           localizationsDelegates:
@@ -192,8 +193,14 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
                           supportedLocales: AppLocalizations.supportedLocales,
                           navigatorObservers: [screenRouteObserver],
                           debugShowCheckedModeBanner: false,
-                          theme: DoctorTokens.theme(),
-                          darkTheme: DoctorTokens.darkTheme(),
+                          // Every signed-in Doctor screen sits on the frosted
+                          // page with the Kenyan ring (2026-12-24).
+                          theme: doctor
+                              ? DoctorTokens.doctorTheme()
+                              : DoctorTokens.theme(),
+                          darkTheme: doctor
+                              ? DoctorTokens.doctorDarkTheme()
+                              : DoctorTokens.darkTheme(),
                           // Sign-in and registration stay light; the restoring
                           // splash and the signed-in app follow Appearance.
                           themeMode: careDarkModeEnabled &&
@@ -232,13 +239,16 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
                                     ..startPolling(
                                         interval: const Duration(minutes: 1))),
                             ],
-                            child: application(Builder(
-                                builder: (context) =>
-                                    NotificationNavigationHost(
-                                        cubit:
-                                            context.read<NotificationCubit>(),
-                                        child: DoctorShell(
-                                            onboardingStore: secureStore)))));
+                            child: application(
+                                doctor: true,
+                                Builder(
+                                    builder: (context) =>
+                                        NotificationNavigationHost(
+                                            cubit: context
+                                                .read<NotificationCubit>(),
+                                            child: DoctorShell(
+                                                onboardingStore:
+                                                    secureStore)))));
                       }
                       return application(state is SessionRestoring
                           ? const CareSplash()
