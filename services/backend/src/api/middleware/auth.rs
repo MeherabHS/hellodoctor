@@ -34,6 +34,7 @@ pub async fn auth_middleware(
         .unwrap_or_else(|| request.uri().clone());
     let authentication = match authenticate(&state, &request) {
         Ok((ctx, family)) => {
+            crate::api::middleware::request_context::bind_token_user(ctx.user_id.into_inner());
             let cost = crate::admission::classify(&proof_method, proof_uri.path());
             let limit = match cost {
                 crate::admission::Cost::Consultation => 240,
@@ -88,11 +89,19 @@ pub async fn auth_middleware(
 }
 
 fn authenticate(state: &AppState, request: &Request) -> Result<(AuthContext, Uuid), AppError> {
-    let header = request
-        .headers()
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| AppError::Unauthorized("Missing Authorization header.".into()))?;
+    // No token at all: a signed-out app or a web scanner. Same 401 as before,
+    // but an expected refusal, not an incident (product owner, 2026-12-23).
+    // A header that is present but unreadable stays security-visible like
+    // any other malformed token.
+    let Some(header) = request.headers().get(axum::http::header::AUTHORIZATION) else {
+        return Err(AppError::refused(
+            crate::error::Refusal::NotSignedIn,
+            "Missing Authorization header.",
+        ));
+    };
+    let header = header
+        .to_str()
+        .map_err(|_| AppError::Unauthorized("Missing Authorization header.".into()))?;
 
     let token = header.strip_prefix("Bearer ").ok_or_else(|| {
         AppError::Unauthorized("Authorization header must be a Bearer token.".into())

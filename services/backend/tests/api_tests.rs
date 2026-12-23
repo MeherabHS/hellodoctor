@@ -3948,6 +3948,21 @@ async fn test_booking_sent_twice_at_once_with_one_key_books_once(pool: PgPool) {
     assert_eq!(bookings_of_slot(&pool, &payload).await, 1);
 }
 
+// Product owner (2026-12-23): the pictures in transactional emails are served
+// by the API with no sign-in, so every email shows them.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_email_pictures_are_served_without_sign_in(pool: PgPool) {
+    let (app, _pool) = test_app(pool).await;
+    let res = get(&app, "/api/v1/email-assets/hero-security.png", None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-type"], "image/png");
+    assert_eq!(res.headers()["cache-control"], "public, max-age=604800");
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+    let missing = get(&app, "/api/v1/email-assets/missing.png", None).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
 // Bug audit backend 10 (2026-12-23): chat photo uploads had no per-account
 // in-flight limit, unlike intake and prescription uploads.
 #[sqlx::test(migrations = "./migrations")]
@@ -6636,13 +6651,22 @@ async fn test_normal_rejections_do_not_create_system_error_logs(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn test_refused_requests_are_recorded_on_the_incident_log(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
-    // 401 from auth, twice: one incident with two occurrences.
+    // 401 from auth for a tampered token, twice: one incident with two
+    // occurrences. A request with no token at all is not an incident (product
+    // owner, 2026-12-23); checked below.
+    let tampered = format!("{}x", make_token(uid(DOCTOR1_USER_ID), "DOCTOR"));
     for _ in 0..2 {
         assert_eq!(
-            get(&app, "/api/v1/doctor/chats", None).await.status(),
+            get(&app, "/api/v1/doctor/chats", Some(&tampered))
+                .await
+                .status(),
             StatusCode::UNAUTHORIZED
         );
     }
+    assert_eq!(
+        get(&app, "/api/v1/notifications", None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
     // 404 from a handler, with ids in the path.
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let missing = format!(
@@ -6698,6 +6722,13 @@ async fn test_refused_requests_are_recorded_on_the_incident_log(pool: PgPool) {
     assert_eq!(unauthorized.0, "WARNING");
     assert_eq!(unauthorized.2, Some(401));
     assert_eq!(unauthorized.3, 2, "repeats group into one incident");
+    let no_token: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM system_error_logs WHERE endpoint = 'GET /api/v1/notifications'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(no_token, 0, "a request without a token is not an incident");
     let document = rows
         .iter()
         .find(|r| r.1.as_deref() == Some("GET /api/v1/appointments/:id/documents/:id"))
@@ -17640,6 +17671,7 @@ async fn test_milestone_deduplicated_errors_preserve_each_consultation_request(p
                 appointment: Some(appointment),
                 conversation: None,
                 retention_days: 5,
+                token_user: None,
             })),
             incident_reported: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };

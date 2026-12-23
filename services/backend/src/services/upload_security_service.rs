@@ -1,7 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 use crate::error::AppError;
-use image::{DynamicImage, ImageFormat};
+use image::{DynamicImage, ImageDecoder, ImageFormat};
 use std::io::Cursor;
 
 pub const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024; // 10 MB
@@ -178,8 +178,8 @@ impl UploadSecurityService {
         limits.max_alloc = Some(128 * 1024 * 1024);
         limits.max_image_width = Some(8192);
         limits.max_image_height = Some(8192);
-        reader.limits(limits);
-        let decoded = reader.decode().map_err(|_| {
+        reader.limits(limits.clone());
+        let decoded = Self::decode_upright(reader, limits).map_err(|_| {
             AppError::UnprocessableEntity(
                 "File claims to be an image but could not be decoded.".into(),
             )
@@ -194,6 +194,24 @@ impl UploadSecurityService {
             ));
         }
         Ok(sanitized)
+    }
+
+    /// Decodes under `limits` (the same checks as `ImageReader::decode`) and
+    /// turns the pixels upright. Phone cameras store many photos sideways with
+    /// an EXIF orientation tag; re-encoding drops the tag, so without this the
+    /// stored photo came out rotated (product owner, 2026-12-23).
+    fn decode_upright(
+        reader: image::ImageReader<Cursor<&[u8]>>,
+        mut limits: image::Limits,
+    ) -> image::ImageResult<DynamicImage> {
+        let mut decoder = reader.into_decoder()?;
+        limits.reserve(decoder.total_bytes())?;
+        let orientation = decoder
+            .orientation()
+            .unwrap_or(image::metadata::Orientation::NoTransforms);
+        let mut decoded = DynamicImage::from_decoder(decoder)?;
+        decoded.apply_orientation(orientation);
+        Ok(decoded)
     }
 
     fn validated_format(bytes: &[u8], mime_type: &str) -> Result<Option<ImageFormat>, AppError> {
@@ -904,6 +922,36 @@ mod tests {
                 sanitized.len()
             );
         }
+    }
+
+    /// A JPEG as phone cameras write it: stored 4 wide and 2 tall, with EXIF
+    /// orientation 6 ("rotate 90 degrees clockwise to display").
+    fn sideways_camera_jpeg() -> Vec<u8> {
+        let mut jpeg = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(4, 2))
+            .write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg)
+            .unwrap();
+        let exif = [
+            &b"\xFF\xE1\x00\x22Exif\x00\x00"[..],
+            b"MM\x00\x2A\x00\x00\x00\x08\x00\x01",
+            b"\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00",
+            b"\x00\x00\x00\x00",
+        ]
+        .concat();
+        let mut photo = jpeg[..2].to_vec();
+        photo.extend_from_slice(&exif);
+        photo.extend_from_slice(&jpeg[2..]);
+        photo
+    }
+
+    /// Product owner (2026-12-23): camera photos came out rotated, because
+    /// re-encoding dropped the orientation tag without applying it.
+    #[test]
+    fn camera_photos_are_stored_upright() {
+        let photo = sideways_camera_jpeg();
+        let sanitized = UploadSecurityService::validate_and_sanitize(&photo, "image/jpeg").unwrap();
+        let decoded = image::load_from_memory_with_format(&sanitized, ImageFormat::Jpeg).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (2, 4));
     }
 
     #[test]

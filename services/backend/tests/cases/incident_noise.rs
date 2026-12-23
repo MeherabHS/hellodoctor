@@ -187,11 +187,13 @@ async fn reauth_required_creates_no_incident_and_keeps_its_audit(pool: PgPool) {
     assert_eq!(audited, 1, "wrong-password audit kept");
 }
 
-/// Phase 8 items 8 and 9: a tampered token stays visible, and repeated wrong
-/// passwords escalate once, through the existing account lock, without the
-/// email address reaching the incident log.
+/// Phase 8 item 8: a tampered token stays visible. Repeated wrong passwords
+/// still lock the account, but a lock on one account is not an incident
+/// (product owner, 2026-12-23): a user who forgot their password locks their
+/// own account the same way. One address failing across many accounts still
+/// alerts every Admin (the address-breadth jail).
 #[sqlx::test(migrations = "./migrations")]
-async fn tampered_tokens_and_account_locks_stay_visible(pool: PgPool) {
+async fn tampered_tokens_stay_visible_but_one_lock_is_not_an_incident(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
     let tampered = format!("{}x", make_token(uid(PATIENT_USER_ID), "PATIENT"));
     let res = get(&app, "/api/v1/patients/me", Some(&tampered)).await;
@@ -215,16 +217,82 @@ async fn tampered_tokens_and_account_locks_stay_visible(pool: PgPool) {
         .find(|r| r.0 == "CLIENT_REQUEST" && r.3.as_deref() == Some("GET /api/v1/patients/me"))
         .unwrap_or_else(|| panic!("the tampered token is recorded: {rows:?}"));
     assert_eq!(token_row.1, "WARNING");
-    let locks: Vec<_> = rows.iter().filter(|r| r.0 == "SECURITY").collect();
-    assert_eq!(locks.len(), 1, "one escalation row for the lock: {rows:?}");
-    assert_eq!(locks[0].1, "WARNING");
-    assert_eq!(locks[0].2.as_deref(), Some("SECURITY_EVENT"));
-    let lock = &locks[0].4;
-    assert!(lock.contains("account temporarily locked"), "{lock}");
-    assert!(!lock.contains('@'), "no email address: {lock}");
+    assert!(
+        rows.iter().all(|r| r.0 != "SECURITY"),
+        "a lock on one account is not an incident: {rows:?}"
+    );
     assert!(
         !has_endpoint(&rows, "POST /api/v1/auth/patient/login"),
         "the wrong passwords themselves are not incidents: {rows:?}"
+    );
+}
+
+/// Product owner (2026-12-23): a request with no token at all (a signed-out
+/// app, a web scanner) gets the same 401 as before and creates no incident.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_request_without_a_token_is_not_an_incident(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let res = get(&app, "/api/v1/patients/me", None).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let body = json_body(res).await;
+    assert_eq!(body["error"]["code"], "UNAUTHORIZED");
+    assert_eq!(body["error"]["message"], "Missing Authorization header.");
+
+    settle().await;
+    let rows = request_incidents(&pool).await;
+    assert!(
+        !has_endpoint(&rows, "GET /api/v1/patients/me"),
+        "no incident for a request without a token: {rows:?}"
+    );
+}
+
+/// Product owner (2026-12-23): an incident for a refused request names the app
+/// that sent it and the account its validly signed token belonged to, and the
+/// Admin list shows that account the way the console already names it.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_refused_request_names_its_app_and_account(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let token = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    sqlx::query("UPDATE auth_sessions SET revoked_at = NOW() WHERE token_family_id = $1")
+        .bind(uid(PATIENT_USER_ID))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut request = Request::builder()
+        .method("GET")
+        .uri("/api/v1/patients/me")
+        .header("Authorization", format!("Bearer {token}"))
+        .header("x-client-type", "PATIENT_FLUTTER")
+        .header("x-client-build", "1019")
+        .body(Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    settle().await;
+    let row: (Option<Uuid>, Option<serde_json::Value>) = sqlx::query_as(
+        "SELECT impacted_user_id, client_context FROM system_error_logs WHERE endpoint = $1",
+    )
+    .bind("GET /api/v1/patients/me")
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(row.0, Some(uid(PATIENT_USER_ID)));
+    let client = row.1.expect("the app is recorded");
+    assert_eq!(client["client"], "PATIENT_FLUTTER");
+    assert_eq!(client["build_number"], "1019");
+
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let res = get(&app, "/api/v1/admin/system-errors", Some(&admin)).await;
+    let list = json_body(res).await;
+    let account = &list["data"]["impacted_accounts"][PATIENT_USER_ID];
+    assert_eq!(account["role"], "PATIENT", "{list}");
+    assert!(
+        account["name"].as_str().is_some_and(|n| !n.is_empty()),
+        "{account}"
     );
 }
 

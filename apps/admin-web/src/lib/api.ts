@@ -534,7 +534,8 @@ export async function getAdminLogs(): Promise<AdminLog[]> {
 // location (the "code snippet"). See `docs/ERROR_HANDLING.md` §3 and
 // `services/backend/src/system_error.rs`.
 export interface SystemErrorLog {
-  client_context?: {client:string;error_type:string;screen:string;operation:string;app_version:string;build_number:string;platform:string;backend_reference?:string|null;startup_reference?:string|null;source?:string} | null;
+  /** An app's own crash report has every field; a refused request (`source: 'request'`) has only the app and its build. */
+  client_context?: {client:string;error_type?:string;screen?:string;operation?:string;app_version?:string;build_number?:string|null;platform?:string;backend_reference?:string|null;startup_reference?:string|null;source?:string} | null;
   id: string;
   trace_id: string;
   subsystem: string;
@@ -569,6 +570,13 @@ export interface SystemErrorListResult {
   open_critical_count: number;
   /** Whole-table counts (see lib/incidentSummary.ts); absent from older backends. */
   summary?: unknown;
+  /** The account each `impacted_user_id` belongs to (role and name); absent from older backends. */
+  impacted_accounts?: Record<string, IncidentAccount>;
+}
+
+export interface IncidentAccount {
+  role: 'PATIENT' | 'DOCTOR' | 'PEER' | string;
+  name: string;
 }
 
 export async function getSystemErrors(params?: {

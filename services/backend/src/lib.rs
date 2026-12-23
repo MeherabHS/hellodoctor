@@ -8,6 +8,7 @@ pub mod config;
 pub mod content_cache;
 pub mod crypto;
 pub mod domain;
+pub mod email_assets;
 pub mod email_delivery;
 pub mod error;
 pub mod ip_jail;

@@ -637,7 +637,7 @@ async fn a_slow_provider_does_not_hold_the_password_change_answer(pool: PgPool) 
         vec![EmailOutcome::SentToProvider {
             provider_message_id: None,
         }],
-        std::time::Duration::from_secs(4),
+        std::time::Duration::from_secs(6),
     );
     let app = hellodoctor_backend::api::create_router(state);
     let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
@@ -654,7 +654,9 @@ async fn a_slow_provider_does_not_hold_the_password_change_answer(pool: PgPool) 
     .await;
     let elapsed = started.elapsed();
     assert_eq!(change.status(), StatusCode::OK);
-    assert!(elapsed < std::time::Duration::from_secs(3), "{elapsed:?}");
+    // Not held by the provider (6 s): the two password hashes and the 2 s
+    // best-effort wait finish well within 5 s, even on a busy CI machine.
+    assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
 
     // The email still goes out after the answer.
     let mut status: Option<String> = None;

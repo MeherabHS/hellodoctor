@@ -206,6 +206,10 @@ pub enum Refusal {
     /// The account has no profile picture: clients ask for it before
     /// knowing, and fall back to initials. Not a broken link or a probe.
     NoProfilePicture,
+    /// No access token at all: every signed-out app and web scanner sends
+    /// these (product owner, 2026-12-23). A forged, tampered or malformed
+    /// token is not this; it stays security-visible.
+    NotSignedIn,
 }
 
 impl Refusal {
@@ -214,7 +218,8 @@ impl Refusal {
             Refusal::InvalidCredentials
             | Refusal::InvalidVerificationCode
             | Refusal::AccessTokenExpired
-            | Refusal::RefreshTokenExpired => StatusCode::UNAUTHORIZED,
+            | Refusal::RefreshTokenExpired
+            | Refusal::NotSignedIn => StatusCode::UNAUTHORIZED,
             Refusal::AttemptsLocked
             | Refusal::VerificationPending
             | Refusal::StepUpPasswordIncorrect => StatusCode::FORBIDDEN,
@@ -243,6 +248,7 @@ impl Refusal {
             Refusal::VerificationPending => "verification_pending",
             Refusal::StepUpPasswordIncorrect => "step_up_password_incorrect",
             Refusal::NoProfilePicture => "no_profile_picture",
+            Refusal::NotSignedIn => "not_signed_in",
         }
     }
 }
