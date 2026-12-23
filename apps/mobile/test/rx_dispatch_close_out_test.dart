@@ -11,6 +11,7 @@ import 'package:hellodoctor_mobile/features/doctor/doctor_models.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_pages.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_cubit.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_repository.dart';
+import 'package:image/image.dart' as img;
 
 import 'doctor_cubit_test.dart' show StubDoctorRepository;
 
@@ -257,8 +258,23 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
 
     await _pump(tester, ScannerPage(initialAppointment: _apt()));
-    await tester.tap(find.text('Camera').first);
+    // The picked page is read from disk and shown first, so it can be turned
+    // upright (product owner, 2026-12-23).
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Camera').first);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    // The page waits in real time (it was read from disk), so accept it there.
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const ValueKey('photo-review-use')));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Add page'), findsNWidgets(4),
+        reason: 'the page is listed');
     await tester.tap(find.text('Dispatch Prescription to Patient'));
     await tester.pump(); // sending: the page upload is under way
     await tester.tap(find.byTooltip('Back'));
@@ -269,6 +285,50 @@ void main() {
         find.text(
             'Sending the prescription. Stay on this screen until it finishes.'),
         findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  // Product owner (2026-12-23): a page can be turned upright before it is
+  // listed; the turned page replaces the picker's copy that is uploaded.
+  testWidgets('a page turned before it is listed is saved turned',
+      (tester) async {
+    final dir = Directory.systemTemp.createTempSync('rx_turn_');
+    addTearDown(() {
+      try {
+        dir.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    final photo = File('${dir.path}/page1.jpg')
+      ..writeAsBytesSync(img.encodeJpg(img.Image(width: 4, height: 2)));
+    const picker = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(picker, (call) async => photo.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+
+    await _pump(tester, ScannerPage(initialAppointment: _apt()));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Camera').first);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byKey(const ValueKey('photo-review-rotate')));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const ValueKey('photo-review-use')));
+      for (var i = 0;
+          i < 50 && find.text('Add page').evaluate().length != 4;
+          i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+      }
+    });
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Add page'), findsNWidgets(4),
+        reason: 'the page is listed');
+    final saved = img.decodeJpg(photo.readAsBytesSync())!;
+    expect((saved.width, saved.height), (2, 4));
     await tester.pumpWidget(const SizedBox());
   });
 

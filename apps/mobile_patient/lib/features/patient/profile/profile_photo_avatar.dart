@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../l10n/app_localizations.dart';
 import 'profile_cubit.dart';
+import '../../../core/widgets/photo_review.dart';
 
 /// Best-effort deletion of image_picker's own on-disk cache copy — same
 /// rationale and shape as `pre_consult_intake_modal.dart`'s
@@ -74,7 +75,10 @@ class _ProfilePhotoAvatarState extends State<ProfilePhotoAvatar> {
       final bytes = await picked.readAsBytes();
       final mimeType = mimeTypeForPickedPhoto(picked.path);
       await deletePickedPhotoSourceFile(picked.path);
-      final ok = await cubit.uploadPhoto(bytes, mimeType);
+      if (!mounted) return;
+      final photo = await reviewPhoto(context, bytes, mimeType);
+      if (photo == null) return;
+      final ok = await cubit.uploadPhoto(photo.bytes, photo.mimeType);
       if (!ok) {
         messenger.showSnackBar(SnackBar(
             content:

@@ -326,11 +326,42 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
       selected = one == null ? <XFile>[] : [one];
     }
     if (selected.isEmpty || !mounted) return;
+    final fitting = selected.take(_maxRxPages - pages.length).toList();
+    final reviewed = <_RxPage>[];
+    for (var i = 0; i < fitting.length; i++) {
+      final page =
+          await _reviewPage(fitting[i], position: i + 1, total: fitting.length);
+      if (!mounted) return;
+      if (page != null) reviewed.add(page);
+    }
     setState(() {
-      for (final item in selected) {
-        if (pages.length < _maxRxPages) pages.add(_RxPage(item));
+      for (final page in reviewed) {
+        if (pages.length < _maxRxPages) pages.add(page);
       }
     });
+  }
+
+  /// Shows a picked page so it can be turned upright before it is listed
+  /// (product owner, 2026-12-23). A turned page replaces the picker's copy on
+  /// disk (the upload reads the type from the bytes); a skipped page's copy
+  /// is deleted.
+  Future<_RxPage?> _reviewPage(XFile file,
+      {bool fromFilePicker = false, int position = 1, int total = 1}) async {
+    final page = _RxPage(file, fromFilePicker: fromFilePicker);
+    final bytes = await File(file.path).readAsBytes();
+    if (!mounted) return null;
+    final png = bytes.length >= 4 && bytes[0] == 0x89 && bytes[1] == 0x50;
+    final photo = await reviewPhoto(
+        context, bytes, png ? 'image/png' : 'image/jpeg',
+        position: position, total: total);
+    if (photo == null) {
+      unawaited(_cleanupPage(page));
+      return null;
+    }
+    if (!identical(photo.bytes, bytes)) {
+      await File(file.path).writeAsBytes(photo.bytes, flush: true);
+    }
+    return page;
   }
 
   Future<void> pickFile() async {
@@ -340,10 +371,14 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
         withData: false);
     final path = selected?.files.single.path;
     if (path == null || !mounted) return;
+    var page = _RxPage(XFile(path), fromFilePicker: true);
+    if (!path.toLowerCase().endsWith('.pdf') && pages.length < _maxRxPages) {
+      final reviewed = await _reviewPage(XFile(path), fromFilePicker: true);
+      if (reviewed == null || !mounted) return;
+      page = reviewed;
+    }
     setState(() {
-      if (pages.length < _maxRxPages) {
-        pages.add(_RxPage(XFile(path), fromFilePicker: true));
-      }
+      if (pages.length < _maxRxPages) pages.add(page);
     });
   }
 

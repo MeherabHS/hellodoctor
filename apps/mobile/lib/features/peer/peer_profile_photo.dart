@@ -11,6 +11,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/widgets/person_photo.dart';
 import 'peer_repository.dart';
 import 'peer_ui.dart';
+import '../../core/widgets/photo_review.dart';
 
 /// The signed-in peer's saved photo, or [fallback] (their initials). Used by
 /// the Home header and the Profile card; both read the same in-memory entry,
@@ -56,9 +57,18 @@ class PeerProfilePhotoPicker extends StatefulWidget {
 class _PeerProfilePhotoPickerState extends State<PeerProfilePhotoPicker> {
   bool _saving = false;
 
+  /// The picked photo, after the person has checked it and turned it upright
+  /// if needed (product owner, 2026-12-23).
+  Future<(Uint8List, String)?> _pick(ImageSource source) async {
+    final picked = await _read(source);
+    if (picked == null || !mounted) return null;
+    final photo = await reviewPhoto(context, picked.$1, picked.$2);
+    return photo == null ? null : (photo.bytes, photo.mimeType);
+  }
+
   /// Camera or gallery; the picker's own copy is deleted once read so the
   /// photo is not left in a generic disk cache.
-  Future<(Uint8List, String)?> _pick(ImageSource source) async {
+  Future<(Uint8List, String)?> _read(ImageSource source) async {
     final file = await ImagePicker().pickImage(
         source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
     if (file == null) return null;

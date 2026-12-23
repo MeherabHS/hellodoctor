@@ -43,6 +43,7 @@ dependencies:
   # (pure Dart) and the app's private support directory for the files.
   cryptography: ^2.7.0
   path_provider: ^2.1.5
+  image: ^4.14.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

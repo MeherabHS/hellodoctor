@@ -1233,5 +1233,13 @@
   "profileNotLoadedYet": "Taarifa za akaunti yako bado hazijapakia. Angalia muunganisho wako kisha ujaribu tena.",
   "reminderUpcomingChannel": "Vikumbusho vinavyokuja",
   "reminderUpcomingTitle": "Kikumbusho kinakuja",
-  "reminderUpcomingBody": "Kitalia saa {time}"
+  "reminderUpcomingBody": "Kitalia saa {time}",
+  "photoReviewTitle": "Kagua picha yako",
+  "photoReviewCount": "Picha {position} kati ya {total}",
+  "photoReviewHint": "Zungusha picha hadi ikae wima, kisha uitumie.",
+  "photoReviewRotate": "Zungusha",
+  "photoReviewUse": "Tumia picha",
+  "photoReviewCancel": "Ghairi",
+  "photoReviewSkip": "Ruka picha hii",
+  "photoReviewError": "Picha hii haikuweza kuzungushwa. Tafadhali jaribu tena au chagua picha nyingine."
 }

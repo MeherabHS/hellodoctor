@@ -54,6 +54,11 @@ void main() {
     final error = StateError('synthetic render failure');
     FlutterError.onError!(
         FlutterErrorDetails(exception: error, stack: stack, silent: true));
+    // The upload is asynchronous: wait for it (up to 2 s under a loaded test
+    // run), then a little longer, so a second upload would still be seen.
+    for (var i = 0; i < 100 && sent.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(sent.length, 1);
     expect((sent.single.data as Map)['operation'], 'render');
