@@ -5301,6 +5301,44 @@ async fn test_chat_message_send_is_rate_limited(pool: PgPool) {
     );
 }
 
+// Bug audit backend 12 (2026-12-23): creating a doctor whose email, phone or
+// licence was already in use answered 500 from the unique index.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_admin_create_doctor_duplicates_get_a_conflict(pool: PgPool) {
+    let (app, _pool) = test_app(pool).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let payload = serde_json::json!({
+        "full_name": "Dr. Duplicate Check",
+        "email": "duplicate-doctor@example.test",
+        "license_number": "KMPDC #77155",
+        "primary_specialty": "Dermatology",
+        "experience_years": 6,
+        "current_hospital": "Nairobi Hospital",
+        "verified_phone": "0711229955"
+    });
+    let uri = "/api/v1/admin/doctors";
+    assert_eq!(
+        post(&app, uri, Some(&admin), &payload).await.status(),
+        StatusCode::CREATED
+    );
+    let fresh = [
+        ("email", "other-duplicate@example.test"),
+        ("verified_phone", "0711229966"),
+        ("license_number", "KMPDC #77166"),
+    ];
+    for (taken, _) in fresh {
+        // Only `taken` keeps its existing value; the other two are new.
+        let mut changed = payload.clone();
+        for (field, value) in fresh {
+            if field != taken {
+                changed[field] = serde_json::json!(value);
+            }
+        }
+        let status = post(&app, uri, Some(&admin), &changed).await.status();
+        assert_eq!(status, StatusCode::CONFLICT, "{taken} already in use");
+    }
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn test_admin_create_doctor_issues_temporary_password(pool: PgPool) {
     let (app, _pool) = test_app(pool).await;

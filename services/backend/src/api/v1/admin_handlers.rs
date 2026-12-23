@@ -697,6 +697,36 @@ pub async fn create_doctor(
     crate::domain::validation::validate_email(&payload.email)?;
     let phone = crate::domain::validation::normalize_kenya_phone_number(&payload.verified_phone)?;
 
+    // The same duplicate checks as self-service sign-up, so an email, phone
+    // or licence already in use is a clear 409 rather than a 500 from the
+    // unique index (bug audit backend 12).
+    let license = payload.license_number.trim().to_string();
+    let email = crate::domain::validation::normalize_email(&payload.email);
+    let duplicate_email = crate::repository::user_repo::find_by_email(&state.auth_db, &email)
+        .await?
+        .is_some();
+    if duplicate_email {
+        return Err(AppError::Conflict(
+            "An account with this email already exists.".into(),
+        ));
+    }
+    let duplicate_phone = crate::repository::user_repo::find_by_phone(&state.auth_db, &phone)
+        .await?
+        .is_some();
+    if duplicate_phone {
+        return Err(AppError::Conflict(
+            "An account with this phone number already exists.".into(),
+        ));
+    }
+    let duplicate_license = doctor_repo::find_by_license(&state.auth_db, &license)
+        .await?
+        .is_some();
+    if duplicate_license {
+        return Err(AppError::Conflict(
+            "A doctor with this KMPDC licence number already exists.".into(),
+        ));
+    }
+
     let active_count = crate::repository::user_repo::count_active(&state.auth_db).await?;
     if active_count as u32 >= state.config.max_active_users {
         return Err(AppError::CapacityLimitReached(
