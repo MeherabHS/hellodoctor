@@ -4073,6 +4073,45 @@ async fn test_completing_with_a_prescription_needs_a_page(pool: PgPool) {
     );
 }
 
+// Bug audit backend services S-7 (2026-12-23): a doctor rejected again after
+// resubmitting was only told the first time (the notification and the email
+// were keyed by the profile alone).
+#[sqlx::test(migrations = "./migrations")]
+async fn test_a_second_rejection_is_notified_again(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let reject = format!("/api/v1/admin/doctors/{}/reject", DOCTOR1_PROFILE_ID);
+    for round in 0..2 {
+        // Pending again, as after a resubmission.
+        sqlx::query(
+            "UPDATE doctor_profiles SET professional_verification_status='PENDING' WHERE id=$1",
+        )
+        .bind(uid(DOCTOR1_PROFILE_ID))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let note = serde_json::json!({ "note": format!("licence could not be checked ({round})") });
+        assert_eq!(
+            post(&app, &reject, Some(&admin), &note).await.status(),
+            StatusCode::OK
+        );
+    }
+    let notified: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notifications WHERE user_id=$1 AND type='REGISTRATION_REJECTED'",
+    )
+    .bind(uid(DOCTOR1_USER_ID))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(notified, 2);
+    let emails: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM email_outbox WHERE email_type='DOCTOR_REJECTED'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(emails, 2);
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn test_multi_prescription_intake_and_20_photo_limit(pool: PgPool) {
     let (app, _pool) = test_app(pool).await;
@@ -9222,10 +9261,13 @@ async fn test_registration_verification_notifications_are_exactly_once(pool: PgP
     // RLS-scoped to `app.current_user_id` — never set here, since there's no
     // authenticated session in play) so the count reflects the real table
     // contents rather than being silently filtered to zero rows.
+    // One rejection sent twice (a retry): the same review id.
+    let review = Uuid::new_v4();
     hellodoctor_backend::services::NotificationService::notify_registration_rejected(
         &mut state.db.acquire().await.unwrap(),
         UserId::from(uid(DOCTOR1_USER_ID)),
         uid(DOCTOR1_PROFILE_ID),
+        review,
     )
     .await
     .unwrap();
@@ -9233,6 +9275,7 @@ async fn test_registration_verification_notifications_are_exactly_once(pool: PgP
         &mut state.db.acquire().await.unwrap(),
         UserId::from(uid(DOCTOR1_USER_ID)),
         uid(DOCTOR1_PROFILE_ID),
+        review,
     )
     .await
     .unwrap();

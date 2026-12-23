@@ -435,10 +435,14 @@ impl NotificationService {
         Ok(())
     }
 
+    /// `review_id` is this rejection's own id: a doctor can be rejected
+    /// again after resubmitting, and each rejection is notified (bug audit
+    /// backend services S-7).
     pub async fn notify_registration_rejected(
         conn: &mut sqlx::PgConnection,
         doctor_user_id: UserId,
         doctor_profile_id: Uuid,
+        review_id: Uuid,
     ) -> Result<(), sqlx::Error> {
         let language = Self::user_language(&mut *conn, doctor_user_id).await?;
         let (title, body) = Self::render(
@@ -460,7 +464,7 @@ impl NotificationService {
             Some("DOCTOR_PROFILE"),
             Some(doctor_profile_id),
             None,
-            &format!("registration-rejected:{doctor_profile_id}"),
+            &format!("registration-rejected:{doctor_profile_id}:{review_id}"),
             None,
         )
         .await?;

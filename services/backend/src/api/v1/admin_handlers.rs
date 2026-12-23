@@ -1530,6 +1530,9 @@ async fn review_doctor_professional_registration(
         ));
     }
     let verified = status == ProfessionalVerificationStatus::Verified;
+    // This review's own id, in its notification and email keys: a doctor can
+    // be rejected again after resubmitting (bug audit backend services S-7).
+    let review_id = Uuid::new_v4();
     if verified {
         crate::services::NotificationService::notify_registration_verified(
             &mut tx,
@@ -1548,6 +1551,7 @@ async fn review_doctor_professional_registration(
             &mut tx,
             doc.user_id,
             id.into_inner(),
+            review_id,
         )
         .await?;
     }
@@ -1575,7 +1579,7 @@ async fn review_doctor_professional_registration(
         } else {
             (
                 "DOCTOR_REJECTED",
-                format!("doctor-rejected:{}", id.into_inner()),
+                format!("doctor-rejected:{}:{review_id}", id.into_inner()),
             )
         };
         let outbox_id = Uuid::new_v4();
