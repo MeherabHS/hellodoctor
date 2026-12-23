@@ -34,6 +34,7 @@ pub async fn auth_middleware(
         .unwrap_or_else(|| request.uri().clone());
     let authentication = match authenticate(&state, &request) {
         Ok((ctx, family)) => {
+            crate::api::middleware::request_context::bind_token_user(ctx.user_id.into_inner());
             let cost = crate::admission::classify(&proof_method, proof_uri.path());
             let limit = match cost {
                 crate::admission::Cost::Consultation => 240,

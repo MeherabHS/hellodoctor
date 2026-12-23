@@ -697,3 +697,7 @@ The App Errors & Incidents page no longer offers "Simulate failure"; Admin Web h
 ## Email pictures (2026-12-23)
 
 `GET /api/v1/email-assets/{name}`, no sign-in: the pictures transactional emails show (`email-logo.png`, `email-beads.png` and the `hero-*.png` header pictures). Built into the backend from a fixed list of names; `image/png` with `Cache-Control: public, max-age=604800`; any other name is a 404. Production sets `EMAIL_ASSET_BASE_URL=https://<API_HOST>/api/v1/email-assets`.
+
+## Incident log origin (2026-12-23)
+
+An incident for a refused request records the app that sent it (`client_context`: `client` from the allowlisted `x-client-type`, `build_number` from `x-client-build`, `source: "request"`) and, when the access token's signature verified, the account it named (`impacted_user_id`). `GET /api/v1/admin/system-errors` adds `impacted_accounts`: `{ "<user id>": { "role": "PATIENT" | "DOCTOR" | "PEER", "name": "<profile name>" } }`, read under the Admin's own row security (an account it may not see is left out). A request with no token, and a lock on one account after wrong passwords, are not incidents. Uploaded photos are turned upright from their EXIF orientation before the metadata is stripped.

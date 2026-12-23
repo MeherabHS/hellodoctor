@@ -1758,6 +1758,12 @@ pub async fn list_system_errors(
         subsystem: q.subsystem,
     };
     let items = system_error_repo::list(&mut *tx, &filter, page_size, offset).await?;
+    // Which account each incident was for (product owner, 2026-12-23).
+    let impacted: Vec<Uuid> = items
+        .iter()
+        .filter_map(|item| item.impacted_user_id.map(|id| id.into_inner()))
+        .collect();
+    let accounts = system_error_repo::impacted_accounts(&mut *tx, &impacted).await?;
     let total = system_error_repo::count(&mut *tx, &filter).await?;
     let open_count = system_error_repo::count_open(&mut *tx).await?;
     let open_critical_count = system_error_repo::count_open_critical(&mut *tx).await?;
@@ -1776,6 +1782,7 @@ pub async fn list_system_errors(
             "open_count": open_count,
             "open_critical_count": open_critical_count,
             "summary": summary,
+            "impacted_accounts": accounts,
         }),
     }))
 }

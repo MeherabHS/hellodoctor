@@ -128,6 +128,11 @@ pub async fn middleware(request: Request, next: Next) -> Response {
     )
     .with_http_status(status)
     .with_endpoint(endpoint.clone());
+    // The app that sent the request and the account its verified token named
+    // (product owner, 2026-12-23).
+    let (user, client) = crate::api::middleware::request_context::incident_origin();
+    event.impacted_user_id = user;
+    event.client_context = client;
     event.fingerprint_context = Some(endpoint);
     // The Admin incident log only: a refused request adds no
     // CONSULTATION_REQUEST_FAILED reference to the consultation trace (stored

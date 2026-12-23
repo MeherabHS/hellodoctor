@@ -28,6 +28,7 @@ import {
   CommandTelemetry,
   PendingDoctorVerification,
   ComplianceAlert,
+  IncidentAccount,
   SystemErrorLog,
 } from '@/lib/api';
 import { backendDocToStoreItem, backendPatientToStoreItem, backendGrievanceToStoreItem } from './adminProjection';
@@ -56,7 +57,32 @@ export function clientReporterRole(client: string | undefined): string {
   }
 }
 
-export function backendSystemErrorToStoreItem(log: SystemErrorLog): AppErrorLogItem {
+/** The app an incident came from, by name (product owner, 2026-12-23). */
+export function clientAppName(client: string | undefined): string {
+  switch (client) {
+    case 'PATIENT_FLUTTER': return tr('extra.appPatient');
+    case 'DOCTOR_FLUTTER': return tr('extra.appCare');
+    case 'DOCTOR_WEB': return tr('extra.appDoctorWeb');
+    case 'ADMIN_WEB': return tr('extra.appAdminWeb');
+    default: return client || tr('extra.notCaptured');
+  }
+}
+
+function accountRole(role: string): string {
+  switch (role) {
+    case 'PATIENT': return tr('ui.patient');
+    case 'DOCTOR': return tr('ui.doctor');
+    case 'PEER': return tr('ui.peerNavigator');
+    default: return role;
+  }
+}
+
+export function backendSystemErrorToStoreItem(log: SystemErrorLog, accounts?: Record<string, IncidentAccount>): AppErrorLogItem {
+  const account = log.impacted_user_id ? accounts?.[log.impacted_user_id] : undefined;
+  const client = log.client_context;
+  const appVersion = client?.app_version
+    ? `${client.app_version} (build ${client.build_number})`
+    : client?.build_number ? tr('extra.buildOnly', { build: client.build_number }) : tr('extra.notCaptured');
   return {
     id: log.id,
     traceId: log.trace_id,
@@ -65,14 +91,14 @@ export function backendSystemErrorToStoreItem(log: SystemErrorLog): AppErrorLogI
     relativeTime: log.occurrence_count > 1 ? `${log.occurrence_count}x, last ${new Date(log.last_seen_at).toLocaleString()}` : tr('extra.live'),
     user: {
       id: log.impacted_user_id || 'USR-SYS',
-      name: log.impacted_user_id ? tr('extra.userShort', { id: log.impacted_user_id.slice(0, 8) }) : tr('extra.systemUnauthenticated'),
+      name: account?.name || (log.impacted_user_id ? tr('extra.userShort', { id: log.impacted_user_id.slice(0, 8) }) : tr('extra.systemUnauthenticated')),
       ageGender: 'N/A',
-      role: clientReporterRole(log.client_context?.client),
+      role: account ? accountRole(account.role) : clientReporterRole(log.client_context?.client),
       phone: tr('ui2.notProvided'),
       avatar: log.impacted_user_id ? 'U' : 'SYS',
       avatarBg: log.impacted_user_id ? '#2563EB' : '#059669',
-      device: log.client_context ? `${log.client_context.client} / ${log.client_context.platform}` : 'Core Backend Cluster',
-      appVersion: log.client_context ? `${log.client_context.app_version} (build ${log.client_context.build_number})` : tr('extra.notCaptured'),
+      device: client ? [clientAppName(client.client), client.platform].filter(Boolean).join(' / ') : 'Core Backend Cluster',
+      appVersion,
       network: tr('extra.notCaptured'),
       ip: tr('extra.notCaptured'),
     },
@@ -80,7 +106,7 @@ export function backendSystemErrorToStoreItem(log: SystemErrorLog): AppErrorLogI
     subsystem: log.subsystem,
     component: log.component,
     actionAttempted: log.action_attempted,
-    failedPart: log.client_context ? `${log.client_context.screen} / ${log.client_context.operation}` : log.endpoint || log.subsystem,
+    failedPart: client?.screen ? `${client.screen} / ${client.operation}` : log.endpoint || log.subsystem,
     errorCode: log.error_code || log.status,
     errorMessage: log.error_message + (log.client_context?.source === 'deferred_startup_report' ? ' Deferred startup report; associated doctor is the uploader.' : '') + (typeof log.client_context?.startup_reference === 'string' ? ` Startup reference: ${log.client_context.startup_reference}` : ''),
     stackTrace: log.stack_trace || '(no source-code location was captured for this incident)',
@@ -156,7 +182,7 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
   // any other consumer of the logs feed) accurate everywhere, matching the
   // backend's own system_error_logs state rather than whatever page the
   // admin last happened to visit.
-  jobs.push(async()=>{const feed=await getSystemErrors();if(current())cbRef.current.onLogsUpdate(feed.items.map(backendSystemErrorToStoreItem),parseIncidentSummary(feed.summary));});
+  jobs.push(async()=>{const feed=await getSystemErrors();if(current())cbRef.current.onLogsUpdate(feed.items.map((log) => backendSystemErrorToStoreItem(log, feed.impacted_accounts)),parseIncidentSummary(feed.summary));});
   // Unconditional, same reasoning: the sidebar's grievance and Operations
   // badges are on every page (bug audit AW-8: they stayed empty until the
   // Grievances page was opened).

@@ -178,6 +178,33 @@ pub async fn acknowledge<'e, E: PgExecutor<'e>>(
     Ok(())
 }
 
+/// The accounts behind `user_ids`, named the way the Admin console already
+/// shows them (role and profile name), read under the caller's own row
+/// security: an account it may not see is left out (product owner,
+/// 2026-12-23: the incident log shows which account a request was for).
+pub async fn impacted_accounts<'e, E: PgExecutor<'e>>(
+    executor: E,
+    user_ids: &[Uuid],
+) -> Result<serde_json::Map<String, serde_json::Value>, sqlx::Error> {
+    let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT user_id, 'PATIENT', full_name FROM patient_profiles \
+         WHERE user_id = ANY($1) AND guardian_patient_id IS NULL \
+         UNION ALL SELECT user_id, 'DOCTOR', full_name FROM doctor_profiles \
+         WHERE user_id = ANY($1) \
+         UNION ALL SELECT user_id, 'PEER', full_name FROM peer_profiles \
+         WHERE user_id = ANY($1)",
+    )
+    .bind(user_ids)
+    .fetch_all(executor)
+    .await?;
+    let mut accounts = serde_json::Map::new();
+    for (user_id, role, name) in rows {
+        let account = serde_json::json!({ "role": role, "name": name });
+        accounts.insert(user_id.to_string(), account);
+    }
+    Ok(accounts)
+}
+
 pub async fn resolve<'e, E: PgExecutor<'e>>(
     executor: E,
     id: Uuid,

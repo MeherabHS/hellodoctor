@@ -246,6 +246,56 @@ async fn a_request_without_a_token_is_not_an_incident(pool: PgPool) {
     );
 }
 
+/// Product owner (2026-12-23): an incident for a refused request names the app
+/// that sent it and the account its validly signed token belonged to, and the
+/// Admin list shows that account the way the console already names it.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_refused_request_names_its_app_and_account(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let token = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    sqlx::query("UPDATE auth_sessions SET revoked_at = NOW() WHERE token_family_id = $1")
+        .bind(uid(PATIENT_USER_ID))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut request = Request::builder()
+        .method("GET")
+        .uri("/api/v1/patients/me")
+        .header("Authorization", format!("Bearer {token}"))
+        .header("x-client-type", "PATIENT_FLUTTER")
+        .header("x-client-build", "1019")
+        .body(Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    settle().await;
+    let row: (Option<Uuid>, Option<serde_json::Value>) = sqlx::query_as(
+        "SELECT impacted_user_id, client_context FROM system_error_logs WHERE endpoint = $1",
+    )
+    .bind("GET /api/v1/patients/me")
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(row.0, Some(uid(PATIENT_USER_ID)));
+    let client = row.1.expect("the app is recorded");
+    assert_eq!(client["client"], "PATIENT_FLUTTER");
+    assert_eq!(client["build_number"], "1019");
+
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let res = get(&app, "/api/v1/admin/system-errors", Some(&admin)).await;
+    let list = json_body(res).await;
+    let account = &list["data"]["impacted_accounts"][PATIENT_USER_ID];
+    assert_eq!(account["role"], "PATIENT", "{list}");
+    assert!(
+        account["name"].as_str().is_some_and(|n| !n.is_empty()),
+        "{account}"
+    );
+}
+
 /// Phase 8 item 10: reuse of a rotated refresh token is an Admin alert (ERROR
 /// under SECURITY, on the notification feed), recorded once for the request.
 #[sqlx::test(migrations = "./migrations")]

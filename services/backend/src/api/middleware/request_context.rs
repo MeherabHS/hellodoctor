@@ -38,6 +38,37 @@ pub struct RequestEvidence {
     pub appointment: Option<Uuid>,
     pub conversation: Option<Uuid>,
     pub retention_days: u32,
+    /// The account a validly signed access token names; see
+    /// [`bind_token_user`].
+    pub token_user: Option<Uuid>,
+}
+/// Records the account a validly signed access token names, before the
+/// session and device-proof checks, so an incident for a refused request can
+/// name the account it affected (product owner, 2026-12-23). Only ever called
+/// after the token's signature verified; a forged token names no one.
+pub fn bind_token_user(user_id: Uuid) {
+    if let Some(context) = current() {
+        if let Ok(mut evidence) = context.evidence.lock() {
+            evidence.token_user = Some(user_id);
+        }
+    }
+}
+/// Where an incident's request came from: the account a verified token named
+/// and the app that sent it (the allowlisted `x-client-type` and its build).
+pub fn incident_origin() -> (Option<Uuid>, Option<serde_json::Value>) {
+    let Some(context) = current() else {
+        return (None, None);
+    };
+    let user = context.evidence.lock().ok().and_then(|e| e.token_user);
+    let mut client = None;
+    if let Some(app) = context.client_type {
+        client = Some(serde_json::json!({
+            "client": app,
+            "build_number": context.client_build,
+            "source": "request",
+        }));
+    }
+    (user, client)
 }
 pub fn bind_actor(actor: &AuthContext, retention_days: u32) {
     if let Some(context) = current() {
