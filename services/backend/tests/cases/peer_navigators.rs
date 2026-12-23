@@ -2620,3 +2620,21 @@ async fn peer_chat_photo_uploads_respect_the_in_flight_limit(pool: PgPool) {
     .await;
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
 }
+
+// Bug audit backend 11 (2026-12-23): two overlapping slots created at once
+// passed the overlap check together, and the database refusal of the second
+// was answered 500.
+#[sqlx::test(migrations = "./migrations")]
+async fn overlapping_slots_created_at_once_get_a_conflict(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let (peer, _peer_id, _) =
+        approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220081", 0).await;
+    let slot = serde_json::json!({"start_time": in_minutes(180)});
+    let (one, two) = tokio::join!(
+        post(&app, "/api/v1/peer/slots", Some(&peer), &slot),
+        post(&app, "/api/v1/peer/slots", Some(&peer), &slot)
+    );
+    let mut statuses = [one.status().as_u16(), two.status().as_u16()];
+    statuses.sort();
+    assert_eq!(statuses, [201, 409]);
+}
