@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -30,10 +31,12 @@ class _FakeRepo extends BookingRepository {
   Object? removeError;
   final sentBatches = <int>[];
   int failOnBatch = -1;
+  Completer<void>? hold;
 
   @override
   Future<int> uploadIntake(
       String appointmentId, List<Map<String, String>> files) async {
+    if (hold != null) await hold!.future;
     if (sentBatches.length == failOnBatch) {
       failOnBatch = -1;
       throw const ApiException(409, 'Upload failed.');
@@ -226,6 +229,55 @@ void main() {
     await tester.tap(send);
     await tester.pumpAndSettle();
     expect(repo.sentBatches, [2, 1]);
+    expect(find.text('Records attached successfully.'), findsOneWidget);
+  });
+
+  // F7 (bug audit 2026-12-22): files could still be added while an upload
+  // was running, so what was uploaded could differ from what was listed.
+  testWidgets('no file can be added while an upload runs', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('intake_lock');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final path = (File('${dir.path}/page.jpg')
+          ..writeAsBytesSync(List<int>.filled(1024, 1)))
+        .path;
+    var picks = 0;
+    const channel = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'pickMultiImage') return null;
+      picks++;
+      return [path];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final repo = _FakeRepo(
+        const IntakeUploads(editable: true, documents: <IntakeUploadDto>[]))
+      ..hold = Completer<void>();
+    await tester.pumpWidget(_host(repo));
+    await tester.pumpAndSettle();
+    final gallery = find.text('Upload Prescription or Test Images (1 to 20)');
+    await tester.runAsync(() async {
+      await tester.tap(gallery);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pumpAndSettle();
+    expect(picks, 1);
+
+    final send = find.text('Attach & Continue →');
+    await tester.ensureVisible(send);
+    await tester.tap(send);
+    await tester.pump();
+    // Uploading: the gallery tile does nothing.
+    await tester.ensureVisible(gallery);
+    await tester.pump();
+    await tester.tap(gallery, warnIfMissed: false);
+    await tester.pump();
+    expect(picks, 1);
+
+    repo.hold!.complete();
+    await tester.pumpAndSettle();
     expect(find.text('Records attached successfully.'), findsOneWidget);
   });
 }
