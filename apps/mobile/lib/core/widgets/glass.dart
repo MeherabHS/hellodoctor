@@ -52,7 +52,11 @@ class GlassCard extends StatelessWidget {
   static BoxDecoration decoration(BuildContext context,
       {double radius = 22, bool hero = false, Color? tint, Color? line}) {
     final g = context.glass;
-    final base = tint ?? (hero ? g.hero : g.card);
+    // A tint colours the glass instead of replacing it: a thin tint on its own
+    // fades from the white sheen through a muddy band.
+    final base = tint == null
+        ? (hero ? g.hero : g.card)
+        : Color.alphaBlend(tint, g.card);
     return BoxDecoration(
       borderRadius: BorderRadius.circular(radius),
       // The light catching the top of the glass.

@@ -117,7 +117,12 @@ class _ChatListState extends State<ChatListPage> {
                             padding: EdgeInsets.symmetric(horizontal: 14)))
                   ])
                 : s.error != null && s.chats.isEmpty
-                    ? ErrorPanel(s.error!, onRetry: cubit.refreshChats)
+                    ? Column(children: [
+                        header(),
+                        Expanded(
+                            child: ErrorPanel(s.error!,
+                                onRetry: cubit.refreshChats))
+                      ])
                     : RefreshIndicator(
                         onRefresh: cubit.refreshChats,
                         child: ListView(
@@ -1054,20 +1059,22 @@ class _ChatTopBar extends StatelessWidget {
         decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: c.glass.cardLine))),
         child: Row(children: [
-          Pressable(
-              scale: .92,
-              child: InkWell(
-                  onTap: () => Navigator.pop(c),
-                  borderRadius: BorderRadius.circular(11),
-                  child: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                          color: c.glass.capsule,
-                          borderRadius: BorderRadius.circular(11),
-                          border: Border.all(color: c.glass.capsuleLine)),
-                      alignment: Alignment.center,
-                      child: const Icon(Icons.arrow_back, size: 18)))),
+          Tooltip(
+              message: 'Back',
+              child: Pressable(
+                  scale: .92,
+                  child: InkWell(
+                      onTap: () => Navigator.pop(c),
+                      borderRadius: BorderRadius.circular(11),
+                      child: Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                              color: c.glass.capsule,
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(color: c.glass.capsuleLine)),
+                          alignment: Alignment.center,
+                          child: const Icon(Icons.arrow_back, size: 20))))),
           const SizedBox(width: 8),
           PersonPhoto(
               api: c.read<DoctorCubit>().repo.api,

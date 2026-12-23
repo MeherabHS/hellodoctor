@@ -94,8 +94,8 @@ void main() {
     expect(find.byType(ScannerPage), findsOneWidget);
     // The scanner opens on the capture step for this consultation.
     expect(find.text('Gap Audit Tester'), findsWidgets);
-    expect(find.text('Step 2 of 2 • Add the prescription photos'),
-        findsOneWidget);
+    expect(
+        find.text('Step 2 of 2 • Add the prescription photos'), findsOneWidget);
   });
 
   testWidgets('an older consultation does not offer it', (tester) async {

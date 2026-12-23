@@ -16,6 +16,7 @@ import 'package:hellodoctor_mobile/features/notifications/notification_repositor
 import 'package:image/image.dart' as img;
 
 import 'doctor_cubit_test.dart' show StubDoctorRepository;
+import 'hold.dart';
 
 // Product-owner rules, 2026-11-13: ending a video call requires a recorded
 // prescription decision; "no Rx" is Follow-up or an explained Other reason;
@@ -61,7 +62,18 @@ class _Repo extends StubDoctorRepository {
                   lifecycle: 'COMPLETED',
                   clinicalOutcome: 'COMPLETED_NO_RX')
             ]
-          : super.queue(limit: limit, offset: offset);
+          : [listed ?? _apt()];
+
+  /// What the server lists for a1; the consultation under way by default.
+  AppointmentDto? listed;
+
+  /// Tries that "end call" fails for want of a connection, and those made.
+  int endCallFails = 0, endCalls = 0;
+  @override
+  Future<void> endCall(String id) async {
+    endCalls++;
+    if (endCallFails-- > 0) throw const ApiException(null, 'No connection.');
+  }
 
   @override
   Future<Json> complete(String id, String outcome) async {
@@ -228,7 +240,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(noRxFollowUpReason).last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Continue'));
+    await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(repo.noRx['a1'], noRxFollowUpReason);
     expect(find.byType(CallCloseOutPage), findsNothing);
@@ -247,7 +259,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(noRxFollowUpReason).last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Continue'));
+    await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(find.byType(CallCloseOutPage), findsNothing);
     expect(find.text('origin'), findsOneWidget);
@@ -259,20 +271,22 @@ void main() {
     final repo = await _pump(tester, CallCloseOutPage(appointment: _apt()));
     await tester.tap(find.text('No prescription needed'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Continue'));
+    await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(find.text('Select a reason.'), findsOneWidget);
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Other reason').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Continue'));
+    await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(find.text('Please explain the reason.'), findsOneWidget);
     expect(repo.noRx, isEmpty);
     await tester.enterText(
-        find.byType(TextField), 'Patient already on effective treatment');
-    await tester.tap(find.text('Continue'));
+        find.descendant(
+            of: find.byType(AlertDialog), matching: find.byType(TextField)),
+        'Patient already on effective treatment');
+    await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(repo.noRx['a1'], 'Patient already on effective treatment');
     expect(find.byType(CallCloseOutPage), findsNothing);
@@ -281,7 +295,7 @@ void main() {
   testWidgets('there is no refer or escalate outcome', (tester) async {
     await _pump(tester, CallCloseOutPage(appointment: _apt()));
     expect(find.text('Refer or escalate'), findsNothing);
-    expect(find.text('Dispatch prescription'), findsOneWidget);
+    expect(find.text('Dispatch Prescription to Patient'), findsOneWidget);
     expect(find.text('No prescription needed'), findsOneWidget);
   });
 
@@ -308,7 +322,8 @@ void main() {
     expect(find.text('1/5 pages'), findsOneWidget,
         reason: 'the page is listed');
     await tester.tap(find.text('Dispatch Prescription to Patient'));
-    await tester.pump(); // sending: the page upload is under way
+    await holdToConfirm(tester);
+    // Sending: the page upload is under way.
     await tester.tap(find.byTooltip('Back'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -442,6 +457,7 @@ void main() {
     expect(find.byKey(const ValueKey('rx-on-server')), findsOneWidget);
     expect(find.textContaining('2 pages are already sent'), findsOneWidget);
     await tester.tap(find.text('Finish Dispatch'));
+    await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(repo.uploads, 0);
     expect(repo.completed['a1'], 'COMPLETED_WITH_RX');
@@ -452,6 +468,7 @@ void main() {
         serverPages: 1);
     repo.refuseComplete = true;
     await tester.tap(find.text('Finish Dispatch'));
+    await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(find.text('Prescription Submitted!'), findsNothing);
     expect(find.byType(SuccessTick), findsNothing);

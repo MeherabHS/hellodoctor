@@ -111,7 +111,9 @@ class _ProfileState extends State<ProfilePage> {
     return Scaffold(
         appBar: AppBar(title: const Text('Profile & Settings'), actions: [
           IconButton(
-              onPressed: () => c.read<AuthCubit>().logout(),
+              tooltip: 'Log out',
+              onPressed: () =>
+                  confirmSignOut(c, () => c.read<AuthCubit>().logout()),
               icon: const Icon(Icons.logout))
         ]),
         body: ListView(padding: const EdgeInsets.all(18), children: [

@@ -420,13 +420,13 @@ class _EncounterHistoryState extends State<EncounterHistoryPage> {
                   if (data['chief_complaint'] != null)
                     Appear(
                         index: 1,
-                        child: _EncounterHistoryNote('Presenting concern',
-                            '${data['chief_complaint']}')),
+                        child: _EncounterHistoryNote(
+                            'Reason for Visit', '${data['chief_complaint']}')),
                   if (data['clinical_notes'] != null)
                     Appear(
                         index: 2,
-                        child: _EncounterHistoryNote(
-                            'Clinical notes', '${data['clinical_notes']}')),
+                        child: _EncounterHistoryNote('Patient’s intake note',
+                            '${data['clinical_notes']}')),
                   const SizedBox(height: 16),
                   Appear(
                       index: 3,
@@ -492,11 +492,15 @@ class _EncounterHistoryState extends State<EncounterHistoryPage> {
                             child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  for (final doc in documents)
-                                    DocumentButton(
-                                        appointmentId: widget.appointment.id,
-                                        documentId: doc.id,
-                                        mimeType: doc.mimeType)
+                                  for (final (i, doc) in documents.indexed)
+                                    Padding(
+                                        padding: const EdgeInsets.all(4),
+                                        child: DocumentButton(
+                                            title: 'Document ${i + 1}',
+                                            appointmentId:
+                                                widget.appointment.id,
+                                            documentId: doc.id,
+                                            mimeType: doc.mimeType))
                                 ]))),
                   _previousSection(),
                 ]);

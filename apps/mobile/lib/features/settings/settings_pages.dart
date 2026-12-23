@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -42,7 +43,8 @@ class SecuritySettingsPage extends StatelessWidget {
                               height: 1.4, color: context.care.textSub)),
                       const SizedBox(height: 20),
                       FilledButton(
-                          onPressed: () => context.read<AuthCubit>().logout(),
+                          onPressed: () => confirmSignOut(context,
+                              () => context.read<AuthCubit>().logout()),
                           child: const Text('Log out')),
                     ]))),
       ]));

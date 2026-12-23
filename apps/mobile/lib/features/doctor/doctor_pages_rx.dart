@@ -202,10 +202,35 @@ String rxBlockedReason(AppointmentDto a) {
           : 'A prescription for $who can be sent once the consultation has started.';
 }
 
+/// What the page right after a video call adds to the prescription step (see
+/// [CallCloseOutPage]): the other ways to close the consultation.
+class RxAfterCall {
+  const RxAfterCall(
+      {required this.busy,
+      required this.onNoRx,
+      required this.onRejoin,
+      required this.onAlreadyDecided});
+
+  /// One of the other ways is being recorded.
+  final bool busy;
+  final VoidCallback onNoRx, onRejoin;
+
+  /// The server turned out to hold a decision from elsewhere.
+  final VoidCallback onAlreadyDecided;
+}
+
 class ScannerPage extends StatefulWidget {
   const ScannerPage(
-      {super.key, this.initialAppointment, this.closeOnDispatch = false});
+      {super.key,
+      this.initialAppointment,
+      this.closeOnDispatch = false,
+      this.afterCall});
   final AppointmentDto? initialAppointment;
+
+  /// Set on the page after a video call, where the doctor sends the
+  /// prescription directly (product owner, 2026-12-24). There is no patient
+  /// to choose and no way out without a decision.
+  final RxAfterCall? afterCall;
 
   /// Pops with `true` after a successful dispatch (used by the post-call
   /// close-out, which then closes too).
@@ -234,6 +259,9 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
   /// being photographed again (bug audit Care H2).
   int _onServer = 0;
 
+  /// How many pages the doctor last confirmed sending.
+  int? _confirmedPages;
+
   /// Asks the server what is already uploaded for [a]; best effort.
   Future<void> _loadServerPages(AppointmentDto a) async {
     try {
@@ -248,6 +276,7 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
   void _open(AppointmentDto a) {
     appointment = a;
     _onServer = 0;
+    _confirmedPages = null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_loadServerPages(a));
     });
@@ -257,7 +286,12 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     final initial = widget.initialAppointment;
-    if (initial != null && !rxDispatchAllowed(initial)) {
+    if (initial != null && widget.afterCall != null) {
+      // The list was last read before the call: ask again, and let the server
+      // decide, instead of refusing on what it said then.
+      _open(initial);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _readAfterCall());
+    } else if (initial != null && !rxDispatchAllowed(initial)) {
       decidedNotice = true;
       _ineligibleReason = rxBlockedReason(initial);
     } else if (initial != null) {
@@ -274,8 +308,43 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
   void _refresh() {
     if (!mounted) return;
     setState(() {});
-    if (appointment == null && !dispatching) {
+    if (widget.afterCall != null) {
+      unawaited(_readAfterCall());
+    } else if (appointment == null && !dispatching) {
       context.read<DoctorCubit>().loadQueue();
+    }
+  }
+
+  /// Whether the server's view after the call has been read.
+  bool _readSinceCall = false;
+
+  /// The consultation as the server sees it now that the call is over. A
+  /// decision recorded elsewhere closes the page: nothing is left to do here,
+  /// and it could not be left otherwise.
+  Future<void> _readAfterCall() async {
+    if (!mounted || dispatching) return;
+    final cubit = context.read<DoctorCubit>();
+    await cubit.loadQueue();
+    final s = cubit.state;
+    if (!mounted ||
+        dispatching ||
+        appointment == null ||
+        _dispatched.contains(appointment!.id) ||
+        s.refreshing ||
+        s.offline ||
+        s.error != null) {
+      return;
+    }
+    for (final a in s.queue.whereType<AppointmentDto>()) {
+      if (a.id != appointment!.id) continue;
+      if (a.rxDecided && !widget.afterCall!.busy) {
+        widget.afterCall!.onAlreadyDecided();
+        return;
+      }
+      setState(() {
+        appointment = a;
+        _readSinceCall = true;
+      });
     }
   }
 
@@ -442,6 +511,20 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
           context, 'Select the consultation this prescription belongs to.');
       return;
     }
+    // Final once sent, so it is asked and held (2026-12-24); not again when
+    // the same pages are only being retried.
+    final count = _onServer + pages.length;
+    if (_confirmedPages != count) {
+      final send = await confirmByHold(context,
+          title: 'Send this prescription?',
+          message:
+              '${count == 1 ? '1 page goes' : '$count pages go'} to ${appointment!.patientName ?? 'the patient'}. Once sent, it is final and cannot be changed.',
+          holdLabel: 'Hold to send',
+          icon: Icons.send_outlined,
+          cancelLabel: 'Not yet');
+      if (!send || !mounted || dispatching) return;
+      _confirmedPages = count;
+    }
     setState(() => dispatching = true);
     final doctorCubit = context.read<DoctorCubit>();
     var sealed = false;
@@ -452,23 +535,30 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
       for (final page in pages) {
         if (page.status != _PageStatus.done) await _uploadPage(page);
       }
-      if (!mounted || pages.any((p) => p.status != _PageStatus.done)) return;
-      // Every page is on the server: dispatching completes a live
-      // consultation as COMPLETED_WITH_RX, after which the server refuses
-      // further pages. (A late Rx for an already-completed consultation
-      // keeps that consultation's recorded outcome.) Completion is
-      // idempotent, so "Finish dispatch" can safely retry it.
-      final a = appointment!;
-      if (a.status != 'COMPLETED') {
-        await doctorCubit.repo.complete(a.id, 'COMPLETED_WITH_RX');
+      if (!mounted) return;
+      if (pages.every((p) => p.status == _PageStatus.done)) {
+        // Every page is on the server: dispatching completes a live
+        // consultation as COMPLETED_WITH_RX, after which the server refuses
+        // further pages. (A late Rx for an already-completed consultation
+        // keeps that consultation's recorded outcome.) Completion is
+        // idempotent, so "Finish dispatch" can safely retry it.
+        final a = appointment!;
+        if (a.status != 'COMPLETED') {
+          await doctorCubit.repo.complete(a.id, 'COMPLETED_WITH_RX');
+        }
+        sealed = true;
       }
-      sealed = true;
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {
       if (mounted) setState(() => dispatching = false);
     }
-    if (sealed && mounted) await _finishDispatch(doctorCubit);
+    if (sealed && mounted) {
+      await _finishDispatch(doctorCubit);
+    } else if (widget.afterCall != null) {
+      // Perhaps refused because a decision was recorded elsewhere.
+      await _readAfterCall();
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -507,6 +597,11 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     if (_sending) {
       showMessage(context,
           'Sending the prescription. Stay on this screen until it finishes.');
+      return;
+    }
+    if (widget.afterCall != null) {
+      showMessage(context,
+          'Record the prescription decision before leaving this consultation.');
       return;
     }
     if (_partlySent) {
@@ -569,7 +664,9 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
       _dispatched.add(a.id);
       pages.clear();
       notes.clear();
-      appointment = null;
+      _onServer = 0;
+      // After a call the page stays as it is behind the receipt, then closes.
+      if (widget.afterCall == null) appointment = null;
       _candidateId = null;
       decidedNotice = false;
     });
@@ -636,7 +733,10 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     return PopScope(
         // From the capture step, back returns to the picker (unless the
         // screen was opened for this one consultation).
-        canPop: !_sending && !_partlySent && (!onCapture || _openedForOne),
+        canPop: widget.afterCall == null &&
+            !_sending &&
+            !_partlySent &&
+            (!onCapture || _openedForOne),
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) unawaited(_leaveCapture());
         },
@@ -644,22 +744,33 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
             bottom: false,
             child: Scaffold(
                 body: Column(children: [
-                  _RxHeader(onCapture ? 'Prescription' : 'Prescriptions',
-                      back: onCapture || Navigator.canPop(c),
+                  _RxHeader(
+                      widget.afterCall != null
+                          ? 'Close consultation'
+                          : onCapture
+                              ? 'Prescription'
+                              : 'Prescriptions',
+                      back: widget.afterCall == null &&
+                          (onCapture || Navigator.canPop(c)),
                       actions: [
-                        ..._notificationBellActions(c),
+                        // Nothing here leads away before a decision.
+                        if (widget.afterCall == null)
+                          ..._notificationBellActions(c),
                         if (!onCapture)
                           IconButton(
                               tooltip: 'Past prescriptions',
                               onPressed: () => _openPast(c),
                               icon: Icon(Icons.history, color: c.care.navy)),
                       ]),
-                  _RxProgress(onCapture ? 2 : 1),
+                  if (widget.afterCall == null) _RxProgress(onCapture ? 2 : 1),
                   Expanded(
                       child: onCapture
                           ? _captureStep(c, state.profile, offline)
-                          : _pickerStep(c, items,
-                              loading: state.loading && queue.isEmpty)),
+                          : state.error != null && queue.isEmpty
+                              ? ErrorPanel(state.error!,
+                                  onRetry: c.read<DoctorCubit>().loadAll)
+                              : _pickerStep(c, items,
+                                  loading: state.loading && queue.isEmpty)),
                 ]),
                 // With nothing to choose there is nothing to continue with.
                 bottomNavigationBar: onCapture
@@ -701,21 +812,29 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     setState(() => _candidateId = a.id);
   }
 
-  Widget _pickerStep(BuildContext c, List<(AppointmentDto, _RxKind)> all,
-      {required bool loading}) {
-    final waiting = _awaiting(all);
+  List<(AppointmentDto, _RxKind)> _searched(
+      List<(AppointmentDto, _RxKind)> all) {
     final query = search.text.trim().toLowerCase();
-    final searched = query.isEmpty
+    return query.isEmpty
         ? all
         : all
             .where((e) =>
                 (e.$1.patientName ?? '').toLowerCase().contains(query) ||
                 (e.$1.number ?? '').toLowerCase().contains(query))
             .toList();
+  }
+
+  /// The cards on screen: what the search and the filter leave.
+  List<(AppointmentDto, _RxKind)> _shown(List<(AppointmentDto, _RxKind)> all) =>
+      _filter == _RxFilter.all
+          ? _searched(all)
+          : _searched(all).where((e) => e.$2 == _filter.kind).toList();
+
+  Widget _pickerStep(BuildContext c, List<(AppointmentDto, _RxKind)> all,
+      {required bool loading}) {
+    final waiting = _awaiting(all);
+    final searched = _searched(all), shown = _shown(all);
     int count(_RxKind k) => searched.where((e) => e.$2 == k).length;
-    final shown = _filter == _RxFilter.all
-        ? searched
-        : searched.where((e) => e.$2 == _filter.kind).toList();
     return ListView(
         key: const ValueKey('rx-step-picker'),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -803,7 +922,9 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
   }
 
   Widget _continueButton(List<(AppointmentDto, _RxKind)> items) {
-    final candidate = items
+    // Only a patient the doctor can see: one hidden by the search or the
+    // filter must not be opened by mistake.
+    final candidate = _shown(items)
         .where((e) => e.$1.id == _candidateId && e.$2 != _RxKind.locked)
         .map((e) => e.$1)
         .firstOrNull;
@@ -838,8 +959,22 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
         padding: const EdgeInsets.fromLTRB(18, 2, 18, 18),
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (widget.afterCall != null) ...[
+            const Appear(key: ValueKey('rx-call-ended'), child: _RxCallEnded()),
+            const SizedBox(height: 12),
+          ],
           if (offline) ...[
             const _RxOfflineBanner(),
+            const SizedBox(height: 10),
+          ],
+          // Why it cannot be sent (the patient never joined), before the
+          // doctor writes and photographs it.
+          if (_readSinceCall && !rxDispatchAllowed(a)) ...[
+            _RxNote(
+                key: const ValueKey('rx-after-call-refused'),
+                icon: Icons.info_outline,
+                tone: _RxNoteTone.warning,
+                text: rxBlockedReason(a)),
             const SizedBox(height: 10),
           ],
           // The last hour: pages that reach the server after the
@@ -899,10 +1034,11 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
                     _photos(c),
                   ])),
           const SizedBox(height: 10),
-          const _RxNote(
-              icon: Icons.warning_amber_rounded,
-              tone: _RxNoteTone.amber,
-              text: 'Changing consultation clears pages and notes.'),
+          if (widget.afterCall == null)
+            const _RxNote(
+                icon: Icons.warning_amber_rounded,
+                tone: _RxNoteTone.amber,
+                text: 'Changing consultation clears pages and notes.'),
           const SizedBox(height: 18),
           ValueListenableBuilder<TextEditingValue>(
               valueListenable: notes,
@@ -1024,6 +1160,17 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
                 _RxAddPageTile(
                     index: pages.length, onTap: full ? null : _chooseSource),
             ]),
+          // Why a page failed, so that retrying is not a guess.
+          for (final (i, page) in pages.indexed)
+            if (page.status == _PageStatus.failed && page.error != null)
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
+                  child: Text('Page ${i + 1}: ${page.error}',
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.35,
+                          fontWeight: FontWeight.w600,
+                          color: c.care.danger))),
         ]));
   }
 
@@ -1033,14 +1180,90 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
           children: [
             _dispatchButton(),
             const SizedBox(height: 8),
-            Text(
-                pages.any((p) => p.status == _PageStatus.failed)
-                    ? 'Only failed pages will be resent. Already-sent pages will not be sent again.'
-                    : 'Unsent photos are removed from this device when you leave this screen.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    fontSize: 12, height: 1.35, color: c.care.textSub)),
+            if (widget.afterCall case final afterCall?)
+              ..._afterCallActions(c, afterCall)
+            else
+              Text(
+                  pages.any((p) => p.status == _PageStatus.failed)
+                      ? _failedOnly
+                      : 'Unsent photos are removed from this device when you leave this screen.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: 12, height: 1.35, color: c.care.textSub)),
           ]);
+
+  static const _failedOnly =
+      'Only failed pages will be resent. Already-sent pages will not be sent again.';
+
+  /// The other ways to close the consultation, under the dispatch button.
+  List<Widget> _afterCallActions(BuildContext c, RxAfterCall afterCall) {
+    final wait = _sending || afterCall.busy;
+    return [
+      if (pages.any((p) => p.status == _PageStatus.failed)) ...[
+        Text(_failedOnly,
+            textAlign: TextAlign.center,
+            style:
+                TextStyle(fontSize: 12, height: 1.35, color: c.care.textSub)),
+        const SizedBox(height: 8),
+      ],
+      OutlinedButton.icon(
+          onPressed: wait ? null : () => _noRxAfterCall(afterCall),
+          style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 48),
+              foregroundColor: c.care.primaryInk,
+              side: BorderSide(color: c.glass.selectedLine),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14))),
+          icon: afterCall.busy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.do_not_disturb_alt_outlined, size: 20),
+          label: const Text('No prescription needed')),
+      TextButton.icon(
+          onPressed: wait ? null : () => _rejoinAfterCall(afterCall),
+          icon: const Icon(Icons.videocam_outlined, size: 20),
+          label: const Text('Call dropped? Rejoin call')),
+    ];
+  }
+
+  /// Photos already added mean a prescription was meant: never thrown away
+  /// by a slip on the button below.
+  void _noRxAfterCall(RxAfterCall afterCall) {
+    if (pages.isEmpty && _onServer == 0) {
+      afterCall.onNoRx();
+    } else {
+      showMessage(
+          context,
+          _partlySent
+              ? 'Pages of a prescription are already sent. Finish dispatching it.'
+              : 'You added prescription photos. Dispatch them, or remove them first.');
+    }
+  }
+
+  Future<void> _rejoinAfterCall(RxAfterCall afterCall) async {
+    if (pages.any((p) => p.status != _PageStatus.done)) {
+      final rejoin = await showDialog<bool>(
+          context: context,
+          builder: (d) => AlertDialog(
+                  title: const Text('Rejoin the call?'),
+                  content: const Text(
+                      'The photos you added here are not sent yet and will be '
+                      'removed. You can take them again after the call.'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(d, false),
+                        child: const Text('Stay')),
+                    TextButton(
+                        key: const ValueKey('rx-rejoin-confirm'),
+                        onPressed: () => Navigator.pop(d, true),
+                        child: const Text('Rejoin')),
+                  ]));
+      if (rejoin != true || !mounted) return;
+    }
+    afterCall.onRejoin();
+  }
 
   Widget _dispatchButton() {
     final failedCount =
@@ -1211,6 +1434,34 @@ class _RxHeader extends StatelessWidget {
                         fontWeight: FontWeight.w800,
                         color: c.care.navy)))),
         ...actions,
+      ]));
+}
+
+/// Top of the page after a video call.
+class _RxCallEnded extends StatelessWidget {
+  const _RxCallEnded();
+  @override
+  Widget build(BuildContext c) => GlassCard(
+      hero: true,
+      radius: 24,
+      padding: const EdgeInsets.all(16),
+      child: Row(children: [
+        GlassIconTile(Icons.call_end, color: c.care.primaryInk),
+        const SizedBox(width: 14),
+        Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Video call ended',
+              style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: c.care.navy)),
+          const SizedBox(height: 3),
+          Text(
+              'Send the prescription here, or record that none is needed, before you continue.',
+              style:
+                  TextStyle(fontSize: 13.5, height: 1.4, color: c.care.slate)),
+        ])),
       ]));
 }
 
@@ -1401,11 +1652,7 @@ class _RxNote extends StatelessWidget {
         ),
       _RxNoteTone.glass => (c.glass.capsule, c.care.slate, c.care.fieldText),
       _RxNoteTone.amber => (Colors.transparent, amber, amber),
-      _RxNoteTone.plain => (
-          Colors.transparent,
-          c.care.textSub,
-          c.care.textSub
-        ),
+      _RxNoteTone.plain => (Colors.transparent, c.care.textSub, c.care.textSub),
     };
     final bare = tone == _RxNoteTone.amber || tone == _RxNoteTone.plain;
     return Container(
@@ -1541,9 +1788,8 @@ class _RxConsultationTile extends StatelessWidget {
                                       fontSize: 16.5,
                                       height: 1.25,
                                       fontWeight: FontWeight.w800,
-                                      color: locked
-                                          ? c.care.slate
-                                          : c.care.navy)),
+                                      color:
+                                          locked ? c.care.slate : c.care.navy)),
                               const SizedBox(height: 3),
                               Text(_rxModality(a),
                                   style: TextStyle(
@@ -1585,8 +1831,11 @@ class _RxConsultationTile extends StatelessWidget {
                             ]),
                             if (!locked)
                               Wrap(spacing: 6, runSpacing: 6, children: [
-                                _RxChip('Completed', c.care.slate,
-                                    c.care.surfaceSubtle),
+                                _RxChip(
+                                    'Completed',
+                                    c.care.slate,
+                                    c.care.pick(const Color(0xFFDCE6E1),
+                                        CareDark.border)),
                                 if (hours != null)
                                   _RxChip(
                                       hours <= 1
@@ -2135,9 +2384,7 @@ class _RxSubmittedDialog extends StatelessWidget {
           style: TextStyle(fontSize: 13.5, color: c.care.fieldText));
       final shown = Text(value,
           style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w700,
-              color: c.care.navy));
+              fontSize: 13.5, fontWeight: FontWeight.w700, color: c.care.navy));
       return Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -2170,8 +2417,8 @@ class _RxSubmittedDialog extends StatelessWidget {
                   height: 72,
                   decoration: BoxDecoration(
                       color: c.care.rxGreenSoft, shape: BoxShape.circle),
-                  child: SuccessTick(
-                      icon: Icons.check, color: c.care.primaryInk)),
+                  child:
+                      SuccessTick(icon: Icons.check, color: c.care.primaryInk)),
               const SizedBox(height: 18),
               Text('Prescription Submitted!',
                   textAlign: TextAlign.center,

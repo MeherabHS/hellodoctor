@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 
@@ -68,6 +69,20 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
       }
     } catch (e) {
       if (mounted) setState(() => _error = peerErrorText(e));
+    }
+  }
+
+  /// The patient is told at once, so it is held, not tapped.
+  Future<void> _confirmSend() async {
+    if (await confirmByHold(context,
+            title: 'Send this referral?',
+            message:
+                'The patient is told now and sees it in your chat. It cannot be taken back.',
+            holdLabel: 'Hold to send',
+            icon: Icons.send_rounded,
+            cancelLabel: 'Go back') &&
+        mounted) {
+      await _send();
     }
   }
 
@@ -158,7 +173,7 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
                             label: 'Send Referral',
                             icon: Icons.send_rounded,
                             busy: _sending,
-                            onPressed: _send),
+                            onPressed: _confirmSend),
                       })),
             ]))));
   }

@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -995,7 +996,8 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
                         child: InkWell(
                             key: const ValueKey('peer-sign-out'),
                             borderRadius: BorderRadius.circular(18),
-                            onTap: () => context.read<AuthCubit>().logout(),
+                            onTap: () => confirmSignOut(context,
+                                () => context.read<AuthCubit>().logout()),
                             child: Padding(
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 20, vertical: 20),

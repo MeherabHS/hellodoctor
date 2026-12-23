@@ -521,21 +521,8 @@ class _PatientDetailsState extends State<PatientDetailsPage> {
           for (final (i, e) in episodes.indexed)
             Appear(
                 index: i,
-                child: BoardActionRow(
-                    icon: Icons.history,
-                    title: textOf(
-                        e['date'] ??
-                            e['scheduled_at'] ??
-                            e['historical_consultation_id'],
-                        'Episode'),
-                    subtitle: textOf(e['summary'] ?? e['presenting_problem'],
-                        'Summary available'),
-                    onTap: () => openHistoryDetail(
-                        c,
-                        widget.appointmentId,
-                        textOf(e['historical_consultation_id'] ??
-                            e['historical_appointment_id'] ??
-                            e['id']))))
+                child: CaseHistoryCard(
+                    episode: e, appointmentId: widget.appointmentId))
         ]);
       });
 
@@ -563,9 +550,14 @@ class _PatientDetailsState extends State<PatientDetailsPage> {
                   : 'No files for this consultation.');
         }
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          for (final d in docs)
-            DocumentButton(
-                appointmentId: a.id, documentId: d.id, mimeType: d.mimeType)
+          for (final (i, d) in docs.indexed)
+            Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: DocumentButton(
+                    title: 'Document ${i + 1}',
+                    appointmentId: a.id,
+                    documentId: d.id,
+                    mimeType: d.mimeType))
         ]);
       });
 }

@@ -12,6 +12,7 @@ import '../../core/widgets/afya_auth_widgets.dart';
 import '../../core/widgets/appearance_switch.dart';
 import '../../core/widgets/doctor_widgets.dart';
 import '../../core/widgets/glass.dart';
+import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/widgets/kenyan_ring.dart';
 import '../../core/widgets/motion.dart';
 import '../../core/theme/care_glass.dart';
@@ -160,8 +161,11 @@ class BoardTitleBar extends StatelessWidget {
 /// the notification bell and the profile initials. Shared by Home and the
 /// Consultation Schedule so both carry the same original logo bar.
 class DoctorTopBar extends StatelessWidget {
-  const DoctorTopBar({super.key, required this.onMenu});
+  const DoctorTopBar({super.key, required this.onMenu, this.onBack});
   final VoidCallback onMenu;
+
+  /// A back arrow in place of the menu, on a page opened from another.
+  final VoidCallback? onBack;
   @override
   Widget build(BuildContext c) {
     final profile = c.watch<DoctorCubit>().state.profile;
@@ -170,9 +174,10 @@ class DoctorTopBar extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(6, 4, 12, 4),
         child: Row(children: [
           IconButton(
-              onPressed: onMenu,
-              tooltip: 'More',
-              icon: Icon(Icons.menu, color: c.care.navy)),
+              onPressed: onBack ?? onMenu,
+              tooltip: onBack == null ? 'More' : 'Back',
+              icon: Icon(onBack == null ? Icons.menu : Icons.arrow_back,
+                  color: c.care.navy)),
           // Scales down rather than overflowing on narrow phones or at
           // large text sizes.
           Expanded(
@@ -518,11 +523,8 @@ class _AppointmentsState extends State<AppointmentsPage> {
   /// else a late one whose room is still open.
   static AppointmentDto? _next(List<AppointmentDto> today, DateTime now) {
     for (final a in today) {
-      // One interrupted for review can no longer be rejoined.
-      if (a.status == 'IN_CONSULTATION' &&
-          a.consultationRecoveryState != 'NEEDS_REVIEW') {
-        return a;
-      }
+      // Not one that was interrupted and can no longer be rejoined.
+      if (a.status == 'IN_CONSULTATION' && !a.joinBlocked) return a;
     }
     for (final a in today) {
       if (_open.contains(a.status) &&
@@ -997,7 +999,8 @@ class MorePage extends StatelessWidget {
                             _push(c, const CareLegalPage(peer: false))),
                     const SizedBox(height: 4),
                     TextButton.icon(
-                        onPressed: () => c.read<AuthCubit>().logout(),
+                        onPressed: () => confirmSignOut(
+                            c, () => c.read<AuthCubit>().logout()),
                         icon: const Icon(Icons.logout),
                         label: const Text('Log out')),
                   ]))

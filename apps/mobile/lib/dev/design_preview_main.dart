@@ -322,8 +322,13 @@ List<Map<String, dynamic>> _queue() => [
         'queue_actionable': false,
         'missed_at': _at(const Duration(minutes: -50)),
       },
-      _appointment('a1', 'Sample Patient One', 'VIDEO', 'CONFIRMED',
-          const Duration(minutes: 5), 'Sample reason for visit (fixture)',
+      _appointment(
+          'a1',
+          'Sample Patient One',
+          'VIDEO',
+          _screen == 'CALL_ENDED' ? 'IN_CONSULTATION' : 'CONFIRMED',
+          const Duration(minutes: 5),
+          'Sample reason for visit (fixture)',
           conversation: 'c1'),
       _appointment('a2', 'Sample Patient Two', 'CHAT', 'CONFIRMED',
           const Duration(minutes: 25), 'Sample follow-up question (fixture)',
@@ -706,7 +711,29 @@ class _FixtureAdapter implements HttpClientAdapter {
     }
     if (RegExp(r'^/doctor/appointments/[^/]+/patient-history$')
         .hasMatch(path)) {
-      return <Object>[];
+      return _pastVisits;
+    }
+    final visit =
+        RegExp(r'^/doctor/appointments/[^/]+/patient-history/([^/]+)$')
+            .firstMatch(path);
+    if (visit != null) {
+      return {
+        ..._pastVisits.firstWhere(
+            (v) => v['historical_consultation_id'] == visit.group(1)),
+        'clinical_notes': 'Sample intake note written by the patient (fixture)',
+        'prescription_pages': [
+          {
+            'id': 'rx-1',
+            'page_number': 1,
+            'mime_type': 'image/jpeg',
+            'is_no_rx_required': false,
+            'doctor_notes': 'Sample advice from the doctor (fixture)',
+          }
+        ],
+        'documents': [
+          {'id': 'doc-1', 'page_number': 1, 'mime_type': 'application/pdf'}
+        ],
+      };
     }
     if (path == '/doctor/articles') return <Object>[];
     return null;
@@ -729,6 +756,26 @@ class _FixtureAdapter implements HttpClientAdapter {
 // ---------------------------------------------------------------------------
 // Peer Navigator fixtures (PREVIEW_ROLE=PEER). Sample content only.
 // ---------------------------------------------------------------------------
+
+final _pastVisits = <Map<String, Object?>>[
+  for (final (id, days, doctor, reason, rx, files) in const [
+    ('v1', 21, 'Dr. Sample One', 'Sample follow-up visit (fixture)', true, 1),
+    ('v2', 64, 'Dr. Sample Two', 'Sample first visit (fixture)', true, 0),
+    ('v3', 120, 'Dr. Sample One', 'Sample general question', false, 0),
+  ])
+    {
+      'historical_appointment_id': 'past-$id',
+      'historical_consultation_id': id,
+      'date': _iso(Duration(days: -days)),
+      'doctor_name': doctor,
+      'specialty': 'General Practice',
+      'presenting_problem': reason,
+      'status': 'COMPLETED',
+      'prescription_available': rx,
+      'document_count': files,
+      'files_access_ended': days > 20 && id != 'v1',
+    }
+];
 
 String _iso(Duration fromNow) =>
     DateTime.now().add(fromNow).toUtc().toIso8601String();

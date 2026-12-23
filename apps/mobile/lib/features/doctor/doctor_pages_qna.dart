@@ -33,10 +33,11 @@ const _qnaSuggestions = <_QnaSuggestion>[
     label: 'HIV testing',
     text: 'A test is the only way to know your HIV status. If you may have '
         'been exposed in the last 72 hours, go to a clinic now and ask for '
-        'PEP, which can prevent HIV. Test now and again after 3 months, '
-        'because a very recent infection may not show yet. If you have '
-        'ongoing risk, test every 3 months; otherwise test once a year. '
-        'Testing is private, and support is available whatever the result.',
+        'PEP, which can prevent HIV. For an earlier exposure, test now and '
+        'again after 3 months, because a very recent infection may not show '
+        'yet. If you have ongoing risk, test every 3 months; otherwise test '
+        'once a year. Testing is private, and support is available whatever '
+        'the result.',
     keywords: 'test tested testing status results window',
   ),
   (
@@ -62,11 +63,9 @@ const _qnaSuggestions = <_QnaSuggestion>[
     label: 'Missed a dose',
     text: 'If you miss a dose, take it as soon as you remember, unless it is '
         'almost time for the next one. Do not take a double dose. A daily '
-        'alarm or the reminders in this app can help. If you take ART and '
-        'have missed several days, do not wait: take your next dose and '
-        'contact your clinic the same day. If you take PrEP and have missed '
-        'several days, use condoms and ask your clinic about an HIV test '
-        'before you restart.',
+        'alarm or the reminders in this app can help. If you often miss '
+        'doses, or have missed several days, call or visit your clinic the '
+        'same day, so that you can continue safely without a longer gap.',
     keywords: 'miss missed forgot forget dose late',
   ),
   (
@@ -410,10 +409,9 @@ class _QnaAnsweredCard extends StatelessWidget {
 
 class _QnaOpenCardState extends State<_QnaOpenCard> {
   static const _maxLength = 2000;
-  late final controller =
-      TextEditingController(text: widget.drafts[widget.question.id])
-        ..addListener(
-            () => widget.drafts[widget.question.id] = controller.text);
+  late final TextEditingController controller = TextEditingController(
+      text: widget.drafts[widget.question.id])
+    ..addListener(() => widget.drafts[widget.question.id] = controller.text);
   late final suggestions = _qnaSuggestionsFor(widget.question.question);
 
   /// [answerPublished] also when another doctor answered first; [ownAnswer]
@@ -434,6 +432,14 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
     }
     final cubit = context.read<DoctorCubit>();
     final messenger = ScaffoldMessenger.of(context);
+    final send = await confirmByHold(context,
+        title: 'Publish this answer?',
+        message:
+            'Everyone in the community can read it, with your name. It cannot be changed afterwards.',
+        holdLabel: 'Hold to publish',
+        icon: Icons.send,
+        cancelLabel: 'Keep editing');
+    if (!send || !mounted || publishing) return;
     setState(() => publishing = true);
     try {
       await cubit.repo.answer(widget.question.id, text);
@@ -800,7 +806,8 @@ class _NoRxReasonDialogState extends State<_NoRxReasonDialog> {
           TextButton(
               onPressed: () => Navigator.pop(context),
               child: const Text('Cancel')),
-          FilledButton(onPressed: submit, child: const Text('Continue')),
+          // The decision is final, so the button is held.
+          HoldToConfirm(label: 'Hold to record', onConfirmed: submit),
         ]);
   }
 }

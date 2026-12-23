@@ -153,8 +153,9 @@ class _ConsultationState extends State<ConsultationPage> {
   Widget build(BuildContext c) {
     final doctorOffline = c.watch<DoctorCubit>().state.offline;
     if (loading) {
-      return const Scaffold(
-          body: SafeArea(child: Skeleton(padding: EdgeInsets.all(18))));
+      return Scaffold(
+          appBar: AppBar(title: const Text('Consultation Notes')),
+          body: const SafeArea(child: Skeleton(padding: EdgeInsets.all(18))));
     }
     // The full error page only when nothing is saved: saved details stay
     // on screen with the error above them, which is what makes them useful
@@ -237,10 +238,10 @@ class _ConsultationState extends State<ConsultationPage> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Wrap(spacing: 8, runSpacing: 8, children: [
         OutlinedButton.icon(
-            onPressed: () => showModalBottomSheet(
-                context: c,
-                isScrollControlled: true,
-                builder: (_) => HistoryPage(appointmentId: a.id)),
+            onPressed: () => Navigator.push(
+                c,
+                MaterialPageRoute(
+                    builder: (_) => HistoryPage(appointmentId: a.id))),
             icon: const Icon(Icons.history),
             label: const Text('Patient history')),
         FilledButton.icon(
@@ -277,109 +278,6 @@ class _ConsultationState extends State<ConsultationPage> {
                   ? const CircularProgressIndicator()
                   : const Text('Complete consultation')))
     ]));
-  }
-}
-
-class HistoryPage extends StatefulWidget {
-  const HistoryPage({super.key, required this.appointmentId});
-  final String appointmentId;
-  @override
-  State<HistoryPage> createState() => _HistoryState();
-}
-
-class _HistoryState extends State<HistoryPage> {
-  bool loading = true;
-  String? error;
-  List<Json> episodes = [];
-  @override
-  void initState() {
-    super.initState();
-    load();
-  }
-
-  Future<void> load() async {
-    if (mounted) setState(() => loading = true);
-    try {
-      episodes =
-          await context.read<DoctorCubit>().repo.history(widget.appointmentId);
-      error = null;
-    } on ApiException catch (e) {
-      error = e.userMessage;
-    } catch (_) {
-      error = 'History is not available for this consultation.';
-    } finally {
-      if (mounted) setState(() => loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext c) {
-    Widget body;
-    if (loading) {
-      body = const Skeleton(padding: EdgeInsets.all(18));
-    } else if (error != null) {
-      body = ErrorPanel(error!, onRetry: load);
-    } else if (episodes.isEmpty) {
-      body = const Appear(
-          child: Center(child: Text('No authorized historical episodes.')));
-    } else {
-      body = ListView(padding: const EdgeInsets.all(18), children: [
-        for (final (i, e) in episodes.indexed)
-          Appear(
-              index: i,
-              child: _EncounterHistoryRow(
-                  icon: Icons.assignment_outlined,
-                  title: textOf(
-                      e['date'] ??
-                          e['scheduled_at'] ??
-                          e['historical_consultation_id'],
-                      'Episode'),
-                  subtitle: textOf(e['summary'] ?? e['presenting_problem'],
-                      'Summary available'),
-                  onTap: () => openHistoryDetail(
-                      c,
-                      widget.appointmentId,
-                      textOf(e['historical_consultation_id'] ??
-                          e['historical_appointment_id'] ??
-                          e['id']))))
-      ]);
-    }
-    return SizedBox(
-        height: MediaQuery.sizeOf(c).height * .85,
-        child: Scaffold(
-            appBar: AppBar(title: const Text('Patient History')), body: body));
-  }
-}
-
-Future<void> openHistoryDetail(
-    BuildContext c, String appointment, String episode) async {
-  try {
-    final detail =
-        await c.read<DoctorCubit>().repo.historyDetail(appointment, episode);
-    if (c.mounted) {
-      final ended = filesAccessEnded(detail);
-      final documents = ended ? const <DocumentRef>[] : findDocumentIds(detail);
-      final historicalAppointment = textOf(detail['historical_appointment_id']);
-      showDialog(
-          context: c,
-          builder: (_) => AlertDialog(
-              title: const Text('Historical episode'),
-              content: SingleChildScrollView(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                    Text(const JsonEncoder.withIndent('  ').convert(detail)),
-                    if (ended) const Text(kFilesAccessEnded),
-                    for (final doc in documents)
-                      DocumentButton(
-                          appointmentId: historicalAppointment,
-                          currentAppointmentId: appointment,
-                          documentId: doc.id,
-                          mimeType: doc.mimeType)
-                  ]))));
-    }
-  } catch (e) {
-    if (c.mounted) showError(c, e);
   }
 }
 
@@ -459,7 +357,11 @@ class DocumentButton extends StatefulWidget {
       required this.appointmentId,
       required this.documentId,
       this.currentAppointmentId,
-      this.mimeType});
+      this.mimeType,
+      this.title = 'Document',
+      this.icon = Icons.insert_drive_file_outlined});
+  final String title;
+  final IconData icon;
   final String appointmentId, documentId;
   final String? currentAppointmentId;
 
@@ -495,41 +397,77 @@ class _DocumentButtonState extends State<DocumentButton> {
     return result.bytes;
   }
 
+  Future<void> _open(BuildContext c) async {
+    setState(() => busy = true);
+    try {
+      final repo = c.read<DoctorCubit>().repo;
+      final mime = widget.mimeType?.toLowerCase();
+      if (mime == 'image/jpeg' || mime == 'image/png') {
+        if (c.mounted) {
+          await Navigator.push(
+              c,
+              MaterialPageRoute(
+                  builder: (_) => ClinicalImageViewer(
+                      load: () => _loadVerifiedBytes(repo))));
+        }
+      } else if (mime == 'application/pdf') {
+        if (c.mounted) {
+          await Navigator.push(
+              c,
+              MaterialPageRoute(
+                  builder: (_) =>
+                      ClinicalPdfViewer(load: () => _loadVerifiedBytes(repo))));
+        }
+      } else if (mounted) {
+        showMessage(c, 'This document type cannot be previewed in the app.');
+      }
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
-  Widget build(BuildContext c) => TextButton.icon(
-      onPressed: busy
-          ? null
-          : () async {
-              setState(() => busy = true);
-              try {
-                final repo = c.read<DoctorCubit>().repo;
-                final mime = widget.mimeType?.toLowerCase();
-                if (mime == 'image/jpeg' || mime == 'image/png') {
-                  if (c.mounted) {
-                    await Navigator.push(
-                        c,
-                        MaterialPageRoute(
-                            builder: (_) => ClinicalImageViewer(
-                                load: () => _loadVerifiedBytes(repo))));
-                  }
-                } else if (mime == 'application/pdf') {
-                  if (c.mounted) {
-                    await Navigator.push(
-                        c,
-                        MaterialPageRoute(
-                            builder: (_) => ClinicalPdfViewer(
-                                load: () => _loadVerifiedBytes(repo))));
-                  }
-                } else if (mounted) {
-                  showMessage(
-                      c, 'This document type cannot be previewed in the app.');
-                }
-              } catch (e) {
-                if (mounted) showError(context, e);
-              } finally {
-                if (mounted) setState(() => busy = false);
-              }
-            },
-      icon: const Icon(Icons.open_in_new),
-      label: Text(busy ? 'Opening…' : 'Open authorized document'));
+  Widget build(BuildContext c) {
+    final mime = widget.mimeType?.toLowerCase() ?? '';
+    final kind = mime == 'application/pdf'
+        ? 'PDF'
+        : mime.startsWith('image/')
+            ? 'Photo'
+            : 'File';
+    return Semantics(
+        button: true,
+        child: Material(
+            color: c.glass.capsule,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: c.glass.capsuleLine)),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+                onTap: busy ? null : () => _open(c),
+                child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(children: [
+                      GlassIconTile(widget.icon, color: c.care.primaryInk),
+                      const SizedBox(width: 12),
+                      Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                            Text(widget.title,
+                                style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: c.care.navy)),
+                            const SizedBox(height: 2),
+                            Text(busy ? 'Opening…' : '$kind • Tap to open',
+                                style: TextStyle(
+                                    fontSize: 12.5, color: c.care.slate)),
+                          ])),
+                      const SizedBox(width: 8),
+                      Icon(Icons.open_in_new,
+                          size: 20, color: c.care.primaryInk),
+                    ])))));
+  }
 }

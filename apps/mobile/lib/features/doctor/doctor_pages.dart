@@ -23,9 +23,9 @@ import '../../core/time/kenya_time.dart';
 import '../../core/time/server_clock.dart';
 import '../../core/widgets/doctor_widgets.dart';
 import '../../core/widgets/glass.dart';
+import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/widgets/kenyan_ring.dart';
 import '../../core/widgets/motion.dart';
-import '../../core/widgets/afya_auth_widgets.dart' show AfyaLogoMark;
 import '../../core/widgets/person_photo.dart';
 import '../auth/auth_cubit.dart';
 import 'profile_photo_avatar.dart';
@@ -46,6 +46,7 @@ part 'doctor_pages_chat.dart';
 part 'doctor_pages_rx.dart';
 part 'doctor_pages_qna.dart';
 part 'doctor_pages_consultation.dart';
+part 'doctor_pages_case_history.dart';
 part 'doctor_pages_profile.dart';
 
 /// Shared across every "join/rejoin a live video consultation" entry point

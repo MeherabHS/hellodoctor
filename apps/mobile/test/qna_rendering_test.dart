@@ -11,6 +11,7 @@ import 'package:hellodoctor_mobile/features/doctor/doctor_cubit.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_models.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_pages.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_repository.dart';
+import 'hold.dart';
 
 const profile = ProfileDto(
     name: 'Synthetic Doctor',
@@ -174,6 +175,7 @@ void main() {
             matchesGoldenFile('goldens/qna-editor-keyboard.png'));
       }
       await tester.tap(find.byType(FilledButton));
+      await holdToConfirm(tester);
       await tester.pumpAndSettle();
       expect(find.byType(TextField), findsNothing);
     });
@@ -194,6 +196,7 @@ void main() {
     await tester.ensureVisible(find.byType(FilledButton));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(FilledButton));
+    await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(
         find.text('This question has already been answered.'), findsOneWidget);
@@ -221,6 +224,7 @@ void main() {
     await tester.ensureVisible(find.byType(FilledButton));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(FilledButton));
+    await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(find.text('Answer published.'), findsOneWidget);
     expect(find.byType(SuccessTick), findsOneWidget);
@@ -273,6 +277,7 @@ void main() {
     await tester.ensureVisible(find.byType(FilledButton));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(FilledButton));
+    await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsNothing);
     expect(find.byType(FilledButton), findsNothing);
@@ -294,6 +299,43 @@ void main() {
       'Undetectable (U=U)',
       'Missed a dose',
     ]);
+  });
+
+  // PEP only works within 72 hours, so it leads whenever it fits.
+  for (final urgent in [
+    'I was raped last night. Should I start PrEP?',
+    'Unprotected sex two days ago, when should I test?',
+  ]) {
+    testWidgets('PEP comes first: $urgent', (tester) async {
+      await openQuestion(tester, urgent);
+      expect(shownOrder(tester).first, 'PEP within 72 hours');
+    });
+  }
+
+  testWidgets('the testing advice sends a recent exposure to PEP',
+      (tester) async {
+    await openQuestion(tester, 'How can I stay well?');
+    await tapSuggestion(tester, 'HIV testing');
+    expect(answerText(tester), contains('last 72 hours'));
+    expect(answerText(tester), contains('PEP'));
+  });
+
+  testWidgets('a half-written answer survives a change of tab', (tester) async {
+    await openQuestion(tester, 'How can I stay well?');
+    await tester.enterText(find.byType(TextField), 'Half an answer');
+    await tester.pump();
+    final scroll = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(find.text('Answered'), -200,
+        scrollable: scroll);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Answered'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.text('Unanswered'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byType(TextField), 200,
+        scrollable: scroll);
+    expect(answerText(tester), 'Half an answer');
   });
 
   testWidgets('suggestions match whole words only', (tester) async {

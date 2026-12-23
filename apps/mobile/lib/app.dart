@@ -301,7 +301,21 @@ class _LoginState extends State<LoginPage> {
                             // Built to
                             // docs/design/afyamkononi-doctor-signin-reference.png;
                             // the scene is cut from that design.
-                            const SizedBox(height: 16),
+                            if (Navigator.of(context).canPop())
+                              Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Padding(
+                                      padding: const EdgeInsets.only(left: 6),
+                                      child: IconButton(
+                                          tooltip: 'Back',
+                                          onPressed: busy
+                                              ? null
+                                              : () => Navigator.of(context)
+                                                  .maybePop(),
+                                          icon: Icon(Icons.arrow_back,
+                                              color: c.care.navy))))
+                            else
+                              const SizedBox(height: 16),
                             const Padding(
                                 padding: EdgeInsets.symmetric(horizontal: 72),
                                 child: AfyaBrandLockup()),
@@ -539,7 +553,11 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
   int tab = 0;
   bool _schedule = false;
 
+  /// The tab the schedule was opened from, for its back arrow.
+  int _scheduleFrom = 1;
+
   void openSchedule() => setState(() {
+        if (!_schedule) _scheduleFrom = tab;
         tab = 1;
         _schedule = true;
         ClientErrorReporter.current?.screen = 'Schedule';
@@ -701,7 +719,10 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
     final pages = [
       HomePage(onOpenTab: selectTab),
       _schedule
-          ? SchedulePage(header: DoctorTopBar(onMenu: () => selectTab(3)))
+          ? SchedulePage(
+              header: DoctorTopBar(
+                  onMenu: () => selectTab(3),
+                  onBack: () => selectTab(_scheduleFrom)))
           : AppointmentsPage(
               onBack: () => selectTab(0), onOpenSchedule: openSchedule),
       ConsultationHistoryTab(

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
 import 'package:hellodoctor_mobile/core/theme/tokens.dart';
 import 'package:hellodoctor_mobile/core/time/server_clock.dart';
+import 'package:hellodoctor_mobile/core/widgets/doctor_widgets.dart';
 import 'package:hellodoctor_mobile/core/widgets/glass.dart';
 import 'package:hellodoctor_mobile/core/widgets/motion.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_cubit.dart';
@@ -279,6 +280,35 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('rx-search')), '');
     await tester.pumpAndSettle();
     expect(find.text('David Kimani'), findsOneWidget);
+  });
+
+  // Continue used to open the chosen patient even while a search hid them.
+  testWidgets('a patient hidden by the search cannot be continued with',
+      (tester) async {
+    await _pump(tester, const ScannerPage());
+    FilledButton continueButton() => tester
+        .widget<FilledButton>(find.widgetWithText(FilledButton, 'Continue'));
+    await tester.tap(find.text('Sarah Nditiru'));
+    await tester.pumpAndSettle();
+    expect(continueButton().onPressed, isNotNull);
+    await tester.enterText(find.byKey(const ValueKey('rx-search')), 'david');
+    await tester.pumpAndSettle();
+    expect(find.text('Sarah Nditiru'), findsNothing);
+    expect(continueButton().onPressed, isNull);
+    // Back in sight, she is still the one chosen.
+    await tester.enterText(find.byKey(const ValueKey('rx-search')), '');
+    await tester.pumpAndSettle();
+    expect(continueButton().onPressed, isNotNull);
+  });
+
+  testWidgets('a failed first load says so, not "No consultations here."',
+      (tester) async {
+    final load = Completer<List<AppointmentDto>>();
+    await _pump(tester, const ScannerPage(), pending: load);
+    load.completeError(const ApiException(503, 'Service unavailable'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ErrorPanel), findsOneWidget);
+    expect(find.text('No consultations here.'), findsNothing);
   });
 
   testWidgets('the first load shows placeholders, not an empty list',

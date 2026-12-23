@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 
@@ -760,6 +761,7 @@ Future<String?> peerPromptText(BuildContext context,
         int maxLength = 300,
         int lines = 1,
         String confirm = 'Save',
+        bool hold = false,
         Key? fieldKey,
         Key? confirmKey}) =>
     showDialog<String>(
@@ -771,6 +773,7 @@ Future<String?> peerPromptText(BuildContext context,
             maxLength: maxLength,
             lines: lines,
             confirm: confirm,
+            hold: hold,
             fieldKey: fieldKey,
             confirmKey: confirmKey));
 
@@ -782,11 +785,15 @@ class _PromptDialog extends StatefulWidget {
       required this.maxLength,
       required this.lines,
       required this.confirm,
+      required this.hold,
       this.fieldKey,
       this.confirmKey});
   final String title, initial, confirm;
   final String? hint;
   final int maxLength, lines;
+
+  /// The confirm button is held: the decision cannot be taken back.
+  final bool hold;
   final Key? fieldKey, confirmKey;
   @override
   State<_PromptDialog> createState() => _PromptDialogState();
@@ -815,9 +822,16 @@ class _PromptDialogState extends State<_PromptDialog> {
             TextButton(
                 onPressed: () => Navigator.pop(context),
                 child: const Text('Cancel')),
-            TextButton(
-                key: widget.confirmKey,
-                onPressed: () => Navigator.pop(context, controller.text),
-                child: Text(widget.confirm)),
+            if (widget.hold)
+              HoldToConfirm(
+                  key: widget.confirmKey,
+                  label: widget.confirm,
+                  danger: true,
+                  onConfirmed: () => Navigator.pop(context, controller.text))
+            else
+              TextButton(
+                  key: widget.confirmKey,
+                  onPressed: () => Navigator.pop(context, controller.text),
+                  child: Text(widget.confirm)),
           ]);
 }

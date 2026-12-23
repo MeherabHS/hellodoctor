@@ -14,6 +14,7 @@ import 'package:hellodoctor_mobile/features/notifications/notification_models.da
 import 'package:hellodoctor_mobile/features/notifications/notification_repository.dart';
 import 'package:hellodoctor_mobile/features/peer/peer_pages.dart';
 import 'package:hellodoctor_mobile/features/peer/peer_repository.dart';
+import 'hold.dart';
 
 class _MemoryStore implements TokenStore {
   final values = <String, String>{};
@@ -441,6 +442,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const ValueKey('mark-complete')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('mark-complete')));
+    await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(repo.decisions, ['accept:r1', 'complete:r1']);
   });
@@ -497,6 +499,7 @@ void main() {
     expect(find.text(reason), findsOneWidget);
     expect(repo.referrals, isEmpty);
     await tester.tap(find.byKey(const ValueKey('referral-send')));
+    await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(repo.referrals, ['c3:d1:$reason']);
     expect(find.byKey(const ValueKey('peer-referred')), findsOneWidget);

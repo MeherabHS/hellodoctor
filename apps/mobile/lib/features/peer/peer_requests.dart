@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 
@@ -21,7 +22,8 @@ Future<bool> peerDecline(
   final note = await peerPromptText(context,
       title: 'Decline this request?',
       hint: 'Optional note, e.g. a better time',
-      confirm: 'Decline',
+      confirm: 'Hold to decline',
+      hold: true,
       fieldKey: const ValueKey('peer-decline-note'),
       confirmKey: const ValueKey('peer-decline-confirm'));
   if (note == null) return false;
@@ -486,6 +488,19 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
   late PeerInboxItem r = widget.request;
   bool busy = false;
 
+  Future<void> _complete() async {
+    if (await confirmByHold(context,
+            title: 'Mark this session complete?',
+            message:
+                'Support calls for this session close. The chat stays open. This cannot be undone.',
+            holdLabel: 'Hold to complete',
+            icon: Icons.check_rounded,
+            cancelLabel: 'Not yet') &&
+        mounted) {
+      await _act('complete', 'Session marked complete. The chat stays open.');
+    }
+  }
+
   Future<void> _act(String action, String done) async {
     setState(() => busy = true);
     try {
@@ -777,10 +792,7 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                                             shape: RoundedRectangleBorder(
                                                 borderRadius:
                                                     BorderRadius.circular(16))),
-                                        onPressed: busy
-                                            ? null
-                                            : () => _act('complete',
-                                                'Session marked complete. The chat stays open.'),
+                                        onPressed: busy ? null : _complete,
                                         icon: const Icon(Icons.check_rounded),
                                         label: const Text(
                                             'Mark Session Complete',

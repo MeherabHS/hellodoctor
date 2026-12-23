@@ -1,24 +1,31 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
+
 import '../../core/network/api_client.dart';
-import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../core/widgets/doctor_widgets.dart';
-import '../../core/widgets/motion.dart';
 import 'agora_page.dart';
 import 'doctor_cubit.dart';
 import 'doctor_models.dart';
 import 'doctor_pages.dart';
 
 /// Required close-out after the Doctor ends a video call (product-owner
-/// rule, 2026-11-13). It cannot be dismissed: the Doctor dispatches the Rx,
-/// records why no Rx is needed, refers/escalates, or rejoins the call.
-/// Every decision is recorded by the server, never by this screen alone.
+/// rule, 2026-11-13). It cannot be dismissed: the Doctor sends the Rx right
+/// here (2026-12-24; before, it opened Smart Rx), records why no Rx is
+/// needed, or rejoins the call. Every decision is recorded by the server,
+/// never by this screen alone. The prescription itself is [ScannerPage]'s, so
+/// photographing, retrying and sending follow the same rules everywhere.
 class CallCloseOutPage extends StatefulWidget {
-  const CallCloseOutPage({super.key, required this.appointment});
+  const CallCloseOutPage(
+      {super.key, required this.appointment, this.callEndTold = true});
   final AppointmentDto appointment;
+
+  /// Whether the server confirmed that the Doctor ended the call. If not,
+  /// this page keeps telling it: an empty room it takes for a dropped call
+  /// may be closed for only 3 minutes, too short to write a prescription.
+  final bool callEndTold;
 
   /// The appointment from the loaded queue, or a bare one with just the id.
   static AppointmentDto resolve(BuildContext context, String appointmentId) {
@@ -38,18 +45,39 @@ class _CallCloseOutPageState extends State<CallCloseOutPage> {
 
   AppointmentDto get a => widget.appointment;
 
+  static const _retryEvery = Duration(seconds: 15);
+  Timer? _telling;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.callEndTold) return;
+    _telling = Timer.periodic(_retryEvery, (_) => _tellCallEnded());
+    unawaited(_tellCallEnded());
+  }
+
+  @override
+  void dispose() {
+    _telling?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _tellCallEnded() async {
+    try {
+      await context.read<DoctorCubit>().repo.endCall(a.id);
+      _telling?.cancel();
+    } catch (e) {
+      // A refusal is final; no answer, a busy server or a renewed session is
+      // tried again.
+      if (e is ApiException && (e.isConflict || e.status == 404)) {
+        _telling?.cancel();
+      }
+    }
+  }
+
   void _closed(String message) {
     showMessage(context, message);
     Navigator.pop(context);
-  }
-
-  Future<void> _dispatchRx() async {
-    final sent = await Navigator.push<bool>(
-        context,
-        MaterialPageRoute(
-            builder: (_) =>
-                ScannerPage(initialAppointment: a, closeOnDispatch: true)));
-    if (sent == true && mounted) Navigator.pop(context);
   }
 
   Future<void> _record(Future<void> Function() call, String done) async {
@@ -113,72 +141,13 @@ class _CallCloseOutPageState extends State<CallCloseOutPage> {
               AgoraPage(appointmentId: a.id, closeOutOnExit: true)));
 
   @override
-  Widget build(BuildContext context) {
-    return PopScope(
-        canPop: false,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) {
-            showMessage(context,
-                'Record the prescription decision before leaving this consultation.');
-          }
-        },
-        child: Scaffold(
-            appBar: AppBar(
-                automaticallyImplyLeading: false,
-                title: const Text('Close consultation')),
-            body: ListView(padding: const EdgeInsets.all(18), children: [
-              Appear(
-                  child: DoctorCard(
-                      child: Column(children: [
-                CircleAvatar(
-                    radius: 30,
-                    backgroundColor: context.care.noticeBg,
-                    child: Icon(Icons.call_end,
-                        size: 30, color: context.care.primaryDark)),
-                const SizedBox(height: 12),
-                Text('Video call ended',
-                    style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                        color: context.care.navy)),
-                if (a.patientName != null) ...[
-                  const SizedBox(height: 4),
-                  Text(a.patientName!,
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: context.care.slate)),
-                ],
-                const SizedBox(height: 10),
-                Text(
-                    'Record the prescription decision for this consultation before you continue.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                        fontSize: 14, height: 1.4, color: context.care.slate)),
-              ]))),
-              const SizedBox(height: 16),
-              Appear(
-                  index: 1,
-                  child: FilledButton.icon(
-                      onPressed: busy ? null : _dispatchRx,
-                      icon: const Icon(Icons.receipt_long),
-                      label: const Text('Dispatch prescription'))),
-              const SizedBox(height: 10),
-              Appear(
-                  index: 2,
-                  child: OutlinedButton.icon(
-                      onPressed: busy ? null : _noRx,
-                      icon: const Icon(Icons.do_not_disturb_alt_outlined),
-                      label: const Text('No prescription needed'))),
-              const SizedBox(height: 18),
-              Appear(
-                  index: 3,
-                  child: busy
-                      ? const Center(child: CircularProgressIndicator())
-                      : TextButton.icon(
-                          onPressed: _rejoin,
-                          icon: const Icon(Icons.videocam_outlined),
-                          label: const Text('Call dropped? Rejoin call'))),
-            ])));
-  }
+  Widget build(BuildContext context) => ScannerPage(
+      initialAppointment: a,
+      closeOnDispatch: true,
+      afterCall: RxAfterCall(
+          busy: busy,
+          onNoRx: _noRx,
+          onRejoin: _rejoin,
+          onAlreadyDecided: () => _closed(
+              'A decision is already recorded for this consultation.')));
 }

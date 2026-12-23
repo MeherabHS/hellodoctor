@@ -273,9 +273,7 @@ class _ScheduleState extends State<SchedulePage> {
   /// recorded as missed, it no longer counts even if its slot time is not over.
   bool _stillToSee(DoctorState s, SlotDto slot, DateTime now) {
     final a = _matchingAppointment(s, slot);
-    if (a?.status == 'IN_CONSULTATION') {
-      return a!.consultationRecoveryState != 'NEEDS_REVIEW';
-    }
+    if (a?.status == 'IN_CONSULTATION') return !a!.joinBlocked;
     return slot.end != null &&
         slot.end!.isAfter(now) &&
         (a == null ||
@@ -1107,13 +1105,11 @@ class _ScheduleSlotCard extends StatelessWidget {
                                             onPressed: () => Navigator.pop(
                                                 dialogContext, false),
                                             child: const Text('Keep slot')),
-                                        FilledButton(
-                                            onPressed: () => Navigator.pop(
-                                                dialogContext, true),
-                                            style: FilledButton.styleFrom(
-                                                backgroundColor:
-                                                    c.care.dangerFill),
-                                            child: const Text('Cancel slot')),
+                                        HoldToConfirm(
+                                            label: 'Hold to cancel slot',
+                                            danger: true,
+                                            onConfirmed: () => Navigator.pop(
+                                                dialogContext, true)),
                                       ]));
                           if (confirmed == true) onCancel();
                         },
