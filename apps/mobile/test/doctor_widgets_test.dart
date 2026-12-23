@@ -53,6 +53,30 @@ Widget repoHarness(Widget child, DoctorState state, DoctorRepository repo) =>
       ..._notificationProvider(),
     ], child: MaterialApp(home: child));
 
+String _dayKey(DateTime d) => '${d.year}-${d.month}-${d.day}';
+
+/// Logs, in order, each slot created and each day loaded, and serves each
+/// day's slots (bug audit Care L1).
+class _DayLoadRepository extends _StubScheduleRepository {
+  _DayLoadRepository() : super([]);
+  final events = <String>[];
+  final created = <SlotDto>[];
+  @override
+  Future<List<SlotDto>> allSlots({DateTime? day}) async {
+    final key = _dayKey(day ?? kenyaTime(DateTime.now()));
+    events.add('load $key');
+    return created.where((s) => _dayKey(kenyaTime(s.start!)) == key).toList();
+  }
+
+  @override
+  Future<Json> createSlot(DateTime start, DateTime end) async {
+    events.add('create ${_dayKey(kenyaTime(start))}');
+    created
+        .add(SlotDto(id: 'new', status: 'AVAILABLE', start: start, end: end));
+    return {'id': 'new'};
+  }
+}
+
 /// A minimal live repository stub for Schedule block/unblock widget tests:
 /// serves [loadAll]'s dependent reads from fixed, empty/neutral data and
 /// records calls to [updateSlotStatus], mutating the served slot list so the
@@ -328,6 +352,52 @@ void main() {
     expect(find.text('All Slots (1)'), findsOneWidget);
     expect(find.text('Call Patient'), findsNothing);
     expect(find.textContaining('Cancel Slot'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  // Bug audit Care L1 (2026-12-22): after adding a slot the page loaded the
+  // day shown before, then switched to the new slot's day without that day's
+  // slots. It must load the new slot's own day first. The date and times are
+  // typed (the pickers' text entry), so the test works on any day.
+  testWidgets("adding a slot loads the slot's own day first", (tester) async {
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    await tester.binding.setSurfaceSize(const Size(412, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.platformDispatcher.alwaysUse24HourFormatTestValue = true;
+    addTearDown(tester.platformDispatcher.clearAlwaysUse24HourTestValue);
+    final repo = _DayLoadRepository();
+    await tester.pumpWidget(
+        repoHarness(const SchedulePage(), const DoctorState(), repo));
+    await tester.pumpAndSettle();
+
+    final today = kenyaTime(DateTime.now());
+    final target = DateTime(today.year, today.month, today.day + 3);
+    String two(int n) => n.toString().padLeft(2, '0');
+    Finder dialogField() => find.descendant(
+        of: find.byType(Dialog), matching: find.byType(TextField));
+
+    await tester.tap(find.text('Add Slot').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Switch to input'));
+    await tester.pumpAndSettle();
+    await tester.enterText(dialogField(),
+        '${two(target.month)}/${two(target.day)}/${target.year}');
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    // Start 10:00, end 10:10.
+    for (final minute in ['00', '10']) {
+      await tester.tap(find.byTooltip('Switch to text input mode'));
+      await tester.pumpAndSettle();
+      await tester.enterText(dialogField().at(0), '10');
+      await tester.enterText(dialogField().at(1), minute);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+    }
+
+    final created = repo.events.indexOf('create ${_dayKey(target)}');
+    expect(created, isNonNegative, reason: '${repo.events}');
+    expect(repo.events[created + 1], 'load ${_dayKey(target)}',
+        reason: "the new slot's day loads first: ${repo.events}");
     expect(tester.takeException(), isNull);
   });
 
