@@ -599,6 +599,7 @@ impl ConsultationService {
                 if apt.status != AppointmentStatus::Completed {
                     super::PrescriptionService::ensure_doctor_rx_allowed(&mut tx, state, &apt)
                         .await?;
+                    ensure_rx_pages(&mut tx, appointment_id).await?;
                 }
             }
         }
@@ -742,6 +743,27 @@ fn reconstruct_reconnect_windows(events: &[ConsultationTelemetryEvent]) -> Vec<R
     }
     windows.sort_by_key(|w| w.disconnected_at);
     windows
+}
+
+/// Completing "with prescription" closes uploads, so it needs at least one
+/// page already sent; otherwise the prescription could never be sent (bug
+/// audit backend services S-6).
+async fn ensure_rx_pages(
+    conn: &mut sqlx::PgConnection,
+    appointment_id: Uuid,
+) -> Result<(), AppError> {
+    let pages: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM prescriptions WHERE appointment_id = $1 AND NOT is_no_rx_required",
+    )
+    .bind(appointment_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if pages == 0 {
+        return Err(AppError::Validation(
+            "Add a prescription page before completing with a prescription.".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

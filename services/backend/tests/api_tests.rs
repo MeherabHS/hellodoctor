@@ -4043,6 +4043,36 @@ async fn test_reschedule_moves_the_chat_window(pool: PgPool) {
     );
 }
 
+// Bug audit backend services S-6 (2026-12-23): a consultation could be
+// completed "with prescription" with no page sent, after which no page could
+// ever be sent.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_completing_with_a_prescription_needs_a_page(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    start_consultation(&pool, appointment).await;
+    let complete = format!("/api/v1/consultations/{appointment}/complete");
+    let with_rx = serde_json::json!({"outcome": "COMPLETED_WITH_RX"});
+    assert_eq!(
+        post(&app, &complete, Some(&doctor), &with_rx).await.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let page = post(
+        &app,
+        &format!("/api/v1/consultations/{appointment}/prescription"),
+        Some(&doctor),
+        &serde_json::json!({"base64_photo": minimal_jpeg_base64()}),
+    )
+    .await;
+    assert_eq!(page.status(), StatusCode::CREATED);
+    assert_eq!(
+        post(&app, &complete, Some(&doctor), &with_rx).await.status(),
+        StatusCode::OK
+    );
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn test_multi_prescription_intake_and_20_photo_limit(pool: PgPool) {
     let (app, _pool) = test_app(pool).await;
@@ -6229,6 +6259,17 @@ async fn test_admin_dashboard_endpoints_resolve_names_correctly(pool: PgPool) {
     )
     .await;
     assert_eq!(res_grv.status(), StatusCode::CREATED);
+
+    // A prescription page first: completing "with prescription" needs one
+    // (bug audit backend services S-6).
+    let page = post(
+        &app,
+        &format!("/api/v1/consultations/{apt_id}/prescription"),
+        Some(&doctor1_token),
+        &serde_json::json!({"base64_photo": minimal_jpeg_base64()}),
+    )
+    .await;
+    assert_eq!(page.status(), StatusCode::CREATED);
 
     // Complete the consultation so there's a real wallet-credited transaction
     // for list_admin_transactions / list_admin_doctors to resolve.
