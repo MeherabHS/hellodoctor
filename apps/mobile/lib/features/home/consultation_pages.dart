@@ -509,8 +509,8 @@ class _PatientDetailsState extends State<PatientDetailsPage> {
         if (snap.hasError) {
           return ErrorPanel('History is not available for this consultation.',
               onRetry: () => setState(() {
-                _history = _repo.history(widget.appointmentId);
-              }));
+                    _history = _repo.history(widget.appointmentId);
+                  }));
         }
         final episodes = snap.data!;
         if (episodes.isEmpty) {
@@ -548,8 +548,8 @@ class _PatientDetailsState extends State<PatientDetailsPage> {
         if (snap.hasError) {
           return ErrorPanel('Files could not be loaded.',
               onRetry: () => setState(() {
-                _summary = _repo.summary(widget.appointmentId);
-              }));
+                    _summary = _repo.summary(widget.appointmentId);
+                  }));
         }
         final docs = findDocumentIds({
           'documents': snap.data!['documents'],

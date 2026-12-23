@@ -145,8 +145,7 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
             // Keyed by mode, so the other one's sections come in as new.
             builder: (data) => KeyedSubtree(
                 key: ValueKey(mode),
-                child:
-                    mode == 0 ? _createBody(data.$1) : _scheduleBody(data))),
+                child: mode == 0 ? _createBody(data.$1) : _scheduleBody(data))),
       ]);
 
   Widget _dateHeader() => Padding(
@@ -431,8 +430,8 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                 Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 6),
                     child: Text('—',
-                        style: TextStyle(
-                            fontSize: 18, color: context.care.grey))),
+                        style:
+                            TextStyle(fontSize: 18, color: context.care.grey))),
                 _timeCard('End Time', end, ends, (v) => setState(() => end = v),
                     'peer-end-time'),
               ]))),
@@ -579,8 +578,10 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                     _Stat(Icons.calendar_today_outlined, slots.length,
                         'Total Slots', context.care.peerGreenInk),
                     VerticalDivider(color: context.care.line),
-                    _Stat(Icons.check_circle_outline_rounded,
-                        count('AVAILABLE'), 'Available',
+                    _Stat(
+                        Icons.check_circle_outline_rounded,
+                        count('AVAILABLE'),
+                        'Available',
                         context.care.peerGreenInk),
                     VerticalDivider(color: context.care.line),
                     _Stat(Icons.event_available_outlined, count('BOOKED'),

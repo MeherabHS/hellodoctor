@@ -237,8 +237,8 @@ void main() {
           child: MaterialApp(theme: theme, home: const ProfilePage())));
       await tester.pumpAndSettle();
       expect(find.text('My Articles'), findsOneWidget);
-      expect(find.widgetWithText(TextField, 'Dr. Server Doctor'),
-          findsOneWidget);
+      expect(
+          find.widgetWithText(TextField, 'Dr. Server Doctor'), findsOneWidget);
       for (final detail in ['99999', 'General', 'Test Hospital', 'Verified']) {
         expect(find.text(detail), findsOneWidget);
       }

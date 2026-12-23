@@ -245,92 +245,86 @@ class _QnaPageState extends State<QnaPage> {
         // inset: without this it renders straight under the status bar.
         body: SafeArea(
             child: Column(children: [
-          _QnaFlowTop(license: s.profile?.license),
-          Expanded(
-              child: s.loading && questions.isEmpty
-                  ? const Skeleton(
-                      count: 3,
-                      height: 180,
-                      radius: 20,
-                      padding: EdgeInsets.fromLTRB(18, 12, 18, 8))
-                  : s.error != null && questions.isEmpty
-                      ? ErrorPanel(
-                          'Questions could not be loaded. Please retry.',
-                          onRetry: c.read<DoctorCubit>().refreshQuestions)
-                      : RefreshIndicator(
-                          onRefresh: c.read<DoctorCubit>().refreshQuestions,
-                          // The keys keep each part (and the answers being
-                          // typed) in place when a notice appears above it.
-                          child: ListView(
-                              keyboardDismissBehavior:
-                                  ScrollViewKeyboardDismissBehavior.onDrag,
-                              padding: const EdgeInsets.only(bottom: 32),
-                              children: [
-                                CacheStatusBar(
-                                    offline: s.offline,
-                                    refreshing: s.refreshing,
-                                    lastUpdated: s.lastUpdatedAt),
-                                if (s.error != null)
-                                  InlineError(
-                                      'Questions could not be refreshed. Please retry.',
-                                      onRetry: c
-                                          .read<DoctorCubit>()
-                                          .refreshQuestions),
-                                Appear(
-                                    key: const ValueKey('qna-banner'),
-                                    child: _QnaHeroBanner(unanswered)),
-                                Appear(
-                                    key: const ValueKey('qna-filters'),
-                                    index: 1,
-                                    child: _tabs(c)),
-                                if (questions.isEmpty)
-                                  Appear(
-                                      key: ValueKey('qna-empty-$filter'),
-                                      index: 2,
-                                      child: _QnaEmpty(filter == 'ANSWERED'
-                                          ? 'No answered questions on this page'
-                                          : 'No open questions'))
-                                else ...[
-                                  Padding(
-                                      key: const ValueKey('qna-count'),
-                                      padding: const EdgeInsets.fromLTRB(
-                                          18, 12, 18, 8),
-                                      child: Text(
-                                          '$unanswered unanswered · ${questions.length} shown',
-                                          style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w700,
-                                              color: c.care.textSub))),
-                                  Padding(
-                                      key: const ValueKey(
-                                          'qna-question-container'),
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 18),
-                                      child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.stretch,
-                                          children: [
-                                            for (final (i, q)
-                                                in questions.indexed)
-                                              Appear(
-                                                  key: ValueKey(
-                                                      'qna-card-${q.id}'),
-                                                  index: i + 2,
-                                                  child: Padding(
-                                                      padding:
-                                                          const EdgeInsets.only(
-                                                              bottom: 12),
-                                                      child: q.status == 'OPEN'
-                                                          ? _QnaOpenCard(
-                                                              key: ValueKey(
-                                                                  q.id),
-                                                              question: q)
-                                                          : _QnaAnsweredCard(
-                                                              question: q)))
-                                          ]))
-                                ]
-                              ])))
-        ])));
+      _QnaFlowTop(license: s.profile?.license),
+      Expanded(
+          child: s.loading && questions.isEmpty
+              ? const Skeleton(
+                  count: 3,
+                  height: 180,
+                  radius: 20,
+                  padding: EdgeInsets.fromLTRB(18, 12, 18, 8))
+              : s.error != null && questions.isEmpty
+                  ? ErrorPanel('Questions could not be loaded. Please retry.',
+                      onRetry: c.read<DoctorCubit>().refreshQuestions)
+                  : RefreshIndicator(
+                      onRefresh: c.read<DoctorCubit>().refreshQuestions,
+                      // The keys keep each part (and the answers being
+                      // typed) in place when a notice appears above it.
+                      child: ListView(
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          padding: const EdgeInsets.only(bottom: 32),
+                          children: [
+                            CacheStatusBar(
+                                offline: s.offline,
+                                refreshing: s.refreshing,
+                                lastUpdated: s.lastUpdatedAt),
+                            if (s.error != null)
+                              InlineError(
+                                  'Questions could not be refreshed. Please retry.',
+                                  onRetry:
+                                      c.read<DoctorCubit>().refreshQuestions),
+                            Appear(
+                                key: const ValueKey('qna-banner'),
+                                child: _QnaHeroBanner(unanswered)),
+                            Appear(
+                                key: const ValueKey('qna-filters'),
+                                index: 1,
+                                child: _tabs(c)),
+                            if (questions.isEmpty)
+                              Appear(
+                                  key: ValueKey('qna-empty-$filter'),
+                                  index: 2,
+                                  child: _QnaEmpty(filter == 'ANSWERED'
+                                      ? 'No answered questions on this page'
+                                      : 'No open questions'))
+                            else ...[
+                              Padding(
+                                  key: const ValueKey('qna-count'),
+                                  padding:
+                                      const EdgeInsets.fromLTRB(18, 12, 18, 8),
+                                  child: Text(
+                                      '$unanswered unanswered · ${questions.length} shown',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: c.care.textSub))),
+                              Padding(
+                                  key: const ValueKey('qna-question-container'),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 18),
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        for (final (i, q) in questions.indexed)
+                                          Appear(
+                                              key: ValueKey('qna-card-${q.id}'),
+                                              index: i + 2,
+                                              child: Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                          bottom: 12),
+                                                  child: q.status == 'OPEN'
+                                                      ? _QnaOpenCard(
+                                                          key: ValueKey(q.id),
+                                                          question: q)
+                                                      : _QnaAnsweredCard(
+                                                          question: q)))
+                                      ]))
+                            ]
+                          ])))
+    ])));
   }
 
   // Whole tab names even with very large text: three share one row.

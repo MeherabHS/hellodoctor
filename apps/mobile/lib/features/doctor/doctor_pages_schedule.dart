@@ -237,8 +237,8 @@ class _ScheduleState extends State<SchedulePage> {
                                                   c.care.schAvailable),
                                               _SlotLegend(
                                                   'Booked', c.care.schBooked),
-                                              _SlotLegend('Blocked',
-                                                  c.care.schBlocked),
+                                              _SlotLegend(
+                                                  'Blocked', c.care.schBlocked),
                                             ])),
                                   ])),
                           if (visible.isEmpty)
@@ -850,19 +850,10 @@ class _ScheduleSlotCard extends StatelessWidget {
                     c.care.roseLight,
                     c.care.danger
                   )
-            : done
-                ? (
-                    'Completed',
-                    Icons.check_circle,
-                    const Color(0xFF22C052),
-                    c.care.pick(const Color(0xFFF0FBF7), CareDark.subtle),
-                    c.care.pick(const Color(0xFFD0FCD6), CareDark.highlight),
-                    c.care.pick(const Color(0xFF0B7A35), CareDark.primaryText)
-                  )
-                : live
+                : done
                     ? (
-                        'In Progress',
-                        Icons.videocam,
+                        'Completed',
+                        Icons.check_circle,
                         const Color(0xFF22C052),
                         c.care.pick(const Color(0xFFF0FBF7), CareDark.subtle),
                         c.care
@@ -870,17 +861,31 @@ class _ScheduleSlotCard extends StatelessWidget {
                         c.care
                             .pick(const Color(0xFF0B7A35), CareDark.primaryText)
                       )
-                    : (
-                        'Upcoming',
-                        Icons.calendar_month_outlined,
-                        const Color(0xFF5CA7FD),
-                        c.care.pick(const Color(0xFFF4F9FE), CareDark.subtle),
-                        c.care.pick(
-                            const Color(0xFFD9EBFE), CareDark.infoContainer),
-                        // Light blue on the dark pill (was 2.4:1; bug audit
-                        // Care L4).
-                        c.care.pick(const Color(0xFF1D4ED8), CareDark.onInfo)
-                      );
+                    : live
+                        ? (
+                            'In Progress',
+                            Icons.videocam,
+                            const Color(0xFF22C052),
+                            c.care
+                                .pick(const Color(0xFFF0FBF7), CareDark.subtle),
+                            c.care.pick(
+                                const Color(0xFFD0FCD6), CareDark.highlight),
+                            c.care.pick(
+                                const Color(0xFF0B7A35), CareDark.primaryText)
+                          )
+                        : (
+                            'Upcoming',
+                            Icons.calendar_month_outlined,
+                            const Color(0xFF5CA7FD),
+                            c.care
+                                .pick(const Color(0xFFF4F9FE), CareDark.subtle),
+                            c.care.pick(const Color(0xFFD9EBFE),
+                                CareDark.infoContainer),
+                            // Light blue on the dark pill (was 2.4:1; bug audit
+                            // Care L4).
+                            c.care
+                                .pick(const Color(0xFF1D4ED8), CareDark.onInfo)
+                          );
     final minutes = slot.start != null && slot.end != null
         ? slot.end!.difference(slot.start!).inMinutes
         : null;

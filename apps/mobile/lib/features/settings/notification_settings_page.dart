@@ -211,10 +211,9 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                                 prefs.religiousGreetingsEnabled,
                                             onChanged: _saving
                                                 ? null
-                                                : (value) => _save(
-                                                    prefs.copyWith(
-                                                        religiousGreetingsEnabled:
-                                                            value))))))),
+                                                : (value) => _save(prefs.copyWith(
+                                                    religiousGreetingsEnabled:
+                                                        value))))))),
                         const SizedBox(height: 10),
                         Appear(
                             index: 3,
@@ -282,8 +281,8 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                                         current: prefs)),
                                             Divider(
                                                 height: 1,
-                                                color: context
-                                                    .glass.capsuleLine),
+                                                color:
+                                                    context.glass.capsuleLine),
                                             ListTile(
                                                 title:
                                                     Text(l10n.settingsEndsAt),

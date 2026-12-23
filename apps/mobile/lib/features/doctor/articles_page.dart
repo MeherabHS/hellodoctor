@@ -387,8 +387,7 @@ class _EditorState extends State<_ArticleEditor> {
                               child: Text(
                                   'Use general educational content without identifiable patient information. Articles do not replace an individual consultation.',
                                   style: TextStyle(
-                                      height: 1.4,
-                                      color: context.care.slate))),
+                                      height: 1.4, color: context.care.slate))),
                         ]))),
             if (error != null)
               Text(error!,

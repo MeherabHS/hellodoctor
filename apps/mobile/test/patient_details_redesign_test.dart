@@ -212,8 +212,8 @@ void main() {
 
   testWidgets('Waiting Room shows no presence dot before the patient joins',
       (tester) async {
-    await _open(tester, const WaitingRoomPage(appointmentId: 'a1'),
-        _appointment());
+    await _open(
+        tester, const WaitingRoomPage(appointmentId: 'a1'), _appointment());
     expect(find.byType(PulseDot), findsNothing);
     expect(find.text('Patient is waiting'), findsNothing);
   });

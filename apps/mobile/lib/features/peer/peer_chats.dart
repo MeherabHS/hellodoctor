@@ -278,17 +278,17 @@ class _ChatRow extends StatelessWidget {
     // Unread rows carry a green left edge.
     return Pressable(
         child: Stack(children: [
-          card,
-          Positioned(
-              left: 0,
-              top: 12,
-              bottom: 12,
-              child: Container(
-                  width: 3,
-                  decoration: BoxDecoration(
-                      color: context.care.peerGreen,
-                      borderRadius: BorderRadius.circular(2)))),
-        ]));
+      card,
+      Positioned(
+          left: 0,
+          top: 12,
+          bottom: 12,
+          child: Container(
+              width: 3,
+              decoration: BoxDecoration(
+                  color: context.care.peerGreen,
+                  borderRadius: BorderRadius.circular(2)))),
+    ]));
   }
 }
 

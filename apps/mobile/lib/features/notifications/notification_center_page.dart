@@ -180,16 +180,8 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                                                 ? null
                                                 : cubit.markAllRead,
                                             child: s.busy
-                                                ? const SizedBox(
-                                                    width: 16,
-                                                    height: 16,
-                                                    child:
-                                                        CircularProgressIndicator(
-                                                            strokeWidth: 2))
-                                                : Text(l10n.notificationsMarkAllRead,
-                                                    style: const TextStyle(
-                                                        fontSize: 13,
-                                                        fontWeight: FontWeight.w800))))),
+                                                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                                                : Text(l10n.notificationsMarkAllRead, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800))))),
                               CacheStatusBar(
                                   offline: false,
                                   refreshing: s.refreshing,

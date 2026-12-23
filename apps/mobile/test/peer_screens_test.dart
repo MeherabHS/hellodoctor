@@ -773,17 +773,14 @@ void main() {
       _phone(tester);
       await tester.pumpWidget(MaterialApp(
           builder: (context, child) => MediaQuery(
-              data:
-                  MediaQuery.of(context).copyWith(disableAnimations: still),
+              data: MediaQuery.of(context).copyWith(disableAnimations: still),
               child: child!),
           home: Scaffold(
               body: PeerRequestsTab(
                   repo: _FakeRepo(), onSetAvailability: () {}))));
       await tester.pumpAndSettle();
       double gap() =>
-          tester
-              .getTopLeft(find.byKey(const ValueKey('peer-request-r1')))
-              .dy -
+          tester.getTopLeft(find.byKey(const ValueKey('peer-request-r1'))).dy -
           tester
               .getBottomLeft(find.byKey(const ValueKey('peer-pill-Pending')))
               .dy;
@@ -806,7 +803,8 @@ void main() {
     double shown() => tester
         .widget<FadeTransition>(find
             .ancestor(
-                of: find.text('Amina M.'), matching: find.byType(FadeTransition))
+                of: find.text('Amina M.'),
+                matching: find.byType(FadeTransition))
             .first)
         .opacity
         .value;

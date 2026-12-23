@@ -383,11 +383,12 @@ class _EncounterHistoryState extends State<EncounterHistoryPage> {
                     onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
-                            builder: (_) =>
-                                EncounterHistoryPage(appointment: p, previous: [
-                                  ...snap.data!.where((x) => x.id != p.id),
-                                  widget.appointment
-                                ]))))));
+                            builder: (_) => EncounterHistoryPage(
+                                    appointment: p,
+                                    previous: [
+                                      ...snap.data!.where((x) => x.id != p.id),
+                                      widget.appointment
+                                    ]))))));
           }
         }
         return Column(
@@ -419,8 +420,7 @@ class _EncounterHistoryState extends State<EncounterHistoryPage> {
                   if (data['chief_complaint'] != null)
                     Appear(
                         index: 1,
-                        child: _EncounterHistoryNote(
-                            'Presenting concern',
+                        child: _EncounterHistoryNote('Presenting concern',
                             '${data['chief_complaint']}')),
                   if (data['clinical_notes'] != null)
                     Appear(

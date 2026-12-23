@@ -187,8 +187,8 @@ void main() {
     expect(card('n-read').line, isNull);
     expect(find.byKey(const ValueKey('notification-unread-n-unread')),
         findsOneWidget);
-    expect(find.byKey(const ValueKey('notification-unread-n-read')),
-        findsNothing);
+    expect(
+        find.byKey(const ValueKey('notification-unread-n-read')), findsNothing);
   });
 
   testWidgets('a refresh animates only the new row, not the rows already shown',

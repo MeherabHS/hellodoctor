@@ -342,16 +342,16 @@ class _NoticeCard extends StatelessWidget {
     if (!(unread && pendingRequest != null)) return card;
     return Pressable(
         child: Stack(children: [
-          card,
-          Positioned(
-              left: 0,
-              top: 10,
-              bottom: 10,
-              child: Container(
-                  width: 3,
-                  decoration: BoxDecoration(
-                      color: context.care.peerGreen,
-                      borderRadius: BorderRadius.circular(2)))),
-        ]));
+      card,
+      Positioned(
+          left: 0,
+          top: 10,
+          bottom: 10,
+          child: Container(
+              width: 3,
+              decoration: BoxDecoration(
+                  color: context.care.peerGreen,
+                  borderRadius: BorderRadius.circular(2)))),
+    ]));
   }
 }

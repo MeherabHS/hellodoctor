@@ -803,7 +803,8 @@ class AppointmentRow extends StatelessWidget {
                               fontWeight: FontWeight.w800,
                               color: context.care.navy)),
                       const SizedBox(height: 3),
-                      Text(a.isChat ? 'Chat Consultation' : 'Video Consultation',
+                      Text(
+                          a.isChat ? 'Chat Consultation' : 'Video Consultation',
                           style: TextStyle(
                               fontSize: 13.5, color: context.care.slate)),
                     ])),

@@ -438,6 +438,8 @@ void main() {
     expect(find.text('Open Patient'), findsNothing);
     final cubit = tester.element(find.byType(ChatListPage)).read<DoctorCubit>();
     cubit.emit(cubit.state.copyWith(error: 'Service unavailable'));
+    // One pump delivers the new state, the next draws it.
+    await tester.pump();
     await tester.pump();
     expect(find.text('Service unavailable'), findsOneWidget);
     expect(find.text('past'), findsOneWidget);

@@ -337,111 +337,112 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
 
   // 2. Referral reason ------------------------------------------------------
   Widget _reasonStep() => ListView(
-      key: const ValueKey('referral-step-reason'),
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-      children: [
-        Appear(child: _doctorSummary(_doctor!)),
-        const SizedBox(height: 22),
-        Text.rich(
-            TextSpan(children: [
-              const TextSpan(
-                  text: 'Referral reason ',
-                  style: TextStyle(fontWeight: FontWeight.w800)),
-              TextSpan(
-                  text: '(required)',
-                  style: TextStyle(color: context.care.grey)),
-            ]),
-            style: TextStyle(fontSize: 16, color: context.care.navy)),
-        const SizedBox(height: 10),
-        TextField(
-            key: const ValueKey('referral-reason'),
-            controller: _reason,
-            maxLength: _maxReason,
-            minLines: 4,
-            maxLines: 6,
-            onChanged: (_) => setState(() {}),
-            style: const TextStyle(fontSize: 15.5, height: 1.4),
-            decoration: InputDecoration(
-                hintText:
-                    'Why should ${widget.patientName} see this doctor? Keep it short.',
-                filled: true,
-                fillColor: context.care.surface,
-                border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    borderSide: BorderSide(color: context.care.line)),
-                enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    borderSide: BorderSide(color: context.care.line)))),
-        Text(
-            'Only you and the patient see this reason. It is never shown to Admins.',
-            style: TextStyle(fontSize: 12.5, color: context.care.grey)),
-      ]);
+          key: const ValueKey('referral-step-reason'),
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+          children: [
+            Appear(child: _doctorSummary(_doctor!)),
+            const SizedBox(height: 22),
+            Text.rich(
+                TextSpan(children: [
+                  const TextSpan(
+                      text: 'Referral reason ',
+                      style: TextStyle(fontWeight: FontWeight.w800)),
+                  TextSpan(
+                      text: '(required)',
+                      style: TextStyle(color: context.care.grey)),
+                ]),
+                style: TextStyle(fontSize: 16, color: context.care.navy)),
+            const SizedBox(height: 10),
+            TextField(
+                key: const ValueKey('referral-reason'),
+                controller: _reason,
+                maxLength: _maxReason,
+                minLines: 4,
+                maxLines: 6,
+                onChanged: (_) => setState(() {}),
+                style: const TextStyle(fontSize: 15.5, height: 1.4),
+                decoration: InputDecoration(
+                    hintText:
+                        'Why should ${widget.patientName} see this doctor? Keep it short.',
+                    filled: true,
+                    fillColor: context.care.surface,
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide(color: context.care.line)),
+                    enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide(color: context.care.line)))),
+            Text(
+                'Only you and the patient see this reason. It is never shown to Admins.',
+                style: TextStyle(fontSize: 12.5, color: context.care.grey)),
+          ]);
 
   // 3. Confirm & send -------------------------------------------------------
   Widget _confirmStep() => ListView(
-      key: const ValueKey('referral-step-confirm'),
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-      children: [
-        const SizedBox(height: 12),
-        Appear(
-            child: Center(
+          key: const ValueKey('referral-step-confirm'),
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+          children: [
+            const SizedBox(height: 12),
+            Appear(
+                child: Center(
+                    child: Container(
+                        width: 104,
+                        height: 104,
+                        decoration: BoxDecoration(
+                            color: context.care.mint, shape: BoxShape.circle),
+                        child: Icon(Icons.medical_services_outlined,
+                            size: 52, color: context.care.peerGreenInk)))),
+            const SizedBox(height: 14),
+            Appear(
+                child: Center(
+                    child: Text('Refer to Doctor',
+                        style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            color: context.care.navy)))),
+            const SizedBox(height: 18),
+            Appear(index: 1, child: _doctorSummary(_doctor!)),
+            const SizedBox(height: 12),
+            Appear(
+                index: 2,
                 child: Container(
-                    width: 104,
-                    height: 104,
+                    key: const ValueKey('referral-confirm-reason'),
+                    padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                        color: context.care.mint, shape: BoxShape.circle),
-                    child: Icon(Icons.medical_services_outlined,
-                        size: 52, color: context.care.peerGreenInk)))),
-        const SizedBox(height: 14),
-        Appear(
-            child: Center(
-                child: Text('Refer to Doctor',
-                    style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        color: context.care.navy)))),
-        const SizedBox(height: 18),
-        Appear(index: 1, child: _doctorSummary(_doctor!)),
-        const SizedBox(height: 12),
-        Appear(
-            index: 2,
-            child: Container(
-                key: const ValueKey('referral-confirm-reason'),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                    color: context.care.surface,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: context.care.line)),
-                child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                  Icon(Icons.assignment_outlined, color: context.care.navy),
-                  const SizedBox(width: 12),
-                  Expanded(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                        Text('Referral reason',
-                            style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                                color: context.care.navy)),
-                        const SizedBox(height: 4),
-                        Text(_reason.text.trim(),
-                            style: TextStyle(
-                                fontSize: 14.5,
-                                height: 1.4,
-                                color: context.care.navy)),
-                      ])),
-                ]))),
-        const SizedBox(height: 12),
-        Appear(
-            index: 3,
-            child: Text(
-                '${widget.patientName} will see a referral card in your chat and can book this doctor from it.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: context.care.grey))),
-      ]);
+                        color: context.care.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: context.care.line)),
+                    child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.assignment_outlined,
+                              color: context.care.navy),
+                          const SizedBox(width: 12),
+                          Expanded(
+                              child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                Text('Referral reason',
+                                    style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w800,
+                                        color: context.care.navy)),
+                                const SizedBox(height: 4),
+                                Text(_reason.text.trim(),
+                                    style: TextStyle(
+                                        fontSize: 14.5,
+                                        height: 1.4,
+                                        color: context.care.navy)),
+                              ])),
+                        ]))),
+            const SizedBox(height: 12),
+            Appear(
+                index: 3,
+                child: Text(
+                    '${widget.patientName} will see a referral card in your chat and can book this doctor from it.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 13, color: context.care.grey))),
+          ]);
 }
 
 /// The referral as a chat card (both apps draw the same card; the patient's

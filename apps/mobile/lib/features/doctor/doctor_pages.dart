@@ -37,11 +37,7 @@ import 'doctor_repository.dart';
 import 'agora_page.dart';
 import 'articles_page.dart';
 import '../../core/video/call_screen_guard.dart';
-import '../peer/peer_ui.dart'
-    show
-        PeerAvatar,
-        PeerHeader,
-        peerListTime;
+import '../peer/peer_ui.dart' show PeerAvatar, PeerHeader, peerListTime;
 import '../../core/widgets/photo_review.dart';
 
 part 'doctor_pages_queue.dart';

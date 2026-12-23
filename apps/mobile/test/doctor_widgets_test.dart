@@ -455,7 +455,10 @@ void main() {
           id: id,
           status: status,
           start: start,
-          end: start.add(const Duration(minutes: 1)),
+          // Until midnight, so the slots are still ahead at any time of day.
+          end: hour == 0
+              ? start.add(const Duration(minutes: 1))
+              : kenyaWallTime(now.year, now.month, now.day + 1, 0, 0),
           appointmentId: appointment);
     }
 
@@ -468,7 +471,6 @@ void main() {
             modality: 'VIDEO',
             missedAt: missedAt);
 
-    // In the last minutes of the day, so they are still ahead at any hour.
     await tester.pumpWidget(harness(
         const SchedulePage(),
         DoctorState(slots: [
