@@ -101,8 +101,8 @@ class _CreateNewPasswordPageState extends State<CreateNewPasswordPage> {
                               ? const SizedBox(
                                   width: 19,
                                   height: 19,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 2))
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2))
                               : Text(l.resetPasswordButton))),
                 ],
               ),

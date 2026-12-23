@@ -116,8 +116,8 @@ class _ResetOtpVerifyPageState extends State<ResetOtpVerifyPage>
                               ? const SizedBox(
                                   width: 19,
                                   height: 19,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 2))
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2))
                               : Text(l.resetOtpVerifyButton))),
                   const SizedBox(height: 16),
                   Center(

@@ -97,9 +97,7 @@ abstract final class PatientTokens {
 
   static ThemeData theme() {
     final scheme = ColorScheme.fromSeed(
-        seedColor: _brandGreen,
-        brightness: Brightness.light,
-        surface: surface);
+        seedColor: _brandGreen, brightness: Brightness.light, surface: surface);
     return ThemeData(
       useMaterial3: true,
       pageTransitionsTheme: fastPageTransitions,
