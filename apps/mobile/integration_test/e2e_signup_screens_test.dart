@@ -19,6 +19,20 @@ Future<void> _shot(WidgetTester tester, String name) async {
   }
 }
 
+/// [enterField], tried again when the keyboard rebuilt the field under it.
+Future<void> _enter(WidgetTester tester, String label, String value) async {
+  for (var attempt = 1;; attempt++) {
+    try {
+      await hideKeyboard(tester);
+      await enterField(tester, label, value);
+      return;
+    } on StateError {
+      if (attempt == 3) rethrow;
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+  }
+}
+
 Future<void> _scrollDown(WidgetTester tester) async {
   await tester.drag(find.byType(Scrollable).first, const Offset(0, -1200));
   await tester.pump(const Duration(milliseconds: 800));
@@ -41,11 +55,11 @@ void main() {
 
     await tapText(tester, 'Register as Doctor');
     await pumpUntil(tester, find.text('Step 1 of 2'));
-    await enterField(tester, 'Full Name', 'Dr Jane Doe');
-    await enterField(tester, 'Email Address', 'jane.doe@example.test');
-    await enterField(tester, 'Phone Number', '0712345678');
-    await enterField(tester, 'Password', 'Abcdefg1!');
-    await enterField(tester, 'Confirm Password', 'Abcdefg1!');
+    await _enter(tester, 'Full Name', 'Dr Jane Doe');
+    await _enter(tester, 'Email Address', 'jane.doe@example.test');
+    await _enter(tester, 'Phone Number', '0712345678');
+    await _enter(tester, 'Password', 'Abcdefg1!');
+    await _enter(tester, 'Confirm Password', 'Abcdefg1!');
     await _shot(tester, 'doctor_step1');
     await tapText(tester, 'Continue');
     await pumpUntil(tester, find.text('Step 2 of 2'));
@@ -65,11 +79,11 @@ void main() {
     await tapText(tester, 'Register as Peer Navigator');
     await pumpUntil(tester, find.text('Step 1 of 2'));
     await _shot(tester, 'peer_step1');
-    await enterField(tester, 'Full name', 'Neema Kamau');
-    await enterField(tester, 'Email address', 'neema@example.test');
-    await enterField(tester, 'Phone number', '0712345679');
-    await enterField(tester, 'Password', 'Abcdefg1!');
-    await enterField(tester, 'Confirm password', 'Abcdefg1!');
+    await _enter(tester, 'Full name', 'Neema Kamau');
+    await _enter(tester, 'Email address', 'neema@example.test');
+    await _enter(tester, 'Phone number', '0712345679');
+    await _enter(tester, 'Password', 'Abcdefg1!');
+    await _enter(tester, 'Confirm password', 'Abcdefg1!');
     await tapText(tester, 'Continue');
     await pumpUntil(tester, find.text('Step 2 of 2'));
     await _settle(tester, const Duration(seconds: 4));
