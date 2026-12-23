@@ -615,7 +615,9 @@ async fn a_reused_request_id_does_not_hide_later_incidents(pool: PgPool) {
             reused.clone(),
         )
     };
-    let first = report_sync(&state.system_db, event("TEST_REUSED_ID_A")).await.unwrap();
+    let first = report_sync(&state.system_db, event("TEST_REUSED_ID_A"))
+        .await
+        .unwrap();
     let second = report_sync(&state.system_db, event("TEST_REUSED_ID_B"))
         .await
         .expect("a later incident under the same request id is stored");

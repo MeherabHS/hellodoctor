@@ -343,11 +343,11 @@ pub async fn submit_client_error(
     ctx: AuthContext,
     Json(payload): Json<ClientErrorRequest>,
 ) -> Response {
+    // Peer Navigators use the Care app, which reports as DOCTOR_FLUTTER
+    // (bug audit backend 9).
     if !matches!(
         (ctx.role, payload.client.as_str()),
         (UserRole::Doctor, "DOCTOR_WEB" | "DOCTOR_FLUTTER")
-            // Peer Navigators use the Care app, which reports as
-            // DOCTOR_FLUTTER (bug audit backend 9).
             | (UserRole::Peer, "DOCTOR_FLUTTER")
             | (UserRole::Patient, "PATIENT_FLUTTER")
             | (UserRole::Admin, "ADMIN_WEB")

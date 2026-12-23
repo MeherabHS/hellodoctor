@@ -101,7 +101,9 @@ pub async fn insert(
         let suffix = Uuid::new_v4().simple().to_string();
         trace = format!("{prefix}~{}", &suffix[..8]);
     }
-    Err(sqlx::Error::Protocol("no free trace id for the incident".into()))
+    Err(sqlx::Error::Protocol(
+        "no free trace id for the incident".into(),
+    ))
 }
 
 pub struct SystemErrorFilter {

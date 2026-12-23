@@ -2498,7 +2498,15 @@ async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
         .to_string();
     let messages = format!("/api/v1/peer-chats/{chat}/messages");
     let msg = serde_json::json!({"content": "Hello, I am here to help."});
-    let before = send(&app, "POST", &messages, Some(&peer), Some(&msg), Some("s-1")).await;
+    let before = send(
+        &app,
+        "POST",
+        &messages,
+        Some(&peer),
+        Some(&msg),
+        Some("s-1"),
+    )
+    .await;
     assert_eq!(before.status(), StatusCode::CREATED);
 
     let suspended = post(
@@ -2527,7 +2535,15 @@ async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
             serde_json::json!({}),
         ),
     ];
-    let message = send(&app, "POST", &messages, Some(&peer), Some(&msg), Some("s-2")).await;
+    let message = send(
+        &app,
+        "POST",
+        &messages,
+        Some(&peer),
+        Some(&msg),
+        Some("s-2"),
+    )
+    .await;
     assert_eq!(message.status(), StatusCode::FORBIDDEN, "message");
     for (uri, body) in attempts {
         let status = post(&app, &uri, Some(&peer), &body).await.status();
