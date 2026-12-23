@@ -324,12 +324,14 @@ impl PasswordResetService {
                 &first_name,
                 &state.email_assets,
             );
-            email_delivery::send_templated_email(
+            // Bounded wait: the reset has committed (bug audit backend 5).
+            email_delivery::send_templated_email_within(
                 state,
-                &recipient,
-                &rendered,
+                recipient,
+                rendered,
                 TransactionalEmailKind::PasswordChanged,
-                &format!("password-reset-completed:{}", Uuid::new_v4()),
+                format!("password-reset-completed:{}", Uuid::new_v4()),
+                email_delivery::BEST_EFFORT_EMAIL_WAIT,
             )
             .await;
         }

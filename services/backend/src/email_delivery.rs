@@ -377,27 +377,29 @@ const TRANSACTIONAL_EMAIL_RECIPIENT_WINDOW_SECS: u64 = 86_400;
 /// Call this **after** the triggering transaction has committed, never from
 /// inside it — same principle `send_otp_email_tracked` already follows: a
 /// network call must never hold a database transaction open.
+///
+/// Returns `true` only when the provider accepted the email.
 pub async fn send_templated_email(
     state: &AppState,
     recipient: &str,
     rendered: &crate::services::email_templates::RenderedEmail,
     kind: TransactionalEmailKind,
     dedup_key: &str,
-) {
+) -> bool {
     let recipient = recipient.trim();
     if recipient.is_empty() {
         tracing::warn!(
             email_type = kind.as_db_value(),
             "Skipping transactional email: recipient has no email on file"
         );
-        return;
+        return false;
     }
     if !state.email_transport.is_configured() {
         tracing::info!(
             email_type = kind.as_db_value(),
             "Transactional email not sent: email is not configured"
         );
-        return;
+        return false;
     }
 
     let recipient_key = format!(
@@ -426,7 +428,7 @@ pub async fn send_templated_email(
                 "Transactional email skipped: rate limiter unavailable"
             );
         }
-        return;
+        return false;
     }
 
     let outbox_id = Uuid::new_v4();
@@ -455,7 +457,7 @@ pub async fn send_templated_email(
                 email_type = kind.as_db_value(),
                 "Transactional email skipped: already recorded for this event (dedup_key)"
             );
-            return;
+            return false;
         }
         Err(error) => {
             tracing::error!(
@@ -463,7 +465,7 @@ pub async fn send_templated_email(
                 error = ?error,
                 "Failed to record transactional email outbox row"
             );
-            return;
+            return false;
         }
     }
 
@@ -488,7 +490,7 @@ pub async fn send_templated_email(
                     provider_message_id.as_deref(),
                 )
                 .await;
-                return;
+                return true;
             }
             EmailOutcome::NoProviderConfigured => {
                 let _ = email_outbox_repo::mark_failed(
@@ -497,7 +499,7 @@ pub async fn send_templated_email(
                     "No email provider configured",
                 )
                 .await;
-                return;
+                return false;
             }
             EmailOutcome::Permanent { reason } => {
                 tracing::error!(
@@ -515,7 +517,7 @@ pub async fn send_templated_email(
                 .await;
                 let _ = email_outbox_repo::mark_failed(&state.system_db, outbox_id, &reason).await;
                 report_undelivered_email(kind.as_db_value(), &reason);
-                return;
+                return false;
             }
             EmailOutcome::Retryable { reason } => {
                 let _ = email_outbox_repo::record_attempt(
@@ -535,12 +537,35 @@ pub async fn send_templated_email(
                     let _ =
                         email_outbox_repo::mark_failed(&state.system_db, outbox_id, &reason).await;
                     report_undelivered_email(kind.as_db_value(), &reason);
-                    return;
+                    return false;
                 }
                 tokio::time::sleep(INLINE_RETRY_BACKOFF * attempts).await;
             }
         }
     }
+}
+
+/// How long a best-effort email may hold its request's answer.
+pub const BEST_EFFORT_EMAIL_WAIT: Duration = Duration::from_secs(2);
+
+/// [`send_templated_email`] on its own task, waited for at most `wait`. Two
+/// provider attempts can take over 16 s against the 10 s request deadline, so
+/// awaiting it inline reported actions that had committed as timed out; the
+/// email still goes out when the wait ends first (bug audit backend 5).
+/// `Some(sent)` when it finished in time, `None` while it is still sending.
+pub async fn send_templated_email_within(
+    state: &AppState,
+    recipient: String,
+    rendered: crate::services::email_templates::RenderedEmail,
+    kind: TransactionalEmailKind,
+    dedup_key: String,
+    wait: Duration,
+) -> Option<bool> {
+    let state = state.clone();
+    let task = tokio::spawn(async move {
+        send_templated_email(&state, &recipient, &rendered, kind, &dedup_key).await
+    });
+    tokio::time::timeout(wait, task).await.ok()?.ok()
 }
 
 #[cfg(test)]
