@@ -235,9 +235,14 @@ pub async fn cancel_pending_reminders_for_appointment<'e, E: PgExecutor<'e>>(
     appointment_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
     let prefix = format!("consultation-reminder-15m:{appointment_id}:%");
+    // A reminder whose delivery failed and is waiting to retry is pending too;
+    // left alone it later fired with the old time (bug audit backend services
+    // S-11).
     let result = sqlx::query(
         "DELETE FROM notifications \
-         WHERE dedup_key LIKE $1 AND delivery_status IN ('CREATED', 'DUE')",
+         WHERE dedup_key LIKE $1 \
+           AND (delivery_status IN ('CREATED', 'DUE') \
+                OR delivery_status = 'FAILED' AND next_delivery_at IS NOT NULL)",
     )
     .bind(prefix)
     .execute(executor)

@@ -4168,6 +4168,61 @@ async fn test_a_second_reschedule_supersedes_the_first_email(pool: PgPool) {
     assert_eq!(reschedule_email(&pool, &changes[1]).await, "CREATED");
 }
 
+// Bug audit backend services S-11 (2026-12-23): a reminder whose delivery
+// failed and was waiting to retry survived a reschedule and later fired with
+// the old time.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_reschedule_cancels_a_reminder_waiting_to_retry(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    use hellodoctor_backend::services::notification_scheduler::run_t15_reminder_pass;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let now = Utc::now();
+    let (_old_slot, apt_id) =
+        insert_confirmed_appointment(&pool, now + chrono::Duration::minutes(10)).await;
+    run_t15_reminder_pass(&state, now).await.unwrap();
+    // One of the pair failed to deliver and is waiting to retry.
+    sqlx::query(
+        "UPDATE notifications SET delivery_status='FAILED', \
+         next_delivery_at=clock_timestamp()+interval '1 minute' \
+         WHERE id = (SELECT id FROM notifications WHERE related_entity_id = $1 \
+         AND type = 'CONSULTATION_REMINDER_15M' LIMIT 1)",
+    )
+    .bind(apt_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let new_slot_id = Uuid::new_v4();
+    doctor_repo::insert_slot(
+        &pool,
+        &ScheduleSlot {
+            id: new_slot_id,
+            doctor_id: DoctorProfileId::from(uid(DOCTOR1_PROFILE_ID)),
+            start_time: now + chrono::Duration::days(5),
+            end_time: now + chrono::Duration::days(5) + chrono::Duration::minutes(15),
+            status: SlotStatus::Available,
+            created_at: Utc::now(),
+        },
+    )
+    .await
+    .unwrap();
+    let response = post(
+        &app,
+        &format!("/api/v1/admin/appointments/{apt_id}/reschedule"),
+        Some(&admin),
+        &serde_json::json!({"slot_id": new_slot_id, "reason": "Doctor emergency unavailability"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let left: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notifications WHERE related_entity_id = $1 AND type = 'CONSULTATION_REMINDER_15M'",
+    )
+    .bind(apt_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0, "no reminder for the old time is left to retry");
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn test_multi_prescription_intake_and_20_photo_limit(pool: PgPool) {
     let (app, _pool) = test_app(pool).await;
