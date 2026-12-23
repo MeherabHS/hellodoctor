@@ -506,8 +506,9 @@ class AppointmentsPage extends StatefulWidget {
   State<AppointmentsPage> createState() => _AppointmentsState();
 }
 
-/// The day as a timeline (redesigned for the product owner, 2026-12-24): the
-/// next consultation on top, then each one on a rail beside its time.
+/// The clinic list (redesigned for the product owner, 2026-12-24): the next
+/// patient on top, then one card per visit under Morning, Afternoon and
+/// Evening, or under its date on the other tabs.
 class _AppointmentsState extends State<AppointmentsPage> {
   int tab = 0;
 
@@ -526,11 +527,18 @@ class _AppointmentsState extends State<AppointmentsPage> {
     return null;
   }
 
-  /// Whether [i] is the first of its day, where the rail starts again.
-  static bool _dayStarts(List<AppointmentDto> list, int i) =>
-      i == 0 ||
-      appointmentDateLabel(list[i].start) !=
-          appointmentDateLabel(list[i - 1].start);
+  /// The heading a visit belongs under.
+  String _group(AppointmentDto a) {
+    if (tab != 0) {
+      return _isToday(a.start) ? 'Today' : appointmentDateLabel(a.start);
+    }
+    final hour = kenyaTime(a.start!).hour;
+    return hour < 12
+        ? 'Morning'
+        : hour < 17
+            ? 'Afternoon'
+            : 'Evening';
+  }
 
   void _show(BuildContext c, AppointmentDto a) => _push(
       c,
@@ -620,16 +628,13 @@ class _AppointmentsState extends State<AppointmentsPage> {
                                         child: _NextConsultation(next,
                                             onTap: () => _show(c, next))),
                                   for (final (i, a) in shown.indexed) ...[
-                                    // Other days are grouped by date.
-                                    if (tab != 0 && _dayStarts(shown, i))
-                                      _DayHeading(a.start, first: i == 0),
+                                    if (i == 0 ||
+                                        _group(a) != _group(shown[i - 1]))
+                                      _GroupHeading(_group(a), first: i == 0),
                                     Appear(
                                         key: ValueKey('$tab-${a.id}'),
                                         index: i + 1,
                                         child: AppointmentRow(a,
-                                            first: _dayStarts(shown, i),
-                                            last: i == shown.length - 1 ||
-                                                _dayStarts(shown, i + 1),
                                             onTap: () => _show(c, a))),
                                   ]
                                 ],
@@ -644,16 +649,16 @@ class _AppointmentsState extends State<AppointmentsPage> {
   }
 }
 
-class _DayHeading extends StatelessWidget {
-  const _DayHeading(this.day, {required this.first});
-  final DateTime? day;
+class _GroupHeading extends StatelessWidget {
+  const _GroupHeading(this.text, {required this.first});
+  final String text;
   final bool first;
   @override
   Widget build(BuildContext context) => Padding(
-      padding: EdgeInsets.fromLTRB(2, first ? 4 : 12, 2, 8),
-      child: Text(_isToday(day) ? 'Today' : appointmentDateLabel(day),
+      padding: EdgeInsets.fromLTRB(2, first ? 2 : 10, 2, 10),
+      child: Text(text,
           style: TextStyle(
-              fontSize: 14,
+              fontSize: 15,
               fontWeight: FontWeight.w800,
               color: context.care.navy)));
 }
@@ -683,10 +688,10 @@ class _NextConsultation extends StatelessWidget {
   String get _when {
     if (a.status == 'IN_CONSULTATION') return 'In progress';
     final minutes = a.start?.difference(DateTime.now()).inMinutes;
-    if (minutes == null) return 'Next consultation';
+    if (minutes == null) return 'Next patient';
     if (minutes <= 0) return 'Starting now';
-    if (minutes < 60) return 'Next • in $minutes min';
-    return 'Next • at ${_clock(a.start!)}';
+    if (minutes < 60) return 'Next patient • in $minutes min';
+    return 'Next patient • at ${_clock(a.start!)}';
   }
 
   @override
@@ -765,131 +770,93 @@ class _NextConsultation extends StatelessWidget {
                       ]))))));
 }
 
-/// One appointment: its time on a rail, and a card beside it.
+/// One visit: who, how and its status on top; when, and the way in, below.
 class AppointmentRow extends StatelessWidget {
-  const AppointmentRow(this.a,
-      {super.key, required this.onTap, this.first = true, this.last = true});
+  const AppointmentRow(this.a, {super.key, required this.onTap});
   final AppointmentDto a;
   final VoidCallback onTap;
-
-  /// Where the rail starts and ends.
-  final bool first, last;
 
   @override
   Widget build(BuildContext context) {
     final (label, bg, fg) = appointmentPill(a, context.care);
     final name = a.patientName ?? 'Patient';
-    final live = a.status == 'IN_CONSULTATION';
-    final done = a.status == 'COMPLETED' || a.isMissed;
-    final start = a.start == null ? null : _clock(a.start!).split(' ');
-    final rail = context.glass.selectedLine;
-    return IntrinsicHeight(
-        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SizedBox(
-          width: 46,
-          child: Align(
-              alignment: Alignment.centerLeft,
-              // Shrinks rather than overflowing at large text sizes.
-              child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Text(start?.first ?? '–',
-                        style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: context.care.navy)),
-                    if (start != null)
-                      Text(start.last,
+    return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: GlassCard(
+            radius: 20,
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+            onTap: onTap,
+            child: Column(children: [
+              Row(children: [
+                InitialsAvatar(name, size: 50),
+                const SizedBox(width: 12),
+                Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      Text(name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: context.care.textSub)),
-                  ])))),
-      SizedBox(
-          width: 22,
-          child: Column(children: [
-            Expanded(
-                child: Container(
-                    width: 2, color: first ? Colors.transparent : rail)),
-            if (live)
-              PulseDot(color: context.care.primaryInk, size: 12)
-            else
-              Container(
-                  width: 12,
-                  height: 12,
-                  decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: done ? rail : Colors.transparent,
-                      border: Border.all(
-                          color: done ? rail : context.care.primaryInk,
-                          width: 2.5))),
-            Expanded(
-                child: Container(
-                    width: 2, color: last ? Colors.transparent : rail)),
-          ])),
-      const SizedBox(width: 6),
-      Expanded(
-          child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: GlassCard(
-                  radius: 18,
-                  padding: const EdgeInsets.all(12),
-                  onTap: onTap,
-                  child: Row(children: [
-                    InitialsAvatar(name, size: 44),
-                    const SizedBox(width: 12),
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                          Text(name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              fontSize: 16.5,
+                              height: 1.25,
+                              fontWeight: FontWeight.w800,
+                              color: context.care.navy)),
+                      const SizedBox(height: 3),
+                      Text(a.isChat ? 'Chat Consultation' : 'Video Consultation',
+                          style: TextStyle(
+                              fontSize: 13.5, color: context.care.slate)),
+                    ])),
+                const SizedBox(width: 8),
+                Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                        color: bg, borderRadius: BorderRadius.circular(20)),
+                    child: Text(label,
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: fg))),
+              ]),
+              const SizedBox(height: 12),
+              Divider(height: 1, color: context.glass.cardLine),
+              const SizedBox(height: 10),
+              // Two lines when the text is large.
+              SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 12,
+                      runSpacing: 6,
+                      children: [
+                        Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(
+                              a.isChat
+                                  ? Icons.chat_bubble_outline
+                                  : Icons.videocam_outlined,
+                              size: 18,
+                              color: context.care.primaryInk),
+                          const SizedBox(width: 7),
+                          Flexible(
+                              child: Text(appointmentTimeRange(a),
+                                  style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: context.care.navy))),
+                        ]),
+                        Row(mainAxisSize: MainAxisSize.min, children: [
+                          Text('View details',
                               style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                  color: context.care.navy)),
-                          const SizedBox(height: 3),
-                          Text(appointmentTimeRange(a),
-                              style: TextStyle(
-                                  fontSize: 13, color: context.care.fieldText)),
-                          const SizedBox(height: 6),
-                          Wrap(
-                              spacing: 8,
-                              runSpacing: 6,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 9, vertical: 4),
-                                    decoration: BoxDecoration(
-                                        color: bg,
-                                        borderRadius:
-                                            BorderRadius.circular(20)),
-                                    child: Text(label,
-                                        style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                            color: fg))),
-                                Row(mainAxisSize: MainAxisSize.min, children: [
-                                  Icon(
-                                      a.isChat
-                                          ? Icons.chat_bubble_outline
-                                          : Icons.videocam_outlined,
-                                      size: 16,
-                                      color: context.care.primaryInk),
-                                  const SizedBox(width: 4),
-                                  Text(a.isChat ? 'Chat' : 'Video',
-                                      style: TextStyle(
-                                          fontSize: 12.5,
-                                          color: context.care.slate)),
-                                ]),
-                              ]),
-                        ])),
-                    Icon(Icons.chevron_right,
-                        size: 22, color: context.care.slate),
-                  ])))),
-    ]));
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: context.care.primaryInk)),
+                          Icon(Icons.chevron_right,
+                              size: 20, color: context.care.primaryInk),
+                        ]),
+                      ])),
+            ])));
   }
 }
 
