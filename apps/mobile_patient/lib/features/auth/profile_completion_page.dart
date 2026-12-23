@@ -157,8 +157,7 @@ class _ProfileCompletionPageState extends State<ProfileCompletionPage> {
                         ? const SizedBox(
                             height: 18,
                             width: 18,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.white))
+                            child: CircularProgressIndicator(strokeWidth: 2))
                         : Text(l10n.continueButton),
                   ),
                 ),

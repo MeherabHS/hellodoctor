@@ -261,8 +261,7 @@ class _ProfileEditSheetState extends State<_ProfileEditSheet> {
                       ? const SizedBox(
                           height: 18,
                           width: 18,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white))
+                          child: CircularProgressIndicator(strokeWidth: 2))
                       : Text(AppLocalizations.of(context).profileSave),
                 ),
               ),

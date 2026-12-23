@@ -508,8 +508,7 @@ class _BookPeerSupportPageState extends State<BookPeerSupportPage> {
                 ? const SizedBox(
                     width: 22,
                     height: 22,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2.4, color: Colors.white))
+                    child: CircularProgressIndicator(strokeWidth: 2.4))
                 : Text(l.peerRequestSupport,
                     style: const TextStyle(
                         fontSize: 15, fontWeight: FontWeight.w700)),
@@ -1523,7 +1522,7 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
               message: l.peerSendTooltip,
               child: Material(
                 color: _sending
-                    ? PatientTokens.primary.withValues(alpha: .5)
+                    ? PatientTokens.primary.withValues(alpha: .75)
                     : PatientTokens.primaryDark,
                 shape: const CircleBorder(),
                 child: InkWell(

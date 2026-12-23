@@ -102,7 +102,7 @@ class _CreateNewPasswordPageState extends State<CreateNewPasswordPage> {
                                   width: 19,
                                   height: 19,
                                   child: CircularProgressIndicator(
-                                      strokeWidth: 2, color: Colors.white))
+                                      strokeWidth: 2))
                               : Text(l.resetPasswordButton))),
                 ],
               ),

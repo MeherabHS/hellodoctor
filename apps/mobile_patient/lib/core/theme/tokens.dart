@@ -17,12 +17,16 @@ abstract final class PatientTokens {
   static const surface = Colors.white;
   static const surfaceSubtle = Color(0xFFF1F5F3);
   static const surfaceAlt = Color(0xFFEEF4F1);
-  static const primary =
-      Color(0xFF009A73); // ref: primary buttons, active pills
-  static const primaryDark = Color(0xFF00765A); // ref: selected chip
+  /// Buttons, links and active pills. Darker than the reference's #009A73,
+  /// on which white text read at 3.6:1 (product owner, 2026-12-24).
+  static const primary = Color(0xFF00765A);
+  static const primaryDark = primary;
+
+  /// The reference green, for decoration and tints only.
+  static const _brandGreen = Color(0xFF009A73);
   static const primaryLight = Color(0xFFDEF5ED); // ref: greeting card
   static const text = Color(0xFF10212B);
-  static const textSub = Color(0xFF687773);
+  static const textSub = Color(0xFF55635F); // 4.5:1 or better on the page
   static const border = Color(0xFFE3EAEE);
   static const muted = Color(0xFF527169);
   static const warning = Color(0xFFB7791F);
@@ -75,9 +79,9 @@ abstract final class PatientTokens {
   static const tileSlateBlueBg = Color(0xFFE6F1F9);
   // Frosted look approved for the apps on 22 Dec 2026; the splash uses it.
   static const frostPage = Color(0xFFE9F1ED);
-  static const ringStrong = Color(0x38009A73); // primary at 22%
+  static const ringStrong = Color(0x38009A73); // brand green at 22%
   static const capsule = Color(0x4DFFFFFF); // white at 30%
-  static const capsuleLine = Color(0x2E009A73); // primary at 18%
+  static const capsuleLine = Color(0x2E009A73); // brand green at 18%
 
   static const softShadow = [
     BoxShadow(color: Color(0x14102A43), blurRadius: 14, offset: Offset(0, 3)),
@@ -93,7 +97,9 @@ abstract final class PatientTokens {
 
   static ThemeData theme() {
     final scheme = ColorScheme.fromSeed(
-        seedColor: primary, brightness: Brightness.light, surface: surface);
+        seedColor: _brandGreen,
+        brightness: Brightness.light,
+        surface: surface);
     return ThemeData(
       useMaterial3: true,
       pageTransitionsTheme: fastPageTransitions,

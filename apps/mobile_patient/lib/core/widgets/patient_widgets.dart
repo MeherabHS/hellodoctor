@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../l10n/app_localizations.dart';
+import '../theme/patient_glass.dart';
 import '../theme/tokens.dart';
 import 'empty_art.dart';
 import 'glass.dart';
@@ -146,6 +147,8 @@ class InlineError extends StatelessWidget {
           Expanded(child: Text(message)),
           if (onRetry != null)
             TextButton(
+                style: TextButton.styleFrom(
+                    foregroundColor: context.glass.selectedText),
                 onPressed: onRetry,
                 child: Text(AppLocalizations.of(context).retryButton)),
         ]),

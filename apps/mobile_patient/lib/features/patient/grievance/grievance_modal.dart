@@ -309,7 +309,7 @@ class _GrievanceModalState extends State<_GrievanceModal> {
                   width: 18,
                   height: 18,
                   child: CircularProgressIndicator(
-                      strokeWidth: 2, color: Colors.white))
+                      strokeWidth: 2, color: PatientTokens.danger))
               : Text(l10n.grievanceSubmitButton,
                   style: const TextStyle(fontWeight: FontWeight.w800)),
         ),
