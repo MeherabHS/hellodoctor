@@ -202,13 +202,16 @@ jobs:
           BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
         run: |
           set -euo pipefail
+          # APP_BUILD is sent as x-client-build, so the Admin incident log shows
+          # which release a problem came from (product owner, 2026-12-23).
           # --obfuscate scrambles Dart names in the shipped code; the symbol
           # files that undo it stay in build/debug-symbols (never in the
           # bundle) and are kept as a private artifact below.
           args=(--release --build-number="${BUILD_NUMBER}"
                 --obfuscate --split-debug-info=build/debug-symbols
                 --dart-define=API_BASE_URL=https://api.hellodoctor.asia/api/v1
-                --dart-define=ENVIRONMENT=production)
+                --dart-define=ENVIRONMENT=production
+                --dart-define=APP_BUILD="${BUILD_NUMBER}")
           if [ -n "${VERSION_NAME}" ]; then args+=(--build-name="${VERSION_NAME}"); fi
           flutter build appbundle "${args[@]}"
 
