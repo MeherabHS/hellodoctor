@@ -460,8 +460,11 @@ class _RegistrationState extends State<RegistrationPage> {
                                   SignUpSteps(
                                       step: _step,
                                       title: account
-                                          ? 'Your account'
-                                          : 'Your practice'),
+                                          ? "Let's get started"
+                                          : 'Almost there!',
+                                      body: account
+                                          ? 'Please enter your details to create your account.'
+                                          : 'Please tell us about your medical work so we can verify your registration.'),
                                   const SizedBox(height: 16),
                                   if (account) ...[
                                     AfyaAuthField(

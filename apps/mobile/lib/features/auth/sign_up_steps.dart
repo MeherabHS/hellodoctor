@@ -4,14 +4,17 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/tokens.dart';
 
-/// "Step N of 2", a two-part bar and the step's title, for the Doctor and Peer
+/// "Step N of 2", a two-part bar, the step's title and a short polite line
+/// under it (like the Patient sign-up), for the Doctor and Peer
 /// Navigator sign-up (two screens like the Patient sign-up; product owner,
 /// 2026-12-23: the account first, then the work details and the legal ticks).
 class SignUpSteps extends StatelessWidget {
-  const SignUpSteps({super.key, required this.step, required this.title});
+  const SignUpSteps(
+      {super.key, required this.step, required this.title, this.body});
 
   final int step;
   final String title;
+  final String? body;
 
   @override
   Widget build(BuildContext context) =>
@@ -39,8 +42,14 @@ class SignUpSteps extends StatelessWidget {
         const SizedBox(height: 14),
         Text(title,
             style: const TextStyle(
-                fontSize: 18,
+                fontSize: 20,
                 fontWeight: FontWeight.w800,
                 color: DoctorTokens.navy)),
+        if (body != null) ...[
+          const SizedBox(height: 6),
+          Text(body!,
+              style: const TextStyle(
+                  fontSize: 14.5, height: 1.4, color: DoctorTokens.slate)),
+        ],
       ]);
 }

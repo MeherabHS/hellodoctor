@@ -871,6 +871,7 @@ void main() {
     await tester.pumpWidget(_host(PeerRegistrationPage(repo: _FakeRepo())));
     await tester.pumpAndSettle();
     expect(find.text('Step 1 of 2'), findsOneWidget);
+    expect(find.text("Let's get started"), findsOneWidget);
     expect(find.text('Peer Navigator Terms'), findsNothing);
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
@@ -879,6 +880,7 @@ void main() {
 
     await _toWork(tester);
     expect(find.text('Step 2 of 2'), findsOneWidget);
+    expect(find.text('Almost there!'), findsOneWidget);
     expect(find.text('Peer Navigator Terms'), findsOneWidget);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();

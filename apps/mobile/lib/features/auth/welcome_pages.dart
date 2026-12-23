@@ -552,8 +552,11 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
                                             SignUpSteps(
                                                 step: _step,
                                                 title: account
-                                                    ? 'Your account'
-                                                    : 'Your work'),
+                                                    ? "Let's get started"
+                                                    : 'Almost there!',
+                                                body: account
+                                                    ? 'Please enter your details to create your account.'
+                                                    : 'Please tell us where you work and read the documents below.'),
                                             const SizedBox(height: 14),
                                             if (account) ...[
                                               AfyaAuthField(

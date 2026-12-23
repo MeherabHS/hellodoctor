@@ -244,6 +244,7 @@ void main() {
     expect(find.image(const AssetImage('assets/brand/afya_logo.webp')),
         findsOneWidget);
     expect(find.text('Step 1 of 2'), findsOneWidget);
+    expect(find.text("Let's get started"), findsOneWidget);
     expect(find.text('Create Doctor Account'), findsOneWidget);
     final accountTops = [
       for (final hint in _accountHints) tester.getTopLeft(_field(hint).first).dy
@@ -256,6 +257,7 @@ void main() {
 
     await _toPractice(tester);
     expect(find.text('Step 2 of 2'), findsOneWidget);
+    expect(find.text('Almost there!'), findsOneWidget);
     final practiceTops = [
       for (final hint in _practiceHints)
         tester.getTopLeft(_field(hint).first).dy
