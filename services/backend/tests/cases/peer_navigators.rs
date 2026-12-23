@@ -2638,3 +2638,48 @@ async fn overlapping_slots_created_at_once_get_a_conflict(pool: PgPool) {
     statuses.sort();
     assert_eq!(statuses, [201, 409]);
 }
+
+// Bug audit backend 13 (2026-12-23): a photo sent with an invalid
+// Idempotency-Key was stored before the key was checked, and the refusal
+// left it behind in storage.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_peer_photo_with_an_invalid_key_leaves_nothing_stored(pool: PgPool) {
+    use futures_util::StreamExt;
+    let (app, pool) = test_app(pool).await;
+    let (peer, _peer_id, slots) =
+        approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220091", 1).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let request = json_body(request_slot(&app, &patient, &slots[0]).await).await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    post(
+        &app,
+        &format!("/api/v1/peer/requests/{request}/accept"),
+        Some(&peer),
+        &serde_json::json!({}),
+    )
+    .await;
+    let mine = json_body(get(&app, "/api/v1/peer-requests", Some(&patient)).await).await;
+    let chat = mine["data"][0]["conversation_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let photo = serde_json::json!({
+        "mime_type": "image/png",
+        "base64_content": tiny_png_base64()
+    });
+    let response = send(
+        &app,
+        "POST",
+        &format!("/api/v1/peer-chats/{chat}/attachments"),
+        Some(&patient),
+        Some(&photo),
+        Some(""),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let prefix = object_store::path::Path::from(format!("peer-chat/{chat}"));
+    let stored = test_object_storage().list(Some(&prefix)).count().await;
+    assert_eq!(stored, 0, "no photo is left in storage");
+}

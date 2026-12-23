@@ -553,6 +553,9 @@ pub async fn upload_image(
 ) -> Result<impl IntoResponse, AppError> {
     require_party_role(&ctx)?;
     crate::api::v1::peer_handlers::require_active_peer(&state, &ctx).await?;
+    // Checked before anything is stored: an invalid key used to leave the
+    // stored photo behind (bug audit backend 13).
+    let key = message_key(&headers)?;
     // Photos only: no PDFs or other files between a patient and a peer.
     if !matches!(body.mime_type.as_str(), "image/jpeg" | "image/png") {
         return Err(AppError::UnprocessableEntity(
@@ -587,7 +590,6 @@ pub async fn upload_image(
     let message_id = Uuid::new_v4();
     let object_key = format!("peer-chat/{id}/{message_id}");
     DocumentStorageService::put(&state, &object_key, &sanitized).await?;
-    let key = message_key(&headers)?;
     match store_message(
         &state,
         &ctx,
