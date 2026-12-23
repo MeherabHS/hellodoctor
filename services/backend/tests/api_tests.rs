@@ -3742,6 +3742,62 @@ async fn test_doctor_discovery_and_slot_booking_lifecycle(pool: PgPool) {
     );
 }
 
+// Bug audit backend 3 (2026-12-23): axum's `Json` extractor refused any body
+// over 2 MiB before the handler ran, so two or three intake photos in one
+// request were refused although the routes are built for far more.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_photo_upload_routes_accept_bodies_over_two_mib(pool: PgPool) {
+    let (app, _pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let filler = "A".repeat(120 * 1024);
+
+    // 21 files: over 2 MiB in all, and one too many, so the handler itself
+    // answers (422) without storing anything. With and without a key.
+    let files: Vec<_> = (0..21)
+        .map(|_| serde_json::json!({"mime_type": "image/jpeg", "base64_content": filler}))
+        .collect();
+    let intake = serde_json::json!({ "files": files });
+    assert!(intake.to_string().len() > 2 * 1024 * 1024);
+    let intake_uri = format!("/api/v1/appointments/{appointment}/prescriptions");
+    let plain = post(&app, &intake_uri, Some(&patient), &intake).await;
+    assert_eq!(plain.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let keyed = post_idem(
+        &app,
+        &intake_uri,
+        Some(&patient),
+        &intake,
+        &Uuid::new_v4().to_string(),
+    )
+    .await;
+    assert_eq!(keyed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // One large photo on the other photo routes reaches its handler.
+    let photo = "A".repeat(5 * 512 * 1024);
+    let image = serde_json::json!({"mime_type": "image/jpeg", "base64_content": photo});
+    for (uri, token, body) in [
+        (
+            format!("/api/v1/consultations/{appointment}/prescription"),
+            &doctor,
+            serde_json::json!({ "base64_photo": photo }),
+        ),
+        (
+            format!("/api/v1/chat/{appointment}/attachments"),
+            &patient,
+            image.clone(),
+        ),
+        (
+            format!("/api/v1/peer-chats/{}/attachments", Uuid::new_v4()),
+            &patient,
+            image.clone(),
+        ),
+    ] {
+        let status = post(&app, &uri, Some(token.as_str()), &body).await.status();
+        assert_ne!(status, StatusCode::PAYLOAD_TOO_LARGE, "{uri}");
+    }
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn test_multi_prescription_intake_and_20_photo_limit(pool: PgPool) {
     let (app, _pool) = test_app(pool).await;

@@ -1,7 +1,10 @@
 import 'package:dio/dio.dart';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hellodoctor_mobile_patient/core/validation/upload_validation.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_models.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_repository.dart';
@@ -25,6 +28,19 @@ class _FakeRepo extends BookingRepository {
   IntakeUploads uploads;
   final removed = <String>[];
   Object? removeError;
+  final sentBatches = <int>[];
+  int failOnBatch = -1;
+
+  @override
+  Future<int> uploadIntake(
+      String appointmentId, List<Map<String, String>> files) async {
+    if (sentBatches.length == failOnBatch) {
+      failOnBatch = -1;
+      throw const ApiException(409, 'Upload failed.');
+    }
+    sentBatches.add(files.length);
+    return files.length;
+  }
 
   @override
   Future<IntakeUploads> intakeUploads(String appointmentId) async => uploads;
@@ -152,5 +168,64 @@ void main() {
         find.text(
             "Couldn't open the camera or your files. Check the app's permissions and try again."),
         findsOneWidget);
+  });
+
+  // Bug audit backend 3 (2026-12-23): every picked file went in one request,
+  // over the server's limit for a few photos. They go in requests that fit.
+  test('files are grouped into requests that fit the limit', () {
+    const mib = 1024 * 1024;
+    // 3 MiB raw is 4 MiB of base64: two fit 8 MiB, a third does not.
+    expect(intakeBatchLength([3 * mib, 3 * mib, 3 * mib]), 2);
+    expect(intakeBatchLength([3 * mib]), 1);
+    // One file over the limit still goes alone.
+    expect(intakeBatchLength([20 * mib, 1]), 1);
+    expect(intakeBatchLength([10, 10, 10]), 3);
+    expect(intakeBatchLength(const <int>[]), 0);
+  });
+
+  testWidgets('large photos go in several requests; a retry sends the rest',
+      (tester) async {
+    final dir = Directory.systemTemp.createTempSync('intake_batches');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final paths = [
+      for (var i = 0; i < 3; i++)
+        (File('${dir.path}/page$i.jpg')
+              ..writeAsBytesSync(List<int>.filled(3 * 1024 * 1024, i)))
+            .path,
+    ];
+    const channel = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'pickMultiImage') return paths;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final repo = _FakeRepo(
+        const IntakeUploads(editable: true, documents: <IntakeUploadDto>[]))
+      ..failOnBatch = 1;
+    await tester.pumpWidget(_host(repo));
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(() async {
+      await tester
+          .tap(find.text('Upload Prescription or Test Images (1 to 20)'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
+    final send = find.text('Attach & Continue →');
+    await tester.ensureVisible(send);
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    // The first two arrived; the second request failed.
+    expect(repo.sentBatches, [2]);
+    expect(find.text('Upload failed.'), findsOneWidget);
+
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(repo.sentBatches, [2, 1]);
+    expect(find.text('Records attached successfully.'), findsOneWidget);
   });
 }

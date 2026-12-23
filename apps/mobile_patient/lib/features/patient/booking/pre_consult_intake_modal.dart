@@ -257,11 +257,22 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
       _uploading = true;
       _error = null;
     });
+    var sentSome = false;
     try {
-      final payload = _files
-          .map((f) => encodeIntakeFile(mimeType: f.mimeType, bytes: f.bytes))
-          .toList();
-      await widget.repo.uploadIntake(widget.appointmentId, payload);
+      // In requests that fit the server's limit (bug audit backend 3). Each
+      // request that arrives leaves the list, so after a failure a retry
+      // sends only what is still listed.
+      while (_files.isNotEmpty) {
+        final take = intakeBatchLength(_files.map((f) => f.bytes.length));
+        final payload = _files
+            .take(take)
+            .map((f) => encodeIntakeFile(mimeType: f.mimeType, bytes: f.bytes))
+            .toList();
+        await widget.repo.uploadIntake(widget.appointmentId, payload);
+        if (!mounted) return;
+        setState(() => _files.removeRange(0, take));
+        sentSome = true;
+      }
       if (!mounted) return;
       setState(() {
         _uploading = false;
@@ -275,6 +286,8 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
             ? e.userMessage
             : AppLocalizations.of(context).intakeUploadError;
       });
+      // What did arrive is listed under "Already uploaded".
+      if (sentSome) unawaited(_loadUploaded());
     }
   }
 
