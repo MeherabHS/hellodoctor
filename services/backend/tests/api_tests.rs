@@ -6651,13 +6651,22 @@ async fn test_normal_rejections_do_not_create_system_error_logs(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn test_refused_requests_are_recorded_on_the_incident_log(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
-    // 401 from auth, twice: one incident with two occurrences.
+    // 401 from auth for a tampered token, twice: one incident with two
+    // occurrences. A request with no token at all is not an incident (product
+    // owner, 2026-12-23); checked below.
+    let tampered = format!("{}x", make_token(uid(DOCTOR1_USER_ID), "DOCTOR"));
     for _ in 0..2 {
         assert_eq!(
-            get(&app, "/api/v1/doctor/chats", None).await.status(),
+            get(&app, "/api/v1/doctor/chats", Some(&tampered))
+                .await
+                .status(),
             StatusCode::UNAUTHORIZED
         );
     }
+    assert_eq!(
+        get(&app, "/api/v1/notifications", None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
     // 404 from a handler, with ids in the path.
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let missing = format!(
@@ -6713,6 +6722,13 @@ async fn test_refused_requests_are_recorded_on_the_incident_log(pool: PgPool) {
     assert_eq!(unauthorized.0, "WARNING");
     assert_eq!(unauthorized.2, Some(401));
     assert_eq!(unauthorized.3, 2, "repeats group into one incident");
+    let no_token: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM system_error_logs WHERE endpoint = 'GET /api/v1/notifications'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(no_token, 0, "a request without a token is not an incident");
     let document = rows
         .iter()
         .find(|r| r.1.as_deref() == Some("GET /api/v1/appointments/:id/documents/:id"))
