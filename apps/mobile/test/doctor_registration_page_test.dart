@@ -131,13 +131,15 @@ Future<(AuthCubit, _FakeAdapter, List<LegalWebPage>)> _pump(WidgetTester tester,
   return (auth, adapter, opened);
 }
 
-/// Field order on the screen.
-const _hints = [
+/// Field order on step 1 (the account) and step 2 (the practice).
+const _accountHints = [
   'Full Name',
   'Email Address',
   'Phone Number',
   'Password',
   'Confirm Password',
+];
+const _practiceHints = [
   'KMPDC Registration Number',
   'Medical Specialty',
   'Years of Experience',
@@ -170,7 +172,15 @@ Future<void> _fill(WidgetTester tester,
     'Residential Address': 'Kilimani Road',
     'Current Hospital / Facility': 'Kenyatta National Hospital',
   };
-  for (final hint in _hints) {
+  for (final hint in _accountHints) {
+    if (skip.contains(hint)) continue;
+    await tester.enterText(_field(hint).first, values[hint]!);
+  }
+  await tester.tap(find.text('Continue'));
+  await tester.pumpAndSettle();
+  // A problem on the account step keeps the form there.
+  if (find.text('Step 2 of 2').evaluate().isEmpty) return;
+  for (final hint in _practiceHints) {
     if (skip.contains(hint)) continue;
     await tester.enterText(_field(hint).first, values[hint]!);
   }
@@ -184,6 +194,22 @@ Future<void> _fill(WidgetTester tester,
     await tester.tap(find.byType(Checkbox));
     await tester.pump();
   }
+}
+
+/// Fills step 1 with valid values and opens step 2.
+Future<void> _toPractice(WidgetTester tester) async {
+  const values = {
+    'Full Name': 'Dr Jane Doe',
+    'Email Address': 'Jane.Doe@Example.com',
+    'Phone Number': '0712345678',
+    'Password': 'Abcdefg1!',
+    'Confirm Password': 'Abcdefg1!',
+  };
+  for (final hint in _accountHints) {
+    await tester.enterText(_field(hint).first, values[hint]!);
+  }
+  await tester.tap(find.text('Continue'));
+  await tester.pumpAndSettle();
 }
 
 Future<void> _submit(WidgetTester tester) async {
@@ -209,24 +235,47 @@ void main() {
     ]);
   });
 
-  testWidgets('one screen: header, every field in order, legal block, button',
+  // Product owner (2026-12-23): two screens like the Patient sign-up, the
+  // account first, then the practice details, legal terms and the button.
+  testWidgets('two screens: the account, then the practice and legal terms',
       (tester) async {
     await _pump(tester);
     expect(find.text('Sign Up'), findsOneWidget);
-    expect(find.text('Create Doctor Account'), findsNWidgets(2));
     expect(find.image(const AssetImage('assets/brand/afya_logo.webp')),
         findsOneWidget);
-    final tops = [
-      for (final hint in _hints) tester.getTopLeft(_field(hint).first).dy
+    expect(find.text('Step 1 of 2'), findsOneWidget);
+    expect(find.text('Create Doctor Account'), findsOneWidget);
+    final accountTops = [
+      for (final hint in _accountHints) tester.getTopLeft(_field(hint).first).dy
     ];
-    expect(tops, [...tops]..sort());
+    expect(accountTops, [...accountTops]..sort());
+    for (final hint in _practiceHints) {
+      expect(_field(hint), findsNothing, reason: hint);
+    }
+    expect(find.text('Legal terms and notices'), findsNothing);
+
+    await _toPractice(tester);
+    expect(find.text('Step 2 of 2'), findsOneWidget);
+    final practiceTops = [
+      for (final hint in _practiceHints)
+        tester.getTopLeft(_field(hint).first).dy
+    ];
+    expect(practiceTops, [...practiceTops]..sort());
+    expect(_field('Full Name'), findsNothing);
     expect(find.text('Legal terms and notices'), findsOneWidget);
     expect(find.byType(Checkbox), findsOneWidget);
-    expect(find.text('Next'), findsNothing);
+    expect(find.text('Create Doctor Account'), findsNWidgets(2));
+
+    // Back returns to step 1 with what was typed.
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('Step 1 of 2'), findsOneWidget);
+    expect(find.text('Dr Jane Doe'), findsOneWidget);
   });
 
   testWidgets('specialty is free text, not a picker', (tester) async {
     await _pump(tester);
+    await _toPractice(tester);
     await tester.enterText(
         _field('Medical Specialty').first, 'Sexual & Reproductive Health');
     await tester.pump();
@@ -242,6 +291,7 @@ void main() {
       'each notice pops up its text with the website link under it, like the '
       'Peer Navigator form', (tester) async {
     final (_, _, opened) = await _pump(tester);
+    await _toPractice(tester);
     const cases = [
       (
         'Doctor Terms of Service',
@@ -395,8 +445,8 @@ void main() {
   testWidgets('documents that fail to load block sign-up and offer a retry',
       (tester) async {
     final (_, adapter, _) = await _pump(tester, failDocuments: true);
-    expect(find.text('Retry'), findsOneWidget);
     await _fill(tester);
+    expect(find.text('Retry'), findsOneWidget);
     await _submit(tester);
     expect(find.textContaining('legal documents could not be loaded'),
         findsOneWidget);

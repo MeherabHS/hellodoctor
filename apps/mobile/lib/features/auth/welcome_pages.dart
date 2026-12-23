@@ -10,6 +10,7 @@ import '../../core/widgets/afya_auth_widgets.dart';
 import '../../core/network/api_client.dart';
 import '../peer/peer_repository.dart';
 import 'auth_cubit.dart';
+import 'sign_up_steps.dart';
 
 /// Signed-out entry screen and the Peer Navigator application form, built to
 /// `docs/design/afyamkononi-doctor-welcome-reference.png` and
@@ -299,6 +300,12 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
   bool busy = false;
   List<Map<String, dynamic>>? documents;
 
+  /// Two screens like the Patient sign-up (product owner, 2026-12-23):
+  /// 1 the account, 2 the location, organization and documents. Nothing
+  /// typed is lost between them, and one request is sent after step 2.
+  int _step = 1;
+  final _scroll = ScrollController();
+
   @override
   void initState() {
     super.initState();
@@ -339,10 +346,12 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
     for (final c in [name, email, phone, password, confirm, facility]) {
       c.dispose();
     }
+    _scroll.dispose();
     super.dispose();
   }
 
-  String? _validate() {
+  /// Step 1's fields, checked before step 2 opens.
+  String? _validateAccount() {
     if (name.text.trim().isEmpty) return 'Enter your full name.';
     final mail = email.text.trim();
     if (!mail.contains('@') || !mail.contains('.')) {
@@ -360,6 +369,11 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
       return 'Password needs 8+ characters with upper, lower, number and symbol.';
     }
     if (p != confirm.text) return 'Passwords do not match.';
+    return null;
+  }
+
+  /// Step 2's fields and the agreement.
+  String? _validateWork() {
     if (location == null) return 'Select your location.';
     if (facility.text.trim().length < 2) {
       return 'Enter your facility or organization.';
@@ -371,7 +385,8 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
   }
 
   Future<void> _submit() async {
-    final problem = _validate() ??
+    final problem = _validateAccount() ??
+        _validateWork() ??
         ((documents ?? const []).length < 3
             ? 'The Peer Navigator documents could not be loaded. Check your connection and try again.'
             : null);
@@ -398,6 +413,33 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
       if (mounted) setState(() => busy = false);
     }
   }
+
+  void _continue() {
+    final problem = _validateAccount();
+    setState(() {
+      error = problem;
+      if (problem == null) _step = 2;
+    });
+    if (problem == null) _toTop();
+  }
+
+  /// Back from step 2 goes to step 1 (keeping what was typed); from step 1
+  /// it leaves the form.
+  void _back() {
+    if (_step == 2) {
+      setState(() {
+        _step = 1;
+        error = null;
+      });
+      _toTop();
+    } else {
+      Navigator.pop(context);
+    }
+  }
+
+  void _toTop() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) _scroll.jumpTo(0);
+      });
 
   Widget _label(String text, {String? suffix, bool required = false}) =>
       Padding(
@@ -435,196 +477,237 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
               primaryLabel: 'Back',
               onPrimary: () => Navigator.pop(context)));
     }
-    return Scaffold(
-        backgroundColor: DoctorTokens.screen,
-        body: SafeArea(
-            bottom: false,
-            child: SingleChildScrollView(
-                child: Center(
-                    child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 460),
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              SizedBox(
-                                  height: 56,
-                                  child: Stack(
-                                      alignment: Alignment.center,
-                                      children: [
-                                        Align(
-                                            alignment: Alignment.centerLeft,
-                                            child: IconButton(
-                                                onPressed: () =>
-                                                    Navigator.pop(context),
-                                                tooltip: 'Back',
-                                                icon: const Icon(
-                                                    Icons.arrow_back,
-                                                    color: DoctorTokens.navy))),
-                                        const Padding(
-                                            padding: EdgeInsets.symmetric(
-                                                horizontal: 60),
-                                            child: AfyaBrandLockup(scale: .58)),
-                                      ])),
-                              AspectRatio(
-                                  aspectRatio: 827 / 377,
-                                  child: Image.asset(
-                                      'assets/auth/peer_scene.webp',
-                                      fit: BoxFit.cover,
-                                      excludeFromSemantics: true)),
-                              const SizedBox(height: 6),
-                              const Text('Register as Peer Navigator',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                      fontSize: 24,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: -0.3,
-                                      color: DoctorTokens.navy)),
-                              const SizedBox(height: 6),
-                              const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 34),
-                                  child: Text(
-                                      'Join our support team to offer guidance, encourage care, and link patients to health services.',
+    final account = _step == 1;
+    // The phone's back goes back a step first, like the Patient sign-up.
+    return PopScope(
+        canPop: account,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && !busy) _back();
+        },
+        child: Scaffold(
+            backgroundColor: DoctorTokens.screen,
+            body: SafeArea(
+                bottom: false,
+                child: SingleChildScrollView(
+                    controller: _scroll,
+                    child: Center(
+                        child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 460),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  SizedBox(
+                                      height: 56,
+                                      child: Stack(
+                                          alignment: Alignment.center,
+                                          children: [
+                                            Align(
+                                                alignment: Alignment.centerLeft,
+                                                child: IconButton(
+                                                    onPressed:
+                                                        busy ? null : _back,
+                                                    tooltip: 'Back',
+                                                    icon: const Icon(
+                                                        Icons.arrow_back,
+                                                        color: DoctorTokens
+                                                            .navy))),
+                                            const Padding(
+                                                padding: EdgeInsets.symmetric(
+                                                    horizontal: 60),
+                                                child: AfyaBrandLockup(
+                                                    scale: .58)),
+                                          ])),
+                                  AspectRatio(
+                                      aspectRatio: 827 / 377,
+                                      child: Image.asset(
+                                          'assets/auth/peer_scene.webp',
+                                          fit: BoxFit.cover,
+                                          excludeFromSemantics: true)),
+                                  const SizedBox(height: 6),
+                                  const Text('Register as Peer Navigator',
                                       textAlign: TextAlign.center,
                                       style: TextStyle(
-                                          fontSize: 15,
-                                          height: 1.35,
-                                          color: DoctorTokens.slate))),
-                              Padding(
-                                  padding:
-                                      const EdgeInsets.fromLTRB(18, 14, 18, 0),
-                                  child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        AfyaAuthField(
-                                            controller: name,
-                                            hint: 'Full name',
-                                            icon: Icons.person_outline,
-                                            maxLength: 150),
-                                        const SizedBox(height: 10),
-                                        AfyaAuthField(
-                                            controller: email,
-                                            hint: 'Email address',
-                                            icon: Icons.mail_outline,
-                                            keyboardType:
-                                                TextInputType.emailAddress,
-                                            maxLength: 255),
-                                        const SizedBox(height: 10),
-                                        AfyaAuthField(
-                                            controller: phone,
-                                            hint: 'Phone number',
-                                            icon: Icons.phone_outlined,
-                                            keyboardType: TextInputType.phone,
-                                            maxLength: 20),
-                                        const SizedBox(height: 10),
-                                        AfyaAuthField(
-                                            controller: password,
-                                            hint: 'Password',
-                                            icon: Icons.lock_outline,
-                                            obscure: hide,
-                                            onToggleObscure: () =>
-                                                setState(() => hide = !hide)),
-                                        const SizedBox(height: 10),
-                                        AfyaAuthField(
-                                            controller: confirm,
-                                            hint: 'Confirm password',
-                                            icon: Icons.lock_outline,
-                                            obscure: hideConfirm,
-                                            onToggleObscure: () => setState(
-                                                () => hideConfirm =
-                                                    !hideConfirm)),
-                                        _label('Location', required: true),
-                                        DropdownButtonFormField<String>(
-                                            initialValue: location,
-                                            isExpanded: true,
-                                            icon: const Icon(Icons.keyboard_arrow_down,
-                                                color: DoctorTokens.navy),
-                                            hint: const Text(
-                                                'Select your location (required)',
-                                                style: TextStyle(
-                                                    fontSize: 15,
-                                                    color: DoctorTokens.slate)),
-                                            decoration: InputDecoration(
-                                                isDense: true,
-                                                filled: true,
-                                                fillColor: Colors.white,
-                                                contentPadding: const EdgeInsets.fromLTRB(
-                                                    0, 15, 12, 15),
-                                                prefixIcon: const Padding(
-                                                    padding: EdgeInsets.only(
-                                                        left: 16, right: 12),
-                                                    child: Icon(Icons.location_on_outlined,
-                                                        size: 22,
-                                                        color: DoctorTokens
-                                                            .fieldText)),
-                                                prefixIconConstraints:
-                                                    const BoxConstraints(minWidth: 0),
-                                                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: DoctorTokens.fieldBorder))),
-                                            items: [
-                                              for (final county in peerCounties)
-                                                DropdownMenuItem(
-                                                    value: county,
-                                                    child: Text(county))
-                                            ],
-                                            onChanged: (v) => setState(() => location = v)),
-                                        _label('Facility / Organization',
-                                            required: true),
-                                        AfyaAuthField(
-                                            controller: facility,
-                                            hint:
-                                                'Facility or organization name',
-                                            icon: Icons.apartment_outlined,
-                                            maxLength: 150),
-                                        const SizedBox(height: 12),
-                                        const Text(
-                                            'Peer Navigator documents (required)',
-                                            style: TextStyle(
-                                                fontWeight: FontWeight.w800,
-                                                color: DoctorTokens.navy)),
-                                        if (documents == null)
-                                          const Padding(
-                                              padding: EdgeInsets.all(8),
-                                              child: LinearProgressIndicator())
-                                        else
-                                          for (final doc in documents!)
-                                            TextButton.icon(
-                                                style: TextButton.styleFrom(
-                                                    alignment:
-                                                        Alignment.centerLeft),
-                                                onPressed: () =>
-                                                    _readDocument(doc),
-                                                icon: const Icon(
-                                                    Icons.description_outlined,
-                                                    size: 18),
-                                                label: Text(
-                                                    doc['title']?.toString() ??
-                                                        '')),
-                                        Row(children: [
-                                          Checkbox(
-                                              value: agreed,
-                                              activeColor: DoctorTokens.primary,
-                                              onChanged: (v) => setState(
-                                                  () => agreed = v ?? false)),
-                                          const Expanded(
-                                              child: Text.rich(
-                                                  TextSpan(
-                                                      text:
-                                                          'I have read and agree to the Peer Navigator Terms, Privacy Notice and Confidentiality, Conduct & Safeguarding Agreement.'),
+                                          fontSize: 24,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: -0.3,
+                                          color: DoctorTokens.navy)),
+                                  const SizedBox(height: 6),
+                                  const Padding(
+                                      padding:
+                                          EdgeInsets.symmetric(horizontal: 34),
+                                      child: Text(
+                                          'Join our support team to offer guidance, encourage care, and link patients to health services.',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                              fontSize: 15,
+                                              height: 1.35,
+                                              color: DoctorTokens.slate))),
+                                  Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                          18, 14, 18, 0),
+                                      child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                            SignUpSteps(
+                                                step: _step,
+                                                title: account
+                                                    ? 'Your account'
+                                                    : 'Your work'),
+                                            const SizedBox(height: 14),
+                                            if (account) ...[
+                                              AfyaAuthField(
+                                                  controller: name,
+                                                  hint: 'Full name',
+                                                  icon: Icons.person_outline,
+                                                  maxLength: 150),
+                                              const SizedBox(height: 10),
+                                              AfyaAuthField(
+                                                  controller: email,
+                                                  hint: 'Email address',
+                                                  icon: Icons.mail_outline,
+                                                  keyboardType: TextInputType
+                                                      .emailAddress,
+                                                  maxLength: 255),
+                                              const SizedBox(height: 10),
+                                              AfyaAuthField(
+                                                  controller: phone,
+                                                  hint: 'Phone number',
+                                                  icon: Icons.phone_outlined,
+                                                  keyboardType:
+                                                      TextInputType.phone,
+                                                  maxLength: 20),
+                                              const SizedBox(height: 10),
+                                              AfyaAuthField(
+                                                  controller: password,
+                                                  hint: 'Password',
+                                                  icon: Icons.lock_outline,
+                                                  obscure: hide,
+                                                  onToggleObscure: () =>
+                                                      setState(
+                                                          () => hide = !hide)),
+                                              const SizedBox(height: 10),
+                                              AfyaAuthField(
+                                                  controller: confirm,
+                                                  hint: 'Confirm password',
+                                                  icon: Icons.lock_outline,
+                                                  obscure: hideConfirm,
+                                                  onToggleObscure: () =>
+                                                      setState(() =>
+                                                          hideConfirm =
+                                                              !hideConfirm)),
+                                              const SizedBox(height: 16),
+                                              AfyaPrimaryButton(
+                                                  label: 'Continue',
+                                                  onPressed: _continue),
+                                            ] else ...[
+                                              _label('Location',
+                                                  required: true),
+                                              DropdownButtonFormField<String>(
+                                                  initialValue: location,
+                                                  isExpanded: true,
+                                                  icon: const Icon(
+                                                      Icons.keyboard_arrow_down,
+                                                      color: DoctorTokens.navy),
+                                                  hint: const Text(
+                                                      'Select your location (required)',
+                                                      style: TextStyle(
+                                                          fontSize: 15,
+                                                          color: DoctorTokens
+                                                              .slate)),
+                                                  decoration: InputDecoration(
+                                                      isDense: true,
+                                                      filled: true,
+                                                      fillColor: Colors.white,
+                                                      contentPadding:
+                                                          const EdgeInsets.fromLTRB(
+                                                              0, 15, 12, 15),
+                                                      prefixIcon: const Padding(
+                                                          padding: EdgeInsets.only(
+                                                              left: 16,
+                                                              right: 12),
+                                                          child: Icon(
+                                                              Icons.location_on_outlined,
+                                                              size: 22,
+                                                              color: DoctorTokens.fieldText)),
+                                                      prefixIconConstraints: const BoxConstraints(minWidth: 0),
+                                                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: DoctorTokens.fieldBorder))),
+                                                  items: [
+                                                    for (final county
+                                                        in peerCounties)
+                                                      DropdownMenuItem(
+                                                          value: county,
+                                                          child: Text(county))
+                                                  ],
+                                                  onChanged: (v) => setState(() => location = v)),
+                                              _label('Facility / Organization',
+                                                  required: true),
+                                              AfyaAuthField(
+                                                  controller: facility,
+                                                  hint:
+                                                      'Facility or organization name',
+                                                  icon:
+                                                      Icons.apartment_outlined,
+                                                  maxLength: 150),
+                                              const SizedBox(height: 12),
+                                              const Text(
+                                                  'Peer Navigator documents (required)',
                                                   style: TextStyle(
-                                                      fontSize: 14.5,
-                                                      color: DoctorTokens
-                                                          .fieldText)))
-                                        ]),
-                                        const SizedBox(height: 8),
-                                        AfyaPrimaryButton(
-                                            label: 'Register as Peer Navigator',
-                                            busy: busy,
-                                            onPressed: busy ? null : _submit),
-                                        if (error != null)
-                                          AfyaFormError(error!),
-                                      ])),
-                              const SizedBox(height: 16),
-                              const _Wave(),
-                            ]))))));
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      color:
+                                                          DoctorTokens.navy)),
+                                              if (documents == null)
+                                                const Padding(
+                                                    padding: EdgeInsets.all(8),
+                                                    child:
+                                                        LinearProgressIndicator())
+                                              else
+                                                for (final doc in documents!)
+                                                  TextButton.icon(
+                                                      style: TextButton.styleFrom(
+                                                          alignment: Alignment
+                                                              .centerLeft),
+                                                      onPressed: () =>
+                                                          _readDocument(doc),
+                                                      icon: const Icon(
+                                                          Icons
+                                                              .description_outlined,
+                                                          size: 18),
+                                                      label: Text(doc['title']
+                                                              ?.toString() ??
+                                                          '')),
+                                              Row(children: [
+                                                Checkbox(
+                                                    value: agreed,
+                                                    activeColor:
+                                                        DoctorTokens.primary,
+                                                    onChanged: (v) => setState(
+                                                        () => agreed =
+                                                            v ?? false)),
+                                                const Expanded(
+                                                    child: Text.rich(
+                                                        TextSpan(
+                                                            text:
+                                                                'I have read and agree to the Peer Navigator Terms, Privacy Notice and Confidentiality, Conduct & Safeguarding Agreement.'),
+                                                        style: TextStyle(
+                                                            fontSize: 14.5,
+                                                            color: DoctorTokens
+                                                                .fieldText)))
+                                              ]),
+                                              const SizedBox(height: 8),
+                                              AfyaPrimaryButton(
+                                                  label:
+                                                      'Register as Peer Navigator',
+                                                  busy: busy,
+                                                  onPressed:
+                                                      busy ? null : _submit),
+                                            ],
+                                            if (error != null)
+                                              AfyaFormError(error!),
+                                          ])),
+                                  const SizedBox(height: 16),
+                                  const _Wave(),
+                                ])))))));
   }
 }

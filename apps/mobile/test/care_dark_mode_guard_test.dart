@@ -8,6 +8,8 @@ import 'package:hellodoctor_mobile/core/theme/care_colors.dart';
 const _lightOnly = [
   'lib/features/auth/welcome_pages.dart',
   'lib/features/auth/doctor_registration_page.dart',
+  // The step header used only by the two light-only sign-up pages above.
+  'lib/features/auth/sign_up_steps.dart',
   'lib/features/auth/forgot_password_page.dart',
   'lib/features/auth/create_new_password_page.dart',
   'lib/features/auth/reset_otp_verify_page.dart',

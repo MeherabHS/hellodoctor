@@ -9,6 +9,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/validation/kenya_phone.dart';
 import '../../core/widgets/afya_auth_widgets.dart';
 import 'auth_cubit.dart';
+import 'sign_up_steps.dart';
 import 'welcome_pages.dart' show kenyaCounties;
 
 /// The exact document_type values a Doctor registration applies to.
@@ -98,6 +99,12 @@ class _RegistrationState extends State<RegistrationPage> {
   bool _hidePassword = true, _hideConfirm = true, _agreed = false;
   List<DoctorLegalDocument>? _documents;
 
+  /// Two screens like the Patient sign-up (product owner, 2026-12-23):
+  /// 1 the account, 2 the practice details and the legal terms. Nothing typed
+  /// is lost between them, and one request is sent after step 2.
+  int _step = 1;
+  final _scroll = ScrollController();
+
   @override
   void initState() {
     super.initState();
@@ -128,6 +135,7 @@ class _RegistrationState extends State<RegistrationPage> {
     ]) {
       c.dispose();
     }
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -193,43 +201,48 @@ class _RegistrationState extends State<RegistrationPage> {
       .where((q) => q.isNotEmpty)
       .toList();
 
-  /// First problem in form order, mirroring the backend's `doctor_register`
-  /// checks so an incomplete form never reaches the server.
-  String? _validate() {
-    String? required(TextEditingController c, String label) =>
-        c.text.trim().isEmpty ? '$label is required.' : null;
+  String? _required(TextEditingController c, String label) =>
+      c.text.trim().isEmpty ? '$label is required.' : null;
+
+  /// Step 1's fields in form order, checked before step 2 opens. Mirrors the
+  /// backend's `doctor_register` checks so an incomplete form never reaches
+  /// the server.
+  String? _validateAccount() =>
+      _required(_name, 'Full name') ??
+      _required(_email, 'Email address') ??
+      (RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(_email.text.trim())
+          ? null
+          : 'Enter a valid email address.') ??
+      _required(_phone, 'Phone number') ??
+      (normalizeKenyaPhone(_phone.text) == null
+          ? 'Enter a Kenyan phone number with 9 digits after +254, e.g. 0712 345 678 or +254 712 345 678.'
+          : null) ??
+      _required(_password, 'Password') ??
+      _passwordError(_password.text) ??
+      (_password.text != _confirm.text ? 'Passwords do not match.' : null);
+
+  /// Step 2's fields, the legal documents and the agreement.
+  String? _validatePractice() {
     final years = int.tryParse(_experience.text.trim());
     final qualifications = _qualificationList;
-    return required(_name, 'Full name') ??
-        required(_email, 'Email address') ??
-        (RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(_email.text.trim())
-            ? null
-            : 'Enter a valid email address.') ??
-        required(_phone, 'Phone number') ??
-        (normalizeKenyaPhone(_phone.text) == null
-            ? 'Enter a Kenyan phone number with 9 digits after +254, e.g. 0712 345 678 or +254 712 345 678.'
-            : null) ??
-        required(_password, 'Password') ??
-        _passwordError(_password.text) ??
-        (_password.text != _confirm.text ? 'Passwords do not match.' : null) ??
-        required(_license, 'KMPDC registration number') ??
+    return _required(_license, 'KMPDC registration number') ??
         (_license.text.trim().length < 3
             ? 'KMPDC registration number must be at least 3 characters.'
             : null) ??
-        required(_specialty, 'Medical specialty') ??
-        required(_experience, 'Years of experience') ??
+        _required(_specialty, 'Medical specialty') ??
+        _required(_experience, 'Years of experience') ??
         (years == null || years < 0 || years > 100
             ? 'Years of experience must be a whole number from 0 to 100.'
             : null) ??
-        required(_qualifications, 'Qualifications') ??
+        _required(_qualifications, 'Qualifications') ??
         (qualifications.isEmpty ||
                 qualifications.length > 10 ||
                 qualifications.any((q) => q.length > 150)
             ? 'List 1 to 10 qualifications, separated by commas.'
             : null) ??
         (_county == null ? 'Select your location.' : null) ??
-        required(_address, 'Residential address') ??
-        required(_hospital, 'Current hospital or facility') ??
+        _required(_address, 'Residential address') ??
+        _required(_hospital, 'Current hospital or facility') ??
         (_documents == null || _documents!.isEmpty
             ? 'The legal documents could not be loaded. Check your connection and try again.'
             : null) ??
@@ -239,7 +252,7 @@ class _RegistrationState extends State<RegistrationPage> {
   }
 
   void _submit() {
-    final problem = _validate();
+    final problem = _validateAccount() ?? _validatePractice();
     setState(() => _error = problem);
     if (problem != null) return;
     widget.auth.registerDoctor(
@@ -259,6 +272,33 @@ class _RegistrationState extends State<RegistrationPage> {
       ],
     );
   }
+
+  void _continue() {
+    final problem = _validateAccount();
+    setState(() {
+      _error = problem;
+      if (problem == null) _step = 2;
+    });
+    if (problem == null) _toTop();
+  }
+
+  /// Back from step 2 goes to step 1 (keeping what was typed); from step 1
+  /// it leaves the form.
+  void _back() {
+    if (_step == 2) {
+      setState(() {
+        _step = 1;
+        _error = null;
+      });
+      _toTop();
+    } else {
+      Navigator.pop(context);
+    }
+  }
+
+  void _toTop() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) _scroll.jumpTo(0);
+      });
 
   Widget _gap() => const SizedBox(height: 12);
 
@@ -357,185 +397,214 @@ class _RegistrationState extends State<RegistrationPage> {
                   });
                 }
                 final busy = state is AuthBusy;
-                return Center(
-                    child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 460),
-                        child: ListView(
-                            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-                            children: [
-                              Row(children: [
-                                IconButton(
-                                    onPressed: () => Navigator.pop(context),
-                                    tooltip: 'Back',
-                                    icon: const Icon(Icons.arrow_back,
-                                        color: DoctorTokens.navy)),
-                                const SizedBox(width: 8),
-                                const Text('Sign Up',
-                                    style: TextStyle(
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.w800,
-                                        color: DoctorTokens.navy)),
-                              ]),
-                              const SizedBox(height: 6),
-                              const Center(child: AfyaLogoMark(size: 60)),
-                              const SizedBox(height: 2),
-                              const Text('AfyaMkononi',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                      fontSize: 24,
-                                      height: 1.1,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: -0.4,
-                                      color: Color(0xFF0E4A4A))),
-                              const SizedBox(height: 18),
-                              const Text('Create Doctor Account',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                      fontSize: 26,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: -0.4,
-                                      color: DoctorTokens.navy)),
-                              const SizedBox(height: 6),
-                              const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 12),
-                                  child: Text(
-                                      'Join AfyaMkononi as a verified doctor to provide confidential, accessible care.',
+                final account = _step == 1;
+                // The phone's back goes back a step first, like the Patient
+                // sign-up.
+                return PopScope(
+                    canPop: account,
+                    onPopInvokedWithResult: (didPop, _) {
+                      if (!didPop && !busy) _back();
+                    },
+                    child: Center(
+                        child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 460),
+                            child: ListView(
+                                controller: _scroll,
+                                padding:
+                                    const EdgeInsets.fromLTRB(20, 4, 20, 24),
+                                children: [
+                                  Row(children: [
+                                    IconButton(
+                                        onPressed: busy ? null : _back,
+                                        tooltip: 'Back',
+                                        icon: const Icon(Icons.arrow_back,
+                                            color: DoctorTokens.navy)),
+                                    const SizedBox(width: 8),
+                                    const Text('Sign Up',
+                                        style: TextStyle(
+                                            fontSize: 20,
+                                            fontWeight: FontWeight.w800,
+                                            color: DoctorTokens.navy)),
+                                  ]),
+                                  const SizedBox(height: 6),
+                                  const Center(child: AfyaLogoMark(size: 60)),
+                                  const SizedBox(height: 2),
+                                  const Text('AfyaMkononi',
                                       textAlign: TextAlign.center,
                                       style: TextStyle(
-                                          fontSize: 15.5,
-                                          height: 1.4,
-                                          color: DoctorTokens.slate))),
-                              const SizedBox(height: 20),
-                              AfyaAuthField(
-                                  controller: _name,
-                                  hint: 'Full Name',
-                                  icon: Icons.person_outline,
-                                  requiredMark: true,
-                                  maxLength: 150,
-                                  textInputAction: TextInputAction.next),
-                              _gap(),
-                              AfyaAuthField(
-                                  controller: _email,
-                                  hint: 'Email Address',
-                                  icon: Icons.mail_outline,
-                                  requiredMark: true,
-                                  keyboardType: TextInputType.emailAddress,
-                                  maxLength: 255,
-                                  textInputAction: TextInputAction.next),
-                              _gap(),
-                              AfyaAuthField(
-                                  controller: _phone,
-                                  hint: 'Phone Number',
-                                  icon: Icons.phone_outlined,
-                                  requiredMark: true,
-                                  keyboardType: TextInputType.phone,
-                                  maxLength: 20,
-                                  textInputAction: TextInputAction.next),
-                              _gap(),
-                              AfyaAuthField(
-                                  controller: _password,
-                                  hint: 'Password',
-                                  icon: Icons.lock_outline,
-                                  requiredMark: true,
-                                  obscure: _hidePassword,
-                                  onToggleObscure: () => setState(
-                                      () => _hidePassword = !_hidePassword),
-                                  textInputAction: TextInputAction.next),
-                              _gap(),
-                              AfyaAuthField(
-                                  controller: _confirm,
-                                  hint: 'Confirm Password',
-                                  icon: Icons.lock_outline,
-                                  requiredMark: true,
-                                  obscure: _hideConfirm,
-                                  onToggleObscure: () => setState(
-                                      () => _hideConfirm = !_hideConfirm),
-                                  textInputAction: TextInputAction.next),
-                              _gap(),
-                              AfyaAuthField(
-                                  controller: _license,
-                                  hint: 'KMPDC Registration Number',
-                                  icon: Icons.school_outlined,
-                                  requiredMark: true,
-                                  maxLength: 150,
-                                  textInputAction: TextInputAction.next),
-                              _gap(),
-                              // Free text by product-owner instruction: each
-                              // doctor names their own specialty.
-                              AfyaAuthField(
-                                  controller: _specialty,
-                                  hint: 'Medical Specialty',
-                                  icon: Icons.medical_services_outlined,
-                                  requiredMark: true,
-                                  maxLength: 80,
-                                  textInputAction: TextInputAction.next),
-                              _gap(),
-                              AfyaAuthField(
-                                  controller: _experience,
-                                  hint: 'Years of Experience',
-                                  icon: Icons.work_history_outlined,
-                                  requiredMark: true,
-                                  keyboardType: TextInputType.number,
-                                  maxLength: 3,
-                                  textInputAction: TextInputAction.next),
-                              _gap(),
-                              AfyaAuthField(
-                                  controller: _qualifications,
-                                  hint: 'Qualifications (e.g. MBChB, MMed)',
-                                  icon: Icons.workspace_premium_outlined,
-                                  requiredMark: true,
-                                  maxLength: 300,
-                                  textInputAction: TextInputAction.next),
-                              _gap(),
-                              _CountyField(
-                                  value: _county,
-                                  onChanged: (v) =>
-                                      setState(() => _county = v)),
-                              _gap(),
-                              AfyaAuthField(
-                                  controller: _address,
-                                  hint: 'Residential Address',
-                                  icon: Icons.home_outlined,
-                                  requiredMark: true,
-                                  maxLength: 250,
-                                  textInputAction: TextInputAction.next),
-                              _gap(),
-                              AfyaAuthField(
-                                  controller: _hospital,
-                                  hint: 'Current Hospital / Facility',
-                                  icon: Icons.apartment_outlined,
-                                  requiredMark: true,
-                                  maxLength: 200),
-                              _legalSection(),
-                              const SizedBox(height: 20),
-                              AfyaPrimaryButton(
-                                  label: 'Create Doctor Account',
-                                  busy: busy,
-                                  onPressed: _submit),
-                              if (_error != null)
-                                AfyaFormError(_error!)
-                              else if (state is AuthFailure)
-                                AfyaFormError(state.message),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                  alignment: WrapAlignment.center,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    const Text('Already have an account?',
-                                        style: TextStyle(
-                                            fontSize: 15,
-                                            color: DoctorTokens.fieldText)),
-                                    TextButton(
-                                        onPressed: busy
-                                            ? null
-                                            : () => Navigator.pop(context),
-                                        child: const Text('Sign In',
+                                          fontSize: 24,
+                                          height: 1.1,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: -0.4,
+                                          color: Color(0xFF0E4A4A))),
+                                  const SizedBox(height: 18),
+                                  const Text('Create Doctor Account',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                          fontSize: 26,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: -0.4,
+                                          color: DoctorTokens.navy)),
+                                  const SizedBox(height: 6),
+                                  const Padding(
+                                      padding:
+                                          EdgeInsets.symmetric(horizontal: 12),
+                                      child: Text(
+                                          'Join AfyaMkononi as a verified doctor to provide confidential, accessible care.',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                              fontSize: 15.5,
+                                              height: 1.4,
+                                              color: DoctorTokens.slate))),
+                                  const SizedBox(height: 18),
+                                  SignUpSteps(
+                                      step: _step,
+                                      title: account
+                                          ? 'Your account'
+                                          : 'Your practice'),
+                                  const SizedBox(height: 16),
+                                  if (account) ...[
+                                    AfyaAuthField(
+                                        controller: _name,
+                                        hint: 'Full Name',
+                                        icon: Icons.person_outline,
+                                        requiredMark: true,
+                                        maxLength: 150,
+                                        textInputAction: TextInputAction.next),
+                                    _gap(),
+                                    AfyaAuthField(
+                                        controller: _email,
+                                        hint: 'Email Address',
+                                        icon: Icons.mail_outline,
+                                        requiredMark: true,
+                                        keyboardType:
+                                            TextInputType.emailAddress,
+                                        maxLength: 255,
+                                        textInputAction: TextInputAction.next),
+                                    _gap(),
+                                    AfyaAuthField(
+                                        controller: _phone,
+                                        hint: 'Phone Number',
+                                        icon: Icons.phone_outlined,
+                                        requiredMark: true,
+                                        keyboardType: TextInputType.phone,
+                                        maxLength: 20,
+                                        textInputAction: TextInputAction.next),
+                                    _gap(),
+                                    AfyaAuthField(
+                                        controller: _password,
+                                        hint: 'Password',
+                                        icon: Icons.lock_outline,
+                                        requiredMark: true,
+                                        obscure: _hidePassword,
+                                        onToggleObscure: () => setState(() =>
+                                            _hidePassword = !_hidePassword),
+                                        textInputAction: TextInputAction.next),
+                                    _gap(),
+                                    AfyaAuthField(
+                                        controller: _confirm,
+                                        hint: 'Confirm Password',
+                                        icon: Icons.lock_outline,
+                                        requiredMark: true,
+                                        obscure: _hideConfirm,
+                                        onToggleObscure: () => setState(
+                                            () => _hideConfirm = !_hideConfirm),
+                                        textInputAction: TextInputAction.next),
+                                    const SizedBox(height: 20),
+                                    AfyaPrimaryButton(
+                                        label: 'Continue',
+                                        onPressed: _continue),
+                                    if (_error != null) AfyaFormError(_error!),
+                                  ] else ...[
+                                    AfyaAuthField(
+                                        controller: _license,
+                                        hint: 'KMPDC Registration Number',
+                                        icon: Icons.school_outlined,
+                                        requiredMark: true,
+                                        maxLength: 150,
+                                        textInputAction: TextInputAction.next),
+                                    _gap(),
+                                    // Free text by product-owner instruction: each
+                                    // doctor names their own specialty.
+                                    AfyaAuthField(
+                                        controller: _specialty,
+                                        hint: 'Medical Specialty',
+                                        icon: Icons.medical_services_outlined,
+                                        requiredMark: true,
+                                        maxLength: 80,
+                                        textInputAction: TextInputAction.next),
+                                    _gap(),
+                                    AfyaAuthField(
+                                        controller: _experience,
+                                        hint: 'Years of Experience',
+                                        icon: Icons.work_history_outlined,
+                                        requiredMark: true,
+                                        keyboardType: TextInputType.number,
+                                        maxLength: 3,
+                                        textInputAction: TextInputAction.next),
+                                    _gap(),
+                                    AfyaAuthField(
+                                        controller: _qualifications,
+                                        hint:
+                                            'Qualifications (e.g. MBChB, MMed)',
+                                        icon: Icons.workspace_premium_outlined,
+                                        requiredMark: true,
+                                        maxLength: 300,
+                                        textInputAction: TextInputAction.next),
+                                    _gap(),
+                                    _CountyField(
+                                        value: _county,
+                                        onChanged: (v) =>
+                                            setState(() => _county = v)),
+                                    _gap(),
+                                    AfyaAuthField(
+                                        controller: _address,
+                                        hint: 'Residential Address',
+                                        icon: Icons.home_outlined,
+                                        requiredMark: true,
+                                        maxLength: 250,
+                                        textInputAction: TextInputAction.next),
+                                    _gap(),
+                                    AfyaAuthField(
+                                        controller: _hospital,
+                                        hint: 'Current Hospital / Facility',
+                                        icon: Icons.apartment_outlined,
+                                        requiredMark: true,
+                                        maxLength: 200),
+
+                                    _legalSection(),
+                                    const SizedBox(height: 20),
+                                    AfyaPrimaryButton(
+                                        label: 'Create Doctor Account',
+                                        busy: busy,
+                                        onPressed: _submit),
+                                    if (_error != null)
+                                      AfyaFormError(_error!)
+                                    else if (state is AuthFailure)
+                                      AfyaFormError(state.message),
+                                  ],
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                      alignment: WrapAlignment.center,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        const Text('Already have an account?',
                                             style: TextStyle(
                                                 fontSize: 15,
-                                                fontWeight: FontWeight.w800,
-                                                color: DoctorTokens.primary))),
-                                  ]),
-                            ])));
+                                                color: DoctorTokens.fieldText)),
+                                        TextButton(
+                                            onPressed: busy
+                                                ? null
+                                                : () => Navigator.pop(context),
+                                            child: const Text('Sign In',
+                                                style: TextStyle(
+                                                    fontSize: 15,
+                                                    fontWeight: FontWeight.w800,
+                                                    color:
+                                                        DoctorTokens.primary))),
+                                      ]),
+                                ]))));
               })));
 }
 
