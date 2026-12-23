@@ -44,11 +44,9 @@ class _AppearState extends State<Appear> with SingleTickerProviderStateMixin {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final scrolling = Scrollable.maybeOf(context)
-            ?.position
-            .isScrollingNotifier
-            .value ??
-        false;
+    final scrolling =
+        Scrollable.maybeOf(context)?.position.isScrollingNotifier.value ??
+            false;
     if (motionOff(context) || (_c.isDismissed && scrolling)) {
       _c.value = 1;
     } else if (_c.isDismissed) {
@@ -152,7 +150,8 @@ class SuccessTick extends StatelessWidget {
       duration: Duration(milliseconds: motionOff(context) ? 0 : 420),
       curve: Curves.easeOutBack,
       builder: (_, t, child) => Transform.scale(scale: t, child: child),
-      child: Icon(icon ?? Icons.check_circle_rounded, size: size, color: color));
+      child:
+          Icon(icon ?? Icons.check_circle_rounded, size: size, color: color));
 }
 
 /// A status dot (online, patient waiting) that pulses three times when it
@@ -200,8 +199,8 @@ class _PulseDotState extends State<PulseDot>
       child: AnimatedBuilder(
           animation: _c,
           builder: (_, __) => CustomPaint(
-              painter: _PulsePainter(
-                  widget.color, _c.isCompleted ? 0 : (_c.value * _pulses) % 1))));
+              painter: _PulsePainter(widget.color,
+                  _c.isCompleted ? 0 : (_c.value * _pulses) % 1))));
 }
 
 class _PulsePainter extends CustomPainter {
@@ -328,8 +327,7 @@ class SlidingTabs extends StatelessWidget {
           AnimatedAlign(
               duration: time,
               curve: Curves.easeOutCubic,
-              alignment:
-                  Alignment(n < 2 ? 0 : -1 + 2 * index / (n - 1), 0),
+              alignment: Alignment(n < 2 ? 0 : -1 + 2 * index / (n - 1), 0),
               child: FractionallySizedBox(
                   widthFactor: 1 / n,
                   heightFactor: 1,
@@ -353,24 +351,26 @@ class SlidingTabs extends StatelessWidget {
                               onTap: () => onChanged(i),
                               child: Center(
                                   child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8),
-                                  // Shrinks rather than cutting the word off
-                                  // at large text sizes.
-                                  child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: AnimatedDefaultTextStyle(
-                                      duration: time,
-                                      style: DefaultTextStyle.of(context)
-                                          .style
-                                          .copyWith(
-                                              fontSize: 13.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: i == index
-                                                  ? active
-                                                  : inactive),
-                                      child: Text(labels[i],
-                                          maxLines: 1)))))))))
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8),
+                                      // Shrinks rather than cutting the word off
+                                      // at large text sizes.
+                                      child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: AnimatedDefaultTextStyle(
+                                              duration: time,
+                                              style:
+                                                  DefaultTextStyle.of(context)
+                                                      .style
+                                                      .copyWith(
+                                                          fontSize: 13.5,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          color: i == index
+                                                              ? active
+                                                              : inactive),
+                                              child: Text(labels[i],
+                                                  maxLines: 1)))))))))
           ])
         ]));
   }

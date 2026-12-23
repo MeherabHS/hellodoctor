@@ -63,7 +63,8 @@ void main() {
           const PulseDot(color: Colors.green),
           const SuccessTick(color: Colors.green),
           const SizedBox(height: 200, child: Skeleton(count: 1)),
-          Pressable(child: TextButton(onPressed: () {}, child: const Text('Go'))),
+          Pressable(
+              child: TextButton(onPressed: () {}, child: const Text('Go'))),
         ])));
     expect(_opacity(tester, 'Card'), 1);
     expect(tester.hasRunningAnimations, isFalse);

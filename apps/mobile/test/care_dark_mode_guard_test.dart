@@ -22,7 +22,8 @@ const _lightOnly = [
 
 final _constColour =
     RegExp(r'\b(DoctorTokens|PeerTokens)\.(?!(radius|cardRadius|'
-        r'chipRadius|navHeight|inputHeight|pad|theme|darkTheme)\b)[a-z]\w*');
+        r'chipRadius|navHeight|inputHeight|pad|theme|darkTheme|doctorTheme|'
+        r'doctorDarkTheme)\b)[a-z]\w*');
 
 void main() {
   test('dark-mode screens read colours from the theme, not const tokens', () {

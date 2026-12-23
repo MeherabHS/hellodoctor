@@ -186,36 +186,38 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
                         BlocBuilder<AuthCubit, AuthState>(builder: (_, state) {
                       Widget application(Widget home, {bool doctor = false}) =>
                           MaterialApp(
-                          key: ValueKey(state is SignedIn),
-                          locale: locale!.locale,
-                          localizationsDelegates:
-                              AppLocalizations.localizationsDelegates,
-                          supportedLocales: AppLocalizations.supportedLocales,
-                          navigatorObservers: [screenRouteObserver],
-                          debugShowCheckedModeBanner: false,
-                          // Every signed-in Doctor screen sits on the frosted
-                          // page with the Kenyan ring (2026-12-24).
-                          theme: doctor
-                              ? DoctorTokens.doctorTheme()
-                              : DoctorTokens.theme(),
-                          darkTheme: doctor
-                              ? DoctorTokens.doctorDarkTheme()
-                              : DoctorTokens.darkTheme(),
-                          // Sign-in and registration stay light; the restoring
-                          // splash and the signed-in app follow Appearance.
-                          themeMode: careDarkModeEnabled &&
-                                  (state is SignedIn ||
-                                      state is SessionRestoring)
-                              ? appearance!.mode
-                              : ThemeMode.light,
-                          builder: careDarkModeEnabled
-                              ? (context, child) =>
-                                  AnnotatedRegion<SystemUiOverlayStyle>(
-                                      value: careOverlayStyle(
-                                          Theme.of(context).brightness),
-                                      child: child ?? const SizedBox.shrink())
-                              : null,
-                          home: home);
+                              key: ValueKey(state is SignedIn),
+                              locale: locale!.locale,
+                              localizationsDelegates:
+                                  AppLocalizations.localizationsDelegates,
+                              supportedLocales:
+                                  AppLocalizations.supportedLocales,
+                              navigatorObservers: [screenRouteObserver],
+                              debugShowCheckedModeBanner: false,
+                              // Every signed-in Doctor screen sits on the frosted
+                              // page with the Kenyan ring (2026-12-24).
+                              theme: doctor
+                                  ? DoctorTokens.doctorTheme()
+                                  : DoctorTokens.theme(),
+                              darkTheme: doctor
+                                  ? DoctorTokens.doctorDarkTheme()
+                                  : DoctorTokens.darkTheme(),
+                              // Sign-in and registration stay light; the restoring
+                              // splash and the signed-in app follow Appearance.
+                              themeMode: careDarkModeEnabled &&
+                                      (state is SignedIn ||
+                                          state is SessionRestoring)
+                                  ? appearance!.mode
+                                  : ThemeMode.light,
+                              builder: careDarkModeEnabled
+                                  ? (context, child) =>
+                                      AnnotatedRegion<SystemUiOverlayStyle>(
+                                          value: careOverlayStyle(
+                                              Theme.of(context).brightness),
+                                          child:
+                                              child ?? const SizedBox.shrink())
+                                  : null,
+                              home: home);
                       if (state is SignedIn && state.isPeer) {
                         // Peer Navigators get their own screens; no doctor data.
                         return application(PeerApp(

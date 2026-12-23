@@ -145,7 +145,10 @@ void main() {
     await _openFromList(
         tester, 'Answer HIV-related open questions from patients', '12-qna');
     final schedule = find.text('Availability & Schedule');
-    await tester.ensureVisible(schedule);
+    // The rows above may have been scrolled out of the lazily built list.
+    await tester.dragUntilVisible(
+        schedule, find.byType(ListView).last, const Offset(0, 200));
+    await _settle(tester);
     await tester.tap(schedule);
     await _shot(tester, '11-schedule');
     await _tab(tester, 0);

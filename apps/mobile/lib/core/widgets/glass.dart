@@ -85,8 +85,8 @@ class GlassCard extends StatelessWidget {
           borderRadius: shape,
           child: BackdropFilter(filter: blur, child: card));
     }
-    card = CustomPaint(
-        painter: _Lift(radius, context.glass.shadow), child: card);
+    card =
+        CustomPaint(painter: _Lift(radius, context.glass.shadow), child: card);
     return onTap == null ? card : Pressable(child: card);
   }
 }

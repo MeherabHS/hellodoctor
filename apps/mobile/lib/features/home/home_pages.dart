@@ -85,7 +85,11 @@ const _open = ['CONFIRMED', 'WAITING'];
           c.warningLight,
           c.pick(const Color(0xFFB45309), CareDark.onWarning)
         ),
-      'COMPLETED' => ('Completed', c.surfaceSubtle, c.slate),
+      'COMPLETED' => (
+          'Completed',
+          c.pick(const Color(0xFFDCE6E1), CareDark.border),
+          c.slate
+        ),
       _ => (
           a.status.replaceAll('_', ' ').toLowerCase(),
           c.surfaceSubtle,
@@ -249,8 +253,8 @@ class HomePage extends StatelessWidget {
                 onRefresh: cubit.loadAll,
                 child: ListView(
                     // Ends above the floating bottom bar.
-                    padding: EdgeInsets.only(
-                        bottom: MediaQuery.paddingOf(c).bottom),
+                    padding:
+                        EdgeInsets.only(bottom: MediaQuery.paddingOf(c).bottom),
                     children: [
                       DoctorTopBar(onMenu: () => onOpenTab(3)),
                       CacheStatusBar(
@@ -260,8 +264,7 @@ class HomePage extends StatelessWidget {
                       if (s.error != null)
                         InlineError(s.error!, onRetry: cubit.loadAll),
                       Padding(
-                          padding:
-                              const EdgeInsets.fromLTRB(18, 10, 18, 14),
+                          padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
                           child: GlassCard(
                               hero: true,
                               live: true,
@@ -269,8 +272,7 @@ class HomePage extends StatelessWidget {
                               padding:
                                   const EdgeInsets.fromLTRB(19, 17, 19, 17),
                               child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
                                         'Hello ${_greetingName(profile?.name ?? '')}',
@@ -286,8 +288,7 @@ class HomePage extends StatelessWidget {
                                                 ? 'You have 1 consultation today.'
                                                 : 'You have ${today.length} consultations today.',
                                         style: TextStyle(
-                                            fontSize: 16,
-                                            color: c.care.slate)),
+                                            fontSize: 16, color: c.care.slate)),
                                   ]))),
                       Appear(
                           index: 1,
@@ -330,9 +331,9 @@ class HomePage extends StatelessWidget {
                               child: _BoardCard(
                                   child: Row(children: [
                                 PulseDot(
-                                color: s.duty
-                                    ? c.care.primaryInk
-                                    : c.care.warning),
+                                    color: s.duty
+                                        ? c.care.primaryInk
+                                        : c.care.warning),
                                 const SizedBox(width: 10),
                                 Expanded(
                                     child: Text(
@@ -351,8 +352,7 @@ class HomePage extends StatelessWidget {
                                         : (_) => cubit.toggleDuty())
                               ])))),
                       Padding(
-                          padding:
-                              const EdgeInsets.fromLTRB(18, 18, 18, 10),
+                          padding: const EdgeInsets.fromLTRB(18, 18, 18, 10),
                           child: Text('Quick Actions',
                               style: TextStyle(
                                   fontSize: 19,
@@ -466,30 +466,31 @@ class BoardActionRow extends StatelessWidget {
   Widget build(BuildContext context) => Appear(
       index: index,
       child: Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: GlassCard(
-          onTap: onTap,
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
-          child: Row(children: [
-            GlassIconTile(icon, color: color ?? context.care.primaryInk),
-            const SizedBox(width: 14),
-            Expanded(
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                  Text(title,
-                      style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          color: context.care.navy)),
-                  const SizedBox(height: 2),
-                  Text(subtitle,
-                      style:
-                          TextStyle(fontSize: 15, color: context.care.slate)),
-                ])),
-            trailing ??
-                Icon(Icons.chevron_right, color: context.care.navy, size: 24)
-          ]))));
+          padding: const EdgeInsets.only(bottom: 14),
+          child: GlassCard(
+              onTap: onTap,
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
+              child: Row(children: [
+                GlassIconTile(icon, color: color ?? context.care.primaryInk),
+                const SizedBox(width: 14),
+                Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      Text(title,
+                          style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: context.care.navy)),
+                      const SizedBox(height: 2),
+                      Text(subtitle,
+                          style: TextStyle(
+                              fontSize: 15, color: context.care.slate)),
+                    ])),
+                trailing ??
+                    Icon(Icons.chevron_right,
+                        color: context.care.navy, size: 24)
+              ]))));
 }
 
 // -------------------------------------------------------- Appointments
@@ -524,6 +525,12 @@ class _AppointmentsState extends State<AppointmentsPage> {
     }
     return null;
   }
+
+  /// Whether [i] is the first of its day, where the rail starts again.
+  static bool _dayStarts(List<AppointmentDto> list, int i) =>
+      i == 0 ||
+      appointmentDateLabel(list[i].start) !=
+          appointmentDateLabel(list[i - 1].start);
 
   void _show(BuildContext c, AppointmentDto a) => _push(
       c,
@@ -614,18 +621,15 @@ class _AppointmentsState extends State<AppointmentsPage> {
                                             onTap: () => _show(c, next))),
                                   for (final (i, a) in shown.indexed) ...[
                                     // Other days are grouped by date.
-                                    if (tab != 0 &&
-                                        (i == 0 ||
-                                            appointmentDateLabel(a.start) !=
-                                                appointmentDateLabel(
-                                                    shown[i - 1].start)))
+                                    if (tab != 0 && _dayStarts(shown, i))
                                       _DayHeading(a.start, first: i == 0),
                                     Appear(
                                         key: ValueKey('$tab-${a.id}'),
                                         index: i + 1,
                                         child: AppointmentRow(a,
-                                            first: i == 0,
-                                            last: i == shown.length - 1,
+                                            first: _dayStarts(shown, i),
+                                            last: i == shown.length - 1 ||
+                                                _dayStarts(shown, i + 1),
                                             onTap: () => _show(c, a))),
                                   ]
                                 ],
@@ -996,8 +1000,7 @@ class MorePage extends StatelessWidget {
                         icon: Icons.lock_outline,
                         title: 'Security',
                         subtitle: 'Session and sign-out',
-                        onTap: () =>
-                            _push(c, const SecuritySettingsPage())),
+                        onTap: () => _push(c, const SecuritySettingsPage())),
                     BoardActionRow(
                         index: 9,
                         key: const ValueKey('more-legal-privacy'),
@@ -1029,92 +1032,92 @@ class MyProfilePage extends StatelessWidget {
     return Scaffold(
         body: SafeArea(
             child: Column(children: [
-          BoardTitleBar('My Profile', onBack: () => Navigator.pop(c)),
-          Expanded(
-              child: ListView(
-                  padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
-                  children: [
-                Padding(
-                    padding: const EdgeInsets.only(bottom: 14),
-                    child: GlassCard(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(children: [
-                          const ProfilePhotoAvatar(radius: 36),
-                          const SizedBox(width: 14),
-                          Expanded(
-                              child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                Text(p?.name ?? 'Loading profile…',
-                                    style: TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w800,
-                                        color: c.care.navy)),
-                                if (p != null && p.specialty.isNotEmpty)
-                                  Padding(
-                                      padding: const EdgeInsets.only(top: 2),
-                                      child: Text(p.specialty,
-                                          style: TextStyle(
-                                              fontSize: 14,
-                                              color: c.care.fieldText))),
-                                if (p != null)
-                                  Container(
-                                      margin: const EdgeInsets.only(top: 8),
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 5),
-                                      decoration: BoxDecoration(
-                                          color: p.verified
-                                              ? c.care.pillBg
-                                              : c.care.warningLight,
-                                          borderRadius: BorderRadius.circular(8)),
-                                      child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(
-                                                p.verified
-                                                    ? Icons.verified
-                                                    : Icons.hourglass_top,
-                                                size: 16,
-                                                color: p.verified
-                                                    ? c.care.primaryInk
-                                                    : c.care.warning),
-                                            const SizedBox(width: 6),
-                                            Text(
-                                                p.verified
-                                                    ? 'Verified Doctor'
-                                                    : p.verificationLabel,
-                                                style: TextStyle(
-                                                    fontSize: 13,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: c.care.navy))
-                                          ]))
-                              ]))
-                        ]))),
-                BoardActionRow(
-                    index: 1,
-                    icon: Icons.badge_outlined,
-                    title: 'Professional Profile',
-                    subtitle: 'Qualifications, license, experience',
-                    onTap: () => _push(c, const ProfilePage())),
-                BoardActionRow(
-                    index: 2,
-                    icon: Icons.calendar_month_outlined,
-                    title: 'Availability & Schedule',
-                    subtitle: 'Set your consultation slots',
-                    onTap: () => DoctorShell.openSchedule(c)),
-                BoardActionRow(
-                    index: 3,
-                    icon: Icons.settings_outlined,
-                    title: 'Notification Settings',
-                    subtitle: 'Language, categories and quiet hours',
-                    onTap: () => _push(c, const NotificationSettingsPage())),
-                BoardActionRow(
-                    index: 4,
-                    icon: Icons.lock_outline,
-                    title: 'Security',
-                    subtitle: 'Session and sign-out',
-                    onTap: () => _push(c, const SecuritySettingsPage())),
-              ]))
-        ])));
+      BoardTitleBar('My Profile', onBack: () => Navigator.pop(c)),
+      Expanded(
+          child: ListView(
+              padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+              children: [
+            Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: GlassCard(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(children: [
+                      const ProfilePhotoAvatar(radius: 36),
+                      const SizedBox(width: 14),
+                      Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                            Text(p?.name ?? 'Loading profile…',
+                                style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w800,
+                                    color: c.care.navy)),
+                            if (p != null && p.specialty.isNotEmpty)
+                              Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Text(p.specialty,
+                                      style: TextStyle(
+                                          fontSize: 14,
+                                          color: c.care.fieldText))),
+                            if (p != null)
+                              Container(
+                                  margin: const EdgeInsets.only(top: 8),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 5),
+                                  decoration: BoxDecoration(
+                                      color: p.verified
+                                          ? c.care.pillBg
+                                          : c.care.warningLight,
+                                      borderRadius: BorderRadius.circular(8)),
+                                  child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                            p.verified
+                                                ? Icons.verified
+                                                : Icons.hourglass_top,
+                                            size: 16,
+                                            color: p.verified
+                                                ? c.care.primaryInk
+                                                : c.care.warning),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                            p.verified
+                                                ? 'Verified Doctor'
+                                                : p.verificationLabel,
+                                            style: TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w700,
+                                                color: c.care.navy))
+                                      ]))
+                          ]))
+                    ]))),
+            BoardActionRow(
+                index: 1,
+                icon: Icons.badge_outlined,
+                title: 'Professional Profile',
+                subtitle: 'Qualifications, license, experience',
+                onTap: () => _push(c, const ProfilePage())),
+            BoardActionRow(
+                index: 2,
+                icon: Icons.calendar_month_outlined,
+                title: 'Availability & Schedule',
+                subtitle: 'Set your consultation slots',
+                onTap: () => DoctorShell.openSchedule(c)),
+            BoardActionRow(
+                index: 3,
+                icon: Icons.settings_outlined,
+                title: 'Notification Settings',
+                subtitle: 'Language, categories and quiet hours',
+                onTap: () => _push(c, const NotificationSettingsPage())),
+            BoardActionRow(
+                index: 4,
+                icon: Icons.lock_outline,
+                title: 'Security',
+                subtitle: 'Session and sign-out',
+                onTap: () => _push(c, const SecuritySettingsPage())),
+          ]))
+    ])));
   }
 }
