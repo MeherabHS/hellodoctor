@@ -52,13 +52,6 @@ jobs:
           done
       - run: flutter pub get --enforce-lockfile
       - run: flutter gen-l10n
-      - name: Dart format and analysis (temporary)
-        if: always()
-        run: |
-          mkdir -p "$RUNNER_TEMP/shots"
-          dart format test/website_screenshots_test.dart
-          cp test/website_screenshots_test.dart "$RUNNER_TEMP/shots/"
-          flutter analyze --no-pub || true
       # The screens show today's date and appointments, so this disposable
       # runner's clock is set to a weekday morning in Kenya while they are
       # drawn, then put back.

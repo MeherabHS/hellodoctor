@@ -451,6 +451,8 @@ void main() {
       await _tab(tester, 1);
       await _shot(tester, 'peer-02-requests');
       await _tab(tester, 2);
+      // Tomorrow: this morning's default hours are already past.
+      await tester.tap(find.text('Tue'));
       await _shot(tester, 'peer-03-schedule');
       await _tab(tester, 3);
       await tester.tap(find.byKey(const ValueKey('peer-chat-peer-chat-1')));
