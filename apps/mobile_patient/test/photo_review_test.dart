@@ -1,0 +1,88 @@
+// Product owner (2026-12-23): a photo can come out sideways, and the person
+// must be able to turn it before it is sent.
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hellodoctor_mobile_patient/core/widgets/photo_review.dart';
+import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
+import 'package:image/image.dart' as img;
+
+Uint8List _photo(int width, int height) =>
+    img.encodeJpg(img.Image(width: width, height: height));
+
+/// Opens the review for [bytes]; [result] holds what it returned once closed.
+Future<List<ReviewedPhoto?>> _open(WidgetTester tester, Uint8List bytes) async {
+  final result = <ReviewedPhoto?>[];
+  await tester.pumpWidget(MaterialApp(
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: Builder(
+      builder: (context) => TextButton(
+        onPressed: () async =>
+            result.add(await reviewPhoto(context, bytes, 'image/jpeg')),
+        child: const Text('open'),
+      ),
+    ),
+  ));
+  await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+  return result;
+}
+
+void main() {
+  test('turning a photo once makes a wide photo tall', () async {
+    final turned = await turnPhoto(_photo(4, 2), 1);
+    final decoded = img.decodeJpg(turned)!;
+    expect((decoded.width, decoded.height), (2, 4));
+  });
+
+  testWidgets('Rotate turns the preview a quarter at a time', (tester) async {
+    await _open(tester, _photo(4, 2));
+    expect(find.text('Check your photo'), findsOneWidget);
+    int turns() =>
+        tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns;
+    expect(turns(), 0);
+    await tester.tap(find.byKey(const ValueKey('photo-review-rotate')));
+    await tester.pump();
+    expect(turns(), 1);
+    for (var i = 0; i < 3; i++) {
+      await tester.tap(find.byKey(const ValueKey('photo-review-rotate')));
+      await tester.pump();
+    }
+    expect(turns(), 0, reason: 'four turns are a full circle');
+  });
+
+  testWidgets('an untouched photo is sent exactly as picked', (tester) async {
+    final bytes = _photo(4, 2);
+    final result = await _open(tester, bytes);
+    await tester.tap(find.byKey(const ValueKey('photo-review-use')));
+    await tester.pumpAndSettle();
+    expect(result.single!.bytes, same(bytes));
+    expect(result.single!.mimeType, 'image/jpeg');
+  });
+
+  testWidgets('a turned photo is sent turned', (tester) async {
+    final result = await _open(tester, _photo(4, 2));
+    await tester.tap(find.byKey(const ValueKey('photo-review-rotate')));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const ValueKey('photo-review-use')));
+      for (var i = 0; i < 50 && result.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+      }
+    });
+    await tester.pumpAndSettle();
+    final decoded = img.decodeJpg(result.single!.bytes)!;
+    expect((decoded.width, decoded.height), (2, 4));
+    expect(result.single!.mimeType, 'image/jpeg');
+  });
+
+  testWidgets('Cancel sends nothing', (tester) async {
+    final result = await _open(tester, _photo(4, 2));
+    await tester.tap(find.byTooltip('Cancel'));
+    await tester.pumpAndSettle();
+    expect(result.single, isNull);
+  });
+}

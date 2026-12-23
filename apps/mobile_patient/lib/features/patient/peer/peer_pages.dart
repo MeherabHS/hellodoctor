@@ -32,6 +32,7 @@ import '../video/agora_call_page.dart';
 import 'peer_repository.dart';
 import '../../../core/widgets/empty_art.dart';
 import '../../../core/widgets/success_check.dart';
+import '../../../core/widgets/photo_review.dart';
 
 /// Peer Navigator workflow, patient journey (board
 /// `docs/design/peer-navigator/peer-workflow-patient-journey.jpeg`, panels
@@ -1133,7 +1134,9 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
     }
     final bytes = await file.readAsBytes();
     unawaited(deletePickedSourceFile(file.path));
-    return (bytes, mime);
+    if (!mounted) return null;
+    final photo = await reviewPhoto(context, bytes, mime);
+    return photo == null ? null : (photo.bytes, photo.mimeType);
   }
 
   Future<void> _attach() async {

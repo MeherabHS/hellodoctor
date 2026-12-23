@@ -15,6 +15,7 @@ import '../../../core/widgets/patient_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import 'booking_models.dart';
 import 'booking_repository.dart';
+import '../../../core/widgets/photo_review.dart';
 
 /// `docs/design/prototype/index.html`'s `#preConsultIntakeModal`. Copy is corrected from
 /// the prototype's stale "Up to 5 Max" to the real, current
@@ -171,7 +172,9 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
     return null;
   }
 
-  Future<void> _addXFile(XFile file) async {
+  /// Adds one picked file. A photo is shown first so it can be turned upright
+  /// (product owner, 2026-12-23); [position] of [total] labels one of several.
+  Future<void> _addXFile(XFile file, {int position = 1, int total = 1}) async {
     final mime = file.mimeType ?? _mimeFromPath(file.path);
     if (mime == null || !kAllowedIntakeMimeTypes.contains(mime)) {
       setState(
@@ -186,10 +189,19 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
     unawaited(deletePickedSourceFile(file.path));
     if (!mounted) return;
     if (_uploading) return;
+    var type = mime;
+    var data = bytes;
+    if (_hasRoom && mime.startsWith('image/')) {
+      final photo = await reviewPhoto(context, bytes, mime,
+          position: position, total: total);
+      if (photo == null || !mounted || _uploading) return;
+      type = photo.mimeType;
+      data = photo.bytes;
+    }
     setState(() {
       _error = null;
       if (_hasRoom) {
-        _files.add(_PickedFile(file.name, mime, bytes));
+        _files.add(_PickedFile(file.name, type, data));
       } else {
         _error = AppLocalizations.of(context)
             .intakeMaxFilesReached(kPatientMaxImagesPerConsultation);
@@ -212,8 +224,8 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
   Future<void> _pickGallery() async {
     final picked = await ImagePicker()
         .pickMultiImage(imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
-    for (final file in picked) {
-      await _addXFile(file);
+    for (var i = 0; i < picked.length; i++) {
+      await _addXFile(picked[i], position: i + 1, total: picked.length);
     }
   }
 

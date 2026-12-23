@@ -3301,5 +3301,23 @@
         "type": "String"
       }
     }
+  },
+  "photoReviewTitle": "Check your photo",
+  "photoReviewCount": "Photo {position} of {total}",
+  "photoReviewHint": "Turn the photo until it is upright, then use it.",
+  "photoReviewRotate": "Rotate",
+  "photoReviewUse": "Use photo",
+  "photoReviewCancel": "Cancel",
+  "photoReviewSkip": "Skip this photo",
+  "photoReviewError": "This photo could not be turned. Please try again or choose another photo.",
+  "@photoReviewCount": {
+    "placeholders": {
+      "position": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
   }
 }

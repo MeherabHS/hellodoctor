@@ -28,6 +28,7 @@ import 'chat_models.dart';
 import 'chat_repository.dart';
 import '../../../core/utils/initials.dart';
 import '../../../core/widgets/success_check.dart';
+import '../../../core/widgets/photo_review.dart';
 
 /// `docs/design/prototype/index.html` view-6 — "Consultation Chat & Digital Rx". Scoped
 /// to plain-text messaging plus a real "Report Issue" grievance shortcut
@@ -267,7 +268,9 @@ class _PatientChatPageState extends State<PatientChatPage> {
     final bytes = await file.readAsBytes();
     unawaited(deletePickedSourceFile(file.path));
     if (!mounted) return;
-    await _cubit.sendImage(bytes, mime);
+    final photo = await reviewPhoto(context, bytes, mime);
+    if (photo == null || !mounted) return;
+    await _cubit.sendImage(photo.bytes, photo.mimeType);
   }
 
   void _attachProblem(String message) => ScaffoldMessenger.of(context)

@@ -71,6 +71,21 @@ const _twoPages = IntakeUploads(editable: true, documents: [
   IntakeUploadDto(id: 'd2', pageNumber: 2, mimeType: 'image/jpeg'),
 ]);
 
+/// Taps [target] and lets real file reads run until [until] shows (at most
+/// 5 s): picked files are read from disk, outside the fake clock.
+Future<void> _tapUntil(WidgetTester tester, Finder target, Finder until) async {
+  await tester.runAsync(() async {
+    await tester.tap(target);
+    for (var i = 0; i < 50 && until.evaluate().isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await tester.pump();
+    }
+  });
+  await tester.pumpAndSettle();
+}
+
+final _usePhoto = find.byKey(const ValueKey('photo-review-use'));
+
 void main() {
   testWidgets('lists uploaded pages and removes one after confirmation',
       (tester) async {
@@ -212,13 +227,17 @@ void main() {
     await tester.pumpWidget(_host(repo));
     await tester.pumpAndSettle();
 
-    await tester.runAsync(() async {
-      await tester
-          .tap(find.text('Upload Prescription or Test Images (1 to 20)'));
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-    });
-    await tester.pumpAndSettle();
     final send = find.text('Attach & Continue →');
+    await _tapUntil(
+        tester,
+        find.text('Upload Prescription or Test Images (1 to 20)'),
+        find.text('Photo 1 of 3'));
+    // Each photo is shown before it is added (product owner, 2026-12-23).
+    for (var i = 1; i <= 3; i++) {
+      expect(find.text('Photo $i of 3'), findsOneWidget);
+      await _tapUntil(
+          tester, _usePhoto, i < 3 ? find.text('Photo ${i + 1} of 3') : send);
+    }
     await tester.ensureVisible(send);
     await tester.tap(send);
     await tester.pumpAndSettle();
@@ -258,14 +277,11 @@ void main() {
     await tester.pumpWidget(_host(repo));
     await tester.pumpAndSettle();
     final gallery = find.text('Upload Prescription or Test Images (1 to 20)');
-    await tester.runAsync(() async {
-      await tester.tap(gallery);
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    });
-    await tester.pumpAndSettle();
+    final send = find.text('Attach & Continue →');
+    await _tapUntil(tester, gallery, _usePhoto);
+    await _tapUntil(tester, _usePhoto, send);
     expect(picks, 1);
 
-    final send = find.text('Attach & Continue →');
     await tester.ensureVisible(send);
     await tester.tap(send);
     await tester.pump();
