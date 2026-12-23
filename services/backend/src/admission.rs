@@ -93,6 +93,12 @@ pub fn classify(method: &Method, path: &str) -> Cost {
     if matches!(path, "/healthz" | "/metrics") {
         return Cost::Health;
     }
+    // Provider callbacks (Agora presence) keep their reserved lane, so call
+    // state still updates under load (bug audit backend 8: they were
+    // classified Normal and shed with ordinary traffic).
+    if *method == Method::POST && path.starts_with("/api/v1/webhooks/") {
+        return Cost::Webhook;
+    }
     if matches!(path, "/api/v1/auth/refresh" | "/api/v1/auth/logout") {
         return Cost::Session;
     }
@@ -994,6 +1000,16 @@ mod tests {
         ] {
             assert_eq!(classify(&Method::POST, path), Cost::Auth, "{path}");
         }
+    }
+
+    #[test]
+    fn provider_webhooks_use_their_reserved_lane() {
+        assert_eq!(
+            classify(&Method::POST, "/api/v1/webhooks/agora/presence"),
+            Cost::Webhook
+        );
+        assert!(Cost::Webhook.reserved());
+        assert_eq!(classify(&Method::GET, "/api/v1/webhooks/x"), Cost::Normal);
     }
 
     #[test]
