@@ -465,6 +465,7 @@ impl AppointmentService {
         #[derive(sqlx::FromRow)]
         struct Row {
             patient_name: String,
+            recipient_name: String,
             recipient_email: Option<String>,
             doctor_name: String,
             start_time: chrono::DateTime<Utc>,
@@ -472,6 +473,8 @@ impl AppointmentService {
         }
         let row: Option<Row> = sqlx::query_as(
             "SELECT p.full_name AS patient_name, \
+                    CASE WHEN p.user_id IS NULL AND g.id IS NOT NULL \
+                         THEN g.full_name ELSE p.full_name END AS recipient_name, \
                     COALESCE(pu.email, gu.email) AS recipient_email, \
                     d.full_name AS doctor_name, \
                     s.start_time AS start_time, \
@@ -494,6 +497,7 @@ impl AppointmentService {
                 .with_timezone(&crate::services::notification_service::nairobi_offset());
             ConsultationEmailDetails {
                 patient_name: row.patient_name,
+                recipient_name: row.recipient_name,
                 recipient_email: row.recipient_email.unwrap_or_default(),
                 doctor_name: row.doctor_name,
                 appointment_number: row.appointment_number,
@@ -506,6 +510,10 @@ impl AppointmentService {
 
 pub struct ConsultationEmailDetails {
     pub patient_name: String,
+    /// Who the email greets: the guardian, who receives it, for a dependent
+    /// without an account of their own (bug audit backend services S-16: the
+    /// email went to the guardian but greeted the child).
+    pub recipient_name: String,
     pub recipient_email: String,
     pub doctor_name: String,
     pub appointment_number: String,

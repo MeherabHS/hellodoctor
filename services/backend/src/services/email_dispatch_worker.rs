@@ -341,7 +341,7 @@ async fn resolve_consultation_confirmed(
         return Ok(None);
     };
     let params = tmpl::ConsultationConfirmedParams {
-        first_name: &details.patient_name,
+        first_name: &details.recipient_name,
         consultation_id: &details.appointment_number,
         appointment_date: &details.date_label,
         appointment_time: &details.time_label,
@@ -482,7 +482,7 @@ async fn resolve_rescheduled(
         .new_start
         .with_timezone(&crate::services::notification_service::nairobi_offset());
     let params = tmpl::ConsultationRescheduledParams {
-        first_name: &details.patient_name,
+        first_name: &details.recipient_name,
         consultation_id: &details.appointment_number,
         new_appointment_date: &local.format("%A, %d %B %Y").to_string(),
         new_appointment_time: &local.format("%-I:%M %p").to_string(),

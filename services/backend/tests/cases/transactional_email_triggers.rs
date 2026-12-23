@@ -451,3 +451,43 @@ async fn consultation_email_details_returns_empty_recipient_when_patient_has_no_
         "no email on file must resolve to an empty recipient, not an error"
     );
 }
+
+// Bug audit backend services S-16 (2026-12-23): a dependent's confirmation
+// email went to the guardian but greeted the child.
+#[sqlx::test(migrations = "./migrations")]
+async fn consultation_email_details_greet_the_guardian_for_a_dependent(pool: PgPool) {
+    let (_, pool, state) = test_app_and_state(pool).await;
+    sqlx::query("UPDATE users SET email='guardian@example.invalid' WHERE id=$1")
+        .bind(uid(PATIENT_USER_ID))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let dependent = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO patient_profiles (id, user_id, guardian_patient_id, full_name, date_of_birth, gender, created_at, updated_at) \
+         VALUES ($1, NULL, $2, 'Child Fictional', '2015-01-01', 'OTHER', NOW(), NOW())",
+    )
+    .bind(dependent)
+    .bind(uid(PATIENT_PROFILE_ID))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let appointment_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO appointments(id,appointment_number,patient_id,doctor_id,slot_id,modality,status) \
+         SELECT $1,$1::text,$2,$3,id,'CHAT','CONFIRMED' FROM doctor_schedule_slots WHERE doctor_id=$3 ORDER BY start_time LIMIT 1",
+    )
+    .bind(appointment_id)
+    .bind(dependent)
+    .bind(uid(DOCTOR1_PROFILE_ID))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let details = AppointmentService::consultation_email_details(&state, appointment_id)
+        .await
+        .unwrap()
+        .expect("appointment must resolve to details");
+    assert_eq!(details.recipient_email, "guardian@example.invalid");
+    assert_eq!(details.recipient_name, "Patient User");
+    assert_eq!(details.patient_name, "Child Fictional");
+}
