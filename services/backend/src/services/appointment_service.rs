@@ -64,6 +64,7 @@ impl AppointmentService {
         }))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn book_appointment(
         state: &AppState,
         ctx: &AuthContext,
