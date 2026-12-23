@@ -184,18 +184,18 @@ class AppLocalizationsEn extends AppLocalizations {
       'Article status and other operational notices';
 
   @override
-  String get settingsAnnouncements => 'Announcements';
+  String get settingsAnnouncements => 'Tips and updates';
 
   @override
   String get settingsAnnouncementsHelp =>
-      'Optional engagement and announcement notices';
+      'Optional notices such as health tips and new articles. Announcements from AfyaMkononi always reach you.';
 
   @override
   String get settingsQuietHours => 'Quiet hours';
 
   @override
   String get settingsQuietHoursHelp =>
-      'Hold non-urgent notifications during this window. Consultation reminders and time-sensitive alerts are never delayed.';
+      'Hold non-urgent notifications during this window. Consultation reminders, AfyaMkononi announcements and time-sensitive alerts are never delayed.';
 
   @override
   String get settingsStartsAt => 'Starts at';

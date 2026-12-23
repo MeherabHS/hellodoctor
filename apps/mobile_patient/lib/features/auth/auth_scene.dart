@@ -143,15 +143,15 @@ abstract final class AuthColors {
   static const title = Color(0xFF0B3D33);
   static const label = Color(0xFF0A4A3C);
   static const body = Color(0xFF3C5A52);
-  static const link = Color(0xFF0A7D5F);
-  static const buttonTop = Color(0xFF14B588);
-  static const buttonBottom = Color(0xFF0A8F6A);
+  static const link = Color(0xFF00684F);
+  static const buttonTop = Color(0xFF008562);
+  static const buttonBottom = Color(0xFF00765A);
   static const darkCard = Color(0xFF065041);
   static const darkButton = Color(0xFF0B5A45);
   static const cream = Color(0xFFFEF8EB);
   static const fieldBorder = Color(0xFFC9D2CC);
   static const lockTile = Color(0xFFD9ECDC);
-  static const resetButton = Color(0xFF0FA97A);
+  static const resetButton = Color(0xFF0A8763); // on the dark card
 }
 
 /// Primary pill button of the auth designs. It wraps a [FilledButton] so

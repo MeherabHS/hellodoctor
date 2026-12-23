@@ -134,9 +134,9 @@ pub struct RegisterDeviceRequest {
 }
 
 /// POST /api/v1/notifications/devices — device-token registration contract
-/// The token is treated as a provider credential belonging to this account;
-/// the database's global uniqueness guard prevents reassignment to another
-/// account without an explicit provider-side token rotation.
+/// The phone belongs to the account signed in on it: registering it moves it
+/// here from any earlier account (trigger `notification_device_claim`), whose
+/// messages then stop appearing on it.
 pub async fn register_device(
     State(state): State<AppState>,
     ctx: AuthContext,

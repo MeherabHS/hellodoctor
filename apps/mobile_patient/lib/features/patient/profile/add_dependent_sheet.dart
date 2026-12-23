@@ -234,8 +234,7 @@ class _AddDependentSheetState extends State<_AddDependentSheet> {
                       ? const SizedBox(
                           height: 18,
                           width: 18,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white))
+                          child: CircularProgressIndicator(strokeWidth: 2))
                       : Text(AppLocalizations.of(context).dependentAdd),
                 ),
               ),

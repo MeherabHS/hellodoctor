@@ -1244,7 +1244,12 @@ impl AuthService {
             // ordinary API connections need no cross-account token exception.
             sqlx::query("SELECT set_config('app.current_user_id',$1,true),set_config('app.current_role',COALESCE((SELECT role::text FROM users WHERE id=$2),''),true),set_config('app.current_patient_id','',true),set_config('app.current_doctor_id','',true),set_config('app.current_session_id',$3,true),set_config('app.current_request_id',$4,true)")
                 .bind(user_id.to_string()).bind(user_id).bind(identity.id.to_string()).bind(crate::api::middleware::request_context::request_id()).execute(&mut *tx).await?;
-            notification_repo::device_tokens::disable_all_for_user(&mut *tx, user_id).await?;
+            notification_repo::device_tokens::disable_sign_in(
+                &mut *tx,
+                user_id,
+                identity.token_family_id,
+            )
+            .await?;
             let role: String = sqlx::query_scalar("SELECT role::text FROM users WHERE id=$1")
                 .bind(user_id)
                 .fetch_one(&mut *tx)

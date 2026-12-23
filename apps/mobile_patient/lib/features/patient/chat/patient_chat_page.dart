@@ -440,7 +440,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
                           constraints:
                               const BoxConstraints(minWidth: 48, minHeight: 48),
                           icon: const Icon(Icons.attach_file,
-                              color: PatientTokens.primary)),
+                              color: PatientTokens.primaryDark)),
                       Expanded(
                         child: Container(
                           decoration: BoxDecoration(
@@ -483,10 +483,13 @@ class _PatientChatPageState extends State<PatientChatPage> {
                               : _send,
                           style: IconButton.styleFrom(
                               minimumSize: const Size(48, 48),
-                              backgroundColor: PatientTokens.primary,
+                              backgroundColor: PatientTokens.primaryDark,
                               foregroundColor: Colors.white,
+                              // The spinner and the tick are white.
                               disabledBackgroundColor:
-                                  PatientTokens.surfaceSubtle),
+                                  state.sending || _justSent
+                                      ? PatientTokens.primaryDark
+                                      : PatientTokens.surfaceSubtle),
                           icon: state.sending
                               ? const SizedBox(
                                   width: 20,
@@ -617,7 +620,7 @@ const _avatarPalette = <(Color, Color)>[
   (Color(0xFFFEE2E2), Color(0xFFDC2626)),
   (Color(0xFFF3E8FF), Color(0xFF7E22CE)),
   (Color(0xFFFEF3C7), Color(0xFFB45309)),
-  (Color(0xFFECFDF5), Color(0xFF059669)),
+  (Color(0xFFECFDF5), Color(0xFF047857)),
   (Color(0xFFEFF6FF), Color(0xFF2563EB)),
 ];
 (Color, Color) _avatarColors(String seed) {

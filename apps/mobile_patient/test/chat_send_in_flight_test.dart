@@ -111,6 +111,12 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
     expect(repo.sends, ['first message']);
+    final send = tester.widget<IconButton>(find.ancestor(
+        of: find.byType(CircularProgressIndicator),
+        matching: find.byType(IconButton)));
+    final busy = send.style!.backgroundColor!.resolve({WidgetState.disabled})!;
+    expect(_contrast(Colors.white, busy), greaterThanOrEqualTo(3),
+        reason: 'the white spinner shows on the send button');
 
     // While the first is still sending, the patient types and presses Send.
     await tester.showKeyboard(field);

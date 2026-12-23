@@ -230,8 +230,7 @@ class _PatientBookingPageState extends State<PatientBookingPage> {
                         ? const SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.white))
+                            child: CircularProgressIndicator(strokeWidth: 2))
                         : Text(l10n.bookingConfirm,
                             textAlign: TextAlign.center,
                             style:
@@ -433,7 +432,9 @@ class _DateCard extends StatelessWidget {
             Text(label,
                 style: TextStyle(
                     fontSize: 10,
-                    color: selected ? Colors.white70 : PatientTokens.textSub)),
+                    color: selected
+                        ? const Color(0xE6FFFFFF)
+                        : PatientTokens.textSub)),
             Text('$day',
                 style: TextStyle(
                     fontWeight: FontWeight.w800,
