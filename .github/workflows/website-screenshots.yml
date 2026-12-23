@@ -12,6 +12,9 @@ on:
       - .github/workflows/website-screenshots.yml
       - apps/mobile/test/website_screenshots_test.dart
       - apps/mobile_patient/test/website_screenshots_test.dart
+      # A colour change makes every picture out of date.
+      - apps/mobile/lib/core/theme/**
+      - apps/mobile_patient/lib/core/theme/**
 
 permissions:
   contents: read
