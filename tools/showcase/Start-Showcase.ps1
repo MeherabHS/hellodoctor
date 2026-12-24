@@ -52,7 +52,10 @@ if (-not (Test-Server)) {
     for ($i = 0; $i -lt 40 -and -not (Test-Server); $i++) { Start-Sleep -Milliseconds 250 }
     if (-not (Test-Server)) { throw 'The demo server did not start.' }
 }
-if ($Reset) { Invoke-RestMethod "$url/demo/reset" -Method Post | Out-Null; Say 'The story is back at its first scene.' }
+# Visits are set around the clock, so a story from this morning is stale by now.
+$age = [DateTimeOffset]::UtcNow - [DateTimeOffset]::Parse((Invoke-RestMethod "$url/demo/health").data.since)
+if ($age.TotalMinutes -lt 2 -or $age.TotalHours -gt 3) { $Reset = $true }
+if ($Reset) { Invoke-RestMethod "$url/demo/reset" -Method Post | Out-Null; Say 'The story is at its first scene.' }
 
 Adb start-server | Out-Null
 $phone = Get-Phone
@@ -79,9 +82,20 @@ foreach ($role in $ids.Keys) {
     }
     Adb -s $phone shell dumpsys deviceidle whitelist "+$id" | Out-Null
 }
-if ($Reset) { foreach ($id in $ids.Values) { Adb -s $phone shell am force-stop $id | Out-Null } }
-# Smooth and awake for a meeting.
-Adb -s $phone shell settings put system screen_off_timeout 1800000 | Out-Null
-Adb -s $phone shell svc power stayon true | Out-Null
+if ($Reset) {
+    # Each app forgets the last meeting and opens signed in, with nothing left to allow.
+    foreach ($id in $ids.Values) {
+        Adb -s $phone shell pm clear $id | Out-Null
+        foreach ($need in 'POST_NOTIFICATIONS', 'CAMERA', 'RECORD_AUDIO') { Adb -s $phone shell pm grant $id "android.permission.$need" | Out-Null }
+    }
+}
+# Smooth and awake for a meeting, on Kenyan time, with a prescription in the gallery.
+Adb -s $phone shell 'settings put system screen_off_timeout 1800000; svc power stayon true; settings put global captive_portal_mode 0; cmd alarm set-timezone Africa/Nairobi' | Out-Null
+foreach ($photo in 'prescription.jpg', 'intake.jpg') {
+    if (-not (Adb -s $phone shell ls "/sdcard/Pictures/$photo")) {
+        Adb -s $phone push (Join-Path $home_ "server\media\$photo") "/sdcard/Pictures/$photo" | Out-Null
+        Adb -s $phone shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Pictures/$photo" | Out-Null
+    }
+}
 Adb -s $phone shell am start -n "$($ids.PATIENT)/app.afyamkononi.patient.MainActivity" | Out-Null
 Say 'Ready. Afya Patient is open; Afya Doctor and Afya Peer are on the home screen.'

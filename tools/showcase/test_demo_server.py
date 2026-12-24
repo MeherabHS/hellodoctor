@@ -49,7 +49,7 @@ class Story(unittest.TestCase):
         for who, paths in {
             'patient': ['/patients/me', '/patients/me/profiles', '/patients/me/appointments?status=upcoming', '/patients/me/appointments?status=past',
                         '/patients/me/documents', '/patients/me/qna/questions', '/doctors', '/peers', '/peer-requests', '/facilities', '/notifications',
-                        '/articles?topic=PREP', '/articles?kind=quiz', '/notifications/preferences'],
+                        '/articles?topic=PREP', '/articles?kind=quiz', '/articles?kind=video', '/notifications/preferences'],
             'doctor': ['/doctor/profile', '/doctor/duty', '/doctor/appointments?view=all', '/doctor/appointments?view=history', '/doctor/slots?limit=100',
                        '/doctor/chats', '/doctor/qna/questions', '/doctor/articles?limit=20&offset=0', '/notifications', '/doctor/profile/photo'],
             'peer': ['/peer/profile', '/peer/requests', '/peer-chats', '/peer/referral-doctors', '/notifications', '/peer/profile/photo'],

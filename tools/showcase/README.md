@@ -2,8 +2,12 @@
 
 Shows the Patient app and the Care app (once as a doctor, once as a peer
 navigator) side by side in one Android emulator, with an invented clinic day
-that all three share. Nothing leaves the computer and no real person, record
-or service is involved.
+that all three share. No real person, record or service is involved, and the
+only things that need the internet are the health videos, which open in YouTube.
+
+On the presenting PC it lives in `%USERPROFILE%\AfyaMkononi-Showcase`, with two
+Desktop shortcuts: open, and start over. A story older than three hours starts
+over by itself, because its visits are set around the clock.
 
 | File | What it is |
 | :--- | :--- |

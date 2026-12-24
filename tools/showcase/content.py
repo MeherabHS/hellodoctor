@@ -34,6 +34,16 @@ ARTICLES = [
      'body': 'Testing together shows care for each other.\n\nYou could say: "I want us both to be healthy. Shall we go for a test together?"\n\nListen as much as you talk. If your partner is not ready, you can still go on your own.\n\nIf you ever feel unsafe, tell someone you trust or ask for help in the app.'},
 ]
 
+# Public videos by health organisations, checked on 2026-12-24. They open in
+# YouTube, so they are the one thing here that needs the internet.
+VIDEOS = [
+    {'topic': 'HIV_BASICS', 'label': 'HIV basics', 'title': 'Know your HIV status', 'by': 'CDC', 'id': 'kmm4gUN-B34'},
+    {'topic': 'HIV_BASICS', 'label': 'HIV basics', 'title': 'Types of HIV tests', 'by': 'CDC', 'id': 'dfYCXnVIwAg'},
+    {'topic': 'PREP', 'label': 'PrEP', 'title': 'PrEP: preventing HIV', 'by': 'CDC', 'id': 'btRgXE5mFFA'},
+    {'topic': 'PREP', 'label': 'PrEP', 'title': 'How does PrEP prevent HIV?', 'by': 'CATIE', 'id': 'pWASFjAsHAc'},
+    {'topic': 'HIV_BASICS', 'label': 'HIV basics', 'title': 'Reasons to get tested', 'by': 'CDC', 'id': 'wGbDmXBaQLs'},
+]
+
 QUIZZES = [
     {'topic': 'HIV_BASICS', 'label': 'HIV basics', 'title': 'HIV: fact or myth?', 'intro': 'Five quick questions about HIV.', 'questions': [
         ('Can you get HIV from hugging someone?', ['Yes', 'No'], 1, 'HIV is not passed on by hugging, sharing food or using the same toilet.'),

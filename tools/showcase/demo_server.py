@@ -289,12 +289,12 @@ class World:
                     if s['appointment'] == a['id']:
                         s.update(start=a['start'], end=a['end'])
         base = grid(t)
-        for doctor in DOCTORS:
+        for n, doctor in enumerate(DOCTORS):
             taken = {s['start'] for s in self.slots if s['doctor'] == doctor and s['status'] != 'CANCELLED'}
             coming = [s for s in self.slots if s['doctor'] == doctor and s['status'] == 'AVAILABLE' and s['start'] > t]
             if len(coming) >= 8:
                 continue
-            wanted = [base + mins(k) for k in (20, 40, 60, 70, 120, 150)]
+            wanted = [base + mins(k + 10 * n) for k in (20, 40, 60, 70, 120, 150)]  # each doctor has their own free times
             for day in (1, 2):
                 morning = (t.astimezone(KENYA) + timedelta(days=day)).replace(hour=9, minute=0, second=0, microsecond=0)
                 wanted += [morning + mins(k) for k in (0, 10, 30, 60, 90, 330, 360)]
@@ -406,7 +406,7 @@ class World:
 
     # -- reading material ---------------------------------------------------
     def write_articles(self, t):
-        from content import ARTICLES, QUIZZES  # tools/showcase/content.py
+        from content import ARTICLES, QUIZZES, VIDEOS  # tools/showcase/content.py
         for k, x in enumerate(ARTICLES):
             grace = x.get('doctor', False)
             self.articles.append({
@@ -416,6 +416,13 @@ class World:
                 'summary_sw': '', 'content_format': 'plain', 'references_list': [], 'topic_key': x['topic'], 'category_name_en': x['label'],
                 'category_name_sw': x.get('label_sw', ''), 'published_at': iso(t - timedelta(days=k + 1)), 'cover_image_id': None, 'video_url': None,
                 'standalone_quiz': False, 'quiz': None})
+        for k, x in enumerate(VIDEOS):
+            self.articles.append({
+                'id': uid('video/' + x['id']), 'article_type': 'ADMIN', 'status': 'PUBLISHED', 'version': 1, 'title': x['title'],
+                'summary': f"A video by {x['by']}.", 'body': f"A video by {x['by']}. It opens in YouTube.", 'author_name': 'AfyaMkononi Editorial',
+                'specialty': 'Editorial', 'content_format': 'plain', 'references_list': [], 'topic_key': x['topic'], 'category_name_en': x['label'],
+                'category_name_sw': '', 'published_at': iso(t - timedelta(days=10 + k)), 'cover_image_id': None, 'standalone_quiz': False, 'quiz': None,
+                'video_url': 'https://www.youtube.com/watch?v=' + x['id']})
         self.quizzes = {}
         for k, q in enumerate(QUIZZES):
             article, revision = uid('quiz/' + q['title']), uid('quiz-revision/' + q['title'])
@@ -581,6 +588,11 @@ def dependent(w, me, q, body, id_):
     d = w.find([w.profile, *w.dependents], id_)
     d.update({k: v for k, v in body.items() if k in d and k != 'id'})
     return d
+
+
+@route('GET', '/config/app-version')
+def app_version(w, me, q, body):
+    return {'doctor_app_min_build': 0}
 
 
 @route('GET', '/patients/me/appointments')
@@ -1046,7 +1058,7 @@ def referral_doctors(w, me, q, body):
         if q.get('search', '').lower() not in f'{name} {specialty}'.lower() or q.get('specialty', specialty) != specialty:
             continue
         free = open_slots(w, me, q, None, id_)
-        rows.append({'id': id_, 'full_name': 'Dr. ' + name, 'primary_specialty': specialty, 'current_hospital': hospital,
+        rows.append({'id': id_, 'full_name': name, 'primary_specialty': specialty, 'current_hospital': hospital,
                      'profile_picture_updated_at': iso(w.started) if w.photos.get(DOCTORS[id_][6]) else None, 'next_available': free[0]['start_time'] if free else None})
     return rows
 
@@ -1188,7 +1200,7 @@ def articles(w, me, q, body):
     kind = q.get('kind')
     rows = [x for x in w.articles if x['status'] == 'PUBLISHED' and (not q.get('topic') or x['topic_key'] == q['topic']) and
             text in f"{x['title']} {x['title_sw'] if 'title_sw' in x else ''} {x['summary']}".lower() and
-            (x['standalone_quiz'] if kind == 'quiz' else x['video_url'] if kind == 'video' else not x['standalone_quiz'])]
+            (x['standalone_quiz'] if kind == 'quiz' else x['video_url'] if kind == 'video' else not (x['standalone_quiz'] or x['video_url']))]
     return Reply([] if 'before_time' in q else rows, extra={'next_cursor': None})
 
 
@@ -1336,6 +1348,8 @@ class Handler(BaseHTTPRequestHandler):
             data = json.dumps(whole).encode()
         if LOG:
             print(self.command, path, reply.status, me['user'] if 'me' in locals() else '-', flush=True)
+            if path == '/client-errors':
+                print('app reported', str(body)[:600], flush=True)
         self.send_response(reply.status)
         self.send_header('Content-Type', reply.mime)
         self.send_header('Content-Length', str(len(data)))
