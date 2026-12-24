@@ -36,6 +36,8 @@ Future<void> main() async {
     const user = _role == 'PEER' ? 'user-brian' : 'user-grace';
     await store.write('access_token', showcaseToken(_role, user));
     await store.write('refresh_token', 'demo-refresh.$_role.$user');
+    // The app only trusts a session that is bound to this phone.
+    await store.write('device_bound', 'true');
     await store.write(onboardingSeenKey('doctor', 'user-grace'), '1');
     await store.write(onboardingSeenKey('peer', 'peer-brian'), '1');
   }

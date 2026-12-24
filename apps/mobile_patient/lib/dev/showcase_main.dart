@@ -33,6 +33,8 @@ Future<void> main() async {
     final token = showcaseToken('PATIENT', 'user-amina');
     await store.write('access_token', token);
     await store.write('refresh_token', 'demo-refresh.PATIENT.user-amina');
+    // The app only trusts a session that is bound to this phone.
+    await store.write('device_bound', 'true');
     await store.write(onboardingSeenKeyFor(token), '1');
   }
   app.main();
