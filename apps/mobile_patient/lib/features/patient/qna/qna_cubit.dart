@@ -43,17 +43,22 @@ class QnaState {
 }
 
 /// Owns the Free Health Q&A answered feed (plan's gap #6, M8) and the
-/// submit-a-question flow. The feed itself is global, not profile-scoped
-/// (any patient may read any doctor-answered question) — only submitting one
-/// is profile-scoped, via the optional `profileId` passed to [submit].
+/// submit-a-question flow, for the one [channel] it was made for. The feed
+/// itself is global, not profile-scoped (any patient may read any answered
+/// question) — only submitting one is profile-scoped, via the optional
+/// `profileId` passed to [submit].
 class QnaCubit extends Cubit<QnaState> {
-  QnaCubit(this.repo) : super(const QnaState());
+  QnaCubit(this.repo, {this.channel = QnaChannel.doctor})
+      : super(const QnaState());
   final QnaRepository repo;
+
+  /// Whose questions are shown, and who a new question goes to.
+  final QnaChannel channel;
 
   Future<void> load() async {
     emit(state.copyWith(loading: true, error: null));
     try {
-      final questions = await repo.feed();
+      final questions = await repo.feed(channel: channel);
       if (isClosed) return;
       emit(state.copyWith(loading: false, error: null, questions: questions));
     } catch (e) {
@@ -83,7 +88,10 @@ class QnaCubit extends Cubit<QnaState> {
     emit(state.copyWith(submitting: true, submitError: null, submitted: false));
     try {
       final created = await repo.submit(
-          questionText: text, category: category, profileId: profileId);
+          questionText: text,
+          category: category,
+          profileId: profileId,
+          channel: channel);
       if (isClosed) return true;
       emit(state.copyWith(submitting: false, submitted: true, questions: [
         created,

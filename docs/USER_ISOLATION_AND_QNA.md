@@ -82,6 +82,24 @@ return only public question/answer fields, and the API DB role cannot SELECT
 the internal author link. Known author linkage is retained with ON DELETE
 RESTRICT; no identity is fabricated for anonymous historical questions.
 
+Since 2026-12-24 a question goes to one of two channels, DOCTOR or PEER, and
+only that kind of author can answer it (`services::qna`, migration
+`20261224000002_peer_open_questions`). Peer Navigators get the same public
+question fields as doctors and equally cannot read the author link. A composite
+FK ties the answer's kind of author to the question's channel, so not even a
+privileged connection can publish a peer's answer as a doctor's.
+
+Row policies repeat this for the API's own database role: doctors read only
+DOCTOR rows and Peer Navigators only PEER rows; an answer is written only by its
+own author, never as already reviewed; and the only change to a question is
+OPEN to ANSWERED, by whoever just answered it. The role may update no other
+column of a question.
+
+Questions, topics and answers are published text
+(`validation::validate_published_text`): control, direction-override and
+zero-width characters are dropped, and HTML tags and script links are refused.
+Every reader (both apps, Admin Web, Doctor Web) also shows them as plain text.
+
 The table-by-table ownership and retention inventory is in
 [USER_OWNERSHIP_INVENTORY.md](USER_OWNERSHIP_INVENTORY.md).
 

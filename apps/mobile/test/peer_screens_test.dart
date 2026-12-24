@@ -7,13 +7,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
+import 'package:hellodoctor_mobile/core/widgets/kenyan_ring.dart';
 import 'package:hellodoctor_mobile/core/widgets/motion.dart';
+import 'package:hellodoctor_mobile/core/widgets/pill_bottom_nav.dart';
 import 'package:hellodoctor_mobile/features/auth/auth_cubit.dart';
 import 'package:hellodoctor_mobile/features/auth/welcome_pages.dart';
+import 'package:hellodoctor_mobile/features/doctor/doctor_models.dart'
+    show QnaDto;
+import 'package:hellodoctor_mobile/features/doctor/doctor_pages.dart'
+    show QnaTriage;
 import 'package:hellodoctor_mobile/features/notifications/notification_models.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_repository.dart';
 import 'package:hellodoctor_mobile/features/peer/peer_pages.dart';
 import 'package:hellodoctor_mobile/features/peer/peer_repository.dart';
+import 'package:hellodoctor_mobile/features/peer/peer_ui.dart';
 import 'hold.dart';
 
 class _MemoryStore implements TokenStore {
@@ -105,6 +112,52 @@ class _FakeRepo extends PeerRepository {
             doctorName: 'Dr. Amina Hassan',
             specialty: 'General Practice',
             reason: reason));
+  }
+
+  static String _ago(Duration d) =>
+      DateTime.now().toUtc().subtract(d).toIso8601String();
+  final asked = <QnaDto>[
+    QnaDto(
+        id: 'q1',
+        question: 'How do you remember your medicine?',
+        status: 'OPEN',
+        category: 'ART',
+        createdAt: _ago(const Duration(minutes: 25))),
+    QnaDto(
+        id: 'q2',
+        question: 'Who did you tell first?',
+        status: 'ANSWERED',
+        createdAt: _ago(const Duration(hours: 30)),
+        answer: 'My sister.',
+        answeredAt: _ago(const Duration(minutes: 40))),
+  ];
+  final answers = <String>[];
+  Object? answerError, questionsError;
+  @override
+  Future<List<QnaDto>> questions(String status) async {
+    if (questionsError != null) throw questionsError!;
+    return asked.where((q) => q.status == status).toList();
+  }
+
+  /// The server's rule: one answer, published under the author's name.
+  void answered(String id, String text, String? by) {
+    final i = asked.indexWhere((q) => q.id == id);
+    asked[i] = QnaDto(
+        id: id,
+        question: asked[i].question,
+        status: 'ANSWERED',
+        category: asked[i].category,
+        createdAt: asked[i].createdAt,
+        answer: text,
+        answeringDoctor: by,
+        answeredAt: _ago(Duration.zero));
+  }
+
+  @override
+  Future<void> answerQuestion(String id, String answer) async {
+    answers.add('$id:$answer');
+    if (answerError != null) throw answerError!;
+    answered(id, answer, profileValue.fullName);
   }
 
   final created = <DateTime>[];
@@ -364,6 +417,263 @@ void main() {
     expect(find.text('Create Your Support Slots'), findsOneWidget);
   });
 
+  // The page runs under the glass bottom bar; its last card must still be
+  // able to scroll clear of it (Sign out was behind the bar).
+  testWidgets('the end of each peer tab clears the bottom bar', (tester) async {
+    _phone(tester, height: 1900);
+    await tester.pumpWidget(_app(_FakeRepo()));
+    await tester.pumpAndSettle();
+    final bar = tester.getTopLeft(find.byType(PillBottomNav)).dy;
+    for (final (tab, last) in [
+      ('Home', find.byKey(const ValueKey('peer-open-questions'))),
+      ('Requests', find.byType(PeerCard)),
+      ('Schedule', find.byType(PeerPrimaryButton)),
+      ('Chats', find.byType(PeerCard)),
+      ('Profile', find.text('Sign Out')),
+    ]) {
+      await tester.tap(find.byKey(ValueKey('peer-tab-$tab')));
+      await tester.pumpAndSettle();
+      final list = tester
+          .state<ScrollableState>(find
+              .byWidgetPredicate((w) =>
+                  w is Scrollable && w.axisDirection == AxisDirection.down)
+              .first)
+          .position;
+      list.jumpTo(list.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(tester.getBottomLeft(last.last).dy, lessThan(bar), reason: tab);
+    }
+  });
+
+  // Product owner, 2026-12-24: open questions for Peer Navigators, on the
+  // doctors' own screen (its rules are tested in qna_rendering_test.dart).
+  Future<void> openQuestions(WidgetTester tester, _FakeRepo repo) async {
+    await tester.pumpWidget(_app(repo));
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('peer-open-questions'));
+    await tester.ensureVisible(card);
+    await tester.pumpAndSettle();
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tab(WidgetTester tester, String label) async {
+    await tester.tap(find.descendant(
+        of: find.byType(SlidingTabs), matching: find.text(label)));
+    await tester.pumpAndSettle();
+  }
+
+  // One question waits, so there is one answer field.
+  final field = find.descendant(
+      of: find.byType(QnaTriage), matching: find.byType(TextField));
+  final publishButton = find.byKey(const ValueKey('qna-publish-q1'));
+
+  Future<void> publish(WidgetTester tester) async {
+    await tester.ensureVisible(publishButton);
+    await tester.pumpAndSettle();
+    await tester.tap(publishButton);
+    await holdToConfirm(tester);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets("open questions: the doctors' screen in a peer's words",
+      (tester) async {
+    _phone(tester);
+    final repo = _FakeRepo();
+    await tester.pumpWidget(_app(repo));
+    await tester.pumpAndSettle();
+    expect(find.text('1 unanswered'), findsOneWidget);
+    await openQuestions(tester, repo);
+    expect(find.byType(QnaTriage), findsOneWidget);
+    expect(
+        find.ancestor(
+            of: find.byType(QnaTriage),
+            matching: find.byType(KenyanRingBackdrop)),
+        findsOneWidget);
+    expect(find.text('Open Peer Q&A Triage'), findsOneWidget);
+    expect(find.text('Peer Community Care'), findsOneWidget);
+    expect(find.text('Needs Peer Support • 25m ago'), findsOneWidget);
+    expect(find.text('Publish Peer Navigator Answer'), findsOneWidget);
+    // Nothing presents the peer as a doctor.
+    for (final words in [
+      'Physician',
+      'Verified Doctor',
+      'Doctor Advice',
+      'KMPDC'
+    ]) {
+      expect(find.textContaining(words), findsNothing, reason: words);
+    }
+  });
+
+  testWidgets('open questions: answered once, then listed', (tester) async {
+    _phone(tester);
+    final repo = _FakeRepo();
+    await openQuestions(tester, repo);
+    expect(find.text('How do you remember your medicine?'), findsOneWidget);
+    expect(find.text('Who did you tell first?'), findsNothing);
+
+    // Nothing is sent without words, or when the confirmation is closed.
+    await tester.tap(publishButton);
+    await tester.pumpAndSettle();
+    expect(find.text('Write an answer before publishing.'), findsOneWidget);
+    await tester.enterText(field, '  I set an alarm.  ');
+    await tester.tap(publishButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Keep editing'));
+    await tester.pumpAndSettle();
+    expect(repo.answers, isEmpty);
+
+    await publish(tester);
+    expect(repo.answers, ['q1:I set an alarm.']);
+    expect(find.text('No open questions'), findsOneWidget);
+    await tab(tester, 'Answered');
+    expect(find.textContaining('Grace Wanjiku · '), findsOneWidget);
+    // Another peer's answer never shows whose it is.
+    expect(find.textContaining('Another Peer Navigator · '), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('No unanswered questions'), findsOneWidget);
+  });
+
+  testWidgets('open questions: a failed answer is kept and can be sent again',
+      (tester) async {
+    _phone(tester);
+    final repo = _FakeRepo()
+      ..answerError = const ApiException(503, 'No connection.');
+    await openQuestions(tester, repo);
+    await tester.enterText(field, 'I set an alarm.');
+    await publish(tester);
+    expect(find.text('Answer published.'), findsNothing);
+    expect(find.text('I set an alarm.'), findsOneWidget);
+    // Another tab and back keeps the words too.
+    await tab(tester, 'Answered');
+    await tab(tester, 'Unanswered');
+    expect(find.text('I set an alarm.'), findsOneWidget);
+    repo.answerError = null;
+    await publish(tester);
+    expect(repo.answers, hasLength(2));
+    expect(find.text('No open questions'), findsOneWidget);
+  });
+
+  testWidgets('open questions: another peer was first', (tester) async {
+    _phone(tester);
+    final repo = _FakeRepo()
+      ..answerError = const ApiException(409, 'Already answered.');
+    await openQuestions(tester, repo);
+    await tester.enterText(field, 'I set an alarm.');
+    repo.answered('q1', 'I use a pill box.', null);
+    await publish(tester);
+    expect(
+        find.text('This question has already been answered.'), findsOneWidget);
+    expect(find.text('Answer published.'), findsNothing);
+    expect(find.text('No open questions'), findsOneWidget);
+  });
+
+  testWidgets('open questions: the suggestions are for peers, PEP first',
+      (tester) async {
+    _phone(tester);
+    final repo = _FakeRepo();
+    await openQuestions(tester, repo);
+    String typed() => tester.widget<TextField>(field).controller!.text;
+    Future<void> suggest(String label) async {
+      await tester.ensureVisible(find.text(label));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    double x(String label) => tester.getTopLeft(find.text(label)).dx;
+    // "remember" is in the question.
+    expect(x('Staying on track'), lessThan(x('Ask a doctor')));
+    expect(find.text('Daily PrEP safety'), findsNothing);
+    await suggest('Ask a doctor');
+    expect(typed(), startsWith('This is a question for a doctor.'));
+    // Another suggestion takes its place; own words stay above it.
+    await suggest('Talk to a peer');
+    expect(typed(), startsWith('You are not alone in this.'));
+    await tester.enterText(field, 'Hello.');
+    await suggest('Ask a doctor');
+    expect(typed(), startsWith('Hello.\n\nThis is a question for a doctor.'));
+
+    repo.asked[0] = const QnaDto(
+        id: 'q3',
+        question: 'The condom broke, who can I tell?',
+        status: 'OPEN');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(_host(PeerQuestionsPage(repo: repo)));
+    await tester.pumpAndSettle();
+    expect(x('PEP within 72 hours'), lessThan(x('Talk to a peer')));
+  });
+
+  testWidgets('open questions: load failure offers Retry, Home still opens',
+      (tester) async {
+    _phone(tester);
+    final repo = _FakeRepo()
+      ..questionsError = const ApiException(500, 'Server error.');
+    await openQuestions(tester, repo);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('No open questions'), findsNothing);
+    repo.questionsError = null;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('How do you remember your medicine?'), findsOneWidget);
+  });
+
+  for (final scale in [1.0, 1.5, 2.0]) {
+    testWidgets('open questions fit a 320 dp phone, text $scale',
+        (tester) async {
+      tester.view.physicalSize = const Size(320, 1400);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      await tester.pumpWidget(_host(PeerQuestionsPage(repo: _FakeRepo())));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.scrollUntilVisible(find.byType(SlidingTabs), 200,
+          scrollable: find.byType(Scrollable).first);
+      await tab(tester, 'All');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  test('open questions: what is sent to and read from the server', () async {
+    final sent = <RequestOptions>[];
+    final dio = Dio()
+      ..interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
+        sent.add(o);
+        h.resolve(Response(requestOptions: o, statusCode: 200, data: {
+          'success': true,
+          'data': o.method == 'POST'
+              ? {'status': 'ANSWERED'}
+              : [
+                  {
+                    'id': 'q1',
+                    'question_text': 'How?',
+                    'status': 'ANSWERED',
+                    'category': null,
+                    'created_at': '2026-12-24T08:00:00Z',
+                    'answer_text': 'Like this.',
+                    'answered_at': '2026-12-24T09:00:00Z',
+                    'answering_peer': null,
+                  }
+                ]
+        }));
+      }));
+    final repo =
+        PeerRepository(ApiClient(dio: dio, tokenStore: _MemoryStore()));
+    final q = (await repo.questions('ANSWERED')).single;
+    expect(sent.single.path, endsWith('/peer/qna/questions'));
+    expect(sent.single.queryParameters['status'], 'ANSWERED');
+    expect((q.status, q.answer, q.answeringDoctor),
+        ('ANSWERED', 'Like this.', null));
+    expect(q.answeredAt, '2026-12-24T09:00:00Z');
+    await repo.answerQuestion('q1', 'Like this.');
+    expect(sent.last.path, endsWith('/peer/qna/questions/q1/answers'));
+    expect(sent.last.data, {'answer_text': 'Like this.'});
+  });
+
   testWidgets('requests: pending tab, accept, and open conversation',
       (tester) async {
     _phone(tester);
@@ -502,6 +812,8 @@ void main() {
     await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(repo.referrals, ['c3:d1:$reason']);
+    expect(find.text('Referral sent to Amina M. It is in your chat.'),
+        findsOneWidget);
     expect(find.byKey(const ValueKey('peer-referred')), findsOneWidget);
     expect(find.text('Refer to Another Doctor'), findsOneWidget);
   });
@@ -637,6 +949,7 @@ void main() {
         .alignment as Alignment;
     expect(alignOf('m1'), Alignment.centerLeft);
     expect(alignOf('m2'), Alignment.centerRight);
+    expect(find.bySemanticsLabel('Send message'), findsOneWidget);
 
     await tester.enterText(
         find.byKey(const ValueKey('peer-message-input')), 'See you then');

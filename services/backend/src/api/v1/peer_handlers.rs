@@ -14,6 +14,7 @@ use crate::error::{AppError, Refusal};
 use crate::repository::{peer_repo, user_repo, AppState, DbRole};
 use crate::services::audit_service::{AuditLogEntry, AuditService};
 use crate::services::auth_service::AuthService;
+use crate::services::qna::{self, QnaChannel};
 use crate::{crypto, ip_jail, rate_limit};
 use axum::{
     extract::{ConnectInfo, OriginalUri, Path, Query, State},
@@ -604,6 +605,64 @@ pub async fn admin_list(
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct PeerQuestionQuery {
+    pub status: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+/// `GET /peer/qna/questions` — the open questions patients asked the Peer
+/// Navigators, under the same rules as the doctors' list. The patient who
+/// asked is never returned.
+pub async fn list_questions(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Query(q): Query<PeerQuestionQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::PeerSelf)?;
+    approved_profile_id(&state, &ctx).await?;
+    let limit = q.limit.unwrap_or(25).clamp(1, 100);
+    let offset = q.offset.unwrap_or(0).max(0);
+    let data =
+        qna::list_for_answering(&state, &ctx, QnaChannel::Peer, q.status, limit, offset).await?;
+    Ok(ok(data))
+}
+
+/// `POST /peer/qna/questions/:question_id/answers` — the one answer to a
+/// question asked on the PEER channel.
+pub async fn answer_question(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path(question_id): Path<Uuid>,
+    Json(body): Json<crate::api::v1::doctor_handlers::AnswerRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::PeerSelf)?;
+    let peer_id = approved_profile_id(&state, &ctx).await?;
+    let data = qna::answer(
+        &state,
+        &ctx,
+        QnaChannel::Peer,
+        peer_id,
+        question_id,
+        &body.answer_text,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, ok(data)))
+}
+
+/// The caller's own peer profile, refused unless an Admin has approved it.
+async fn approved_profile_id(state: &AppState, ctx: &AuthContext) -> Result<Uuid, AppError> {
+    let profile = own_profile(state, ctx).await?;
+    if profile.approval_status != "APPROVED" {
+        return Err(AppError::Forbidden(
+            "Your Peer Navigator account is not active.".into(),
+        ));
+    }
+    Ok(profile.id)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReferralDoctorQuery {
     pub search: Option<String>,
     pub specialty: Option<String>,
@@ -629,12 +688,7 @@ pub async fn referral_doctors(
     Query(query): Query<ReferralDoctorQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::PeerSelf)?;
-    let profile = own_profile(&state, &ctx).await?;
-    if profile.approval_status != "APPROVED" {
-        return Err(AppError::Forbidden(
-            "Your Peer Navigator account is not active.".into(),
-        ));
-    }
+    approved_profile_id(&state, &ctx).await?;
     let search = optional_text(query.search.as_deref(), 80, "Search")?;
     let specialty = optional_text(query.specialty.as_deref(), 80, "Specialty")?;
     // Only doctors in the Peer Navigator's own group (services::play_review).

@@ -22,18 +22,24 @@ class QnaRepository {
     throw const FormatException('Unexpected response shape.');
   }
 
-  Future<List<AnsweredQuestionDto>> feed({int? limit, int? offset}) async {
+  Future<List<AnsweredQuestionDto>> feed(
+      {QnaChannel channel = QnaChannel.doctor, int? limit, int? offset}) async {
     try {
       final raw =
           _listData(_data(await api.get('/patients/me/qna/questions', query: {
         'include_own_open': true,
+        // Left out for the doctors, the server's own default, so this also
+        // works with a server from before the channel.
+        if (channel != QnaChannel.doctor) 'channel': channel.code,
         if (limit != null) 'limit': limit,
         if (offset != null) 'offset': offset,
       })));
       return raw
           .map((e) =>
               AnsweredQuestionDto.fromJson(Map<String, dynamic>.from(e as Map)))
-          .where((q) => !q.isInternalFixture)
+          // The channel check keeps a doctor's answer from ever being shown
+          // as a Peer Navigator's, whatever the server sends.
+          .where((q) => !q.isInternalFixture && q.channel == channel)
           .toList();
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,
@@ -44,11 +50,12 @@ class QnaRepository {
 
   /// [profileId]: ask on behalf of a dependent profile (§5b); the caller's
   /// own self profile when `null`. Returns the newly created `OPEN` question
-  /// (not yet visible in [feed] — it only appears once a doctor answers it).
+  /// (others see it in [feed] only once it is answered).
   Future<AnsweredQuestionDto> submit({
     required String questionText,
     String? category,
     String? profileId,
+    QnaChannel channel = QnaChannel.doctor,
   }) async {
     try {
       final response =
@@ -56,10 +63,13 @@ class QnaRepository {
         'question_text': questionText,
         if (category != null) 'category': category,
         if (profileId != null) 'profile_id': profileId,
+        if (channel != QnaChannel.doctor) 'channel': channel.code,
       });
       final question = AnsweredQuestionDto.fromJson(
           Map<String, dynamic>.from(_data(response) as Map));
-      if (question.id.isEmpty || question.status != 'OPEN') {
+      if (question.id.isEmpty ||
+          question.status != 'OPEN' ||
+          question.channel != channel) {
         throw const FormatException('Unexpected question creation response.');
       }
       return question;

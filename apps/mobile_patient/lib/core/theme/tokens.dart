@@ -1,9 +1,20 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'patient_glass.dart';
 import 'page_transitions.dart';
+
+/// Clock and battery icons that stay readable: dark on the app's light pages,
+/// white [onBlack] (photo viewers and calls). Without it Android keeps the
+/// last screen's icons, and Flutter reads the see-through app bar as dark.
+SystemUiOverlayStyle patientOverlayStyle({bool onBlack = false}) =>
+    SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: onBlack ? Brightness.light : Brightness.dark,
+      statusBarBrightness: onBlack ? Brightness.dark : Brightness.light,
+    );
 
 /// Shared Patient visual system. Keep screen styling in these tokens.
 abstract final class PatientTokens {
@@ -144,15 +155,16 @@ abstract final class PatientTokens {
             fontWeight: FontWeight.w600),
       ),
       extensions: const [PatientGlass.light],
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
           backgroundColor: bg,
+          systemOverlayStyle: patientOverlayStyle(),
           surfaceTintColor: Colors.transparent,
           scrolledUnderElevation: 0,
           foregroundColor: text,
           elevation: 0,
           centerTitle: false,
           // The same 17 as the module headers (type scale, A5).
-          titleTextStyle: TextStyle(
+          titleTextStyle: const TextStyle(
               fontFamily: 'Plus Jakarta Sans',
               fontSize: 17,
               letterSpacing: -.2,

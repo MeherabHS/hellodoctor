@@ -11,6 +11,16 @@ DateTime _dateOf(dynamic value) =>
     DateTime.tryParse(_textOf(value))?.toLocal() ??
     DateTime.fromMillisecondsSinceEpoch(0);
 
+/// Who a question is sent to. Doctors answer only the doctors' questions and
+/// Peer Navigators only theirs; the two lists never mix.
+enum QnaChannel {
+  doctor('DOCTOR'),
+  peer('PEER');
+
+  const QnaChannel(this.code);
+  final String code;
+}
+
 /// Mirrors one entry of `GET /patients/me/qna/questions`
 /// (`patient_handlers::list_answered_questions`) — a Doctor-answered Free
 /// Health Q&A entry (plan's gap #6, M8). Never carries the asking patient's
@@ -30,12 +40,19 @@ class AnsweredQuestionDto {
     this.category,
     this.status = 'ANSWERED',
     this.answeringDoctorVerified = false,
+    this.channel = QnaChannel.doctor,
+    this.answeringPeer = '',
   });
   final String id, questionText, answerText, answeringDoctor;
   final String answeringDoctorSpecialty;
   final String? category;
   final String status;
   final bool answeringDoctorVerified;
+  final QnaChannel channel;
+
+  /// The answering Peer Navigator's name; empty when the server withholds it
+  /// (a peer who has since been suspended).
+  final String answeringPeer;
   final DateTime createdAt;
   final DateTime? answeredAt;
   bool get isAnswered => status == 'ANSWERED' && answerText.isNotEmpty;
@@ -56,6 +73,10 @@ class AnsweredQuestionDto {
         answeringDoctorVerified: j['answering_doctor_verified'] == true,
         answeringDoctor: _textOf(j['answering_doctor']),
         answeringDoctorSpecialty: _textOf(j['answering_doctor_specialty']),
+        channel: j['channel'] == QnaChannel.peer.code
+            ? QnaChannel.peer
+            : QnaChannel.doctor,
+        answeringPeer: _textOf(j['answering_peer']),
       );
 }
 

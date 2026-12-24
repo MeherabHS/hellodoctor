@@ -7,6 +7,7 @@ import 'features/notifications/notification_navigation.dart';
 // ignore_for_file: prefer_const_constructors, prefer_const_literals_to_create_immutables, use_build_context_synchronously
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:provider/provider.dart';
 
@@ -214,7 +215,8 @@ class _AppState extends State<HelloDoctorPatientApp>
                             data: media.copyWith(
                                 disableAnimations:
                                     media.disableAnimations || weak),
-                            child: child!);
+                            child: AnnotatedRegion<SystemUiOverlayStyle>(
+                                value: patientOverlayStyle(), child: child!));
                       }),
                   home: home,
                 );

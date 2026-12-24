@@ -120,7 +120,7 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
 
   @override
   Widget build(BuildContext context) =>
-      ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+      ListView(padding: peerTabEnd(context), children: [
         PeerHeader(
             title: 'Schedule & Availability',
             subtitle: 'Manage your support slots and availability',

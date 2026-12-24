@@ -1,6 +1,5 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-import 'package:intl/intl.dart';
 import '../../../core/network/availability_refresh.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -14,6 +13,7 @@ import '../profile/family_profiles_cubit.dart';
 import 'booking_cubit.dart';
 
 import 'booking_repository.dart';
+import 'slot_picker.dart';
 
 import '../chat/consultation_status_page.dart';
 import '../home/home_models.dart';
@@ -173,18 +173,15 @@ class _PatientBookingPageState extends State<PatientBookingPage> {
                                   fontWeight: FontWeight.w800,
                                   color: PatientTokens.text)),
                           const SizedBox(height: 8),
-                          _DateSlider(state: state, cubit: _cubit),
-                          const SizedBox(height: 14),
-                          Text(l10n.bookingAvailableSlots,
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  color: PatientTokens.text)),
-                          const SizedBox(height: 2),
-                          Text(l10n.bookingTimesEat,
-                              style: const TextStyle(
-                                  fontSize: 11, color: PatientTokens.textSub)),
-                          const SizedBox(height: 8),
-                          _SlotGrid(state: state, cubit: _cubit),
+                          SlotPicker(
+                              slots: [
+                                for (final s in state.slots)
+                                  (id: s.id, start: s.startTime)
+                              ],
+                              selectedDay: state.selectedDate,
+                              selectedSlotId: state.selectedSlotId,
+                              onDay: _cubit.selectDate,
+                              onSlot: _cubit.selectSlot),
                         ],
                         const SizedBox(height: 16),
                         Text(l10n.bookingReasonLabel,
@@ -376,126 +373,6 @@ class _BookingForBar extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _DateSlider extends StatelessWidget {
-  const _DateSlider({required this.state, required this.cubit});
-  final BookingState state;
-  final BookingCubit cubit;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 62,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          children: [
-            for (final date in state.availableDates)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: _DateCard(
-                  label:
-                      DateFormat.E(Localizations.localeOf(context).toString())
-                          .format(date),
-                  day: date.day,
-                  selected: state.selectedDate == date,
-                  onTap: () => cubit.selectDate(date),
-                ),
-              ),
-          ],
-        ),
-      );
-}
-
-class _DateCard extends StatelessWidget {
-  const _DateCard(
-      {required this.label,
-      required this.day,
-      required this.selected,
-      required this.onTap});
-  final String label;
-  final int day;
-  final bool selected;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) => InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          width: 52,
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(
-            color: selected ? PatientTokens.primary : PatientTokens.surface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-                color: selected ? PatientTokens.primary : PatientTokens.border),
-          ),
-          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Text(label,
-                style: TextStyle(
-                    fontSize: 10,
-                    color: selected
-                        ? const Color(0xE6FFFFFF)
-                        : PatientTokens.textSub)),
-            Text('$day',
-                style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 15,
-                    color: selected ? Colors.white : PatientTokens.text)),
-          ]),
-        ),
-      );
-}
-
-class _SlotGrid extends StatelessWidget {
-  const _SlotGrid({required this.state, required this.cubit});
-  final BookingState state;
-  final BookingCubit cubit;
-
-  @override
-  Widget build(BuildContext context) {
-    final slots = state.slotsForSelectedDate;
-    if (slots.isEmpty) {
-      return Text(AppLocalizations.of(context).bookingNoSlotsOnDate,
-          style: const TextStyle(color: PatientTokens.textSub));
-    }
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        for (final slot in slots)
-          InkWell(
-            onTap: () => cubit.selectSlot(slot.id),
-            borderRadius: BorderRadius.circular(10),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              decoration: BoxDecoration(
-                color: state.selectedSlotId == slot.id
-                    ? PatientTokens.primary
-                    : PatientTokens.surface,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                    color: state.selectedSlotId == slot.id
-                        ? PatientTokens.primary
-                        : PatientTokens.border),
-              ),
-              child: Text(_format(slot.startTime),
-                  style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: state.selectedSlotId == slot.id
-                          ? Colors.white
-                          : PatientTokens.text)),
-            ),
-          ),
-      ],
-    );
-  }
-
-  String _format(DateTime t) {
-    final hour12 = t.hour % 12 == 0 ? 12 : t.hour % 12;
-    final suffix = t.hour >= 12 ? 'PM' : 'AM';
-    return '${hour12.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')} $suffix';
   }
 }
 

@@ -780,6 +780,33 @@ final _pastVisits = <Map<String, Object?>>[
 String _iso(Duration fromNow) =>
     DateTime.now().add(fromNow).toUtc().toIso8601String();
 
+final _peerQuestions = [
+  {
+    'id': 'pq1',
+    'question_text': 'How do you remember your medicine at school? (sample)',
+    'status': 'OPEN',
+    'category': 'ART',
+    'created_at': _at(const Duration(minutes: -25)),
+  },
+  {
+    'id': 'pq2',
+    'question_text': 'Who did you tell first? (sample)',
+    'status': 'OPEN',
+    'category': 'Stigma & Mental Health',
+    'created_at': _at(const Duration(hours: -3)),
+  },
+  {
+    'id': 'pq3',
+    'question_text': 'Is it normal to feel nervous before a test? (sample)',
+    'status': 'ANSWERED',
+    'category': 'HIV Testing',
+    'created_at': _at(const Duration(days: -1)),
+    'answer_text': 'Yes. I took a friend with me, and it helped. (sample)',
+    'answering_peer': 'Grace Wanjiku (sample)',
+    'answered_at': _at(const Duration(hours: -20)),
+  },
+];
+
 final _peerRequests = [
   {
     'id': 'pr-1',
@@ -906,6 +933,11 @@ Object? _peerRead(String path, Map<String, String> query) {
       'bio': null,
       'approval_status': 'APPROVED',
     };
+  }
+  if (path == '/peer/qna/questions') {
+    return empty
+        ? <Object>[]
+        : _peerQuestions.where((q) => q['status'] == query['status']).toList();
   }
   if (path == '/peer/requests') {
     final status = query['status'];

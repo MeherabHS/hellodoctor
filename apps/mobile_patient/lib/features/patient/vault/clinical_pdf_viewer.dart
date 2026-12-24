@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/widgets/black_app_bar.dart';
 import '../../../l10n/app_localizations.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -102,10 +103,7 @@ class _ClinicalPdfViewerState extends State<ClinicalPdfViewer> {
   @override
   Widget build(BuildContext context) => Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-          backgroundColor: Colors.black,
-          foregroundColor: Colors.white,
-          title: Text(widget.title)),
+      appBar: blackAppBar(title: widget.title),
       body: SafeArea(
           child: _documentError != null
               ? _errorView(_documentError!)

@@ -37,9 +37,13 @@ export interface QnaAnswer {
   asked_at: string;
   answer_text: string;
   answered_at: string;
-  doctor_id: string;
+  /** Who was asked: a doctor answers DOCTOR questions, a Peer Navigator PEER ones. */
+  channel: 'DOCTOR' | 'PEER';
+  doctor_id: string | null;
   doctor_name: string | null;
   doctor_specialty: string | null;
+  peer_id: string | null;
+  peer_name: string | null;
   audit_status: AuditStatus;
   audit_updated_at: string | null;
   last_review: {decision: 'APPROVED' | 'FLAGGED'; note: string; reviewed_at: string; reviewed_by: string} | null;

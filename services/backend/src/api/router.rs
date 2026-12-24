@@ -593,6 +593,8 @@ fn protected_routes() -> Router<AppState> {
         .route("/peer-chats/:id/read", axum::routing::post(crate::api::v1::peer_chat_handlers::mark_read))
         .route("/peer-chats/:id/referrals", axum::routing::post(crate::api::v1::peer_chat_handlers::refer))
         .route("/peer/referral-doctors", get(crate::api::v1::peer_handlers::referral_doctors))
+        .route("/peer/qna/questions", get(crate::api::v1::peer_handlers::list_questions))
+        .route("/peer/qna/questions/:question_id/answers", axum::routing::post(crate::api::v1::peer_handlers::answer_question))
         .route("/peer/requests/:id/:action", axum::routing::post(crate::api::v1::peer_handlers::decide_request))
         .route("/doctor/slots/:slot_id", axum::routing::delete(doctor_handlers::cancel_own_slot).patch(doctor_handlers::update_own_slot))
         .route("/doctor/appointments", get(doctor_handlers::list_own_appointments))

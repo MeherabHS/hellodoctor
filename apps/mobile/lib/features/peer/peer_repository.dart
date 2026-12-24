@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import '../../core/network/api_client.dart';
 import '../../core/video/join_eligibility.dart';
+import '../doctor/doctor_models.dart' show QnaDto;
 
 typedef Json = Map<String, dynamic>;
 
@@ -275,6 +276,15 @@ class PeerRepository {
           idempotent: true))));
 
   Future<void> removeSlot(String id) async => api.delete('/peer/slots/$id');
+
+  /// Open questions on the peer channel: [status] is OPEN or ANSWERED.
+  Future<List<QnaDto>> questions(String status) async => _list(_data(await api
+          .get('/peer/qna/questions', query: {'status': status, 'limit': 100})))
+      .map(QnaDto.fromJson)
+      .toList();
+
+  Future<void> answerQuestion(String id, String answer) async => api
+      .post('/peer/qna/questions/$id/answers', data: {'answer_text': answer});
 
   Future<List<PeerChatSummary>> chats() async =>
       _list(_data(await api.get('/peer-chats')))

@@ -6,6 +6,7 @@ import 'package:image/image.dart' as img;
 
 import '../../l10n/app_localizations.dart';
 import '../theme/tokens.dart';
+import 'black_app_bar.dart';
 
 /// A photo the person checked before it is sent.
 class ReviewedPhoto {
@@ -97,12 +98,10 @@ class _PhotoReviewPageState extends State<PhotoReviewPage> {
     final several = widget.total > 1;
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: Text(several
+      appBar: blackAppBar(
+        title: several
             ? l10n.photoReviewCount(widget.position, widget.total)
-            : l10n.photoReviewTitle),
+            : l10n.photoReviewTitle,
         leading: IconButton(
           icon: const Icon(Icons.close),
           tooltip: several ? l10n.photoReviewSkip : l10n.photoReviewCancel,
