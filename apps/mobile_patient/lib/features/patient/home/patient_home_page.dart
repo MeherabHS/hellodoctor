@@ -29,6 +29,7 @@ import '../profile/family_profiles_cubit.dart';
 import '../profile/profile_cubit.dart';
 import 'brand_header.dart';
 import 'home_cubit.dart';
+import 'home_tips.dart';
 import 'home_models.dart';
 import 'upcoming_consultation_section.dart';
 
@@ -111,8 +112,8 @@ class _PatientHomePageState extends State<PatientHomePage> {
 
   /// The one "Your next step" card (H4, product owner 2026-12-22). First
   /// match wins: a consultation inside its join window (from 15 minutes
-  /// before, decided 2026-11-13), a reminder that rings later today, a
-  /// first booking for someone who has never booked. Otherwise none.
+  /// before, decided 2026-11-13), a reminder that rings later today, then
+  /// one friendly suggestion per visit ([HomeTip], 2026-12-24).
   Widget? _nextStep(HomeState home, bool offline) {
     final appointment = offline ? null : home.homeCardAppointment();
     if (appointment != null) {
@@ -128,9 +129,23 @@ class _PatientHomePageState extends State<PatientHomePage> {
           at: at,
           onOpen: () => openModule(context, widget.nav, 'reminders'));
     }
-    if (!offline && home.everBooked == false) {
-      return _FirstConsultStep(
-          onBook: () => openModule(context, widget.nav, 'book'));
+    final tip = offline ? null : home.tip;
+    if (tip != null) {
+      final cubit = context.read<HomeCubit>();
+      return _TipCard(
+          tip: tip,
+          name:
+              _firstName(context.read<ProfileCubit>().state.profile?.fullName),
+          onShown: cubit.tipShown,
+          onClose: cubit.tipDone,
+          onOpen: () {
+            cubit.tipDone();
+            if (tip.kind == HomeTipKind.learn) {
+              openEducation(context, widget.nav);
+            } else {
+              openModule(context, widget.nav, 'book');
+            }
+          });
     }
     return null;
   }
@@ -252,13 +267,16 @@ String homeGreeting(AppLocalizations l10n, String first, DateTime now) {
   return named ? l10n.homeGreetEvening(first) : l10n.homeGreetEveningPlain;
 }
 
+String _firstName(String? name) =>
+    (name ?? '').trim().split(RegExp(r'\s+')).first;
+
 class _GreetingCard extends StatelessWidget {
   const _GreetingCard({required this.name});
   final String? name;
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final first = (name ?? '').trim().split(RegExp(r'\s+')).first;
+    final first = _firstName(name);
     final now = DateTime.now();
     final date =
         DateFormat('EEEE d MMMM', l10n.localeName).format(kenyaTime(now));
@@ -533,66 +551,88 @@ class _StepCard extends StatelessWidget {
       required this.title,
       required this.lines,
       required this.action,
-      this.badge});
+      this.badge,
+      this.heading,
+      this.onClose});
   final Widget leading;
   final String title;
   final List<Widget> lines;
   final Widget action;
   final Widget? badge;
 
+  /// Instead of "Your next step".
+  final String? heading;
+
+  /// Shows a close button.
+  final VoidCallback? onClose;
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-      child: GlassCard(
-        radius: 18,
-        padding: const EdgeInsets.all(14),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Container(
-                width: 8,
-                height: 8,
-                decoration: const BoxDecoration(
-                    color: PatientTokens.primary, shape: BoxShape.circle)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(l.homeNextStep.toUpperCase(),
-                    style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: .9,
-                        color: PatientTokens.primaryDark)),
+      child: Stack(children: [
+        GlassCard(
+          radius: 18,
+          padding: const EdgeInsets.all(14),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Container(
+                  width: 8,
+                  height: 8,
+                  decoration: const BoxDecoration(
+                      color: PatientTokens.primary, shape: BoxShape.circle)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text((heading ?? l.homeNextStep).toUpperCase(),
+                      style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: .9,
+                          color: PatientTokens.primaryDark)),
+                ),
               ),
-            ),
-            if (badge != null) badge!,
+              if (badge != null) badge!,
+              // Room for the close button in the corner.
+              if (onClose != null) const SizedBox(width: 34),
+            ]),
+            const SizedBox(height: 10),
+            Row(children: [
+              leading,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w800,
+                              color: PatientTokens.navy)),
+                      ...lines,
+                    ]),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            action,
           ]),
-          const SizedBox(height: 10),
-          Row(children: [
-            leading,
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w800,
-                            color: PatientTokens.navy)),
-                    ...lines,
-                  ]),
-            ),
-          ]),
-          const SizedBox(height: 12),
-          action,
-        ]),
-      ),
+        ),
+        if (onClose != null)
+          Positioned(
+            top: 0,
+            right: 0,
+            child: IconButton(
+                onPressed: onClose,
+                tooltip: l.homeTipLater,
+                icon: const Icon(Icons.close_rounded,
+                    size: 20, color: PatientTokens.ink)),
+          ),
+      ]),
     );
   }
 }
@@ -746,32 +786,77 @@ class _ReminderStep extends StatelessWidget {
 }
 
 /// Next step 3: someone who has never booked is offered a first booking.
-class _FirstConsultStep extends StatelessWidget {
-  const _FirstConsultStep({required this.onBook});
-  final VoidCallback onBook;
+/// One friendly suggestion, by name: book a consultation, or read about HIV.
+class _TipCard extends StatefulWidget {
+  const _TipCard(
+      {required this.tip,
+      required this.name,
+      required this.onShown,
+      required this.onOpen,
+      required this.onClose});
+  final HomeTip tip;
+  final String name;
+  final VoidCallback onShown, onOpen, onClose;
+
+  @override
+  State<_TipCard> createState() => _TipCardState();
+}
+
+class _TipCardState extends State<_TipCard> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onShown();
+  }
+
+  (String, String) _words(AppLocalizations l) =>
+      switch ((widget.tip.kind, widget.tip.wording)) {
+        (HomeTipKind.firstConsult, _) => (
+            l.homeFirstConsultTitle,
+            l.homeFirstConsultBody
+          ),
+        (HomeTipKind.consult, 0) => (l.homeTipTalkTitle, l.homeTipTalkBody),
+        (HomeTipKind.consult, 1) => (l.homeTipAskTitle, l.homeTipAskBody),
+        (HomeTipKind.consult, _) => (l.homeTipFeelTitle, l.homeTipFeelBody),
+        (HomeTipKind.learn, 0) => (l.homeTipReadTitle, l.homeTipReadBody),
+        (HomeTipKind.learn, 1) => (l.homeTipKnowTitle, l.homeTipKnowBody),
+        (HomeTipKind.learn, _) => (l.homeTipFactTitle, l.homeTipFactBody),
+      };
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    return _StepCard(
-      leading: const AfyaIconTile(
-          icon: Icons.event_note_rounded,
-          color: PatientTokens.tileRed,
-          background: PatientTokens.tileRedBg,
-          size: 48,
-          square: true),
-      title: l.homeFirstConsultTitle,
-      lines: [
-        const SizedBox(height: 2),
-        Text(l.homeFirstConsultBody,
-            style: const TextStyle(
-                fontSize: 13, height: 1.4, color: PatientTokens.ink)),
-      ],
-      action: FilledButton.icon(
-          onPressed: onBook,
-          icon: const Icon(Icons.event_note_rounded),
-          label: Text(l.moduleBookConsultation.replaceAll('\n', ' ')),
-          style: _primaryStepButton()),
+    final learn = widget.tip.kind == HomeTipKind.learn;
+    final (title, body) = _words(l);
+    return Appear(
+      child: _StepCard(
+        heading: widget.name.isEmpty
+            ? l.homeTipForYou
+            : l.homeTipForName(widget.name),
+        onClose: widget.onClose,
+        leading: AfyaIconTile(
+            icon: learn ? Icons.menu_book_rounded : Icons.event_note_rounded,
+            color: learn ? PatientTokens.tileGreen : PatientTokens.tileRed,
+            background:
+                learn ? PatientTokens.tileGreenBg : PatientTokens.tileRedBg,
+            size: 48,
+            square: true),
+        title: title,
+        lines: [
+          const SizedBox(height: 2),
+          Text(body,
+              style: const TextStyle(
+                  fontSize: 13, height: 1.4, color: PatientTokens.ink)),
+        ],
+        action: FilledButton.icon(
+            onPressed: widget.onOpen,
+            icon: Icon(
+                learn ? Icons.menu_book_rounded : Icons.event_note_rounded),
+            label: Text(learn
+                ? l.homeTipReadButton
+                : l.moduleBookConsultation.replaceAll('\n', ' ')),
+            style: _primaryStepButton()),
+      ),
     );
   }
 }

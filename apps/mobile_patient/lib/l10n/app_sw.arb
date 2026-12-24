@@ -1277,5 +1277,21 @@
   "callCameraOff": "Zima kamera",
   "callCameraOn": "Washa kamera",
   "callCameraSwitch": "Badili kamera",
-  "doctorFavourite": "Kipendwa"
+  "doctorFavourite": "Kipendwa",
+  "homeTipForYou": "Kwa ajili yako",
+  "homeTipForName": "Kwa ajili yako, {name}",
+  "homeTipLater": "Si sasa",
+  "homeTipTalkTitle": "Una jambo linalokusumbua?",
+  "homeTipTalkBody": "Zungumza na daktari aliyethibitishwa kwa video au gumzo. Mazungumzo yenu ni ya siri.",
+  "homeTipAskTitle": "Una maswali kuhusu PrEP au kupima VVU?",
+  "homeTipAskBody": "Muulize daktari. Hakuna swali dogo.",
+  "homeTipFeelTitle": "Umekuwa ukijisikiaje?",
+  "homeTipFeelBody": "Kama kuna jambo haliko sawa, weka miadi na daktari. Inachukua dakika chache tu.",
+  "homeTipReadTitle": "Una dakika 5?",
+  "homeTipReadBody": "Jifunze jinsi VVU inavyozuiwa, inavyopimwa na inavyotibiwa, kwa maneno rahisi.",
+  "homeTipKnowTitle": "Jua zaidi, punguza wasiwasi",
+  "homeTipKnowBody": "Soma PrEP na PEP hufanya nini, na kila moja husaidia wakati gani.",
+  "homeTipFactTitle": "Ukweli au uvumi?",
+  "homeTipFactBody": "Huenda umesikia mengi kuhusu VVU. Pata ukweli hapa.",
+  "homeTipReadButton": "Anza kusoma"
 }

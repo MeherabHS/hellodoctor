@@ -3355,5 +3355,28 @@
   "callCameraOff": "Turn off camera",
   "callCameraOn": "Turn on camera",
   "callCameraSwitch": "Switch camera",
-  "doctorFavourite": "Favourite"
+  "doctorFavourite": "Favourite",
+  "homeTipForYou": "For you",
+  "homeTipForName": "For you, {name}",
+  "@homeTipForName": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "homeTipLater": "Not now",
+  "homeTipTalkTitle": "Something on your mind?",
+  "homeTipTalkBody": "Talk it over with a verified doctor by video or chat. It stays private.",
+  "homeTipAskTitle": "Questions about PrEP or HIV testing?",
+  "homeTipAskBody": "Ask a doctor. No question is too small.",
+  "homeTipFeelTitle": "How have you been feeling?",
+  "homeTipFeelBody": "If something does not feel right, book a doctor. It only takes a few minutes.",
+  "homeTipReadTitle": "Got 5 minutes?",
+  "homeTipReadBody": "Learn how HIV is prevented, tested and treated, in simple words.",
+  "homeTipKnowTitle": "Know more, worry less",
+  "homeTipKnowBody": "Read what PrEP and PEP do, and when each one helps.",
+  "homeTipFactTitle": "Fact or myth?",
+  "homeTipFactBody": "You may have heard many stories about HIV. Get the facts here.",
+  "homeTipReadButton": "Start reading"
 }
