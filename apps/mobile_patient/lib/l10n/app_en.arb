@@ -3338,5 +3338,22 @@
   "dataRightsDeleteHold": "Hold to request deletion",
   "dataRightsWithdrawTitle": "Withdraw your consent?",
   "dataRightsWithdrawBody": "This sends your request to our team for review.",
-  "dataRightsWithdrawHold": "Hold to send request"
+  "dataRightsWithdrawHold": "Hold to send request",
+  "a11yTitle": "Accessibility",
+  "a11yIntro": "Your phone can make this app easier to use. These settings belong to Android and work in all your apps.",
+  "a11yReadTitle": "Read out loud",
+  "a11yReadBody": "Select to Speak reads only what you tap. TalkBack reads every screen: one tap reads, two taps open.",
+  "a11yReadPrivacy": "Use earphones if other people are near.",
+  "a11yColoursTitle": "Colours are hard to tell apart",
+  "a11yColoursBody": "Colour correction changes red, green, blue and yellow so they look different to you.",
+  "a11yMovementTitle": "Less movement",
+  "a11yMovementBody": "Turn on Remove animations and the moving effects in this app stop.",
+  "a11yOpenSettings": "Open phone settings",
+  "a11yOpenFailed": "Could not open it. Go to your phone Settings, then Accessibility.",
+  "callMicOff": "Turn off microphone",
+  "callMicOn": "Turn on microphone",
+  "callCameraOff": "Turn off camera",
+  "callCameraOn": "Turn on camera",
+  "callCameraSwitch": "Switch camera",
+  "doctorFavourite": "Favourite"
 }

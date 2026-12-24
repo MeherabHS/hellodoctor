@@ -67,6 +67,7 @@ class _PaidChatBookingModal extends StatelessWidget {
                       color: PatientTokens.text)),
             ),
             IconButton(
+                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
                 onPressed: () => Navigator.of(context).maybePop(),
                 icon: const Icon(Icons.close, size: 18)),
           ]),

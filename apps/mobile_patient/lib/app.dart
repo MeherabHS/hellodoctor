@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'core/device/device_settings.dart';
 import 'core/notifications/local_notification_service.dart';
 import 'core/notifications/notification_taps.dart';
 import 'features/notifications/notification_navigation.dart';
@@ -201,6 +202,19 @@ class _AppState extends State<HelloDoctorPatientApp>
                   localizationsDelegates:
                       AppLocalizations.localizationsDelegates,
                   supportedLocales: AppLocalizations.supportedLocales,
+                  // A weak phone is treated as if Android's "remove
+                  // animations" were on.
+                  builder: (context, child) => ValueListenableBuilder(
+                      valueListenable: DeviceSettings.weakPhone,
+                      child: child,
+                      builder: (context, weak, child) {
+                        final media = MediaQuery.of(context);
+                        return MediaQuery(
+                            data: media.copyWith(
+                                disableAnimations:
+                                    media.disableAnimations || weak),
+                            child: child!);
+                      }),
                   home: home,
                 );
             if (state is SignedIn) {

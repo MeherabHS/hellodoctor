@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/widgets/appear.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -204,7 +205,7 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage>
           physics: const AlwaysScrollableScrollPhysics(),
           padding:
               clearBottomBar(context, const EdgeInsets.fromLTRB(20, 0, 20, 24)),
-          children: [
+          children: appearAll([
             Text(l.facilitiesSubtitle,
                 style: const TextStyle(
                     fontSize: 14, height: 1.4, color: FacColors.body)),
@@ -278,7 +279,7 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage>
                     child: Center(child: CircularProgressIndicator())),
             ],
             const SizedBox(height: 16),
-          ],
+          ]),
         ),
       ),
     );

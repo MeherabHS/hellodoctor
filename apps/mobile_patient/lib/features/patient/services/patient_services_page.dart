@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/widgets/appear.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/tokens.dart';
@@ -24,7 +25,7 @@ class PatientServicesPage extends StatelessWidget {
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-          children: [
+          children: appearAll([
             Text(l10n.navServices,
                 style: const TextStyle(
                     fontSize: 24,
@@ -59,7 +60,7 @@ class PatientServicesPage extends StatelessWidget {
                     subtitle: m.description,
                     onTap: () => m.open(context)),
             ],
-          ],
+          ]),
         ),
       ),
     );

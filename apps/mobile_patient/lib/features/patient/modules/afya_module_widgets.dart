@@ -83,84 +83,102 @@ class AfyaSegmentedTabs extends StatelessWidget {
     final g = context.glass;
     final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (expand) {
+      final n = labels.length;
       return Container(
         padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(
             color: g.nav,
             borderRadius: BorderRadius.circular(999),
             border: Border.all(color: g.navLine)),
-        child: Row(children: [
-          for (var i = 0; i < labels.length; i++)
-            Expanded(
-              child: Semantics(
-                button: true,
-                selected: i == selected,
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    onTap: () => onSelected(i),
-                    borderRadius: BorderRadius.circular(999),
-                    child: AnimatedContainer(
-                      duration: Duration(milliseconds: still ? 0 : 200),
-                      curve: Curves.easeOut,
-                      constraints: const BoxConstraints(minHeight: 44),
-                      alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: BoxDecoration(
-                          color:
-                              i == selected ? g.selected : Colors.transparent,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                              color: i == selected
-                                  ? g.selectedLine
-                                  : Colors.transparent)),
-                      child: Text(labels[i],
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: i == selected
-                                  ? FontWeight.w800
-                                  : FontWeight.w600,
-                              color:
-                                  i == selected ? g.selectedText : g.navText)),
+        child: Stack(children: [
+          // One pill that slides to the chosen side.
+          Positioned.fill(
+            child: AnimatedAlign(
+              duration: Duration(milliseconds: still ? 0 : 240),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment(n < 2 ? 0 : -1 + 2 * selected / (n - 1), 0),
+              child: FractionallySizedBox(
+                widthFactor: 1 / n,
+                heightFactor: 1,
+                child: DecoratedBox(
+                    decoration: BoxDecoration(
+                        color: g.selected,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: g.selectedLine))),
+              ),
+            ),
+          ),
+          Row(children: [
+            for (var i = 0; i < n; i++)
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  selected: i == selected,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      onTap: () => onSelected(i),
+                      borderRadius: BorderRadius.circular(999),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(labels[i],
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: i == selected
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
+                                color: i == selected
+                                    ? g.selectedText
+                                    : g.navText)),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
+          ]),
         ]),
       );
     }
 
     Widget tab(int i) {
       final on = i == selected;
-      return Container(
-        decoration: BoxDecoration(
-            color: on ? PatientTokens.primary : g.card,
-            borderRadius: BorderRadius.circular(12),
-            border: on ? null : Border.all(color: g.cardLine)),
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-          child: InkWell(
-            onTap: () => onSelected(i),
-            borderRadius: BorderRadius.circular(12),
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 44, minWidth: 64),
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              child: Text(labels[i],
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: on ? FontWeight.w700 : FontWeight.w600,
-                      color: on ? Colors.white : PatientTokens.ink)),
+      return Semantics(
+          button: true,
+          selected: on,
+          child: AnimatedContainer(
+            duration: Duration(milliseconds: still ? 0 : 200),
+            curve: Curves.easeOut,
+            decoration: BoxDecoration(
+                color: on ? PatientTokens.primary : g.card,
+                borderRadius: BorderRadius.circular(12),
+                border: on ? null : Border.all(color: g.cardLine)),
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
+                onTap: () => onSelected(i),
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  constraints:
+                      const BoxConstraints(minHeight: 48, minWidth: 64),
+                  alignment: Alignment.center,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Text(labels[i],
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: on ? FontWeight.w700 : FontWeight.w600,
+                          color: on ? Colors.white : PatientTokens.ink)),
+                ),
+              ),
             ),
-          ),
-        ),
-      );
+          ));
     }
 
     return SingleChildScrollView(

@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/widgets/appear.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -247,7 +248,7 @@ class _RemindersPageState extends State<RemindersPage>
             return ListView(
                 padding: clearBottomBar(
                     context, const EdgeInsets.fromLTRB(20, 6, 20, 24)),
-                children: [
+                children: appearAll([
                   AfyaSegmentedTabs(
                       expand: true,
                       labels: [l.remindersTabUpcoming, l.remindersTabPast],
@@ -327,7 +328,7 @@ class _RemindersPageState extends State<RemindersPage>
                       icon: Icons.lock_rounded,
                       title: l.remindersPrivacy1,
                       body: '${l.remindersPrivacy2}\n${l.remindersDeviceNote}'),
-                ]);
+                ]));
           }),
     );
   }

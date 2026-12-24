@@ -539,23 +539,28 @@ class _ChatTopBar extends StatelessWidget {
     // No fill: the header sits on the page, so the beadwork ring shows
     // through (see the input bar).
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+      padding: const EdgeInsets.fromLTRB(7, 4, 14, 6),
       child: Row(children: [
-        InkWell(
-          onTap: () => Navigator.of(context).maybePop(),
-          borderRadius: BorderRadius.circular(11),
-          child: Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(11),
-                border: Border.all(color: _whiteLine)),
-            alignment: Alignment.center,
-            child: const Icon(Icons.arrow_back, size: 18),
+        Tooltip(
+          message: MaterialLocalizations.of(context).backButtonTooltip,
+          child: InkWell(
+            onTap: () => Navigator.of(context).maybePop(),
+            borderRadius: BorderRadius.circular(11),
+            // The square is 34; a thumb gets 48.
+            child: Container(
+              width: 34,
+              height: 34,
+              margin: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(color: _whiteLine)),
+              alignment: Alignment.center,
+              child: const Icon(Icons.arrow_back, size: 18),
+            ),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 1),
         PersonPhoto(
           api: api,
           path: appointmentCounterpartPhotoPath(appointmentId),

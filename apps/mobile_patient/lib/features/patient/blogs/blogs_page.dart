@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../../core/widgets/patient_widgets.dart';
+import '../../../core/widgets/appear.dart';
 import '../../../l10n/app_localizations.dart';
 import 'blog_detail_page.dart';
 import 'blogs_models.dart';
@@ -138,14 +139,16 @@ class _BlogsPageState extends State<BlogsPage> {
                             return Padding(
                                 key: ValueKey('blog-${article.id}'),
                                 padding: const EdgeInsets.only(bottom: 10),
-                                child: _ArticleTile(
-                                    article: article,
-                                    repo: widget.repo,
-                                    onTap: () => Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                            builder: (_) => BlogDetailPage(
-                                                articleId: article.id,
-                                                repo: widget.repo)))));
+                                child: Appear(
+                                    index: index,
+                                    child: _ArticleTile(
+                                        article: article,
+                                        repo: widget.repo,
+                                        onTap: () => Navigator.of(context).push(
+                                            MaterialPageRoute(
+                                                builder: (_) => BlogDetailPage(
+                                                    articleId: article.id,
+                                                    repo: widget.repo))))));
                           });
                     }
                     return RefreshIndicator(

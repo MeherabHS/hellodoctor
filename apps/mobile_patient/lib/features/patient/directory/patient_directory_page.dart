@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/widgets/appear.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -258,7 +259,7 @@ class _PatientDirectoryPageState extends State<PatientDirectoryPage> {
     if (visible.isEmpty) return _DirectoryEmpty(onReset: _resetFilters);
     return ListView(
         padding: const EdgeInsets.fromLTRB(20, 6, 20, 28),
-        children: [
+        children: appearAll([
           Row(children: [
             Expanded(
                 child: Text(
@@ -282,7 +283,7 @@ class _PatientDirectoryPageState extends State<PatientDirectoryPage> {
                   repo: _cubit.repo,
                   onProfile: () => profile(d),
                   onBook: (m) => book(d, m))))
-        ]);
+        ]));
   }
 }
 

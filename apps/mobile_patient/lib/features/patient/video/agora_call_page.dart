@@ -372,6 +372,7 @@ class _InCallView extends StatelessWidget {
             children: [
               _CallControlButton(
                 icon: controller.audioMuted ? Icons.mic_off : Icons.mic,
+                tooltip: controller.audioMuted ? t.callMicOn : t.callMicOff,
                 onTap: controller.toggleMute,
               ),
               const SizedBox(width: 16),
@@ -379,11 +380,14 @@ class _InCallView extends StatelessWidget {
                 icon: controller.videoEnabled
                     ? Icons.videocam
                     : Icons.videocam_off,
+                tooltip:
+                    controller.videoEnabled ? t.callCameraOff : t.callCameraOn,
                 onTap: controller.toggleVideo,
               ),
               const SizedBox(width: 16),
               _CallControlButton(
                 icon: Icons.cameraswitch_outlined,
+                tooltip: t.callCameraSwitch,
                 onTap: controller.switchCamera,
               ),
               const SizedBox(width: 16),
@@ -410,24 +414,25 @@ class _CallControlButton extends StatelessWidget {
     super.key,
     required this.icon,
     required this.onTap,
-    this.tooltip,
+    required this.tooltip,
   });
   final IconData icon;
   final Future<void> Function() onTap;
-  final String? tooltip;
+  final String tooltip;
 
   @override
   Widget build(BuildContext context) {
-    final button = InkWell(
-      onTap: onTap,
-      customBorder: const CircleBorder(),
-      child: CircleAvatar(
-        radius: 26,
-        backgroundColor: Colors.white24,
-        child: Icon(icon, color: Colors.white),
-      ),
-    );
-    return tooltip == null ? button : Tooltip(message: tooltip!, child: button);
+    return Tooltip(
+        message: tooltip,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: CircleAvatar(
+            radius: 26,
+            backgroundColor: Colors.white24,
+            child: Icon(icon, color: Colors.white),
+          ),
+        ));
   }
 }
 

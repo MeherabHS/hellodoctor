@@ -320,6 +320,7 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
                         color: PatientTokens.text)),
               ),
               IconButton(
+                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
                   onPressed: () => Navigator.of(context).maybePop(),
                   icon: const Icon(Icons.close, size: 18)),
             ]),
@@ -493,9 +494,8 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
                                   IconButton(
                                       onPressed:
                                           _uploading ? null : () => _remove(i),
-                                      icon: const Icon(Icons.close, size: 16),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints()),
+                                      tooltip: l10n.intakeRemoveConfirm,
+                                      icon: const Icon(Icons.close, size: 16)),
                                 ]),
                               ),
                             ),

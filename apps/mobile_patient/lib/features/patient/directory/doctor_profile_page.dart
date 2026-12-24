@@ -166,6 +166,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
             child: Row(children: [
               IconButton(
+                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
                 onPressed: () => Navigator.of(context).maybePop(),
                 icon: const Icon(Icons.arrow_back, size: 20),
               ),
@@ -182,6 +183,8 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                 ]),
               ),
               IconButton(
+                isSelected: _favorited,
+                tooltip: AppLocalizations.of(context).doctorFavourite,
                 onPressed: () => setState(() => _favorited = !_favorited),
                 icon: Icon(_favorited ? Icons.favorite : Icons.favorite_border,
                     color: _favorited

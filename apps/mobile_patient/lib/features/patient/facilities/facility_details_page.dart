@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/widgets/appear.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -101,7 +102,7 @@ class _FacilityDetailsPageState extends State<FacilityDetailsPage> {
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
-                children: [
+                children: appearAll([
                   LayoutBuilder(
                       builder: (context, c) => FacilityPhoto(
                           facility: f,
@@ -248,7 +249,7 @@ class _FacilityDetailsPageState extends State<FacilityDetailsPage> {
                               color: FacColors.body)),
                     ),
                   ],
-                ],
+                ]),
               ),
             ),
           ),

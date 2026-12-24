@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../theme/tokens.dart';
+import 'appear.dart';
 
 /// How long a risky button is held: the harder the decision is to undo, the
 /// longer the hold (product owner, 2026-12-24).
@@ -39,7 +40,8 @@ class HoldArea extends StatefulWidget {
       required this.time,
       required this.label,
       required this.onHeld,
-      required this.builder});
+      required this.builder,
+      this.progress});
   final HoldTime time;
 
   /// What a screen reader says.
@@ -51,13 +53,16 @@ class HoldArea extends StatefulWidget {
   final Widget Function(BuildContext context, double fill, bool letGoEarly)
       builder;
 
+  /// Follows the fill, for a picture elsewhere that moves with it.
+  final ValueNotifier<double>? progress;
+
   @override
   State<HoldArea> createState() => _HoldAreaState();
 }
 
 class _HoldAreaState extends State<HoldArea>
     with SingleTickerProviderStateMixin {
-  late final _fill = AnimationController(
+  late final AnimationController _fill = AnimationController(
       vsync: this,
       duration: widget.time.duration,
       reverseDuration: const Duration(milliseconds: 220),
@@ -66,7 +71,8 @@ class _HoldAreaState extends State<HoldArea>
       animationBehavior: AnimationBehavior.preserve)
     ..addStatusListener((status) {
       if (status == AnimationStatus.completed) _held();
-    });
+    })
+    ..addListener(() => widget.progress?.value = _fill.value);
   int? _finger;
   bool _letGoEarly = false;
   Timer? _hint;
@@ -147,11 +153,13 @@ class HoldToConfirm extends StatelessWidget {
       required this.label,
       required this.icon,
       required this.time,
-      required this.onConfirmed});
+      required this.onConfirmed,
+      this.progress});
   final String label;
   final IconData icon;
   final HoldTime time;
   final VoidCallback onConfirmed;
+  final ValueNotifier<double>? progress;
 
   @override
   Widget build(BuildContext context) {
@@ -159,6 +167,7 @@ class HoldToConfirm extends StatelessWidget {
     return HoldArea(
         time: time,
         label: label,
+        progress: progress,
         onHeld: onConfirmed,
         builder: (context, fill, letGoEarly) {
           Widget face(Color color) => Center(
@@ -226,43 +235,118 @@ Future<bool> confirmByHold(BuildContext context,
         isScrollControlled: true,
         useSafeArea: true,
         showDragHandle: true,
-        builder: (sheet) => SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  CircleAvatar(
-                      radius: 28,
-                      backgroundColor: PatientTokens.dangerLight,
-                      child: Icon(icon, size: 28, color: PatientTokens.danger)),
-                  const SizedBox(height: 14),
-                  Text(title,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                          color: PatientTokens.navy)),
-                  const SizedBox(height: 6),
-                  Text(message,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                          fontSize: 14.5,
-                          height: 1.45,
-                          color: PatientTokens.ink)),
-                  const SizedBox(height: 20),
-                  HoldToConfirm(
-                      key: const ValueKey('hold-to-confirm'),
-                      label: holdLabel,
-                      icon: icon,
-                      time: time,
-                      onConfirmed: () => Navigator.pop(sheet, true)),
-                  const SizedBox(height: 6),
-                  SizedBox(
-                      width: double.infinity,
-                      height: 48,
-                      child: TextButton(
-                          key: const ValueKey('hold-cancel'),
-                          onPressed: () => Navigator.pop(sheet, false),
-                          child: Text(keepLabel))),
-                ])))) ??
+        builder: (sheet) => _HoldSheet(
+            title: title,
+            message: message,
+            holdLabel: holdLabel,
+            keepLabel: keepLabel,
+            icon: icon,
+            time: time)) ??
     false;
+
+class _HoldSheet extends StatefulWidget {
+  const _HoldSheet(
+      {required this.title,
+      required this.message,
+      required this.holdLabel,
+      required this.keepLabel,
+      required this.icon,
+      required this.time});
+  final String title, message, holdLabel, keepLabel;
+  final IconData icon;
+  final HoldTime time;
+
+  @override
+  State<_HoldSheet> createState() => _HoldSheetState();
+}
+
+class _HoldSheetState extends State<_HoldSheet> {
+  final _progress = ValueNotifier<double>(0);
+
+  @override
+  void dispose() {
+    _progress.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 4, 24, 16),
+          child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: appearAll([
+                _HoldIcon(icon: widget.icon, progress: _progress),
+                const SizedBox(height: 14),
+                Text(widget.title,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        color: PatientTokens.navy)),
+                const SizedBox(height: 6),
+                Text(widget.message,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        fontSize: 14.5,
+                        height: 1.45,
+                        color: PatientTokens.ink)),
+                const SizedBox(height: 20),
+                HoldToConfirm(
+                    key: const ValueKey('hold-to-confirm'),
+                    label: widget.holdLabel,
+                    icon: widget.icon,
+                    time: widget.time,
+                    progress: _progress,
+                    onConfirmed: () => Navigator.pop(context, true)),
+                const SizedBox(height: 6),
+                SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: TextButton(
+                        key: const ValueKey('hold-cancel'),
+                        onPressed: () => Navigator.pop(context, false),
+                        child: Text(widget.keepLabel))),
+              ]))));
+}
+
+/// The sheet's picture: it pops in, then draws in a little inside a ring that
+/// closes as the button is held.
+class _HoldIcon extends StatelessWidget {
+  const _HoldIcon({required this.icon, required this.progress});
+  final IconData icon;
+  final ValueNotifier<double> progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return ExcludeSemantics(
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: still ? 1 : .6, end: 1),
+        duration: Duration(milliseconds: still ? 0 : 420),
+        curve: Curves.easeOutBack,
+        builder: (_, pop, child) => Transform.scale(scale: pop, child: child),
+        child: ValueListenableBuilder<double>(
+          valueListenable: progress,
+          child: CircleAvatar(
+              radius: 28,
+              backgroundColor: PatientTokens.dangerLight,
+              child: Icon(icon, size: 28, color: PatientTokens.danger)),
+          builder: (_, held, child) => SizedBox.square(
+              dimension: 72,
+              child: Stack(alignment: Alignment.center, children: [
+                Positioned.fill(
+                    child: CircularProgressIndicator(
+                        value: held,
+                        strokeWidth: 4,
+                        strokeCap: StrokeCap.round,
+                        color: PatientTokens.danger)),
+                Transform.scale(
+                    scale: still ? 1 : 1 - .12 * held, child: child),
+              ])),
+        ),
+      ),
+    );
+  }
+}

@@ -1,6 +1,8 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 // ignore_for_file: prefer_const_constructors, prefer_const_literals_to_create_immutables, use_build_context_synchronously
+import '../../../core/widgets/appear.dart';
+import 'accessibility_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -73,7 +75,7 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
               ]),
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-                children: [
+                children: appearAll([
                   Text(l10n.navProfile,
                       style: const TextStyle(
                           fontSize: 24,
@@ -120,6 +122,14 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                     },
                   ),
                   _SettingsTile(
+                    icon: Icons.accessibility_new_rounded,
+                    tint: PatientTokens.tileGreen,
+                    tintBg: PatientTokens.tileGreenBg,
+                    title: l10n.a11yTitle,
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => const AccessibilityPage())),
+                  ),
+                  _SettingsTile(
                     icon: Icons.lock_rounded,
                     tint: PatientTokens.tilePurple,
                     tintBg: PatientTokens.tilePurpleBg,
@@ -143,7 +153,7 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                       label: Text(l10n.profileLogout),
                     ),
                   ),
-                ],
+                ]),
               ),
             );
           },

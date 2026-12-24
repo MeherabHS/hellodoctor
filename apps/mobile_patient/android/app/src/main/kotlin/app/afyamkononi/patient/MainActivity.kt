@@ -19,5 +19,6 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         DeviceProof.register(flutterEngine, this)
         BatteryOptimization.register(flutterEngine, this)
+        DeviceSettings.register(flutterEngine, this)
     }
 }

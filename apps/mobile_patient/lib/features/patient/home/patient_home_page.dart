@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/widgets/appear.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -446,17 +447,19 @@ class _ServiceGrid extends StatelessWidget {
                               for (var col = 0; col < 3; col++) ...[
                                 if (col > 0) const SizedBox(width: _gap),
                                 Expanded(
-                                    child: AfyaServiceTile(
-                                        icon: modules[row * 3 + col].icon,
-                                        color: modules[row * 3 + col].color,
-                                        background:
-                                            modules[row * 3 + col].background,
-                                        label: modules[row * 3 + col].label,
-                                        labelWidth:
-                                            (c.maxWidth - 2 * _gap) / 3 - 8,
-                                        height: fitted,
-                                        onTap: () => modules[row * 3 + col]
-                                            .open(context))),
+                                    child: Appear(
+                                        index: row * 3 + col,
+                                        child: AfyaServiceTile(
+                                            icon: modules[row * 3 + col].icon,
+                                            color: modules[row * 3 + col].color,
+                                            background: modules[row * 3 + col]
+                                                .background,
+                                            label: modules[row * 3 + col].label,
+                                            labelWidth:
+                                                (c.maxWidth - 2 * _gap) / 3 - 8,
+                                            height: fitted,
+                                            onTap: () => modules[row * 3 + col]
+                                                .open(context)))),
                               ],
                             ]),
                       ),
@@ -481,35 +484,38 @@ class _ServiceGrid extends StatelessWidget {
                             for (var col = 0; col < 3; col++) ...[
                               if (col > 0) const SizedBox(width: 10),
                               Expanded(
-                                  child: AfyaServiceTile(
-                                      icon: modules[row * 3 + col].icon,
-                                      color: modules[row * 3 + col].color,
-                                      background:
-                                          modules[row * 3 + col].background,
-                                      label: modules[row * 3 + col].label,
-                                      labelWidth: (c.maxWidth - 20) / 3 - 8,
-                                      enabled: !offline ||
-                                          modules[row * 3 + col]
-                                              .availableOffline,
-                                      badge: offline &&
+                                  child: Appear(
+                                      index: row * 3 + col,
+                                      child: AfyaServiceTile(
+                                          icon: modules[row * 3 + col].icon,
+                                          color: modules[row * 3 + col].color,
+                                          background:
+                                              modules[row * 3 + col].background,
+                                          label: modules[row * 3 + col].label,
+                                          labelWidth: (c.maxWidth - 20) / 3 - 8,
+                                          enabled: !offline ||
                                               modules[row * 3 + col]
-                                                  .availableOffline
-                                          ? AppLocalizations.of(context)
-                                              .offlineAvailable
-                                          : null,
-                                      onTap: () {
-                                        final m = modules[row * 3 + col];
-                                        if (offline && !m.availableOffline) {
-                                          ScaffoldMessenger.of(context)
-                                            ..hideCurrentSnackBar()
-                                            ..showSnackBar(SnackBar(
-                                                content: Text(AppLocalizations
-                                                        .of(context)
-                                                    .offlineNeedsInternet)));
-                                        } else {
-                                          m.open(context);
-                                        }
-                                      })),
+                                                  .availableOffline,
+                                          badge: offline &&
+                                                  modules[row * 3 + col]
+                                                      .availableOffline
+                                              ? AppLocalizations.of(context)
+                                                  .offlineAvailable
+                                              : null,
+                                          onTap: () {
+                                            final m = modules[row * 3 + col];
+                                            if (offline &&
+                                                !m.availableOffline) {
+                                              ScaffoldMessenger.of(context)
+                                                ..hideCurrentSnackBar()
+                                                ..showSnackBar(SnackBar(
+                                                    content: Text(AppLocalizations
+                                                            .of(context)
+                                                        .offlineNeedsInternet)));
+                                            } else {
+                                              m.open(context);
+                                            }
+                                          }))),
                             ],
                           ]),
                     ),

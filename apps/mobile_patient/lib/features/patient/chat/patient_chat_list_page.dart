@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/widgets/appear.dart';
 import '../../../core/network/chat_live.dart';
 import '../../../core/network/screen_refresh.dart';
 import 'dart:async';
@@ -340,7 +341,7 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
                 onRefresh: refresh,
                 child: ListView(
                     padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-                    children: [
+                    children: appearAll([
                       Text(l.navMessages,
                           style: const TextStyle(
                               fontSize: 24,
@@ -463,6 +464,6 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
                           label: l.messagesBookChat,
                           icon: Icons.add_comment_rounded,
                           onPressed: () => widget.onBook(context)),
-                    ]))));
+                    ])))));
   }
 }

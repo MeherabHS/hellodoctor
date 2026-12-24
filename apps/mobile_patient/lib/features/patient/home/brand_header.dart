@@ -114,12 +114,18 @@ class AfyaBrandHeader extends StatelessWidget {
         ),
         BlocBuilder<ProfileCubit, ProfileState>(
           bloc: deps.profile,
-          builder: (context, state) => InkWell(
+          builder: (context, state) => Semantics(
+            button: true,
+            label: l10n.navProfile,
+            excludeSemantics: true,
             onTap: deps.onAvatar,
-            customBorder: const CircleBorder(),
-            child: Padding(
-              padding: const EdgeInsets.all(6),
-              child: _HeaderAvatar(profile: deps.profile, state: state),
+            child: InkWell(
+              onTap: deps.onAvatar,
+              customBorder: const CircleBorder(),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: _HeaderAvatar(profile: deps.profile, state: state),
+              ),
             ),
           ),
         ),

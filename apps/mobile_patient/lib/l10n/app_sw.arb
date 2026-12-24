@@ -1260,5 +1260,22 @@
   "dataRightsDeleteHold": "Shikilia ili kuomba kufutwa",
   "dataRightsWithdrawTitle": "Ungependa kuondoa idhini yako?",
   "dataRightsWithdrawBody": "Ombi lako litatumwa kwa timu yetu ili lipitiwe.",
-  "dataRightsWithdrawHold": "Shikilia ili kutuma ombi"
+  "dataRightsWithdrawHold": "Shikilia ili kutuma ombi",
+  "a11yTitle": "Ufikivu",
+  "a11yIntro": "Simu yako inaweza kurahisisha matumizi ya programu hii. Mipangilio hii ni ya Android na hufanya kazi kwenye programu zako zote.",
+  "a11yReadTitle": "Kusoma kwa sauti",
+  "a11yReadBody": "Chagua ili Izungumze husoma tu unachogusa. TalkBack husoma kila skrini: gusa mara moja isome, mara mbili ifungue.",
+  "a11yReadPrivacy": "Tumia vipokea sauti vya masikioni ukiwa karibu na watu.",
+  "a11yColoursTitle": "Ni vigumu kutofautisha rangi",
+  "a11yColoursBody": "Usahihishaji wa rangi hubadilisha nyekundu, kijani, bluu na njano ili uzione tofauti.",
+  "a11yMovementTitle": "Punguza mwendo",
+  "a11yMovementBody": "Washa Ondoa uhuishaji na mwendo kwenye programu hii utasimama.",
+  "a11yOpenSettings": "Fungua mipangilio ya simu",
+  "a11yOpenFailed": "Imeshindwa kufungua. Nenda kwenye Mipangilio ya simu, kisha Ufikivu.",
+  "callMicOff": "Zima maikrofoni",
+  "callMicOn": "Washa maikrofoni",
+  "callCameraOff": "Zima kamera",
+  "callCameraOn": "Washa kamera",
+  "callCameraSwitch": "Badili kamera",
+  "doctorFavourite": "Kipendwa"
 }

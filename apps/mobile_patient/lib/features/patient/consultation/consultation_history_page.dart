@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/widgets/appear.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -177,7 +178,10 @@ class _ConsultationHistoryPageState extends State<ConsultationHistoryPage> {
                               separatorBuilder: (_, __) =>
                                   const SizedBox(height: 10),
                               itemBuilder: (context, i) => i < _items.length
-                                  ? _HistoryCard(item: _items[i], onTap: _open)
+                                  ? Appear(
+                                      index: i,
+                                      child: _HistoryCard(
+                                          item: _items[i], onTap: _open))
                                   : Center(
                                       child: OutlinedButton(
                                           key: const ValueKey(
