@@ -196,20 +196,23 @@ class World:
         self.request('patient-peter', 'peer-brian', 'CALL', grid(t) + mins(130), 'Follow-up and motivation', 'PENDING')
         self.request('patient-kevin', 'peer-brian', 'CALL', t - timedelta(days=1), 'After a clinic visit', 'ACCEPTED', missed=True)
 
-        for text, cat, ago, reply in (
+        by_doctor = {'answering_doctor': 'Dr. Grace Otieno', 'answering_doctor_verified': True, 'answering_doctor_specialty': 'General Practice'}
+        for channel, author, asked in (('DOCTOR', by_doctor, (
                 ('Is it safe to take PrEP every day?', 'PrEP', 70, None),
                 ('How often should I get tested for HIV?', 'HIV Testing', 190, None),
                 ('How do I tell my family about my status?', 'Stigma & Mental Health', 400, None),
                 ('Can I use condoms and PrEP together?', 'PrEP', 1500, 'Yes, and it is a good idea. PrEP helps prevent HIV, and condoms also help prevent other infections and pregnancy.'),
                 ('What does undetectable mean?', 'ART', 2900, 'It means treatment has lowered the amount of HIV in the blood so far that a test cannot find it. A person who keeps an undetectable level does not pass HIV on through sex. Keep taking treatment and going for your check-ups.'),
-                ('Where can I get a free HIV test?', 'HIV Testing', 4300, 'Many public clinics and youth centres offer free, private testing. Open Facilities in this app to find one near you.')):
-            q = {'id': uid('q/' + text), 'question_text': text, 'category': cat, 'created_at': iso(t - mins(ago)),
-                 'user': 'user-other', 'status': 'OPEN', 'answer_text': None, 'answered_at': None, 'answering_doctor': None}
-            if reply:
-                q.update(status='ANSWERED', answer_text=reply, answered_at=iso(t - mins(ago - 60)),
-                         answering_doctor='Dr. Grace Otieno', answering_doctor_verified=True,
-                         answering_doctor_specialty='General Practice')
-            self.questions.append(q)
+                ('Where can I get a free HIV test?', 'HIV Testing', 4300, 'Many public clinics and youth centres offer free, private testing. Open Facilities in this app to find one near you.'))),
+                ('PEER', {'answering_peer': 'Joy Atieno'}, (
+                ('How do you remember to take your medicine every day?', 'ART', 45, None),
+                ('Who did you talk to first?', 'Stigma & Mental Health', 240, None),
+                ('Is it normal to feel nervous before a test?', 'HIV Testing', 1700, 'Yes, many people do. I took a friend with me, and it helped to have someone there while I waited.'),
+                ('What do I say to friends who ask too many questions?', 'Stigma & Mental Health', 3100, 'You choose what you share, and with whom. I say "I would rather not talk about that today". A good friend will respect it.')))):
+            for text, cat, ago, reply in asked:
+                q = self.ask(text, cat, channel, 'user-other', t - mins(ago))
+                if reply:
+                    q.update(author, status='ANSWERED', answer_text=reply, answered_at=iso(t - mins(ago - 60)))
         self.write_articles(t)
 
         for user, kind, title, body, entity, ref, ago, read in (
@@ -269,6 +272,12 @@ class World:
              'sender_id': sender, 'content': text, 'at': now() + mins(ago), 'attachment': None, 'referral': None, **more}
         self.peer_messages[r['chat']].append(m)
         return m
+
+    def ask(self, text, category, channel, user, when):
+        x = {'id': uid(f'q/{len(self.questions)}/{text}'), 'question_text': text, 'category': category, 'channel': channel, 'created_at': iso(when),
+             'user': user, 'status': 'OPEN', 'answer_text': None, 'answered_at': None, 'answering_doctor': None}
+        self.questions.append(x)
+        return x
 
     def notify(self, user, kind, title, body, entity, ref, ago=0, read=False):
         at = now() - mins(ago)
@@ -637,11 +646,8 @@ def data_requests(w, me, q, body):
 @route('GET|POST', '/patients/me/qna/questions')
 def my_questions(w, me, q, body):
     if body:
-        x = {'id': uid(f'q/{time.time_ns()}'), 'question_text': body['question_text'], 'category': body.get('category') or 'Other',
-             'created_at': iso(now()), 'user': AMINA, 'status': 'OPEN', 'answer_text': None, 'answered_at': None, 'answering_doctor': None}
-        w.questions.append(x)
-        return x
-    rows = [x for x in w.questions if x['status'] == 'ANSWERED' or x['user'] == AMINA]
+        return w.ask(body['question_text'], body.get('category') or 'Other', body.get('channel') or 'DOCTOR', AMINA, now())
+    rows = [x for x in w.questions if x['channel'] == (q.get('channel') or 'DOCTOR') and (x['status'] == 'ANSWERED' or x['user'] == AMINA)]
     return page(sorted(rows, key=lambda x: x['answered_at'] or x['created_at'], reverse=True), q)
 
 
@@ -956,21 +962,21 @@ def history(w, me, q, body, id_, episode):
     return {**row(v), 'clinical_notes': v['note'] or None, 'documents': files['documents'], 'prescription_pages': files['prescriptions']}
 
 
-@route('GET', '/doctor/qna/questions')
-def doctor_questions(w, me, q, body):
-    rows = [x for x in w.questions if q.get('status') in (None, 'ALL', x['status'])]
+# Doctors and Peer Navigators each see and answer only what was sent to them.
+@route('GET', '/(doctor|peer)/qna/questions')
+def open_questions(w, me, q, body, who):
+    rows = [x for x in w.questions if x['channel'] == who.upper() and q.get('status') in (None, 'ALL', x['status'])]
     return page(sorted(rows, key=lambda x: (x['status'] != 'OPEN', x['created_at'])), q)
 
 
-@route('POST', '/doctor/qna/questions/([^/]+)/answers')
-def answer(w, me, q, body, id_):
-    x = w.find(w.questions, id_, 'question')
+@route('POST', '/(doctor|peer)/qna/questions/([^/]+)/answers')
+def answer(w, me, q, body, who, id_):
+    x = w.find([x for x in w.questions if x['channel'] == who.upper()], id_, 'question')
     if x['status'] == 'ANSWERED':
-        raise Refuse(409, 'ANSWERED', 'Another doctor has already answered this question.')
-    x.update(status='ANSWERED', answer_text=body['answer_text'], answered_at=iso(now()), answering_doctor=w.doctor_name,
-             answering_doctor_verified=True, answering_doctor_specialty='General Practice')
-    if x['user'] == AMINA:
-        w.notify(AMINA, 'QNA_ANSWERED', 'Your question was answered', f'{w.doctor_name} answered your question.', None, None)
+        raise Refuse(409, 'ANSWERED', 'Someone else has already answered this question.')
+    by = {'answering_peer': 'Joy Atieno'} if who == 'peer' else {
+        'answering_doctor': w.doctor_name, 'answering_doctor_verified': True, 'answering_doctor_specialty': 'General Practice'}
+    x.update(by, status='ANSWERED', answer_text=body['answer_text'], answered_at=iso(now()))
     return x
 
 

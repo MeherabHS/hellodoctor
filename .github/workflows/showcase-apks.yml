@@ -11,8 +11,8 @@ on:
     branches: [feat/showcase-demo]
     paths:
       - .github/workflows/showcase-apks.yml
-      - apps/mobile/lib/dev/showcase_*.dart
-      - apps/mobile_patient/lib/dev/showcase_*.dart
+      - apps/mobile/**
+      - apps/mobile_patient/**
 
 permissions:
   contents: read

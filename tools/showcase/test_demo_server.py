@@ -51,11 +51,11 @@ class Story(unittest.TestCase):
     def test_every_screen_has_something_to_show(self):
         for who, paths in {
             'patient': ['/patients/me', '/patients/me/profiles', '/patients/me/appointments?status=upcoming', '/patients/me/appointments?status=past',
-                        '/patients/me/documents', '/patients/me/qna/questions', '/doctors', '/peers', '/peer-requests', '/facilities', '/notifications',
+                        '/patients/me/documents', '/patients/me/qna/questions', '/patients/me/qna/questions?channel=PEER', '/doctors', '/peers', '/peer-requests', '/facilities', '/notifications',
                         '/articles?topic=PREP', '/articles?kind=quiz', '/articles?kind=video', '/notifications/preferences'],
             'doctor': ['/doctor/profile', '/doctor/duty', '/doctor/appointments?view=all', '/doctor/appointments?view=history', '/doctor/slots?limit=100',
                        '/doctor/chats', '/doctor/qna/questions', '/doctor/articles?limit=20&offset=0', '/notifications', '/doctor/profile/photo'],
-            'peer': ['/peer/profile', '/peer/requests', '/peer-chats', '/peer/referral-doctors', '/notifications', '/peer/profile/photo'],
+            'peer': ['/peer/profile', '/peer/requests', '/peer/qna/questions?status=OPEN', '/peer/qna/questions?status=ANSWERED', '/peer-chats', '/peer/referral-doctors', '/notifications', '/peer/profile/photo'],
         }.items():
             for path in paths:
                 self.assertTrue(self.ok(who, 'GET', path), path)
@@ -113,6 +113,20 @@ class Story(unittest.TestCase):
         checks = [self.ok('patient', 'POST', f"/articles/{quiz['id']}/quiz/check", {'revision_id': q['revision_id'], 'question_id': q['questions'][0]['id'],
                                                                                  'selected_option_id': o['id']})['correct'] for o in q['questions'][0]['options']]
         self.assertEqual(sorted(checks), [False, True])
+
+    def test_a_question_reaches_only_the_people_it_was_sent_to(self):
+        mine = '/patients/me/qna/questions'
+        for who, channel, other, name in (('peer', 'PEER', 'doctor', 'answering_peer'), ('doctor', 'DOCTOR', 'peer', 'answering_doctor')):
+            asked = self.ok('patient', 'POST', mine, {'question_text': f'Hello {who}?', 'category': 'ART', 'channel': channel})
+            self.assertIn(asked['id'], [x['id'] for x in self.ok(who, 'GET', f'/{who}/qna/questions?status=OPEN')])
+            self.assertNotIn(asked['id'], [x['id'] for x in self.ok(other, 'GET', f'/{other}/qna/questions')])
+            self.assertEqual(call(other, 'POST', f"/{other}/qna/questions/{asked['id']}/answers", {'answer_text': 'No'})[0], 404)
+            self.ok(who, 'POST', f"/{who}/qna/questions/{asked['id']}/answers", {'answer_text': 'Hello!'})
+            self.assertEqual(call(who, 'POST', f"/{who}/qna/questions/{asked['id']}/answers", {'answer_text': 'Again'})[0], 409)
+            seen = self.ok('patient', 'GET', f'{mine}?channel={channel}')[0]
+            self.assertEqual((seen['id'], seen['answer_text'], seen['channel']), (asked['id'], 'Hello!', channel))
+            self.assertTrue(seen[name])
+            self.assertNotIn(asked['id'], [x['id'] for x in self.ok('patient', 'GET', f"{mine}?channel={'DOCTOR' if channel == 'PEER' else 'PEER'}")])
 
     def test_sign_in_takes_anyone_and_a_stranger_gets_nothing(self):
         for role, email in (('DOCTOR', 'grace@example.test'), ('PEER', 'peer@example.test')):
