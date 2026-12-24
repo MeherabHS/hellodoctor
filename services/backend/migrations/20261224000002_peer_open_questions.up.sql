@@ -24,19 +24,43 @@ ALTER TABLE health_answers
     ADD CONSTRAINT health_answers_question_channel_fkey
         FOREIGN KEY (question_id, channel) REFERENCES health_questions (id, channel);
 
--- 3. Only an approved Peer Navigator answers, as themself, and only the one
---    who answered closes the question. The doctors' policies are unchanged.
+-- 3. Only an approved Peer Navigator answers, as themself, and cannot mark the
+--    answer as already reviewed.
 CREATE POLICY health_answers_peer_write ON health_answers FOR INSERT TO hellodoctor_api
     WITH CHECK (current_setting('app.current_role', true) = 'PEER'
         AND peer_id = fn_current_peer_profile_id()
+        AND audit_status = 'UNREVIEWED'
         AND EXISTS (SELECT 1 FROM peer_profiles p
             WHERE p.id = health_answers.peer_id AND p.approval_status = 'APPROVED'));
-CREATE POLICY health_questions_peer_status_update ON health_questions FOR UPDATE TO hellodoctor_api
-    USING (EXISTS (SELECT 1 FROM health_answers a
-        WHERE a.question_id = health_questions.id AND a.peer_id = fn_current_peer_profile_id()))
-    WITH CHECK (status IN ('OPEN', 'ANSWERED', 'CLOSED'));
 
--- 4. An Admin's review may not change who answered, for peers either.
+-- 4. Doctors read only the doctors' questions and answers, Peer Navigators
+--    only the peers', whatever a query asks for.
+CREATE POLICY health_questions_channel_read ON health_questions AS RESTRICTIVE FOR SELECT TO hellodoctor_api
+    USING (CASE current_setting('app.current_role', true)
+        WHEN 'DOCTOR' THEN channel = 'DOCTOR'
+        WHEN 'PEER' THEN channel = 'PEER'
+        ELSE true END);
+CREATE POLICY health_answers_channel_read ON health_answers AS RESTRICTIVE FOR SELECT TO hellodoctor_api
+    USING (CASE current_setting('app.current_role', true)
+        WHEN 'DOCTOR' THEN peer_id IS NULL
+        WHEN 'PEER' THEN peer_id IS NOT NULL
+        ELSE true END);
+
+-- 5. A question changes once: whoever just answered it closes it. The earlier
+--    policy let the doctor who answered also reopen it, and the grant covered
+--    every column, the question's own text and its author included.
+DROP POLICY health_questions_status_update ON health_questions;
+CREATE POLICY health_questions_author_closes ON health_questions FOR UPDATE TO hellodoctor_api
+    USING (status = 'OPEN' AND EXISTS (SELECT 1 FROM health_answers a
+        WHERE a.question_id = health_questions.id
+          AND (a.peer_id = fn_current_peer_profile_id()
+            OR a.doctor_id IN (SELECT d.id FROM doctor_profiles d
+                WHERE d.user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid))))
+    WITH CHECK (status = 'ANSWERED');
+REVOKE UPDATE ON health_questions FROM hellodoctor_api;
+GRANT UPDATE (status, updated_at) ON health_questions TO hellodoctor_api;
+
+-- 6. An Admin's review may not change who answered, for peers either.
 CREATE OR REPLACE FUNCTION guard_health_answer_audit() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN

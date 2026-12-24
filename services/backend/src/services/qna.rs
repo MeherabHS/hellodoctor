@@ -7,6 +7,7 @@
 //! other kind of author (migration `20261224000002_peer_open_questions`).
 
 use crate::auth_context::AuthContext;
+use crate::domain::validation::validate_published_text;
 use crate::error::AppError;
 use crate::repository::AppState;
 use crate::services::play_review;
@@ -109,12 +110,7 @@ pub async fn answer(
     question_id: Uuid,
     answer_text: &str,
 ) -> Result<Value, AppError> {
-    let text = answer_text.trim();
-    if text.is_empty() || text.chars().count() > 4000 {
-        return Err(AppError::Validation(
-            "answer_text must contain 1-4000 characters.".into(),
-        ));
-    }
+    let text = validate_published_text(answer_text, "Your answer", 4000)?;
     let (doctor_id, peer_id) = match channel {
         QnaChannel::Doctor => (Some(author), None),
         QnaChannel::Peer => (None, Some(author)),

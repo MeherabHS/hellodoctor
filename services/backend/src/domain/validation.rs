@@ -206,8 +206,9 @@ mod bidi_tests {
 
 /// `validate_text_field` for text an Admin writes (notes, reasons): also
 /// refuses HTML tags, script links and invisible formatting characters
-/// (`sanitize::content_issue`). Patient and doctor text keeps
-/// `validate_text_field`, which stores what they typed.
+/// (`sanitize::content_issue`). Private patient and doctor text keeps
+/// `validate_text_field`, which stores what they typed; text they publish
+/// uses [`validate_published_text`].
 pub fn validate_admin_text_field(
     value: &str,
     field_name: &str,
@@ -216,6 +217,73 @@ pub fn validate_admin_text_field(
     let cleaned = validate_text_field(value, field_name, max_len)?;
     crate::sanitize::check_content(field_name, &cleaned, crate::sanitize::TextKind::Paragraphs)?;
     Ok(cleaned)
+}
+
+/// Text that patients, doctors and Peer Navigators publish to other people:
+/// open questions and their answers. Invisible formatting characters are
+/// dropped (copied text often carries some), then it must hold 1 to `max_len`
+/// characters without HTML tags or script links, so every reader, present or
+/// future, gets plain text.
+pub fn validate_published_text(
+    value: &str,
+    field_name: &str,
+    max_len: usize,
+) -> Result<String, AppError> {
+    let visible = value
+        .replace(['\u{2028}', '\u{2029}'], "\n")
+        .replace(['\u{200B}', '\u{FEFF}'], "");
+    let cleaned = validate_text_field(&visible, field_name, max_len)?;
+    let text = cleaned.trim();
+    if text.is_empty() {
+        return Err(AppError::Validation(format!(
+            "{field_name} must contain 1-{max_len} characters."
+        )));
+    }
+    if crate::sanitize::content_issue(text, crate::sanitize::TextKind::Paragraphs).is_some() {
+        return Err(AppError::Validation(format!(
+            "{field_name} must be plain text, without HTML tags or script links."
+        )));
+    }
+    Ok(text.to_owned())
+}
+
+#[cfg(test)]
+mod published_text_tests {
+    use super::validate_published_text;
+
+    #[test]
+    fn hidden_characters_are_dropped_and_ordinary_text_is_kept() {
+        for (typed, stored) in [
+            ("  Is\0 it\u{202E} safe?\u{200B} ", "Is it safe?"),
+            ("One\u{2028}Two\nThree", "One\nTwo\nThree"),
+            ("CD4 < 200, <3 & 'thanks'", "CD4 < 200, <3 & 'thanks'"),
+            ("Dozi ya PrEP — kila siku 💊", "Dozi ya PrEP — kila siku 💊"),
+        ] {
+            assert_eq!(validate_published_text(typed, "Text", 40).unwrap(), stored);
+        }
+        assert!(validate_published_text(&"é".repeat(40), "Text", 40).is_ok());
+    }
+
+    #[test]
+    fn empty_too_long_and_active_text_is_refused() {
+        let long = "x".repeat(41);
+        for refused in [
+            "",
+            " \0\u{202E}\u{FEFF} ",
+            long.as_str(),
+            "<script>alert(1)</script>",
+            "<img src=x onerror=alert(1)>",
+            // Split by a character that is dropped before the check.
+            "<\0script>",
+            "<\u{200B}script>",
+            "[x](java\nscript:alert(1))",
+        ] {
+            assert!(
+                validate_published_text(refused, "Text", 40).is_err(),
+                "{refused:?}"
+            );
+        }
+    }
 }
 
 pub fn validate_license_number(license: &str) -> Result<(), AppError> {

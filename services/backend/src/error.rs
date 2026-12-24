@@ -284,6 +284,15 @@ impl From<sqlx::Error> for AppError {
         if let Some(conflict) = schedule_conflict(&e) {
             return conflict;
         }
+        // PostgreSQL text cannot hold a null character. It can only come from
+        // the request, so it is refused like any other bad input.
+        if let sqlx::Error::Database(db) = &e {
+            if matches!(db.code().as_deref(), Some("22021" | "22P05")) {
+                return AppError::Validation(
+                    "The text contains characters that are not allowed.".into(),
+                );
+            }
+        }
         record_error_location(Location::caller());
         AppError::Database(e)
     }

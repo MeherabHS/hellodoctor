@@ -89,6 +89,17 @@ question fields as doctors and equally cannot read the author link. A composite
 FK ties the answer's kind of author to the question's channel, so not even a
 privileged connection can publish a peer's answer as a doctor's.
 
+Row policies repeat this for the API's own database role: doctors read only
+DOCTOR rows and Peer Navigators only PEER rows; an answer is written only by its
+own author, never as already reviewed; and the only change to a question is
+OPEN to ANSWERED, by whoever just answered it. The role may update no other
+column of a question.
+
+Questions, topics and answers are published text
+(`validation::validate_published_text`): control, direction-override and
+zero-width characters are dropped, and HTML tags and script links are refused.
+Every reader (both apps, Admin Web, Doctor Web) also shows them as plain text.
+
 The table-by-table ownership and retention inventory is in
 [USER_OWNERSHIP_INVENTORY.md](USER_OWNERSHIP_INVENTORY.md).
 

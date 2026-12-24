@@ -7,7 +7,15 @@ BEGIN
   END IF;
 END $$;
 
-DROP POLICY health_questions_peer_status_update ON health_questions;
+REVOKE UPDATE (status, updated_at) ON health_questions FROM hellodoctor_api;
+GRANT UPDATE ON health_questions TO hellodoctor_api;
+DROP POLICY health_questions_author_closes ON health_questions;
+CREATE POLICY health_questions_status_update ON health_questions
+    FOR UPDATE TO hellodoctor_api
+    USING (EXISTS (SELECT 1 FROM health_answers a WHERE a.question_id = health_questions.id AND a.doctor_id IN (SELECT id FROM doctor_profiles WHERE user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid)))
+    WITH CHECK (status IN ('OPEN','ANSWERED','CLOSED'));
+DROP POLICY health_answers_channel_read ON health_answers;
+DROP POLICY health_questions_channel_read ON health_questions;
 DROP POLICY health_answers_peer_write ON health_answers;
 CREATE OR REPLACE FUNCTION guard_health_answer_audit() RETURNS trigger
 LANGUAGE plpgsql AS $$

@@ -15,8 +15,9 @@ const answer = (over: Partial<QnaAnswer>): QnaAnswer => ({
 // Open questions for Peer Navigators (2026-12-24): an Admin reviews their
 // answers on the same page and can always tell who gave them.
 test('a Peer Navigator\'s answer is listed and reviewed under their name', async () => {
+  const hostile = '<img src=x onerror=alert(1)>';
   const items = [
-    answer({answer_id: 'a1', channel: 'PEER', peer_id: 'p1', peer_name: 'Neema Kamau'}),
+    answer({answer_id: 'a1', channel: 'PEER', peer_id: 'p1', peer_name: 'Neema Kamau', answer_text: hostile}),
     answer({answer_id: 'a2', doctor_id: 'd1', doctor_name: 'Dr Jane Mwangi', doctor_specialty: 'HIV Care'}),
   ];
   const calls: {url: string; body?: string}[] = [];
@@ -47,6 +48,9 @@ test('a Peer Navigator\'s answer is listed and reviewed under their name', async
     await act(async () => { rows[0].props.onClick(); });
     const dialog = () => root.find(n => n.type === 'div' && n.props.role === 'dialog');
     assert.match(words(dialog() as unknown as Node), /Neema Kamau[\s\S]*Peer Navigator's answer/);
+    // Text from the apps is shown as words, never as part of the page.
+    assert.ok(peer.includes(hostile) && words(dialog() as unknown as Node).includes(hostile));
+    assert.equal(root.findAll(n => n.props.dangerouslySetInnerHTML || n.props.src === 'x').length, 0);
     await act(async () => { dialog().findByType('textarea').props.onChange({target: {value: 'Gives medical advice.'}}); });
     const flag = dialog().find(n => n.type === 'button' && n.props.className === 'afya-btn-danger');
     await act(async () => { flag.props.onClick(); });

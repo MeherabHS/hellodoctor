@@ -14,7 +14,7 @@ use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
 use crate::domain::ids::PatientProfileId;
 use crate::domain::models::{Gender, PatientProfile};
-use crate::domain::validation::normalize_kenya_phone_number;
+use crate::domain::validation::{normalize_kenya_phone_number, validate_published_text};
 use crate::error::AppError;
 use crate::rate_limit;
 use crate::repository::{patient_repo, AppState};
@@ -791,24 +791,13 @@ pub async fn submit_question(
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::SubmitHealthQuestion)?;
     rate_limit::check_question_submission_limit(&state.redis, &ctx.user_id.to_string()).await?;
-    let text = body.question_text.trim();
-    if text.is_empty() || text.chars().count() > 4000 {
-        return Err(AppError::Validation(
-            "question_text must contain 1-4000 characters.".into(),
-        ));
-    }
+    let text = validate_published_text(&body.question_text, "Your question", 4000)?;
     let category = body
         .category
         .as_deref()
-        .map(str::trim)
-        .filter(|c| !c.is_empty());
-    if let Some(c) = category {
-        if c.chars().count() > 80 {
-            return Err(AppError::Validation(
-                "category must be at most 80 characters.".into(),
-            ));
-        }
-    }
+        .filter(|c| !c.trim().is_empty())
+        .map(|c| validate_published_text(c, "The topic", 80))
+        .transpose()?;
     let author_id = ctx
         .acting_patient_profile_id(&state, body.profile_id)
         .await?;

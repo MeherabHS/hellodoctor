@@ -54,6 +54,24 @@ async fn stored_answers(pool: &PgPool, question: &str) -> (i64, String) {
     .unwrap()
 }
 
+/// A transaction as the API opens it for a signed-in user.
+async fn as_caller(
+    api: &PgPool,
+    role: &str,
+    user: Uuid,
+) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut tx = api.begin().await.unwrap();
+    sqlx::query(
+        "SELECT set_config('app.current_role',$1,true), set_config('app.current_user_id',$2,true)",
+    )
+    .bind(role)
+    .bind(user.to_string())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn each_channel_gets_its_own_answers(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
@@ -318,15 +336,7 @@ async fn the_database_keeps_the_channels_apart(pool: PgPool) {
     for (i, ((role, user), question, doctor_id, peer_id, allowed)) in
         attempts.into_iter().enumerate()
     {
-        let mut tx = api.begin().await.unwrap();
-        sqlx::query(
-            "SELECT set_config('app.current_role',$1,true), set_config('app.current_user_id',$2,true)",
-        )
-        .bind(role)
-        .bind(user.to_string())
-        .execute(&mut *tx)
-        .await
-        .unwrap();
+        let mut tx = as_caller(&api, role, user).await;
         let written = sqlx::query(
             "INSERT INTO health_answers (id, question_id, doctor_id, peer_id, answer_text, created_at, updated_at) \
              VALUES ($1,$2,$3,$4,'General answer',now(),now())",
@@ -339,25 +349,165 @@ async fn the_database_keeps_the_channels_apart(pool: PgPool) {
         .await;
         assert_eq!(written.is_ok(), allowed, "attempt {i}");
         if allowed {
-            // The author may close the question but not move it to the other
-            // channel.
-            let closed = sqlx::query("UPDATE health_questions SET status='ANSWERED' WHERE id=$1")
-                .bind(uid(question))
-                .execute(&mut *tx)
-                .await
-                .unwrap();
-            assert_eq!(closed.rows_affected(), 1, "attempt {i}");
-            let moved = sqlx::query(
-                "UPDATE health_questions SET channel = CASE channel WHEN 'PEER' THEN 'DOCTOR' ELSE 'PEER' END WHERE id=$1",
-            )
-            .bind(uid(question))
-            .execute(&mut *tx)
-            .await;
-            assert!(moved.is_err(), "attempt {i}");
+            // The author may close the question, once, and nothing else.
+            for refused in [
+                "UPDATE health_questions SET question_text='Changed' WHERE id=$1",
+                "UPDATE health_questions SET author_patient_id=NULL WHERE id=$1",
+                "UPDATE health_questions SET channel='DOCTOR' WHERE id=$1",
+                "UPDATE health_questions SET channel='PEER' WHERE id=$1",
+                "UPDATE health_questions SET status='CLOSED' WHERE id=$1",
+                "DELETE FROM health_answers WHERE question_id=$1",
+                "DELETE FROM health_questions WHERE id=$1",
+            ] {
+                sqlx::query("SAVEPOINT attempt")
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                let change = sqlx::query(refused)
+                    .bind(uid(question))
+                    .execute(&mut *tx)
+                    .await;
+                assert!(change.is_err(), "attempt {i}: {refused}");
+                sqlx::query("ROLLBACK TO attempt")
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+            }
+            let mut changed = Vec::new();
+            for statement in [
+                "UPDATE health_questions SET status='ANSWERED' WHERE id=$1",
+                "UPDATE health_questions SET status='OPEN' WHERE id=$1",
+                "UPDATE health_answers SET answer_text='Changed' WHERE question_id=$1",
+                "UPDATE health_answers SET audit_status='APPROVED' WHERE question_id=$1",
+            ] {
+                let done = sqlx::query(statement)
+                    .bind(uid(question))
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                changed.push(done.rows_affected());
+            }
+            assert_eq!(changed, [1, 0, 0, 0], "attempt {i}");
         }
         tx.rollback().await.unwrap();
     }
+
+    // Each side reads only its own questions, whatever the query asks for.
+    for ((role, user), own) in [(as_peer, &for_peers), (as_doctor, &for_doctors)] {
+        let mut tx = as_caller(&api, role, user).await;
+        let seen: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM health_questions")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(seen, [uid(own)], "{role}");
+        tx.rollback().await.unwrap();
+    }
+
+    // A Peer Navigator cannot publish an answer as already reviewed.
+    let mut tx = as_caller(&api, "PEER", peer_user).await;
+    let reviewed = sqlx::query(
+        "INSERT INTO health_answers (id, question_id, peer_id, answer_text, audit_status, created_at, updated_at) \
+         VALUES (gen_random_uuid(),$1,$2,'General answer','APPROVED',now(),now())",
+    )
+    .bind(uid(&for_peers))
+    .bind(uid(&peer_id))
+    .execute(&mut *tx)
+    .await;
+    assert!(reviewed.is_err());
+    tx.rollback().await.unwrap();
     api.close().await;
+}
+
+/// Published text is plain text: SQL stays words, hidden characters are
+/// dropped, and HTML or script links are refused. The same for both channels.
+#[sqlx::test(migrations = "./migrations")]
+async fn hostile_text_is_stored_as_words_or_refused(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let (peer, _, _) =
+        approved_peer_with_slots(&app, &pool, "peer.one@example.test", "+254711230071", 0).await;
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let hostile = [
+        "<script>alert(1)</script>",
+        "<img src=x onerror=alert(1)>",
+        "[tap here](javascript:alert(1))",
+        "\u{0}\u{202E}",
+    ];
+    for (channel, author, list) in [("PEER", &peer, PEER_LIST), ("DOCTOR", &doctor, DOCTOR_LIST)] {
+        // Asking is limited per account, so each part has its own patient.
+        let patient = fresh_patient_token(&pool).await;
+        for text in hostile {
+            let refused = [
+                json!({"question_text": text, "channel": channel}),
+                json!({"question_text": "Is it safe?", "category": text, "channel": channel}),
+            ];
+            for body in refused {
+                let response = post(&app, ASK, Some(&patient), &body).await;
+                assert_eq!(
+                    response.status(),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "{body}"
+                );
+            }
+        }
+        let stored: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM health_questions WHERE channel = $1")
+                .bind(channel)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(stored, 0, "{channel}");
+
+        let patient = fresh_patient_token(&pool).await;
+        let open = format!("{list}?status=ALL");
+        for payload in SQLI_PAYLOADS {
+            let body = json!({"question_text": payload, "category": payload, "channel": channel});
+            let id = ask(&app, &patient, body).await;
+            let shown = listed(&app, author, &open, &id).await.unwrap();
+            assert_eq!(shown["question_text"], payload);
+            assert_eq!(shown["category"], payload);
+        }
+
+        let body = json!({"question_text": "Is\u{0} it\u{202E} safe?\u{200B}", "channel": channel});
+        let id = ask(&app, &patient, body).await;
+        let uri = format!("{list}/{id}/answers");
+        for text in hostile {
+            let refused = post(&app, &uri, Some(author), &json!({"answer_text": text})).await;
+            assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY, "{text}");
+        }
+        assert_eq!(stored_answers(&pool, &id).await, (0, "OPEN".into()));
+        let words = "Yes, if CD4 < 200 it's safe'; DROP TABLE health_answers; -- <3";
+        let hidden = format!("{words}\u{0}\u{202E}");
+        let sent = post(&app, &uri, Some(author), &json!({"answer_text": hidden})).await;
+        assert_eq!(sent.status(), StatusCode::CREATED);
+        let shown = listed(&app, &patient, &format!("{ASK}?channel={channel}"), &id)
+            .await
+            .unwrap();
+        assert_eq!(shown["question_text"], "Is it safe?");
+        assert_eq!(shown["answer_text"], words);
+    }
+
+    // Filters are fixed words or bound text, never part of the query.
+    let patient = fresh_patient_token(&pool).await;
+    for payload in SQLI_PAYLOADS {
+        let payload = sqli_qparam_encode(payload);
+        let status = get(&app, &format!("{PEER_LIST}?status={payload}"), Some(&peer)).await;
+        assert_eq!(status.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let channel = get(&app, &format!("{ASK}?channel={payload}"), Some(&patient)).await;
+        assert!(channel.status().is_client_error());
+    }
+    let search = |text: &'static str| {
+        let uri = format!("/api/v1/admin/qna/answers?search={text}");
+        let (app, admin) = (app.clone(), admin.clone());
+        async move { get(&app, &uri, Some(&admin)).await }
+    };
+    for (text, found) in [("CD4", 2), ("%27%20OR%20%271%27=%271", 0), ("%25", 0)] {
+        let response = search(text).await;
+        assert_eq!(response.status(), StatusCode::OK, "{text}");
+        assert_eq!(json_body(response).await["data"]["total"], found, "{text}");
+    }
+    let null = search("%00").await;
+    assert_eq!(null.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[sqlx::test(migrations = "./migrations")]
