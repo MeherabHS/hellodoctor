@@ -4,65 +4,45 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../cache/saved_photos.dart';
 import '../network/api_client.dart';
 
 /// Profile photos of people (the other side of a consultation or peer
 /// session, or the signed-in peer), keyed by the API path that serves them.
 ///
-/// Held in memory only, never in a disk cache (CLAUDE.md privacy rules), and
-/// dropped on sign-out. Entries expire after a few minutes so a photo the
-/// other person changes or removes shows up without restarting the app.
+/// Kept on the phone, encrypted, until sign-out ([SavedPhotos]; product
+/// owner, 2026-12-24). A photo the other person changes or removes is noticed
+/// by the background check of [SavedPhotos.recheckAfter].
 class PersonPhotoCache {
   PersonPhotoCache._();
 
-  static const _ttl = Duration(minutes: 10);
-  static final _entries = <String, (Uint8List?, DateTime)>{};
-  static final _pending = <String, Future<Uint8List?>>{};
+  /// Bumps whenever a photo is replaced or removed, so every avatar showing
+  /// it rebuilds.
+  static ValueNotifier<int> get changes => SavedPhotos.changes;
 
-  /// Bumps whenever an entry is replaced from outside (own upload/remove),
-  /// so every avatar showing that path rebuilds.
-  static final changes = ValueNotifier<int>(0);
+  /// The photo, when it is already in memory.
+  static Uint8List? peek(String path) => SavedPhotos.peek(path);
 
-  static bool _fresh(String path) {
-    final e = _entries[path];
-    return e != null && DateTime.now().difference(e.$2) < _ttl;
-  }
-
-  /// The cached bytes, or null when nothing (or no photo) is cached.
-  static Uint8List? peek(String path) =>
-      _fresh(path) ? _entries[path]!.$1 : null;
-
-  /// Fetches [path] once per expiry window. A 404 means "no photo" and is
-  /// remembered; any other failure is not, so the next build retries.
-  static Future<Uint8List?> load(ApiClient api, String path) {
-    if (_fresh(path)) return Future.value(_entries[path]!.$1);
-    return _pending[path] ??= () async {
-      try {
-        final bytes = Uint8List.fromList(await api.getBytes(path));
-        _entries[path] = (bytes, DateTime.now());
-        return bytes;
-      } on ApiException catch (e) {
-        if (e.status == 404) _entries[path] = (null, DateTime.now());
-        return null;
-      } catch (_) {
-        return null;
-      } finally {
-        _pending.remove(path);
-      }
-    }();
+  /// The photo from memory, the phone or the API. A 404 means "no photo"; any
+  /// other failure is not remembered, so the next build retries.
+  static Future<Uint8List?> load(ApiClient api, String path) async {
+    try {
+      return await SavedPhotos.load(path, () async {
+        try {
+          return await api.getBytes(path);
+        } on ApiException catch (e) {
+          if (e.status == 404) return null;
+          rethrow;
+        }
+      });
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Records a photo the user just saved (or removed, with null).
-  static void put(String path, Uint8List? bytes) {
-    _entries[path] = (bytes, DateTime.now());
-    changes.value++;
-  }
-
-  static void clear() {
-    _entries.clear();
-    _pending.clear();
-    changes.value++;
-  }
+  static void put(String path, Uint8List? bytes) =>
+      SavedPhotos.put(path, bytes);
 }
 
 /// A person's saved photo, cropped to [shape], or [fallback] (their

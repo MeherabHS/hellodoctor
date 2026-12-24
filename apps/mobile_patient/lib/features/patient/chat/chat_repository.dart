@@ -4,6 +4,8 @@ import 'package:dio/dio.dart' show CancelToken;
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:math';
+import '../../../core/cache/saved_content.dart';
+import '../../../core/cache/saved_photos.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/client_error_reporter.dart';
 import '../../../core/network/connectivity_service.dart';
@@ -13,9 +15,10 @@ import '../home/home_models.dart';
 /// Backs the 24-hour clinical chat: `GET /appointments/:id/conversation`
 /// (plan's gap #3, closed alongside this milestone — resolves which
 /// conversation belongs to an appointment, the piece that was missing) and
-/// the pre-existing `GET/POST /chat/:id/messages`. No message caching: a
-/// stale offline chat history risks a patient replying to an already-expired
-/// 24h window without realizing it.
+/// the pre-existing `GET/POST /chat/:id/messages`. The newest messages are
+/// kept on the phone, encrypted, so a chat opens with them (product owner,
+/// 2026-12-24: "like Messenger"). Writing always needs the server, which
+/// refuses it once the 24-hour window has closed.
 class ChatRepository {
   ChatRepository(this.api, {this.connectivity});
   final ApiClient api;
@@ -73,6 +76,7 @@ class ChatRepository {
     });
     _recordReceipt(conversation, response);
     final raw = _listData(_data(response));
+    _keepNew(conversation, raw);
     return raw
         .map(
             (e) => ChatMessageDto.fromJson(Map<String, dynamic>.from(e as Map)))
@@ -139,15 +143,47 @@ class ChatRepository {
     }
   }
 
+  static Map<String, dynamic> _pageQuery(String? profileId, int offset) => {
+        'limit': 100,
+        'offset': offset,
+        if (profileId != null) 'profile_id': profileId,
+      };
+
+  /// The first page as last loaded, to show while it loads again.
+  List<AppointmentSummaryDto>? savedConsultations({String? profileId}) =>
+      SavedContent.list(
+          SavedContent.keyOf(
+              '/patients/me/appointments', _pageQuery(profileId, 0)),
+          AppointmentSummaryDto.fromJson);
+
+  /// The newest messages as last loaded (at most 50).
+  List<ChatMessageDto>? savedMessages(String conversation) => SavedContent.list(
+      '/chat/$conversation/messages', ChatMessageDto.fromJson);
+
+  /// Adds messages that came in or were sent while the chat was open, so it
+  /// opens with them next time.
+  void _keepNew(String conversation, List<dynamic> added) {
+    final key = '/chat/$conversation/messages';
+    final kept = SavedContent.peek(key);
+    if (kept is! List || added.isEmpty) return;
+    final byId = {
+      for (final m in [...kept, ...added]) (m as Map)['id']: m
+    }.values.toList()
+      ..sort((a, b) => '${a['sent_at']}'.compareTo('${b['sent_at']}'));
+    SavedContent.write(
+        key, byId.length > 50 ? byId.sublist(byId.length - 50) : byId);
+  }
+
   Future<List<AppointmentSummaryDto>> consultationPage(
       {String? profileId, int offset = 0}) async {
     requireOnline();
-    final raw =
-        _listData(_data(await api.get('/patients/me/appointments', query: {
-      'limit': 100,
-      'offset': offset,
-      if (profileId != null) 'profile_id': profileId,
-    })));
+    final query = _pageQuery(profileId, offset);
+    final raw = _listData(
+        _data(await api.get('/patients/me/appointments', query: query)));
+    if (offset == 0) {
+      SavedContent.write(
+          SavedContent.keyOf('/patients/me/appointments', query), raw);
+    }
     return raw
         .map((e) =>
             AppointmentSummaryDto.fromJson(Map<String, dynamic>.from(e as Map)))
@@ -164,12 +200,16 @@ class ChatRepository {
     }
   }
 
+  /// Kept on the phone after the first opening: a sent picture never changes
+  /// (product owner, 2026-12-24).
   Future<Uint8List> clinicalImage(
       String conversationId, String messageId) async {
-    requireOnline();
-    final raw = _data(await api
-        .get('/chat/$conversationId/messages/$messageId/attachment')) as Map;
-    return base64Decode(raw['base64_content'] as String);
+    final path = '/chat/$conversationId/messages/$messageId/attachment';
+    return (await SavedPhotos.load(path, () async {
+      requireOnline();
+      final raw = _data(await api.get(path)) as Map;
+      return base64Decode(raw['base64_content'] as String);
+    }, fixed: true))!;
   }
 
   /// Sends a JPEG or PNG into the consultation chat. The server sanitises
@@ -185,6 +225,7 @@ class ChatRepository {
             'mime_type': mimeType,
             'base64_content': base64Encode(bytes)
           }));
+      _keepNew(conversationId, [raw]);
       return ChatMessageDto.fromJson(Map<String, dynamic>.from(raw as Map));
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,
@@ -198,6 +239,7 @@ class ChatRepository {
       requireOnline();
       final raw = _listData(_data(_receipted(
           conversationId, await api.get('/chat/$conversationId/messages'))));
+      SavedContent.write('/chat/$conversationId/messages', raw);
       return raw
           .map((e) =>
               ChatMessageDto.fromJson(Map<String, dynamic>.from(e as Map)))
@@ -228,6 +270,7 @@ class ChatRepository {
           idempotencyKey: _pendingMessages[conversationId]!.key,
           data: {'content': content}));
       _pendingMessages.remove(conversationId);
+      _keepNew(conversationId, [raw]);
       return ChatMessageDto.fromJson(Map<String, dynamic>.from(raw as Map));
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,

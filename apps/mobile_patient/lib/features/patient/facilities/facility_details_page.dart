@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../core/network/keep_fresh.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../l10n/app_localizations.dart';
 import '../modules/patient_modules.dart';
@@ -97,161 +98,166 @@ class _FacilityDetailsPageState extends State<FacilityDetailsPage> {
             ]),
           ),
           Expanded(
-            child: RefreshIndicator(
-              onRefresh: _refresh,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
-                children: appearAll([
-                  LayoutBuilder(
-                      builder: (context, c) => FacilityPhoto(
-                          facility: f,
-                          repo: widget.repo,
-                          width: c.maxWidth,
-                          height: c.maxWidth * 9 / 20,
-                          radius: 16)),
-                  const SizedBox(height: 14),
-                  Text(f.name,
-                      style: const TextStyle(
-                          fontSize: 24,
-                          height: 1.15,
-                          fontWeight: FontWeight.w800,
-                          color: FacColors.ink)),
-                  if (f.youthFriendly) ...[
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 4),
-                        decoration: BoxDecoration(
-                            color: FacColors.youthBg,
-                            borderRadius: BorderRadius.circular(20)),
-                        child: Text(l.facilitiesYouthFriendly,
-                            style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: FacColors.green)),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  Wrap(
-                      spacing: 14,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Row(mainAxisSize: MainAxisSize.min, children: [
-                          const Icon(Icons.location_on_outlined,
-                              size: 18, color: FacColors.body),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(facilityPlace(f),
+            child: KeepFresh(
+                refresh: _refresh,
+                child: RefreshIndicator(
+                  onRefresh: _refresh,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
+                    children: appearAll([
+                      LayoutBuilder(
+                          builder: (context, c) => FacilityPhoto(
+                              facility: f,
+                              repo: widget.repo,
+                              width: c.maxWidth,
+                              height: c.maxWidth * 9 / 20,
+                              radius: 16)),
+                      const SizedBox(height: 14),
+                      Text(f.name,
+                          style: const TextStyle(
+                              fontSize: 24,
+                              height: 1.15,
+                              fontWeight: FontWeight.w800,
+                              color: FacColors.ink)),
+                      if (f.youthFriendly) ...[
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 4),
+                            decoration: BoxDecoration(
+                                color: FacColors.youthBg,
+                                borderRadius: BorderRadius.circular(20)),
+                            child: Text(l.facilitiesYouthFriendly,
                                 style: const TextStyle(
-                                    fontSize: 14, color: FacColors.body)),
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: FacColors.green)),
                           ),
-                        ]),
-                        FacilityStatusLine(status: f.status, size: 14),
-                      ]),
-                  const SizedBox(height: 16),
-                  if (f.services.isNotEmpty)
-                    _Section(
-                      title: l.facilitiesServicesAvailable,
-                      tinted: true,
-                      child: Wrap(
-                        spacing: 6,
-                        runSpacing: 12,
-                        alignment: WrapAlignment.spaceAround,
-                        children: [
-                          for (final s in f.services)
-                            SizedBox(
-                              // Grows with the text size so labels such as
-                              // "ART (Treatment)" break between words.
-                              width: MediaQuery.textScalerOf(context)
-                                  .scale(76)
-                                  .clamp(76.0, 124.0),
-                              child: Column(children: [
-                                Builder(builder: (context) {
-                                  final i = facilityServiceIcon(s.iconKey);
-                                  return Container(
-                                    width: 48,
-                                    height: 48,
-                                    decoration: BoxDecoration(
-                                        color: i.bg,
-                                        shape: BoxShape.circle,
-                                        border: Border.all(
-                                            color: Colors.white, width: 2)),
-                                    child:
-                                        Icon(i.icon, color: i.color, size: 24),
-                                  );
-                                }),
-                                const SizedBox(height: 6),
-                                Text(s.nameFor(language),
-                                    textAlign: TextAlign.center,
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      Wrap(
+                          spacing: 14,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Row(mainAxisSize: MainAxisSize.min, children: [
+                              const Icon(Icons.location_on_outlined,
+                                  size: 18, color: FacColors.body),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(facilityPlace(f),
                                     style: const TextStyle(
-                                        fontSize: 12.5,
-                                        height: 1.25,
-                                        color: FacColors.ink)),
-                              ]),
-                            ),
-                        ],
+                                        fontSize: 14, color: FacColors.body)),
+                              ),
+                            ]),
+                            FacilityStatusLine(status: f.status, size: 14),
+                          ]),
+                      const SizedBox(height: 16),
+                      if (f.services.isNotEmpty)
+                        _Section(
+                          title: l.facilitiesServicesAvailable,
+                          tinted: true,
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 12,
+                            alignment: WrapAlignment.spaceAround,
+                            children: [
+                              for (final s in f.services)
+                                SizedBox(
+                                  // Grows with the text size so labels such as
+                                  // "ART (Treatment)" break between words.
+                                  width: MediaQuery.textScalerOf(context)
+                                      .scale(76)
+                                      .clamp(76.0, 124.0),
+                                  child: Column(children: [
+                                    Builder(builder: (context) {
+                                      final i = facilityServiceIcon(s.iconKey);
+                                      return Container(
+                                        width: 48,
+                                        height: 48,
+                                        decoration: BoxDecoration(
+                                            color: i.bg,
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                                color: Colors.white, width: 2)),
+                                        child: Icon(i.icon,
+                                            color: i.color, size: 24),
+                                      );
+                                    }),
+                                    const SizedBox(height: 6),
+                                    Text(s.nameFor(language),
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                            fontSize: 12.5,
+                                            height: 1.25,
+                                            color: FacColors.ink)),
+                                  ]),
+                                ),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 12),
+                      Container(
+                        decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: FacColors.divider)),
+                        child: Column(children: [
+                          if (f.phone.isNotEmpty)
+                            _ActionRow(
+                                icon: Icons.call_outlined,
+                                title: l.facilitiesCallFacility,
+                                subtitle: facilityPhoneDisplay(f.phone),
+                                onTap: () => facilityCall(context, f.phone)),
+                          if (f.phone.isNotEmpty && f.mapsUri != null)
+                            const Divider(
+                                height: 1,
+                                indent: 70,
+                                color: FacColors.divider),
+                          if (f.mapsUri != null)
+                            _ActionRow(
+                                icon: Icons.place_outlined,
+                                title: l.facilitiesGetDirections,
+                                subtitle: '',
+                                // The Admin's directions link, shown as given.
+                                below: FacilityLinkText(
+                                    uri: f.mapsUri!, maxLines: 2),
+                                onTap: () =>
+                                    facilityLaunch(context, f.mapsUri!)),
+                        ]),
                       ),
-                    ),
-                  const SizedBox(height: 12),
-                  Container(
-                    decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: FacColors.divider)),
-                    child: Column(children: [
-                      if (f.phone.isNotEmpty)
-                        _ActionRow(
-                            icon: Icons.call_outlined,
-                            title: l.facilitiesCallFacility,
-                            subtitle: facilityPhoneDisplay(f.phone),
-                            onTap: () => facilityCall(context, f.phone)),
-                      if (f.phone.isNotEmpty && f.mapsUri != null)
-                        const Divider(
-                            height: 1, indent: 70, color: FacColors.divider),
-                      if (f.mapsUri != null)
-                        _ActionRow(
-                            icon: Icons.place_outlined,
-                            title: l.facilitiesGetDirections,
-                            subtitle: '',
-                            // The Admin's directions link, shown as given.
-                            below:
-                                FacilityLinkText(uri: f.mapsUri!, maxLines: 2),
-                            onTap: () => facilityLaunch(context, f.mapsUri!)),
+                      const SizedBox(height: 12),
+                      _Section(
+                        title: l.facilitiesOpeningHours,
+                        child: f.hours == null
+                            ? Text(l.facilitiesHoursNotAvailable,
+                                style: const TextStyle(color: FacColors.muted))
+                            : Column(children: [
+                                for (final day in facilityWeekdays)
+                                  _HoursRow(
+                                      day: day,
+                                      hours: f.hours![day],
+                                      today: f.status.today == day),
+                              ]),
+                      ),
+                      if (f.description.trim().isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        _Section(
+                          title: l.facilitiesAbout,
+                          child: Text(f.description,
+                              style: const TextStyle(
+                                  fontSize: 14.5,
+                                  height: 1.45,
+                                  color: FacColors.body)),
+                        ),
+                      ],
                     ]),
                   ),
-                  const SizedBox(height: 12),
-                  _Section(
-                    title: l.facilitiesOpeningHours,
-                    child: f.hours == null
-                        ? Text(l.facilitiesHoursNotAvailable,
-                            style: const TextStyle(color: FacColors.muted))
-                        : Column(children: [
-                            for (final day in facilityWeekdays)
-                              _HoursRow(
-                                  day: day,
-                                  hours: f.hours![day],
-                                  today: f.status.today == day),
-                          ]),
-                  ),
-                  if (f.description.trim().isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    _Section(
-                      title: l.facilitiesAbout,
-                      child: Text(f.description,
-                          style: const TextStyle(
-                              fontSize: 14.5,
-                              height: 1.45,
-                              color: FacColors.body)),
-                    ),
-                  ],
-                ]),
-              ),
-            ),
+                )),
           ),
         ]),
       ),

@@ -3,6 +3,7 @@
 import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/network/keep_fresh.dart';
 import '../../core/widgets/motion.dart';
 import 'peer_repository.dart';
 import 'peer_ui.dart';
@@ -38,14 +39,33 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
   bool busy = false;
 
   Future<(List<PeerSlot>, List<PeerInboxItem>)> _fetch() async {
+    // Requests give "Booked by Amina M." / "Request from Peter K." labels.
+    final labels = widget.repo.requests().catchError((_) => <PeerInboxItem>[]);
     final slots =
         await widget.repo.slots(day, day.add(const Duration(days: 1)));
-    // Requests give "Booked by Amina M." / "Request from Peter K." labels.
-    List<PeerInboxItem> requests = const [];
+    return (slots, await labels);
+  }
+
+  /// The chosen day as last loaded, until its present slots are here.
+  (List<PeerSlot>, List<PeerInboxItem>)? get _saved {
+    final slots = widget.repo.savedSlots(day, day.add(const Duration(days: 1)));
+    return slots == null
+        ? null
+        : (slots, widget.repo.recentRequests ?? const []);
+  }
+
+  /// Slots booked meanwhile change on the open page; a failure leaves it.
+  Future<void> _refresh() async {
+    if (busy) return;
+    final asked = day;
     try {
-      requests = await widget.repo.requests();
-    } catch (_) {}
-    return (slots, requests);
+      final data = await _fetch();
+      if (mounted && !busy && asked == day) {
+        setState(() {
+          _load = peerFresh(data);
+        });
+      }
+    } catch (_) {/* the next time */}
   }
 
   void _reload() => setState(() {
@@ -119,8 +139,9 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      ListView(padding: peerTabEnd(context), children: [
+  Widget build(BuildContext context) => KeepFresh(
+      refresh: _refresh,
+      child: ListView(padding: peerTabEnd(context), children: [
         PeerHeader(
             title: 'Schedule & Availability',
             subtitle: 'Manage your support slots and availability',
@@ -140,13 +161,17 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
         Appear(index: 1, child: _dateHeader()),
         _weekStrip(),
         PeerLoader<(List<PeerSlot>, List<PeerInboxItem>)>(
+            // One day's slots never show under another day.
+            key: ValueKey(day),
             future: _load,
+            keepShown: true,
+            last: _saved,
             onRetry: _reload,
             // Keyed by mode, so the other one's sections come in as new.
             builder: (data) => KeyedSubtree(
                 key: ValueKey(mode),
                 child: mode == 0 ? _createBody(data.$1) : _scheduleBody(data))),
-      ]);
+      ]));
 
   Widget _dateHeader() => Padding(
       padding: const EdgeInsets.fromLTRB(18, 20, 18, 12),

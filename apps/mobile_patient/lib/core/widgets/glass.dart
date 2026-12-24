@@ -2,7 +2,7 @@
 
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
@@ -12,8 +12,9 @@ import '../theme/patient_glass.dart';
 
 /// Frosted glass from the approved premium layer (2026-12-22): tinted glass
 /// the beadwork ring shows through, a bright sheen at the top, a hairline
-/// and a soft lift. Live blur ([live]) only where it pays (the bottom bar);
-/// tinted glass everywhere else costs nothing to scroll on a low-end phone.
+/// and a soft lift. No live blur anywhere: a blur is worked out again for
+/// every frame of a scroll or an animation (product owner, 2026-12-24:
+/// "super heavy optimization").
 class GlassCard extends StatelessWidget {
   const GlassCard({
     super.key,
@@ -22,7 +23,6 @@ class GlassCard extends StatelessWidget {
     this.radius = 18,
     this.onTap,
     this.hero = false,
-    this.live = false,
     this.tint,
   });
 
@@ -36,17 +36,8 @@ class GlassCard extends StatelessWidget {
   /// The greeting card: a stronger mint tint.
   final bool hero;
 
-  /// Blurs what is behind (the bottom bar).
-  final bool live;
-
   /// A coloured glass instead of the white one (an information note).
   final Color? tint;
-
-  /// The frosted blur, slightly saturated so greens stay alive.
-  static final blur = ImageFilter.compose(
-    outer: const ColorFilter.matrix(_saturate140),
-    inner: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-  );
 
   @override
   Widget build(BuildContext context) {
@@ -73,11 +64,6 @@ class GlassCard extends StatelessWidget {
                   onTap: onTap,
                   child: Padding(padding: padding, child: child))),
     );
-    if (live) {
-      card = ClipRRect(
-          borderRadius: shape,
-          child: BackdropFilter(filter: blur, child: card));
-    }
     card = CustomPaint(painter: _Lift(radius, g.shadow), child: card);
     return onTap == null ? card : Pressable(child: card);
   }
@@ -92,29 +78,98 @@ class _Lift extends CustomPainter {
   final double radius;
   final Color color;
 
-  static const _offset = Offset(0, 8);
-  static final _sigma = Shadow.convertRadiusToSigma(24);
-
   @override
   void paint(Canvas canvas, Size size) {
-    final card =
-        RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius));
-    canvas
-      ..save()
-      ..clipPath(Path()
-        ..fillType = PathFillType.evenOdd
-        ..addRect((Offset.zero & size).inflate(_sigma * 3 + _offset.dy))
-        ..addRRect(card))
-      ..drawRRect(
-          card.shift(_offset),
-          Paint()
-            ..color = color
-            ..maskFilter = MaskFilter.blur(BlurStyle.normal, _sigma))
-      ..restore();
+    if (color.a == 0 || size.isEmpty) return;
+    const reach = _LiftPicture.reach, drop = _LiftPicture.drop;
+    // Past its corners a shadow is the same all along an edge, so one picture
+    // stretches to every larger card. Smaller cards have their own.
+    const most = 2 * _LiftPicture.corner + 1;
+    final w = math.min(size.width, most).roundToDouble();
+    final h = math.min(size.height, most).roundToDouble();
+    final image = _LiftPicture.of(w, h, radius, color);
+    final sx = image.width / (w + 2 * reach);
+    final sy = image.height / (h + 2 * reach);
+    final cx = math.min(_LiftPicture.corner, size.width / 2);
+    final cy = math.min(_LiftPicture.corner, size.height / 2);
+    // Where the pieces meet, on the card and in the picture.
+    final toX = [-reach, cx, size.width - cx, size.width + reach];
+    final toY = [
+      drop - reach,
+      cy,
+      size.height - cy,
+      size.height + drop + reach
+    ];
+    final fromX = [0.0, reach + cx, w + reach - cx, w + 2 * reach];
+    final fromY = [
+      0.0,
+      reach - drop + cy,
+      h + reach - drop - cy,
+      h + 2 * reach
+    ];
+    final paint = Paint()..filterQuality = FilterQuality.low;
+    for (var row = 0; row < 3; row++) {
+      for (var column = 0; column < 3; column++) {
+        // Under the card itself there is no shadow.
+        if (row == 1 && column == 1) continue;
+        final to =
+            Rect.fromLTRB(toX[column], toY[row], toX[column + 1], toY[row + 1]);
+        if (to.isEmpty) continue;
+        canvas.drawImageRect(
+            image,
+            Rect.fromLTRB(fromX[column] * sx, fromY[row] * sy,
+                fromX[column + 1] * sx, fromY[row + 1] * sy),
+            to,
+            paint);
+      }
+    }
   }
 
   @override
   bool shouldRepaint(_Lift old) => old.radius != radius || old.color != color;
+}
+
+/// The lift drawn once and kept, with the card already cut out of it. A blur
+/// behind every card, worked out again for every frame, was the largest cost
+/// of scrolling and animating.
+abstract final class _LiftPicture {
+  static const drop = 8.0;
+  static final _sigma = Shadow.convertRadiusToSigma(24);
+
+  /// How far the shadow is seen past the card: beyond two sigma it is fainter
+  /// than one step of colour.
+  static const reach = 30.0;
+
+  /// From here inwards an edge no longer feels its corner.
+  static const corner = 44.0;
+
+  static final _kept = <(double, double, double, int), ui.Image>{};
+  static const _most = 32;
+
+  static ui.Image of(double w, double h, double radius, Color color) {
+    final key = (w, h, radius, color.toARGB32());
+    final kept = _kept.remove(key);
+    if (kept != null) return _kept[key] = kept;
+    if (_kept.length >= _most) _kept.remove(_kept.keys.first)!.dispose();
+    final density = math.min(2.0,
+        ui.PlatformDispatcher.instance.implicitView?.devicePixelRatio ?? 1);
+    final card = RRect.fromRectAndRadius(
+        Rect.fromLTWH(reach, reach - drop, w, h), Radius.circular(radius));
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder)
+      ..scale(density)
+      ..drawRRect(
+          card.shift(const Offset(0, drop)),
+          Paint()
+            ..color = color
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, _sigma))
+      ..drawRRect(card, Paint()..blendMode = BlendMode.clear);
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(
+        ((w + 2 * reach) * density).ceil(), ((h + 2 * reach) * density).ceil());
+    picture.dispose();
+    return _kept[key] = image;
+  }
 }
 
 /// Presses its child in a little while a finger is down, with a light
@@ -161,7 +216,9 @@ class _PressableState extends State<Pressable> {
         scale: _down && !still ? widget.scale : 1,
         duration: Duration(milliseconds: _down ? 90 : 160),
         curve: Curves.easeOut,
-        child: widget.child,
+        // No filterQuality: it draws through an extra picture filter, which
+        // froze the very first press while the phone prepared it.
+        child: RepaintBoundary(child: widget.child),
       ),
     );
   }
@@ -241,11 +298,3 @@ class _RingPainter extends CustomPainter {
   @override
   bool shouldRepaint(_RingPainter old) => old.t != t || old.color != color;
 }
-
-// Saturation 1.4 (luminance weights 0.2126 / 0.7152 / 0.0722).
-const _saturate140 = <double>[
-  1.31496, -0.28608, -0.02888, 0, 0, //
-  -0.08504, 1.11392, -0.02888, 0, 0, //
-  -0.08504, -0.28608, 1.37112, 0, 0, //
-  0, 0, 0, 1, 0,
-];

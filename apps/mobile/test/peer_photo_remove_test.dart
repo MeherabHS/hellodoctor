@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hellodoctor_mobile/core/cache/saved_photos.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
 import 'package:hellodoctor_mobile/core/widgets/person_photo.dart';
 import 'package:hellodoctor_mobile/features/peer/peer_profile_photo.dart';
@@ -29,8 +30,8 @@ final _png = Uint8List.fromList(base64Decode(
 
 void main() {
   tearDown(() {
-    PersonPhotoCache.now = DateTime.now;
-    PersonPhotoCache.clear();
+    SavedPhotos.now = DateTime.now;
+    SavedPhotos.clear();
   });
 
   testWidgets('Remove photo is still offered after the cache expires',
@@ -41,8 +42,8 @@ void main() {
     final repo =
         PeerRepository(ApiClient(dio: dio, tokenStore: _MemoryStore()));
     PersonPhotoCache.put(ownPeerPhotoPath, _png);
-    final later = DateTime.now().add(const Duration(minutes: 11));
-    PersonPhotoCache.now = () => later;
+    final later = DateTime.now().add(const Duration(days: 2));
+    SavedPhotos.now = () => later;
 
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(

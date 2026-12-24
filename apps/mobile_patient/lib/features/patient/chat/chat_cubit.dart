@@ -99,7 +99,10 @@ enum MessageReceipt { sending, sent, read }
 /// refresh the same authoritative history while their threads are open.
 class ChatCubit extends Cubit<ChatState> {
   ChatCubit(this.repo, {required this.conversationId, this.myUserId})
-      : super(const ChatState());
+      : super(ChatState(
+            messages: repo.savedMessages(conversationId) ?? const [])) {
+    _fromPhone = state.messages.isNotEmpty;
+  }
   final ChatRepository repo;
   final String conversationId;
 
@@ -153,6 +156,17 @@ class ChatCubit extends Cubit<ChatState> {
     }
   }
 
+  /// The messages on screen are the ones kept from an earlier visit. The first
+  /// answer replaces them: more than one page may have come in since, and
+  /// catching up from the last one kept could leave a gap for good.
+  bool _fromPhone = false;
+
+  List<ChatMessageDto> _shown(List<ChatMessageDto> fetched) {
+    final replace = _fromPhone;
+    _fromPhone = false;
+    return replace ? merge(const [], fetched) : merge(state.messages, fetched);
+  }
+
   void Function(bool succeeded)? onRefreshOutcome;
   bool _loadInFlight = false;
 
@@ -171,6 +185,7 @@ class ChatCubit extends Cubit<ChatState> {
 
   Future<void> loadOlder() async {
     if (state.loadingOlder || !state.hasOlder || state.messages.isEmpty) return;
+    if (_fromPhone) return;
     emit(state.copyWith(loadingOlder: true));
     try {
       final older =
@@ -195,7 +210,9 @@ class ChatCubit extends Cubit<ChatState> {
 
   Future<List<ChatMessageDto>> refreshMessages() async {
     final source = repo;
-    if (state.messages.isEmpty) return source.messages(conversationId);
+    if (state.messages.isEmpty || _fromPhone) {
+      return source.messages(conversationId);
+    }
     final result = <ChatMessageDto>[];
     var after = state.messages.last;
     // Catch up incrementally; older pages stay in memory and are never redownloaded by a tick.
@@ -218,12 +235,12 @@ class ChatCubit extends Cubit<ChatState> {
       final messages = await refreshMessages();
       onRefreshOutcome?.call(true);
       if (isClosed) return;
+      final first = state.messages.isEmpty || _fromPhone;
       emit(state.copyWith(
           loading: false,
           error: null,
-          messages: merge(state.messages, messages),
-          hasOlder:
-              state.messages.isEmpty ? messages.length == 50 : state.hasOlder));
+          messages: _shown(messages),
+          hasOlder: first ? messages.length == 50 : state.hasOlder));
       _afterRefresh(messages);
     } catch (e) {
       onRefreshOutcome?.call(false);
@@ -248,10 +265,10 @@ class ChatCubit extends Cubit<ChatState> {
       final messages = await refreshMessages();
       onRefreshOutcome?.call(true);
       if (isClosed) return;
+      final first = state.messages.isEmpty || _fromPhone;
       emit(state.copyWith(
-          messages: merge(state.messages, messages),
-          hasOlder:
-              state.messages.isEmpty ? messages.length == 50 : state.hasOlder));
+          messages: _shown(messages),
+          hasOlder: first ? messages.length == 50 : state.hasOlder));
       _afterRefresh(messages);
     } catch (_) {
       onRefreshOutcome?.call(false);

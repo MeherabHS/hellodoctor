@@ -9,12 +9,18 @@ Widget _app(Widget child, {bool still = false}) => MaterialApp(
         data: MediaQueryData(disableAnimations: still),
         child: Scaffold(body: Center(child: child))));
 
-double _opacity(WidgetTester tester, String text) => tester
-    .widget<FadeTransition>(find
-        .ancestor(of: find.text(text), matching: find.byType(FadeTransition))
+/// How far below its place the entrance still holds [text]: 0 once it rests.
+double _below(WidgetTester tester, String text) => tester
+    .widget<Transform>(find
+        .descendant(
+            of: find
+                .ancestor(of: find.text(text), matching: find.byType(Appear))
+                .first,
+            matching: find.byType(Transform))
         .first)
-    .opacity
-    .value;
+    .transform
+    .getTranslation()
+    .y;
 
 void main() {
   testWidgets('content is there from the first frame and ends in place',
@@ -22,8 +28,29 @@ void main() {
     await tester.pumpWidget(
         _app(const Appear(index: 3, child: Text('Card', key: Key('card')))));
     expect(find.text('Card'), findsOneWidget);
+    // Never see-through: a fade showed an empty page first.
+    expect(
+        find.descendant(
+            of: find.byType(Appear),
+            matching: find.byWidgetPredicate((w) =>
+                w is FadeTransition || w is Opacity || w is AnimatedOpacity)),
+        findsNothing);
+    expect(_below(tester, 'Card'), 16);
     await tester.pumpAndSettle();
-    expect(_opacity(tester, 'Card'), 1);
+    expect(_below(tester, 'Card'), 0);
+  });
+
+  testWidgets('a list starts together and settles in order', (tester) async {
+    await tester.pumpWidget(_app(const Column(children: [
+      Appear(child: Text('first')),
+      Appear(index: 4, child: Text('fifth')),
+    ])));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_below(tester, 'first'), greaterThan(0));
+    expect(_below(tester, 'first'), lessThan(_below(tester, 'fifth')));
+    expect(_below(tester, 'fifth'), lessThan(16));
+    await tester.pumpAndSettle();
+    expect(_below(tester, 'fifth'), 0);
   });
 
   testWidgets('a refresh does not replay the entrance', (tester) async {
@@ -31,7 +58,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pumpWidget(_app(const Appear(child: Text('Card'))));
     await tester.pump();
-    expect(_opacity(tester, 'Card'), 1);
+    expect(_below(tester, 'Card'), 0);
   });
 
   testWidgets('scrolling back up does not replay the entrance', (tester) async {
@@ -50,7 +77,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     expect(find.text('Row 0'), findsOneWidget);
-    expect(_opacity(tester, 'Row 0'), 1);
+    expect(_below(tester, 'Row 0'), 0);
     await finger.up();
     await tester.pumpAndSettle();
   });
@@ -66,7 +93,7 @@ void main() {
           Pressable(
               child: TextButton(onPressed: () {}, child: const Text('Go'))),
         ])));
-    expect(_opacity(tester, 'Card'), 1);
+    expect(_below(tester, 'Card'), 0);
     expect(tester.hasRunningAnimations, isFalse);
   });
 

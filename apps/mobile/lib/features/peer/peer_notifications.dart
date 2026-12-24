@@ -3,6 +3,7 @@
 import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/network/keep_fresh.dart';
 import '../../core/widgets/motion.dart';
 import '../notifications/notification_models.dart';
 import '../notifications/notification_repository.dart';
@@ -27,13 +28,31 @@ class _PeerNotificationsPageState extends State<PeerNotificationsPage> {
   final _read = <String>{};
 
   Future<(List<NotificationDto>, List<PeerInboxItem>)> _fetch() async {
-    final items = await widget.notifications.list(limit: 50);
     // Used to show Decline / View Request only while a request is pending.
-    List<PeerInboxItem> requests = const [];
+    final requests =
+        widget.repo.requests().catchError((_) => <PeerInboxItem>[]);
+    final items = await widget.notifications.list(limit: 50);
+    return (items, await requests);
+  }
+
+  /// The notices as last seen, until the present ones are here.
+  (List<NotificationDto>, List<PeerInboxItem>)? get _saved {
+    final items = widget.notifications.savedList;
+    return items == null
+        ? null
+        : (items, widget.repo.recentRequests ?? const []);
+  }
+
+  /// New notices appear on the open page; a failure leaves it as it is.
+  Future<void> _refresh() async {
     try {
-      requests = await widget.repo.requests();
-    } catch (_) {}
-    return (items, requests);
+      final data = await _fetch();
+      if (mounted) {
+        setState(() {
+          _load = peerFresh(data);
+        });
+      }
+    } catch (_) {/* the next time */}
   }
 
   void _reload() => setState(() {
@@ -104,111 +123,124 @@ class _PeerNotificationsPageState extends State<PeerNotificationsPage> {
   Widget build(BuildContext context) => Scaffold(
       backgroundColor: context.care.surface,
       body: SafeArea(
-          child: RefreshIndicator(
-              onRefresh: () async {
-                _reload();
-                await _load;
-              },
-              child: ListView(
-                  padding: const EdgeInsets.only(bottom: 24),
-                  children: [
-                    PeerHeader(
-                        title: 'Notifications',
-                        subtitle:
-                            'Updates on your requests, sessions and messages',
-                        onBack: () => Navigator.of(context).maybePop()),
-                    PeerLoader<(List<NotificationDto>, List<PeerInboxItem>)>(
-                        future: _load,
-                        onRetry: _reload,
-                        firstLoad: const Skeleton(
-                            height: 108,
-                            radius: 20,
-                            padding: EdgeInsets.fromLTRB(14, 14, 14, 0)),
-                        builder: (data) {
-                          final (items, requests) = data;
-                          if (items.isEmpty) {
-                            return const Appear(
-                                child: Padding(
-                                    padding: EdgeInsets.only(top: 90),
-                                    child: PeerEmptyState(
-                                        asset:
-                                            'assets/peer/empty_notifications.webp',
-                                        title: 'No notifications yet',
-                                        body:
-                                            'You\'ll see updates here for your support requests, sessions and messages.')));
-                          }
-                          final groups = <String, List<NotificationDto>>{};
-                          for (final n in items) {
-                            final label = peerDayLabel(n.createdAt.toLocal());
-                            groups
-                                .putIfAbsent(
-                                    label == 'Today' || label == 'Yesterday'
-                                        ? label
-                                        : 'Earlier',
-                                    () => [])
-                                .add(n);
-                          }
-                          // Headings and cards come in as one list.
-                          var row = 0;
-                          return Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                for (final g in groups.entries) ...[
-                                  Appear(
-                                      key: ValueKey(g.key),
-                                      index: row++,
-                                      child: Padding(
-                                          padding: const EdgeInsets.fromLTRB(
-                                              18, 14, 18, 10),
-                                          child: Row(children: [
-                                            Text(g.key,
-                                                style: TextStyle(
-                                                    fontSize: 19,
-                                                    fontWeight: FontWeight.w800,
-                                                    color: context.care.grey)),
-                                            const SizedBox(width: 10),
-                                            Container(
-                                                constraints:
-                                                    const BoxConstraints(
-                                                        minWidth: 28),
-                                                height: 28,
-                                                alignment: Alignment.center,
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                        horizontal: 8),
-                                                decoration: BoxDecoration(
-                                                    color:
-                                                        context.care.peerGreen,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            14)),
-                                                child: Text('${g.value.length}',
-                                                    style: const TextStyle(
-                                                        color: Colors.white,
+          child: KeepFresh(
+              refresh: _refresh,
+              child: RefreshIndicator(
+                  onRefresh: () async {
+                    _reload();
+                    await _load;
+                  },
+                  child: ListView(
+                      padding: const EdgeInsets.only(bottom: 24),
+                      children: [
+                        PeerHeader(
+                            title: 'Notifications',
+                            subtitle:
+                                'Updates on your requests, sessions and messages',
+                            onBack: () => Navigator.of(context).maybePop()),
+                        PeerLoader<
+                                (List<NotificationDto>, List<PeerInboxItem>)>(
+                            future: _load,
+                            keepShown: true,
+                            last: _saved,
+                            onRetry: _reload,
+                            firstLoad: const Skeleton(
+                                height: 108,
+                                radius: 20,
+                                padding: EdgeInsets.fromLTRB(14, 14, 14, 0)),
+                            builder: (data) {
+                              final (items, requests) = data;
+                              if (items.isEmpty) {
+                                return const Appear(
+                                    child: Padding(
+                                        padding: EdgeInsets.only(top: 90),
+                                        child: PeerEmptyState(
+                                            asset:
+                                                'assets/peer/empty_notifications.webp',
+                                            title: 'No notifications yet',
+                                            body:
+                                                'You\'ll see updates here for your support requests, sessions and messages.')));
+                              }
+                              final groups = <String, List<NotificationDto>>{};
+                              for (final n in items) {
+                                final label =
+                                    peerDayLabel(n.createdAt.toLocal());
+                                groups
+                                    .putIfAbsent(
+                                        label == 'Today' || label == 'Yesterday'
+                                            ? label
+                                            : 'Earlier',
+                                        () => [])
+                                    .add(n);
+                              }
+                              // Headings and cards come in as one list.
+                              var row = 0;
+                              return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    for (final g in groups.entries) ...[
+                                      Appear(
+                                          key: ValueKey(g.key),
+                                          index: row++,
+                                          child: Padding(
+                                              padding:
+                                                  const EdgeInsets.fromLTRB(
+                                                      18, 14, 18, 10),
+                                              child: Row(children: [
+                                                Text(g.key,
+                                                    style: TextStyle(
+                                                        fontSize: 19,
                                                         fontWeight:
-                                                            FontWeight.w800))),
-                                          ]))),
-                                  for (final n in g.value)
-                                    Appear(
-                                        key: ValueKey(n.id),
-                                        index: row++,
-                                        child: Padding(
-                                            padding: const EdgeInsets.fromLTRB(
-                                                14, 0, 14, 12),
-                                            child: _NoticeCard(
-                                                notice: n,
-                                                unread: !n.isRead &&
-                                                    !_read.contains(n.id),
-                                                pendingRequest:
-                                                    _pending(n, requests),
-                                                onOpen: () =>
-                                                    _open(n, requests),
-                                                onDecline: (r) =>
-                                                    _decline(n, r)))),
-                                ],
-                              ]);
-                        }),
-                  ]))));
+                                                            FontWeight.w800,
+                                                        color:
+                                                            context.care.grey)),
+                                                const SizedBox(width: 10),
+                                                Container(
+                                                    constraints:
+                                                        const BoxConstraints(
+                                                            minWidth: 28),
+                                                    height: 28,
+                                                    alignment: Alignment.center,
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                        horizontal: 8),
+                                                    decoration: BoxDecoration(
+                                                        color: context
+                                                            .care.peerGreen,
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(14)),
+                                                    child: Text(
+                                                        '${g.value.length}',
+                                                        style: const TextStyle(
+                                                            color: Colors.white,
+                                                            fontWeight:
+                                                                FontWeight
+                                                                    .w800))),
+                                              ]))),
+                                      for (final n in g.value)
+                                        Appear(
+                                            key: ValueKey(n.id),
+                                            index: row++,
+                                            child: Padding(
+                                                padding:
+                                                    const EdgeInsets.fromLTRB(
+                                                        14, 0, 14, 12),
+                                                child: _NoticeCard(
+                                                    notice: n,
+                                                    unread: !n.isRead &&
+                                                        !_read.contains(n.id),
+                                                    pendingRequest:
+                                                        _pending(n, requests),
+                                                    onOpen: () =>
+                                                        _open(n, requests),
+                                                    onDecline: (r) =>
+                                                        _decline(n, r)))),
+                                    ],
+                                  ]);
+                            }),
+                      ])))));
 }
 
 class _NoticeCard extends StatelessWidget {

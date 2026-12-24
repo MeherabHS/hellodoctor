@@ -13,6 +13,7 @@ class MainActivity : FlutterActivity() {
     // including release) — not an oversight or a debug-only carve-out.
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SmoothScreen.request(this)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

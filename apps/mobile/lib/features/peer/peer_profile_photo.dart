@@ -122,7 +122,7 @@ class _PeerProfilePhotoPickerState extends State<PeerProfilePhotoPicker> {
   }
 
   void _open() {
-    final hasPhoto = PersonPhotoCache.lastKnown(ownPeerPhotoPath) != null;
+    final hasPhoto = PersonPhotoCache.peek(ownPeerPhotoPath) != null;
     showModalBottomSheet<void>(
         context: context,
         builder: (sheet) => SafeArea(

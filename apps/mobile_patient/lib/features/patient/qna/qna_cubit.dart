@@ -55,8 +55,22 @@ class QnaCubit extends Cubit<QnaState> {
   /// Whose questions are shown, and who a new question goes to.
   final QnaChannel channel;
 
-  Future<void> load() async {
-    emit(state.copyWith(loading: true, error: null));
+  /// [quiet]: brings the cards on screen up to date; a failure leaves them.
+  Future<void> load({bool quiet = false}) async {
+    if (quiet && (state.loading || state.submitting)) return;
+    if (quiet && state.error == null) {
+      try {
+        final questions = await repo.feed(channel: channel);
+        if (!isClosed && !state.submitting) {
+          emit(state.copyWith(questions: questions));
+        }
+      } catch (_) {/* the next time */}
+      return;
+    }
+    emit(state.copyWith(
+        loading: true,
+        error: null,
+        questions: state.questions.isEmpty ? repo.savedFeed(channel) : null));
     try {
       final questions = await repo.feed(channel: channel);
       if (isClosed) return;

@@ -3,7 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile_patient/core/theme/page_transitions.dart';
 import 'package:hellodoctor_mobile_patient/core/theme/tokens.dart';
 
-/// Screen changes finish in about 0.2 s instead of Flutter's 800 ms default.
+/// On Android the new screen replaces the old one in one frame: fading them
+/// over each other showed both, and made the phone draw two screens at once.
 void main() {
   test('Android uses the fast transition', () {
     final builders = PatientTokens.theme().pageTransitionsTheme.builders;
@@ -18,7 +19,7 @@ void main() {
     );
   });
 
-  testWidgets('opening and closing a screen each settle in under 0.3 s',
+  testWidgets('opening and closing never show two screens at once',
       (tester) async {
     final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
@@ -29,32 +30,22 @@ void main() {
       ),
     );
 
-    /// Fake time from now until no animation is left running.
-    Future<Duration> settle() async {
-      final start = tester.binding.clock.now();
-      await tester.pumpAndSettle(const Duration(milliseconds: 10));
-      return tester.binding.clock.now().difference(start);
-    }
-
     navigator.currentState!.push(
       MaterialPageRoute<void>(builder: (_) => const Text('Next')),
     );
-    final opening = await settle();
+    // The very first frame is the new screen alone, with nothing moving.
+    await tester.pump();
     expect(find.text('Next'), findsOneWidget);
+    expect(find.text('Home'), findsNothing);
+    expect(tester.hasRunningAnimations, isFalse);
     final route = ModalRoute.of(tester.element(find.text('Next')))!;
-    expect(route.transitionDuration, const Duration(milliseconds: 220));
-    expect(
-      route.reverseTransitionDuration,
-      const Duration(milliseconds: 180),
-    );
-    expect(opening, greaterThanOrEqualTo(const Duration(milliseconds: 200)));
-    expect(opening, lessThan(const Duration(milliseconds: 300)));
+    expect(route.transitionDuration, Duration.zero);
+    expect(route.reverseTransitionDuration, Duration.zero);
 
     navigator.currentState!.pop();
-    final closing = await settle();
+    await tester.pump();
     expect(find.text('Next'), findsNothing);
     expect(find.text('Home'), findsOneWidget);
-    expect(closing, greaterThanOrEqualTo(const Duration(milliseconds: 160)));
-    expect(closing, lessThan(const Duration(milliseconds: 300)));
+    expect(tester.hasRunningAnimations, isFalse);
   });
 }

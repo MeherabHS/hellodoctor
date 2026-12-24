@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../core/cache/saved_photos.dart';
 import '../../core/network/api_client.dart';
 import '../../core/time/kenya_time.dart';
 import '../../core/network/connectivity_service.dart';
@@ -253,10 +254,15 @@ class DoctorCubit extends Cubit<DoctorState> {
 
   /// Q&A refresh must not depend on unrelated queue requests. In
   /// particular, a concurrent-answer conflict needs authoritative Q&A data.
-  Future<void> refreshQuestions() async {
+  /// [quiet]: brings the open page up to date without saying so; a failure
+  /// leaves it as it is.
+  Future<void> refreshQuestions({bool quiet = false}) async {
     if (isClosed || _questionsInFlight) return;
+    if (quiet && (state.questions.isEmpty || state.error != null)) {
+      quiet = false;
+    }
     _questionsInFlight = true;
-    emit(state.copyWith(refreshing: true, error: null));
+    if (!quiet) emit(state.copyWith(refreshing: true, error: null));
     try {
       final questions = await repo.questions();
       if (!isClosed) {
@@ -269,7 +275,7 @@ class DoctorCubit extends Cubit<DoctorState> {
             lastUpdatedAt: DateTime.now().toUtc()));
       }
     } catch (error) {
-      if (!isClosed) {
+      if (!isClosed && !quiet) {
         emit(state.copyWith(
             loading: false,
             refreshing: false,
@@ -385,14 +391,20 @@ class DoctorCubit extends Cubit<DoctorState> {
     return fallback;
   }
 
+  /// The signed-in doctor's own photo in [SavedPhotos].
+  static const ownPhotoKey = '/doctor/profile/photo';
+
   /// Loads (or reloads, e.g. after an upload/removal) the caller's own
   /// photo bytes. Silently leaves [DoctorState.photoBytes] at whatever it
   /// already was on failure — a transient failure to *load* the current
   /// avatar is not worth surfacing as a blocking error.
   Future<void> loadPhoto() async {
-    emit(state.copyWith(photoLoading: true));
+    final saved = SavedPhotos.peek(ownPhotoKey);
+    emit(saved == null
+        ? state.copyWith(photoLoading: true)
+        : state.copyWith(photoLoading: false, photoBytes: saved));
     try {
-      final bytes = await repo.fetchPhotoBytes();
+      final bytes = await SavedPhotos.load(ownPhotoKey, repo.fetchPhotoBytes);
       if (isClosed) return;
       emit(state.copyWith(photoLoading: false, photoBytes: bytes));
     } catch (_) {
@@ -410,6 +422,7 @@ class DoctorCubit extends Cubit<DoctorState> {
     try {
       await repo.uploadPhoto(bytes: bytes, mimeType: mimeType);
       final refreshed = await repo.fetchPhotoBytes();
+      SavedPhotos.put(ownPhotoKey, refreshed);
       if (isClosed) return true;
       emit(state.copyWith(photoSaving: false, photoBytes: refreshed));
       return true;
@@ -426,6 +439,7 @@ class DoctorCubit extends Cubit<DoctorState> {
     emit(state.copyWith(photoSaving: true, photoError: null));
     try {
       await repo.deletePhoto();
+      SavedPhotos.put(ownPhotoKey, null);
       if (isClosed) return true;
       emit(state.copyWith(photoSaving: false, photoBytes: null));
       return true;

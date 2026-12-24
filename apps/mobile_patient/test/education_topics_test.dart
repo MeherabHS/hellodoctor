@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -346,9 +347,115 @@ void main() {
       final feed = EduFeedController(repo);
       final loading = feed.load(language: 'en');
       feed.dispose();
-      repo.done.complete(const BlogPage([], null));
+      repo.done.complete(const []);
       await loading; // throws on the old controller
       expect(feed.loading, isFalse);
+    });
+
+    // 2026-12-24: a list opened again showed an empty page with a loading
+    // circle every time.
+    testWidgets('a list opened again shows the last one while it refreshes',
+        (tester) async {
+      const video = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+      List<Map<String, dynamic>> page(String title) =>
+          [_admin(id1, title, video: video)];
+      final repo = _SlowRepo();
+      Future<void> open(Object visit, {String language = 'en'}) =>
+          tester.pumpWidget(_host(
+              Scaffold(
+                  body: SingleChildScrollView(
+                      child: EduTabFeed(
+                          key: ValueKey(visit),
+                          kind: EduTabKind.videos,
+                          repo: repo))),
+              language: language));
+
+      await open(1);
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      repo.done.complete(page('First'));
+      await tester.pumpAndSettle();
+      expect(find.text('First'), findsOneWidget);
+
+      // Opened again: there at once, then replaced by the new answer.
+      repo.done = Completer();
+      await open(2);
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('First'), findsOneWidget);
+      repo.done.complete(page('Second'));
+      await tester.pumpAndSettle();
+      expect(find.text('First'), findsNothing);
+      expect(find.text('Second'), findsOneWidget);
+
+      // The refresh fails: the last list stays, and the page says so.
+      repo.done = Completer();
+      await open(3);
+      await tester.pump();
+      repo.done.completeError(const ApiException(503, 'Service unavailable'));
+      await tester.pumpAndSettle();
+      expect(find.text('Second'), findsOneWidget);
+      expect(find.byKey(const ValueKey('edu-quizzes-partial')), findsOneWidget);
+
+      // Each language has its own list.
+      repo.done = Completer();
+      await open(4, language: 'sw');
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Second'), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      repo.done.complete(const []);
+      await tester.pumpAndSettle();
+      // Taken off the server: gone on the next visit, not kept for ever.
+      repo.done = Completer();
+      await open(5, language: 'sw');
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(EduEmptyCard), findsOneWidget);
+      repo.done.complete(const []);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets(
+        'a topic opened again shows its last articles; a failed '
+        'refresh says so', (tester) async {
+      final repo = _SlowRepo();
+      Future<void> open(int visit) => tester.pumpWidget(_host(TopicArticlesPage(
+          key: ValueKey(visit),
+          topic: EducationTopic.values.first,
+          repo: repo,
+          nav: _nav)));
+      await open(1);
+      repo.done.complete([_admin(id1, 'Kept')]);
+      await tester.pumpAndSettle();
+      expect(find.text('Kept'), findsOneWidget);
+      expect(find.byKey(const ValueKey('edu-topic-stale')), findsNothing);
+
+      repo.done = Completer();
+      await open(2);
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('Kept'), findsOneWidget);
+      repo.done.completeError(const ApiException(503, 'Service unavailable'));
+      await tester.pumpAndSettle();
+      expect(find.text('Kept'), findsOneWidget);
+      expect(find.byKey(const ValueKey('edu-topic-stale')), findsOneWidget);
+    });
+
+    testWidgets('Quizzes never says there are none while one half still loads',
+        (tester) async {
+      final repo = _HalfRepo([
+        BlogArticleDto.fromJson(_admin(id1, 'No quiz')),
+      ]);
+      await tester.pumpWidget(_host(Scaffold(
+          body: SingleChildScrollView(
+              child: EduTabFeed(kind: EduTabKind.quizzes, repo: repo)))));
+      await tester.pump();
+      expect(find.text('No quizzes yet'), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      repo.quizzesDone.complete(const BlogPage([], null));
+      await tester.pumpAndSettle();
+      expect(find.text('No quizzes yet'), findsOneWidget);
     });
 
     testWidgets('Audio shows its empty state', (tester) async {
@@ -356,6 +463,37 @@ void main() {
           const Scaffold(body: SingleChildScrollView(child: EduAudioEmpty()))));
       expect(find.text('No audio yet'), findsOneWidget);
     });
+  });
+
+  testWidgets('an empty card keeps its picture\'s exact space from the start',
+      (tester) async {
+    final assets = {
+      for (final t in EducationTopic.values) t.emptyAsset,
+      for (final tab in ['videos', 'quizzes', 'audio'])
+        'assets/education/tab_empty_$tab.webp',
+    };
+    expect(EduEmptyCard.artRatios.keys.toSet(), assets);
+    for (final asset in assets) {
+      final size = await tester.runAsync(() async {
+        final bytes = File(asset).readAsBytesSync();
+        final image = await decodeImageFromList(bytes);
+        return Size(image.width.toDouble(), image.height.toDouble());
+      });
+      expect(EduEmptyCard.artRatios[asset], size!.aspectRatio, reason: asset);
+    }
+    // Before the picture is unpacked the words already have their place.
+    await tester.pumpWidget(_host(Scaffold(
+        body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+                width: 400,
+                child: EduEmptyCard(
+                    asset: assets.first,
+                    color: Colors.white,
+                    title: 'Nothing yet',
+                    body: 'Soon'))))));
+    expect(tester.getTopLeft(find.text('Nothing yet')).dy,
+        closeTo(400 / EduEmptyCard.artRatios[assets.first]! + 8, .5));
   });
 
   test('EduColors are the sampled reference colours', () {
@@ -368,9 +506,32 @@ final List<int> _tinyPng = base64Decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY'
     '42YAAAAASUVORK5CYII=');
 
-class _SlowRepo extends _Repo {
-  _SlowRepo() : super(const []);
-  final done = Completer<BlogPage>();
+/// The real repository on a server that answers when told to.
+class _SlowRepo extends BlogsRepository {
+  _SlowRepo() : super(_SlowApi());
+  Completer<List<Map<String, dynamic>>> get done => (api as _SlowApi).done;
+  set done(Completer<List<Map<String, dynamic>>> next) =>
+      (api as _SlowApi).done = next;
+}
+
+class _SlowApi extends ApiClient {
+  _SlowApi()
+      : super(
+            dio: Dio(BaseOptions(baseUrl: 'http://127.0.0.1:1/api/v1')),
+            tokenStore: _Tokens());
+  var done = Completer<List<Map<String, dynamic>>>();
+  @override
+  Future<Response<dynamic>> get(String path,
+          {Map<String, dynamic>? query}) async =>
+      Response(
+          requestOptions: RequestOptions(path: path),
+          data: {'data': await done.future, 'next_cursor': null});
+}
+
+/// Articles answer at once; standalone quizzes only when told to.
+class _HalfRepo extends _Repo {
+  _HalfRepo(super.rows);
+  final quizzesDone = Completer<BlogPage>();
   @override
   Future<BlogPage> discover(
           {String search = '',
@@ -380,5 +541,7 @@ class _SlowRepo extends _Repo {
           String? topic,
           bool videos = false,
           bool standaloneQuizzes = false}) =>
-      done.future;
+      standaloneQuizzes
+          ? quizzesDone.future
+          : super.discover(language: language, topic: topic, videos: videos);
 }

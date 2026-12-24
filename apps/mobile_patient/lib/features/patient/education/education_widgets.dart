@@ -110,6 +110,20 @@ class EduEmptyCard extends StatelessWidget {
 
   /// Fixed height for small interim artwork; null = full card width.
   final double? artHeight;
+
+  /// Width over height of each full-width picture. Its space is kept before
+  /// it is unpacked, so the words under it never jump down.
+  static const artRatios = {
+    'assets/education/tab_empty_videos.webp': 862 / 406,
+    'assets/education/tab_empty_quizzes.webp': 862 / 406,
+    'assets/education/tab_empty_audio.webp': 862 / 412,
+    'assets/education/empty_condoms.webp': 872 / 403,
+    'assets/education/empty_hiv_basics.webp': 872 / 451,
+    'assets/education/empty_prep.webp': 872 / 447,
+    'assets/education/empty_relationships.webp': 872 / 448,
+    'assets/education/empty_srh.webp': 872 / 452,
+    'assets/education/empty_stigma.webp': 872 / 401,
+  };
   @override
   Widget build(BuildContext context) => Container(
         decoration: BoxDecoration(
@@ -121,19 +135,23 @@ class EduEmptyCard extends StatelessWidget {
         child: Column(children: [
           if (artHeight == null)
             // The crop's bottom rows are a slightly different tint from the
-            // card below; fade them so no seam shows.
-            ShaderMask(
-              blendMode: BlendMode.dstIn,
-              shaderCallback: (r) => const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.black, Colors.transparent],
-                  stops: [.86, 1]).createShader(r),
-              child: Image.asset(asset,
-                  width: double.infinity,
-                  fit: BoxFit.fitWidth,
-                  filterQuality: FilterQuality.medium,
-                  excludeFromSemantics: true),
+            // card below; the card's colour comes in over them so no seam
+            // shows (the same result as fading them, without a mask layer).
+            DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [color.withValues(alpha: 0), color],
+                      stops: const [.86, 1])),
+              child: AspectRatio(
+                aspectRatio: artRatios[asset] ?? 2.1,
+                child: Image.asset(asset,
+                    fit: BoxFit.fitWidth,
+                    filterQuality: FilterQuality.medium,
+                    excludeFromSemantics: true),
+              ),
             )
           else
             Padding(
@@ -183,7 +201,7 @@ class EduThumb extends StatefulWidget {
 }
 
 class _EduThumbState extends State<EduThumb> {
-  Future<List<int>>? _bytes;
+  Future<Uint8List?>? _bytes;
   @override
   void initState() {
     super.initState();
@@ -202,20 +220,23 @@ class _EduThumbState extends State<EduThumb> {
     }
   }
 
-  Future<List<int>>? _load() =>
-      widget.article.hasCover ? widget.repo.cover(widget.article.id) : null;
+  Future<Uint8List?>? _load() => widget.article.hasCover
+      ? widget.repo.coverOnce(widget.article.id, widget.article.coverImageId!)
+      : null;
 
   @override
   Widget build(BuildContext context) {
     final fallback =
         AfyaArt(widget.fallback, width: widget.size, height: widget.size);
     if (_bytes == null) return fallback;
-    return FutureBuilder<List<int>>(
+    return FutureBuilder<Uint8List?>(
         future: _bytes,
+        initialData: widget.repo
+            .savedCover(widget.article.id, widget.article.coverImageId!),
         builder: (context, s) => s.hasData
             ? ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: Image.memory(Uint8List.fromList(s.data!),
+                child: Image.memory(s.data!,
                     width: widget.size,
                     height: widget.size,
                     fit: BoxFit.cover,
@@ -406,6 +427,8 @@ class EduFeedController extends ChangeNotifier {
 
   final items = <BlogArticleDto>[];
   BlogCursor? _next;
+
+  /// [loaded] is true once there is an answer to show, also an empty one.
   bool loading = false, failed = false, loaded = false;
   bool get hasMore => _next != null;
 
@@ -419,13 +442,64 @@ class EduFeedController extends ChangeNotifier {
     super.dispose();
   }
 
+  bool _refreshing = false;
+  int _round = 0;
+
+  /// The list as it is now, while it stays on screen: every page shown so far
+  /// is asked for again and replaced in one step. A failure changes nothing.
+  Future<void> refresh(String language) async {
+    if (loading || _refreshing) return;
+    if (!loaded) return load(language: language);
+    _refreshing = true;
+    final round = _round;
+    try {
+      final fresh = <BlogArticleDto>[];
+      BlogCursor? next;
+      do {
+        final page = await repo.discover(
+            language: language,
+            cursor: next,
+            limit: 50,
+            topic: topic,
+            videos: videos,
+            standaloneQuizzes: standaloneQuizzes);
+        fresh.addAll(page.items);
+        next = page.next;
+      } while (next != null && fresh.length < items.length);
+      // Loaded again meanwhile (another language, or the next page).
+      if (_disposed || round != _round) return;
+      items
+        ..clear()
+        ..addAll(fresh);
+      _next = next;
+      failed = false;
+      notifyListeners();
+    } catch (_) {
+      // The next time.
+    } finally {
+      _refreshing = false;
+    }
+  }
+
   Future<void> load({required String language, bool more = false}) async {
     if (loading) return;
     loading = true;
+    _round++;
     failed = false;
     if (!more) {
-      items.clear();
-      _next = null;
+      // A list opened again shows its last first page at once and refreshes
+      // it quietly, instead of an empty page with a loading circle.
+      final last = repo.savedPage(
+          language: language,
+          limit: 50,
+          topic: topic,
+          videos: videos,
+          standaloneQuizzes: standaloneQuizzes);
+      items
+        ..clear()
+        ..addAll(last?.items ?? const []);
+      _next = last?.next;
+      loaded = last != null;
     }
     notifyListeners();
     try {
@@ -436,6 +510,7 @@ class EduFeedController extends ChangeNotifier {
           topic: topic,
           videos: videos,
           standaloneQuizzes: standaloneQuizzes);
+      if (!more) items.clear();
       items.addAll(page.items);
       _next = page.next;
       loaded = true;

@@ -4,6 +4,7 @@ import '../../../core/l10n/app_words.dart';
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../../core/cache/saved_photos.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/connectivity_service.dart';
 import 'profile_models.dart';
@@ -181,15 +182,22 @@ class ProfileCubit extends Cubit<ProfileState> {
     return true;
   }
 
+  /// The signed-in person's own photo in [SavedPhotos].
+  static const ownPhotoKey = '/patients/me/photo';
+
   /// Loads (or reloads, e.g. after an upload/removal) the caller's own
   /// photo bytes. Silently leaves [ProfileState.photoBytes] at whatever it
   /// already was on failure — a transient failure to *load* the current
   /// avatar is not worth surfacing as a blocking error on a profile screen
   /// that otherwise loaded fine; the user can simply retry viewing it.
   Future<void> loadPhoto() async {
-    emit(state.copyWith(photoLoading: true));
+    final saved = SavedPhotos.peek(ownPhotoKey);
+    emit(saved == null
+        ? state.copyWith(photoLoading: true)
+        : state.copyWith(photoLoading: false, photoBytes: saved));
     try {
-      final bytes = await repo.fetchPhotoBytes();
+      final bytes =
+          await SavedPhotos.load(ownPhotoKey, () => repo.fetchPhotoBytes());
       if (isClosed) return;
       emit(state.copyWith(photoLoading: false, photoBytes: bytes));
     } catch (_) {
@@ -208,6 +216,7 @@ class ProfileCubit extends Cubit<ProfileState> {
     try {
       await repo.uploadPhoto(bytes: bytes, mimeType: mimeType);
       final refreshed = await repo.fetchPhotoBytes();
+      SavedPhotos.put(ownPhotoKey, refreshed);
       if (isClosed) return true;
       emit(state.copyWith(photoSaving: false, photoBytes: refreshed));
       return true;
@@ -227,6 +236,7 @@ class ProfileCubit extends Cubit<ProfileState> {
     emit(state.copyWith(photoSaving: true, photoError: null));
     try {
       await repo.deletePhoto();
+      SavedPhotos.put(ownPhotoKey, null);
       if (isClosed) return true;
       emit(state.copyWith(photoSaving: false, photoBytes: null));
       return true;

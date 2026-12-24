@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../../core/cache/saved_content.dart';
+import '../../core/cache/saved_photos.dart';
 import '../../core/network/api_client.dart';
 import '../../core/video/join_eligibility.dart';
 import '../doctor/doctor_models.dart' show QnaDto;
@@ -226,6 +228,12 @@ class PeerRepository {
   PeerRepository(this.api);
   final ApiClient api;
 
+  /// Keeps an answer for the next visit of its page.
+  static List<Json> _keep(String key, Object? raw) {
+    SavedContent.write(key, raw);
+    return _list(raw);
+  }
+
   Future<PeerProfile> profile() async =>
       PeerProfile.fromJson(_map(_data(await api.get('/peer/profile'))));
 
@@ -249,26 +257,52 @@ class PeerRepository {
 
   Future<void> removePhoto() async => api.delete('/peer/profile/photo');
 
-  Future<List<PeerInboxItem>> requests({String? status}) async =>
-      _list(_data(await api.get('/peer/requests',
-              query: {if (status != null) 'status': status})))
-          .map(PeerInboxItem.fromJson)
-          .toList();
+  Future<List<PeerInboxItem>> requests({String? status}) async {
+    final raw = _data(await api
+        .get('/peer/requests', query: {if (status != null) 'status': status}));
+    return (status == null ? _keep(_requestsKey, raw) : _list(raw))
+        .map(PeerInboxItem.fromJson)
+        .toList();
+  }
 
-  Future<PeerInboxItem> decide(String id, String action,
-          {String? note}) async =>
-      PeerInboxItem.fromJson(_map(_data(await api
+  static const _requestsKey = '/peer/requests';
+
+  /// The requests as last loaded, for counting them. Never to act on: one of
+  /// them may have been answered since.
+  List<PeerInboxItem>? get savedRequests =>
+      SavedContent.list(_requestsKey, PeerInboxItem.fromJson);
+
+  /// The requests when they were loaded in the last half minute.
+  List<PeerInboxItem>? get recentRequests =>
+      SavedContent.isRecent(_requestsKey) ? savedRequests : null;
+
+  Future<PeerInboxItem> decide(String id, String action, {String? note}) async {
+    SavedContent.outdate(_requestsKey);
+    try {
+      return PeerInboxItem.fromJson(_map(_data(await api
           .post('/peer/requests/$id/$action', data: {
         if (note != null && note.trim().isNotEmpty) 'note': note.trim()
       }))));
+    } finally {
+      // Also what was loaded while this was being sent.
+      SavedContent.outdate(_requestsKey);
+    }
+  }
 
-  Future<List<PeerSlot>> slots(DateTime from, DateTime to) async =>
-      _list(_data(await api.get('/peer/slots', query: {
+  static Json _span(DateTime from, DateTime to) => {
         'from': from.toUtc().toIso8601String(),
         'to': to.toUtc().toIso8601String(),
-      })))
-          .map(PeerSlot.fromJson)
-          .toList();
+      };
+
+  Future<List<PeerSlot>> slots(DateTime from, DateTime to) async => _keep(
+          SavedContent.keyOf('/peer/slots', _span(from, to)),
+          _data(await api.get('/peer/slots', query: _span(from, to))))
+      .map(PeerSlot.fromJson)
+      .toList();
+
+  /// These slots as last loaded.
+  List<PeerSlot>? savedSlots(DateTime from, DateTime to) => SavedContent.list(
+      SavedContent.keyOf('/peer/slots', _span(from, to)), PeerSlot.fromJson);
 
   Future<PeerSlot> addSlot(DateTime start) async =>
       PeerSlot.fromJson(_map(_data(await api.post('/peer/slots',
@@ -278,23 +312,54 @@ class PeerRepository {
   Future<void> removeSlot(String id) async => api.delete('/peer/slots/$id');
 
   /// Open questions on the peer channel: [status] is OPEN or ANSWERED.
-  Future<List<QnaDto>> questions(String status) async => _list(_data(await api
-          .get('/peer/qna/questions', query: {'status': status, 'limit': 100})))
+  Future<List<QnaDto>> questions(String status) async => _keep(
+          '/peer/qna/questions&status=$status',
+          _data(await api.get('/peer/qna/questions',
+              query: {'status': status, 'limit': 100})))
       .map(QnaDto.fromJson)
       .toList();
+
+  /// These questions as last loaded.
+  List<QnaDto>? savedQuestions(String status) =>
+      SavedContent.list('/peer/qna/questions&status=$status', QnaDto.fromJson);
 
   Future<void> answerQuestion(String id, String answer) async => api
       .post('/peer/qna/questions/$id/answers', data: {'answer_text': answer});
 
   Future<List<PeerChatSummary>> chats() async =>
-      _list(_data(await api.get('/peer-chats')))
+      _keep('/peer-chats', _data(await api.get('/peer-chats')))
           .map(PeerChatSummary.fromJson)
           .toList();
 
-  Future<List<PeerChatMessage>> messages(String chatId) async =>
-      _list(_data(await api.get('/peer-chats/$chatId/messages')))
-          .map(PeerChatMessage.fromJson)
-          .toList();
+  /// The conversations as last loaded.
+  List<PeerChatSummary>? get savedChats =>
+      SavedContent.list('/peer-chats', PeerChatSummary.fromJson);
+
+  Future<List<PeerChatMessage>> messages(String chatId) async {
+    final path = '/peer-chats/$chatId/messages';
+    return _keep(path, _data(await api.get(path)))
+        .map(PeerChatMessage.fromJson)
+        .toList();
+  }
+
+  /// The messages of a chat as last seen on this phone.
+  List<PeerChatMessage>? savedMessages(String chatId) => SavedContent.list(
+      '/peer-chats/$chatId/messages', PeerChatMessage.fromJson);
+
+  /// Adds a message just sent, so the chat opens with it next time.
+  Json _sent(String chatId, dynamic response) {
+    final raw = _map(_data(response));
+    final path = '/peer-chats/$chatId/messages';
+    final kept = SavedContent.peek(path);
+    if (kept is List) {
+      SavedContent.write(path, [
+        for (final m in kept)
+          if ((m as Map)['id'] != raw['id']) m,
+        raw
+      ]);
+    }
+    return raw;
+  }
 
   /// A send whose answer was lost keeps its key: sending the same text
   /// again reuses it, so the server returns the first copy instead of
@@ -312,44 +377,60 @@ class PeerRepository {
               .padLeft(2, '0')).join();
       _pendingSends[chatId] = (content: content, key: key);
     }
-    final message = PeerChatMessage.fromJson(_map(_data(await api.post(
-        '/peer-chats/$chatId/messages',
-        data: {'content': content},
-        idempotencyKey: _pendingSends[chatId]!.key))));
+    final message = PeerChatMessage.fromJson(_sent(
+        chatId,
+        await api.post('/peer-chats/$chatId/messages',
+            data: {'content': content},
+            idempotencyKey: _pendingSends[chatId]!.key)));
     _pendingSends.remove(chatId);
     return message;
   }
 
   /// Verified doctors to refer to, with their earliest open slot.
   Future<List<ReferralDoctor>> referralDoctors(
-          {String? search, String? specialty}) async =>
-      _list(_data(await api.get('/peer/referral-doctors', query: {
-        if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
-        if (specialty != null) 'specialty': specialty,
-      })))
-          .map(ReferralDoctor.fromJson)
-          .toList();
+      {String? search, String? specialty}) async {
+    final query = {
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      if (specialty != null) 'specialty': specialty,
+    };
+    final raw = _data(await api.get('/peer/referral-doctors', query: query));
+    return (query.isEmpty ? _keep('/peer/referral-doctors', raw) : _list(raw))
+        .map(ReferralDoctor.fromJson)
+        .toList();
+  }
+
+  /// The whole list as last loaded. A referral is checked by the server.
+  List<ReferralDoctor>? get savedReferralDoctors =>
+      SavedContent.list('/peer/referral-doctors', ReferralDoctor.fromJson);
 
   /// Sends a doctor referral into the chat; returns the referral message.
   Future<PeerChatMessage> refer(
           String chatId, String doctorId, String reason) async =>
-      PeerChatMessage.fromJson(_map(_data(await api.post(
-          '/peer-chats/$chatId/referrals',
-          data: {'doctor_id': doctorId, 'reason': reason.trim()}))));
+      PeerChatMessage.fromJson(_sent(
+          chatId,
+          await api.post('/peer-chats/$chatId/referrals',
+              data: {'doctor_id': doctorId, 'reason': reason.trim()})));
 
   /// One JPEG or PNG; the server compresses and stores it encrypted.
   Future<PeerChatMessage> sendImage(
           String chatId, Uint8List bytes, String mime, String key) async =>
-      PeerChatMessage.fromJson(_map(_data(await api.post(
-          '/peer-chats/$chatId/attachments',
-          idempotencyKey: key,
-          data: {'mime_type': mime, 'base64_content': base64Encode(bytes)}))));
+      PeerChatMessage.fromJson(_sent(
+          chatId,
+          await api.post('/peer-chats/$chatId/attachments',
+              idempotencyKey: key,
+              data: {
+                'mime_type': mime,
+                'base64_content': base64Encode(bytes)
+              })));
 
-  /// Image bytes, held in memory only (never a disk cache).
+  /// Kept on the phone after the first opening: a sent picture never changes
+  /// (product owner, 2026-12-24).
   Future<Uint8List> image(String chatId, String messageId) async {
-    final raw = _map(_data(
-        await api.get('/peer-chats/$chatId/messages/$messageId/attachment')));
-    return base64Decode(raw['base64_content'] as String);
+    final path = '/peer-chats/$chatId/messages/$messageId/attachment';
+    return (await SavedPhotos.load(path, () async {
+      final raw = _map(_data(await api.get(path)));
+      return base64Decode(raw['base64_content'] as String);
+    }, fixed: true))!;
   }
 
   Future<void> markRead(String chatId) async =>

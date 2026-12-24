@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../core/network/keep_fresh.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/widgets/empty_art.dart';
 import '../../../core/widgets/patient_widgets.dart';
@@ -76,26 +77,29 @@ class _OpenQuestionsPageState extends State<OpenQuestionsPage> {
     return Scaffold(
         appBar: AppBar(title: Text(l.qnaListTitle)),
         body: SafeArea(
-            child: RefreshIndicator(
-                onRefresh: widget.cubit.load,
-                child: BlocBuilder<QnaCubit, QnaState>(
-                    bloc: widget.cubit,
-                    builder: (context, state) {
-                      final questions = state.questions
-                          .where((q) => !q.isInternalFixture)
-                          .toList();
-                      return ListView.builder(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
-                          itemCount: questions.length + 1,
-                          itemBuilder: (_, i) => i == 0
-                              ? _status(l, state, questions.isEmpty)
-                              : Padding(
-                                  key: ValueKey(
-                                      'question-${questions[i - 1].id}'),
-                                  padding: const EdgeInsets.only(bottom: 12),
-                                  child: QuestionCard(questions[i - 1])));
-                    }))));
+            child: KeepFresh(
+                refresh: () => widget.cubit.load(quiet: true),
+                child: RefreshIndicator(
+                    onRefresh: widget.cubit.load,
+                    child: BlocBuilder<QnaCubit, QnaState>(
+                        bloc: widget.cubit,
+                        builder: (context, state) {
+                          final questions = state.questions
+                              .where((q) => !q.isInternalFixture)
+                              .toList();
+                          return ListView.builder(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
+                              itemCount: questions.length + 1,
+                              itemBuilder: (_, i) => i == 0
+                                  ? _status(l, state, questions.isEmpty)
+                                  : Padding(
+                                      key: ValueKey(
+                                          'question-${questions[i - 1].id}'),
+                                      padding:
+                                          const EdgeInsets.only(bottom: 12),
+                                      child: QuestionCard(questions[i - 1])));
+                        })))));
   }
 
   /// What is above the cards: an error, or that there are none (yet).

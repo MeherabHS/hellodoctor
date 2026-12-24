@@ -14,9 +14,14 @@ import '../../core/widgets/appearance_switch.dart';
 import '../../core/widgets/afya_auth_widgets.dart';
 import '../../core/widgets/motion.dart';
 import '../../core/widgets/pill_bottom_nav.dart';
+import '../../core/widgets/ready_artwork.dart';
+import '../../core/cache/saved_content.dart';
+import '../../core/device/light_mode.dart';
+import '../home/first_pages.dart';
 import '../auth/auth_cubit.dart';
 import '../home/home_pages.dart' show BoardActionRow;
 import '../../core/network/api_client.dart';
+import '../../core/network/keep_fresh.dart';
 import '../../core/notifications/battery_optimization.dart';
 import '../../core/notifications/local_notification_service.dart';
 import '../../core/notifications/background_sync_worker.dart';
@@ -226,6 +231,7 @@ class _PeerShellState extends State<PeerShell> {
   void initState() {
     super.initState();
     _alerts; // starts the poll now
+    WidgetsBinding.instance.addPostFrameCallback((_) => _makeReady());
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
         // The Care app's max-importance channels, for peers too.
@@ -256,6 +262,19 @@ class _PeerShellState extends State<PeerShell> {
     super.dispose();
   }
 
+  /// Gets the other pages ready once Home itself is on screen.
+  Future<void> _makeReady() async {
+    if (!mounted) return;
+    // A weak phone keeps its memory free; there each page unpacks its own.
+    if (!LightMode.on) {
+      await readyArtwork(context,
+          folders: const ['assets/peer/'],
+          dark: Theme.of(context).brightness == Brightness.dark);
+    }
+    if (!mounted || !SavedContent.keeps) return;
+    await preparePeerPages(widget.repo, still: () => mounted);
+  }
+
   /// Bumped to make the Schedule tab open on "Create Slots" or "My Schedule".
   int scheduleMode = 0, scheduleVersion = 0;
   static const _items = <(IconData, IconData, String)>[
@@ -265,6 +284,8 @@ class _PeerShellState extends State<PeerShell> {
     (Icons.forum_outlined, Icons.forum_rounded, 'Chats'),
     (Icons.account_circle_outlined, Icons.account_circle_rounded, 'Profile'),
   ];
+
+  final _seen = PeerSeen();
 
   void go(int i) => setState(() => tab = i);
   void openSchedule(int mode) => setState(() {
@@ -294,7 +315,7 @@ class _PeerShellState extends State<PeerShell> {
           key: ValueKey('schedule-$scheduleVersion'),
           repo: widget.repo,
           initialMode: scheduleMode),
-      PeerChatsTab(repo: widget.repo, onViewRequests: () => go(1)),
+      PeerChatsTab(repo: widget.repo, onViewRequests: () => go(1), seen: _seen),
       PeerProfileTab(
           repo: widget.repo,
           profile: widget.profile,
@@ -349,7 +370,7 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
   int _unreadNotices = 0;
 
   /// Open questions waiting for a Peer Navigator; null until known.
-  int? _waiting;
+  late int? _waiting = widget.repo.savedQuestions('OPEN')?.length;
 
   @override
   void initState() {
@@ -378,8 +399,32 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
     } catch (_) {/* the bell simply shows no dot */}
   }
 
-  Future<(List<PeerInboxItem>, List<PeerChatSummary>)> _fetch() async =>
-      (await widget.repo.requests(), await widget.repo.chats());
+  /// Both at once: one after the other took twice as long.
+  Future<(List<PeerInboxItem>, List<PeerChatSummary>)> _fetch() async {
+    final both = await Future.wait<Object>(
+        [widget.repo.requests(), widget.repo.chats()]);
+    return (both[0] as List<PeerInboxItem>, both[1] as List<PeerChatSummary>);
+  }
+
+  /// The counts as last seen on this phone.
+  (List<PeerInboxItem>, List<PeerChatSummary>)? get _saved {
+    final requests = widget.repo.savedRequests, chats = widget.repo.savedChats;
+    return requests == null || chats == null ? null : (requests, chats);
+  }
+
+  /// Brings the open page up to date; a failure leaves it as it is.
+  Future<void> _refreshQuietly() async {
+    _loadUnread();
+    _loadWaiting();
+    try {
+      final data = await _fetch();
+      if (mounted) {
+        setState(() {
+          _load = peerFresh(data);
+        });
+      }
+    } catch (_) {/* the next time */}
+  }
 
   Future<void> _refresh() async {
     setState(() {
@@ -393,291 +438,305 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
   @override
   Widget build(BuildContext context) {
     final first = widget.profile.fullName.split(' ').first;
-    return RefreshIndicator(
-        onRefresh: _refresh,
-        child: ListView(padding: peerTabEnd(context), children: [
-          // Brand bar: logo, bell with unread dot, initials.
-          Padding(
-              padding: const EdgeInsets.fromLTRB(18, 12, 18, 10),
-              child: Row(children: [
-                const AfyaLogoMark(size: 44),
-                const SizedBox(width: 10),
-                Expanded(
-                    child: Text('AfyaMkononi',
-                        style: TextStyle(
-                            fontSize: 25,
-                            fontWeight: FontWeight.w800,
-                            color: context.care.navy))),
-                IconButton(
-                    key: const ValueKey('peer-bell'),
-                    tooltip: 'Notifications',
-                    onPressed: () async {
-                      await widget.onOpenNotifications();
-                      _loadUnread();
-                    },
-                    icon: Stack(clipBehavior: Clip.none, children: [
-                      Icon(Icons.notifications_none_rounded,
-                          size: 30, color: context.care.navy),
-                      if (_unreadNotices > 0)
-                        Positioned(
-                            right: 0,
-                            top: 0,
-                            child: Container(
-                                key: const ValueKey('peer-bell-dot'),
-                                width: 10,
-                                height: 10,
-                                decoration: BoxDecoration(
-                                    color: const Color(0xFF16A34A),
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                        color: context.care.surface,
-                                        width: 1.5)))),
-                    ])),
-                const SizedBox(width: 6),
-                PeerOwnPhoto(
-                    repo: widget.repo,
-                    size: 46,
-                    fallback: CircleAvatar(
-                        radius: 23,
-                        backgroundColor: context.care.peerGreen,
-                        child: Text(peerInitials(widget.profile.fullName),
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 16)))),
-              ])),
-          // Welcome hero with the three-friends illustration.
-          Appear(
-              child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
-                  child: Container(
-                      height: 168,
-                      clipBehavior: Clip.antiAlias,
-                      decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(26),
-                          gradient: LinearGradient(colors: [
-                            context.care.pick(const Color(0xFFE9F7EE),
-                                CareDark.highlightSoft),
-                            context.care.pick(
-                                const Color(0xFFDDF3E5), CareDark.highlight)
-                          ])),
-                      child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                                flex: 11,
-                                child: Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                        20, 18, 4, 14),
-                                    child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          FittedBox(
-                                              key: const ValueKey(
-                                                  'peer-home-welcome'),
-                                              fit: BoxFit.scaleDown,
-                                              alignment: Alignment.centerLeft,
-                                              child: Text('Welcome,\n$first 👋',
-                                                  style: TextStyle(
-                                                      fontSize: 23,
-                                                      height: 1.2,
-                                                      fontWeight:
-                                                          FontWeight.w800,
-                                                      color:
-                                                          context.care.navy))),
-                                          const SizedBox(height: 8),
-                                          Container(
-                                              width: 34,
-                                              height: 4,
-                                              decoration: BoxDecoration(
-                                                  color:
-                                                      const Color(0xFF14AD5D),
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                          2))),
-                                          const SizedBox(height: 8),
-                                          Text(
-                                              'Thank you for supporting others on their health journey.',
-                                              maxLines: 3,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                  fontSize: 12.5,
-                                                  height: 1.4,
-                                                  color: context.care.grey)),
-                                        ]))),
-                            Expanded(
-                                flex: 9,
-                                child: Image.asset(
-                                    context.care.illustration(
-                                        'assets/peer/hero_people.webp'),
-                                    fit: BoxFit.cover,
-                                    alignment: Alignment.centerLeft)),
-                          ])))),
-          PeerLoader<(List<PeerInboxItem>, List<PeerChatSummary>)>(
-              future: _load,
-              // Pull to refresh shows its own progress, and the counts only
-              // open a tab, so they stay and roll to their new values.
-              keepShown: true,
-              onRetry: () => setState(() {
-                    _load = _fetch();
-                  }),
-              builder: (data) {
-                final (requests, chats) = data;
-                final now = DateTime.now();
-                final pending = requests.where((r) => r.status == 'PENDING');
-                final today = requests.where(
-                    (r) => r.status == 'ACCEPTED' && peerSameDay(r.start, now));
-                final unread = chats.fold<int>(0, (n, c) => n + c.unread);
-                Widget kpi(IconData icon, int value, String label, int tab) =>
+    return KeepFresh(
+        refresh: _refreshQuietly,
+        child: RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(padding: peerTabEnd(context), children: [
+              // Brand bar: logo, bell with unread dot, initials.
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 10),
+                  child: Row(children: [
+                    const AfyaLogoMark(size: 44),
+                    const SizedBox(width: 10),
                     Expanded(
-                        child: Appear(
-                            index: tab - 1,
-                            child: PeerCard(
-                                key: ValueKey('peer-kpi-$tab'),
-                                wave: true,
-                                padding:
-                                    const EdgeInsets.fromLTRB(6, 16, 6, 18),
-                                onTap: () => widget.onOpenTab(tab),
-                                child: Column(children: [
-                                  Container(
-                                      width: 52,
-                                      height: 48,
-                                      decoration: BoxDecoration(
-                                          color: context.care.mint,
-                                          borderRadius:
-                                              BorderRadius.circular(14)),
-                                      child: Icon(icon,
-                                          size: 26,
-                                          color: context.care.peerGreenInk)),
-                                  const SizedBox(height: 10),
-                                  RollingNumber(value,
+                        child: Text('AfyaMkononi',
+                            style: TextStyle(
+                                fontSize: 25,
+                                fontWeight: FontWeight.w800,
+                                color: context.care.navy))),
+                    IconButton(
+                        key: const ValueKey('peer-bell'),
+                        tooltip: 'Notifications',
+                        onPressed: () async {
+                          await widget.onOpenNotifications();
+                          _loadUnread();
+                        },
+                        icon: Stack(clipBehavior: Clip.none, children: [
+                          Icon(Icons.notifications_none_rounded,
+                              size: 30, color: context.care.navy),
+                          if (_unreadNotices > 0)
+                            Positioned(
+                                right: 0,
+                                top: 0,
+                                child: Container(
+                                    key: const ValueKey('peer-bell-dot'),
+                                    width: 10,
+                                    height: 10,
+                                    decoration: BoxDecoration(
+                                        color: const Color(0xFF16A34A),
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                            color: context.care.surface,
+                                            width: 1.5)))),
+                        ])),
+                    const SizedBox(width: 6),
+                    PeerOwnPhoto(
+                        repo: widget.repo,
+                        size: 46,
+                        fallback: CircleAvatar(
+                            radius: 23,
+                            backgroundColor: context.care.peerGreen,
+                            child: Text(peerInitials(widget.profile.fullName),
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 16)))),
+                  ])),
+              // Welcome hero with the three-friends illustration.
+              Appear(
+                  child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
+                      child: Container(
+                          height: 168,
+                          clipBehavior: Clip.antiAlias,
+                          decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(26),
+                              gradient: LinearGradient(colors: [
+                                context.care.pick(const Color(0xFFE9F7EE),
+                                    CareDark.highlightSoft),
+                                context.care.pick(
+                                    const Color(0xFFDDF3E5), CareDark.highlight)
+                              ])),
+                          child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(
+                                    flex: 11,
+                                    child: Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                            20, 18, 4, 14),
+                                        child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              FittedBox(
+                                                  key: const ValueKey(
+                                                      'peer-home-welcome'),
+                                                  fit: BoxFit.scaleDown,
+                                                  alignment:
+                                                      Alignment.centerLeft,
+                                                  child: Text(
+                                                      'Welcome,\n$first 👋',
+                                                      style: TextStyle(
+                                                          fontSize: 23,
+                                                          height: 1.2,
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                          color: context
+                                                              .care.navy))),
+                                              const SizedBox(height: 8),
+                                              Container(
+                                                  width: 34,
+                                                  height: 4,
+                                                  decoration: BoxDecoration(
+                                                      color: const Color(
+                                                          0xFF14AD5D),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              2))),
+                                              const SizedBox(height: 8),
+                                              Text(
+                                                  'Thank you for supporting others on their health journey.',
+                                                  maxLines: 3,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                      fontSize: 12.5,
+                                                      height: 1.4,
+                                                      color:
+                                                          context.care.grey)),
+                                            ]))),
+                                Expanded(
+                                    flex: 9,
+                                    child: Image.asset(
+                                        context.care.illustration(
+                                            'assets/peer/hero_people.webp'),
+                                        fit: BoxFit.cover,
+                                        alignment: Alignment.centerLeft)),
+                              ])))),
+              PeerLoader<(List<PeerInboxItem>, List<PeerChatSummary>)>(
+                  future: _load,
+                  // Pull to refresh shows its own progress, and the counts only
+                  // open a tab, so they stay and roll to their new values.
+                  keepShown: true,
+                  last: _saved,
+                  onRetry: () => setState(() {
+                        _load = _fetch();
+                      }),
+                  builder: (data) {
+                    final (requests, chats) = data;
+                    final now = DateTime.now();
+                    final pending =
+                        requests.where((r) => r.status == 'PENDING');
+                    final today = requests.where((r) =>
+                        r.status == 'ACCEPTED' && peerSameDay(r.start, now));
+                    final unread = chats.fold<int>(0, (n, c) => n + c.unread);
+                    Widget kpi(
+                            IconData icon, int value, String label, int tab) =>
+                        Expanded(
+                            child: Appear(
+                                index: tab - 1,
+                                child: PeerCard(
+                                    key: ValueKey('peer-kpi-$tab'),
+                                    wave: true,
+                                    padding:
+                                        const EdgeInsets.fromLTRB(6, 16, 6, 18),
+                                    onTap: () => widget.onOpenTab(tab),
+                                    child: Column(children: [
+                                      Container(
+                                          width: 52,
+                                          height: 48,
+                                          decoration: BoxDecoration(
+                                              color: context.care.mint,
+                                              borderRadius:
+                                                  BorderRadius.circular(14)),
+                                          child: Icon(icon,
+                                              size: 26,
+                                              color:
+                                                  context.care.peerGreenInk)),
+                                      const SizedBox(height: 10),
+                                      RollingNumber(value,
+                                          style: TextStyle(
+                                              fontSize: 32,
+                                              height: 1.1,
+                                              fontWeight: FontWeight.w800,
+                                              color: context.care.navy)),
+                                      const SizedBox(height: 4),
+                                      Text(label,
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                              fontSize: 13.5,
+                                              height: 1.25,
+                                              color: context.care.grey)),
+                                    ]))));
+                    return Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+                        child: IntrinsicHeight(
+                            child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                              kpi(Icons.mail_outline_rounded, pending.length,
+                                  'Pending\nRequests', 1),
+                              const SizedBox(width: 10),
+                              kpi(Icons.calendar_today_outlined, today.length,
+                                  'Accepted\nSessions\nToday', 2),
+                              const SizedBox(width: 10),
+                              kpi(Icons.chat_bubble_outline_rounded, unread,
+                                  'Unread\nChats', 3),
+                            ])));
+                  }),
+              // Mission card.
+              Appear(
+                  index: 2,
+                  child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 18, 14, 0),
+                      child: PeerCard(
+                          color: context.care.pick(
+                              const Color(0xFFE8F7EE), CareDark.highlightSoft),
+                          wave: true,
+                          padding: const EdgeInsets.fromLTRB(14, 16, 16, 18),
+                          child: IntrinsicHeight(
+                              child: Row(children: [
+                            Image.asset('assets/peer/mission_people.webp',
+                                width: 62, fit: BoxFit.contain),
+                            const SizedBox(width: 10),
+                            VerticalDivider(
+                                width: 1,
+                                thickness: 1.2,
+                                color: context.care.mintLine),
+                            const SizedBox(width: 14),
+                            Expanded(
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                  Text('Support. Guide. Connect. Follow Up.',
                                       style: TextStyle(
-                                          fontSize: 32,
-                                          height: 1.1,
+                                          fontSize: 14,
                                           fontWeight: FontWeight.w800,
                                           color: context.care.navy)),
-                                  const SizedBox(height: 4),
-                                  Text(label,
-                                      textAlign: TextAlign.center,
+                                  const SizedBox(height: 6),
+                                  Text(
+                                      'Be a trusted peer, share experiences, and help others stay on their health journey.',
                                       style: TextStyle(
-                                          fontSize: 13.5,
-                                          height: 1.25,
+                                          fontSize: 12.5,
+                                          height: 1.4,
                                           color: context.care.grey)),
-                                ]))));
+                                ])),
+                          ]))))),
+              Appear(
+                  index: 3,
+                  child: Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 24, 18, 12),
+                      child: Text('Quick Actions',
+                          style: TextStyle(
+                              fontSize: 21,
+                              fontWeight: FontWeight.w800,
+                              color: context.care.navy)))),
+              Builder(builder: (context) {
+                const labels = [
+                  'Manage\nAvailability',
+                  'Create\nSupport Slots'
+                ];
+                final tiles = _QuickAction.layout(context, labels);
                 return Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
                     child: IntrinsicHeight(
                         child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                          kpi(Icons.mail_outline_rounded, pending.length,
-                              'Pending\nRequests', 1),
+                          Expanded(
+                              child: Appear(
+                                  index: 4,
+                                  child: _QuickAction(
+                                      key: const ValueKey(
+                                          'peer-quick-availability'),
+                                      icon: Icons.event_available_outlined,
+                                      label: labels[0],
+                                      chevron: tiles.chevron,
+                                      fit: tiles.fit,
+                                      onTap: () => widget.onOpenSchedule(1)))),
                           const SizedBox(width: 10),
-                          kpi(Icons.calendar_today_outlined, today.length,
-                              'Accepted\nSessions\nToday', 2),
-                          const SizedBox(width: 10),
-                          kpi(Icons.chat_bubble_outline_rounded, unread,
-                              'Unread\nChats', 3),
+                          Expanded(
+                              child: Appear(
+                                  index: 5,
+                                  child: _QuickAction(
+                                      key: const ValueKey('peer-quick-slots'),
+                                      icon: Icons.add_circle_outline_rounded,
+                                      label: labels[1],
+                                      chevron: tiles.chevron,
+                                      fit: tiles.fit,
+                                      onTap: () => widget.onOpenSchedule(0)))),
                         ])));
               }),
-          // Mission card.
-          Appear(
-              index: 2,
-              child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 18, 14, 0),
-                  child: PeerCard(
-                      color: context.care.pick(
-                          const Color(0xFFE8F7EE), CareDark.highlightSoft),
-                      wave: true,
-                      padding: const EdgeInsets.fromLTRB(14, 16, 16, 18),
-                      child: IntrinsicHeight(
-                          child: Row(children: [
-                        Image.asset('assets/peer/mission_people.webp',
-                            width: 62, fit: BoxFit.contain),
-                        const SizedBox(width: 10),
-                        VerticalDivider(
-                            width: 1,
-                            thickness: 1.2,
-                            color: context.care.mintLine),
-                        const SizedBox(width: 14),
-                        Expanded(
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                              Text('Support. Guide. Connect. Follow Up.',
-                                  style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w800,
-                                      color: context.care.navy)),
-                              const SizedBox(height: 6),
-                              Text(
-                                  'Be a trusted peer, share experiences, and help others stay on their health journey.',
-                                  style: TextStyle(
-                                      fontSize: 12.5,
-                                      height: 1.4,
-                                      color: context.care.grey)),
-                            ])),
-                      ]))))),
-          Appear(
-              index: 3,
-              child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 24, 18, 12),
-                  child: Text('Quick Actions',
-                      style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w800,
-                          color: context.care.navy)))),
-          Builder(builder: (context) {
-            const labels = ['Manage\nAvailability', 'Create\nSupport Slots'];
-            final tiles = _QuickAction.layout(context, labels);
-            return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: IntrinsicHeight(
-                    child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                      Expanded(
-                          child: Appear(
-                              index: 4,
-                              child: _QuickAction(
-                                  key:
-                                      const ValueKey('peer-quick-availability'),
-                                  icon: Icons.event_available_outlined,
-                                  label: labels[0],
-                                  chevron: tiles.chevron,
-                                  fit: tiles.fit,
-                                  onTap: () => widget.onOpenSchedule(1)))),
-                      const SizedBox(width: 10),
-                      Expanded(
-                          child: Appear(
-                              index: 5,
-                              child: _QuickAction(
-                                  key: const ValueKey('peer-quick-slots'),
-                                  icon: Icons.add_circle_outline_rounded,
-                                  label: labels[1],
-                                  chevron: tiles.chevron,
-                                  fit: tiles.fit,
-                                  onTap: () => widget.onOpenSchedule(0)))),
-                    ])));
-          }),
-          // The same row as on the doctors' Home.
-          Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-              child: BoardActionRow(
-                  key: const ValueKey('peer-open-questions'),
-                  index: 6,
-                  icon: Icons.question_answer_outlined,
-                  title: 'Open questions',
-                  subtitle: switch (_waiting) {
-                    null => 'Answer anonymous community questions',
-                    0 => 'No unanswered questions',
-                    final n => '$n unanswered',
-                  },
-                  onTap: _openQuestions)),
-        ]));
+              // The same row as on the doctors' Home.
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                  child: BoardActionRow(
+                      key: const ValueKey('peer-open-questions'),
+                      index: 6,
+                      icon: Icons.question_answer_outlined,
+                      title: 'Open questions',
+                      subtitle: switch (_waiting) {
+                        null => 'Answer anonymous community questions',
+                        0 => 'No unanswered questions',
+                        final n => '$n unanswered',
+                      },
+                      onTap: _openQuestions)),
+            ])));
   }
 }
 

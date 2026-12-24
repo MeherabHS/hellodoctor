@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/l10n/kenya_time.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/network/keep_fresh.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/time_format.dart';
 import '../../../core/widgets/black_app_bar.dart';
@@ -160,15 +161,19 @@ class _HealthVaultPageState extends State<HealthVaultPage> {
             Expanded(
               child: BlocBuilder<VaultCubit, VaultState>(
                 builder: (context, state) {
-                  return RefreshIndicator(
-                    onRefresh: _cubit.load,
-                    child: _VaultList(
-                      state: state,
-                      savedIds: state.savedIds,
-                      kindFilter: _kindFilter,
-                      openingIds: _openingIds,
-                      onOpen: _open,
-                      onRetry: _cubit.load,
+                  return KeepFresh(
+                    refresh: () => _cubit.load(quiet: true),
+                    connectivity: widget.repo.connectivity,
+                    child: RefreshIndicator(
+                      onRefresh: _cubit.load,
+                      child: _VaultList(
+                        state: state,
+                        savedIds: state.savedIds,
+                        kindFilter: _kindFilter,
+                        openingIds: _openingIds,
+                        onOpen: _open,
+                        onRetry: _cubit.load,
+                      ),
                     ),
                   );
                 },
@@ -467,8 +472,14 @@ class _DocumentTile extends StatelessWidget {
                                   fontSize: 12.5, color: PatientTokens.text)),
                         ]),
                   ),
-              if (saved)
-                Padding(
+              // Its line is kept free while a record is being saved: the list
+              // must not move when that is done.
+              Visibility(
+                visible: saved,
+                maintainSize: true,
+                maintainAnimation: true,
+                maintainState: true,
+                child: Padding(
                   padding: const EdgeInsets.only(top: 3),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     const Icon(Icons.offline_pin_rounded,
@@ -481,6 +492,7 @@ class _DocumentTile extends StatelessWidget {
                             color: PatientTokens.primary)),
                   ]),
                 ),
+              ),
             ]),
           ),
           if (opening)

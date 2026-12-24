@@ -2,6 +2,7 @@
 
 import 'dart:io' show Platform;
 import 'dart:math';
+import '../../core/cache/saved_content.dart';
 import '../../core/network/client_error_reporter.dart';
 import '../../core/network/api_client.dart';
 import 'notification_models.dart';
@@ -46,6 +47,7 @@ class NotificationRepository {
         if (limit != null) 'limit': limit,
         if (offset != null) 'offset': offset,
       })));
+      if (offset == null) SavedContent.write('/notifications', raw);
       return raw
           .map((e) =>
               NotificationDto.fromJson(Map<String, dynamic>.from(e as Map)))
@@ -56,6 +58,10 @@ class NotificationRepository {
       rethrow;
     }
   }
+
+  /// The newest notices as last loaded.
+  List<NotificationDto>? get savedList =>
+      SavedContent.list('/notifications', NotificationDto.fromJson);
 
   Future<List<NotificationDto>> newerThan(NotificationDto cursor) =>
       _cursorPage(cursor, false);
@@ -163,9 +169,14 @@ class NotificationRepository {
   }
 
   /// GET /notifications/preferences
+  /// The settings as last loaded.
+  NotificationPreferencesDto? get savedPreferences => SavedContent.one(
+      '/notifications/preferences', NotificationPreferencesDto.fromJson);
+
   Future<NotificationPreferencesDto> getPreferences() async {
     try {
       final raw = _mapData(_data(await api.get('/notifications/preferences')));
+      SavedContent.write('/notifications/preferences', raw);
       return NotificationPreferencesDto.fromJson(raw);
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,

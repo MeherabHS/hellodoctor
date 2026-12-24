@@ -8,6 +8,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/cache/patient_cache_store.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/connectivity_service.dart';
+import '../../../core/network/keep_fresh.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/widgets/afya_widgets.dart';
 import '../../../core/widgets/patient_widgets.dart';
@@ -85,6 +86,7 @@ class _PatientDirectoryPageState extends State<PatientDirectoryPage> {
       Navigator.of(context).push(MaterialPageRoute(
           builder: (_) => DoctorProfilePage(
               doctorId: d.id,
+              doctor: d,
               api: widget.api,
               cache: widget.cache,
               connectivity: widget.connectivity,
@@ -167,8 +169,12 @@ class _PatientDirectoryPageState extends State<PatientDirectoryPage> {
                       ]),
                 ),
                 Expanded(
-                    child: RefreshIndicator(
-                        onRefresh: _cubit.load, child: _list(context, state))),
+                    child: KeepFresh(
+                        refresh: () => _cubit.load(quiet: true),
+                        connectivity: widget.connectivity,
+                        child: RefreshIndicator(
+                            onRefresh: _cubit.load,
+                            child: _list(context, state)))),
               ],
             ),
           ),

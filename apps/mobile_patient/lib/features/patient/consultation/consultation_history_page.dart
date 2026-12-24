@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/l10n/kenya_time.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/network/keep_fresh.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/time_format.dart';
 import '../../../core/widgets/patient_widgets.dart';
@@ -51,7 +52,17 @@ class _ConsultationHistoryPageState extends State<ConsultationHistoryPage> {
   @override
   void initState() {
     super.initState();
+    _showSaved();
     _load();
+  }
+
+  /// The chosen tab as last seen, until its new answer comes in.
+  void _showSaved() {
+    final saved = widget.repo.savedAppointments(_past ? 'past' : 'upcoming',
+        profileId: widget.familyProfilesCubit.state.activeProfileId);
+    _items = saved ?? const [];
+    _hasMore = false;
+    _loading = saved == null;
   }
 
   Future<List<AppointmentSummaryDto>> _fetch({int offset = 0}) =>
@@ -62,7 +73,6 @@ class _ConsultationHistoryPageState extends State<ConsultationHistoryPage> {
   Future<void> _load() async {
     final generation = ++_generation;
     setState(() {
-      _loading = true;
       _loadingMore = false;
       _error = null;
     });
@@ -83,6 +93,27 @@ class _ConsultationHistoryPageState extends State<ConsultationHistoryPage> {
             : AppLocalizations.of(context).consultStatusLoadError;
       });
     }
+  }
+
+  /// Brings the open list up to date; a failure leaves it as it is.
+  Future<void> _refresh() async {
+    if (_loading || _loadingMore) return;
+    if (_error != null) return _load();
+    final generation = _generation;
+    try {
+      final fresh = <AppointmentSummaryDto>[];
+      bool more;
+      do {
+        final page = await _fetch(offset: fresh.length);
+        fresh.addAll(page);
+        more = page.length >= BookingRepository.historyPageSize;
+      } while (more && fresh.length < _items.length);
+      if (!mounted || generation != _generation || _loadingMore) return;
+      setState(() {
+        _items = fresh;
+        _hasMore = more;
+      });
+    } catch (_) {/* the next time */}
   }
 
   /// The next page of history (it was capped at the first 100).
@@ -146,51 +177,64 @@ class _ConsultationHistoryPageState extends State<ConsultationHistoryPage> {
             ]),
           ),
           Expanded(
-            child: RefreshIndicator(
-              onRefresh: _load,
-              child: _loading
-                  ? ListView(
-                      padding: const EdgeInsets.all(18),
-                      children: const [
-                          SkeletonBlock(height: 84),
-                          SizedBox(height: 10),
-                          SkeletonBlock(height: 84),
-                        ])
-                  : _error != null
+            child: KeepFresh(
+                refresh: _refresh,
+                connectivity: widget.repo.connectivity,
+                child: RefreshIndicator(
+                  onRefresh: _load,
+                  child: _loading
                       ? ListView(
                           padding: const EdgeInsets.all(18),
-                          children: [InlineError(_error!, onRetry: _load)])
-                      : _items.isEmpty
+                          children: const [
+                              SkeletonBlock(height: 84),
+                              SizedBox(height: 10),
+                              SkeletonBlock(height: 84),
+                            ])
+                      : _error != null && _items.isEmpty
                           ? ListView(
-                              padding: const EdgeInsets.all(24),
-                              children: [
-                                  Text(
-                                      _past
-                                          ? l.historyEmptyPast
-                                          : l.historyEmptyCurrent,
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                          color: PatientTokens.textSub)),
-                                ])
-                          : ListView.separated(
-                              padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
-                              itemCount: _items.length + (_hasMore ? 1 : 0),
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(height: 10),
-                              itemBuilder: (context, i) => i < _items.length
-                                  ? Appear(
-                                      index: i,
-                                      child: _HistoryCard(
-                                          item: _items[i], onTap: _open))
-                                  : Center(
-                                      child: OutlinedButton(
-                                          key: const ValueKey(
-                                              'history-load-more'),
-                                          onPressed:
-                                              _loadingMore ? null : _loadMore,
-                                          child: Text(l.blogsLoadMore))),
-                            ),
-            ),
+                              padding: const EdgeInsets.all(18),
+                              children: [InlineError(_error!, onRetry: _load)])
+                          : _items.isEmpty
+                              ? ListView(
+                                  padding: const EdgeInsets.all(24),
+                                  children: [
+                                      Text(
+                                          _past
+                                              ? l.historyEmptyPast
+                                              : l.historyEmptyCurrent,
+                                          textAlign: TextAlign.center,
+                                          style: const TextStyle(
+                                              color: PatientTokens.textSub)),
+                                    ])
+                              : ListView.separated(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(18, 4, 18, 24),
+                                  itemCount: _items.length +
+                                      (_hasMore || _error != null ? 1 : 0),
+                                  separatorBuilder: (_, __) =>
+                                      const SizedBox(height: 10),
+                                  itemBuilder: (context, i) => i ==
+                                              _items.length &&
+                                          _error != null
+                                      // The list is the last one that loaded.
+                                      ? InlineError(_error!, onRetry: _load)
+                                      : i < _items.length
+                                          ? Appear(
+                                              index: i,
+                                              child: _HistoryCard(
+                                                  item: _items[i],
+                                                  onTap: _open))
+                                          : Center(
+                                              child: OutlinedButton(
+                                                  key: const ValueKey(
+                                                      'history-load-more'),
+                                                  onPressed: _loadingMore
+                                                      ? null
+                                                      : _loadMore,
+                                                  child:
+                                                      Text(l.blogsLoadMore))),
+                                ),
+                )),
           ),
         ]),
       ),
@@ -203,7 +247,10 @@ class _ConsultationHistoryPageState extends State<ConsultationHistoryPage> {
             ? FilledButton(onPressed: () {}, child: Text(label))
             : OutlinedButton(
                 onPressed: () {
-                  setState(() => _past = past);
+                  setState(() {
+                    _past = past;
+                    _showSaved();
+                  });
                   _load();
                 },
                 child: Text(label)),

@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hellodoctor_mobile/core/widgets/motion.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_cubit.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_models.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_pages.dart';
@@ -26,8 +29,13 @@ class HistoryRepository extends StubDoctorRepository {
   HistoryRepository(this.rows);
   final List<AppointmentDto> rows;
   @override
-  Future<List<AppointmentDto>> consultationHistory({int offset = 0}) async =>
-      offset == 0 ? rows : [];
+  Future<List<AppointmentDto>> consultationHistory({int offset = 0}) async {
+    await gate?.future;
+    return offset == 0 ? [...rows] : [];
+  }
+
+  /// Holds the answer back, as a slow network does.
+  Completer<void>? gate;
   @override
   Future<Json> summary(String id) async => {'chief_complaint': 'Follow-up'};
 }
@@ -101,6 +109,45 @@ void main() {
     await tester.tap(find.text('Video'));
     await tester.pumpAndSettle();
     expect(find.byType(HistoryCard), findsNWidgets(2));
+  });
+
+  testWidgets(
+      'coming back shows the last list at once and refreshes it quietly',
+      (tester) async {
+    final repo = HistoryRepository([..._piled]);
+    final cubit = DoctorCubit(repo);
+    addTearDown(cubit.close);
+    final kept = <AppointmentDto>[];
+    Future<void> visit(Key key) =>
+        tester.pumpWidget(BlocProvider<DoctorCubit>.value(
+            value: cubit,
+            child: MaterialApp(
+                home: ConsultationHistoryTab(
+                    key: key,
+                    kept: kept,
+                    onBack: () {},
+                    onOpenAppointments: () {}))));
+    tester.view.physicalSize = const Size(412, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await visit(const ValueKey(1));
+    expect(find.byType(Skeleton), findsOneWidget, reason: 'nothing kept yet');
+    await tester.pumpAndSettle();
+    expect(find.byType(HistoryCard), findsNWidgets(4));
+
+    // Another consultation was completed meanwhile.
+    repo.rows.add(
+        _a('n1', 'p3', 'New Patient', 'VIDEO', DateTime.utc(2026, 11, 14, 5)));
+    repo.gate = Completer<void>();
+    await visit(const ValueKey(2));
+    expect(find.byType(HistoryCard), findsNWidgets(4),
+        reason: 'on the first frame');
+    expect(find.byType(Skeleton), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    repo.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(HistoryCard), findsNWidgets(5));
+    expect(find.text('New Patient'), findsOneWidget);
   });
 
   testWidgets('View details opens the consultation with earlier ones',

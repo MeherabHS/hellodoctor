@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../../../core/cache/saved_photos.dart';
 import '../../../core/theme/tokens.dart';
 import 'directory_models.dart';
 import 'directory_repository.dart';
@@ -15,11 +16,9 @@ import 'directory_repository.dart';
 /// use it too, not only screens with the full directory DTO. Falls back to
 /// initials only when the doctor genuinely has no photo set
 /// ([hasPhoto] == false) or the fetch fails — never while a real photo is
-/// still loading, to avoid an initials-then-photo flash. Keyed by
-/// `doctorId:photoUpdatedAt` in a small process-lifetime in-memory cache so
-/// a doctor's photo change (new [photoUpdatedAt]) is always re-fetched, and
-/// so the same photo isn't re-downloaded every time this widget appears
-/// across different screens in one session.
+/// still loading, to avoid an initials-then-photo flash. Kept in
+/// [SavedPhotos] under the doctor and [photoUpdatedAt]: a changed photo is
+/// always fetched, and the same photo is downloaded once.
 class DoctorPhotoAvatar extends StatefulWidget {
   const DoctorPhotoAvatar({
     super.key,
@@ -51,6 +50,15 @@ class DoctorPhotoAvatar extends StatefulWidget {
   final String initials;
   final bool hasPhoto;
   final DateTime? photoUpdatedAt;
+
+  static String _key(String doctorId, DateTime? updatedAt) =>
+      '/doctors/$doctorId/photo?v=${updatedAt?.toIso8601String() ?? ''}';
+
+  /// Downloads [doctor]'s photo before a page shows it.
+  static Future<void> ready(DirectoryRepository repo, PublicDoctorDto doctor) =>
+      SavedPhotos.load(_key(doctor.id, doctor.photoUpdatedAt),
+          () => repo.fetchDoctorPhotoBytes(doctor.id),
+          fixed: doctor.photoUpdatedAt != null);
   final DirectoryRepository repo;
   final double radius;
 
@@ -59,12 +67,10 @@ class DoctorPhotoAvatar extends StatefulWidget {
 }
 
 class _DoctorPhotoAvatarState extends State<DoctorPhotoAvatar> {
-  static final Map<String, Uint8List> _cache = {};
-
   Uint8List? _bytes;
 
   String get _cacheKey =>
-      '${widget.doctorId}:${widget.photoUpdatedAt?.toIso8601String() ?? ''}';
+      DoctorPhotoAvatar._key(widget.doctorId, widget.photoUpdatedAt);
 
   @override
   void initState() {
@@ -88,15 +94,15 @@ class _DoctorPhotoAvatarState extends State<DoctorPhotoAvatar> {
     // time it ends (bug audit F27: the photo was then cached and shown under
     // the wrong doctor).
     final key = _cacheKey;
-    final cached = _cache[key];
-    if (cached != null) {
-      if (mounted) setState(() => _bytes = cached);
-      return;
-    }
+    final doctorId = widget.doctorId;
+    _bytes = SavedPhotos.peek(key);
     try {
-      final bytes = await widget.repo.fetchDoctorPhotoBytes(widget.doctorId);
-      if (bytes != null) _cache[key] = bytes;
-      if (mounted && key == _cacheKey) setState(() => _bytes = bytes);
+      final bytes = await SavedPhotos.load(
+          key, () => widget.repo.fetchDoctorPhotoBytes(doctorId),
+          fixed: widget.photoUpdatedAt != null);
+      if (mounted && key == _cacheKey && !identical(bytes, _bytes)) {
+        setState(() => _bytes = bytes);
+      }
     } catch (_) {
       // Best-effort only — initials remain the fallback.
     }

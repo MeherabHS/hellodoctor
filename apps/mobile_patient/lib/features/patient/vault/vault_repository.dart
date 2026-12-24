@@ -116,14 +116,15 @@ class VaultRepository {
   /// retry rather than reusing a previously-resolved URL.
   ///
   /// Offline Health Records: every fetched document is kept as an encrypted
-  /// copy ([OfflineDocumentStore]); without a connection the saved copy is
-  /// returned instead.
+  /// copy ([OfflineDocumentStore]), and a saved document opens from the phone,
+  /// with or without a connection: a stored file never changes on the server
+  /// (product owner, 2026-12-24: no download at every opening).
   Future<TypedBytes> fetchDocumentBytes(
       String appointmentId, String documentId) async {
     final saved = offline;
+    final copy = await saved?.get(documentId);
+    if (copy != null) return copy;
     if (isOffline) {
-      final copy = await saved?.get(documentId);
-      if (copy != null) return copy;
       throw const ApiException(null,
           'This document is not saved on this phone yet. Open it once while online.');
     }
@@ -134,15 +135,6 @@ class VaultRepository {
         await saved?.put(documentId, result);
       } catch (_) {/* saving for offline is best-effort */}
       return result;
-    } on ApiException catch (error, stack) {
-      // A lost connection mid-way: fall back to the saved copy.
-      if (error.status == null) {
-        final copy = await saved?.get(documentId);
-        if (copy != null) return copy;
-      }
-      ClientErrorReporter.observe(error, stack,
-          screen: 'HealthVault', operation: 'fetch_document_bytes');
-      rethrow;
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,
           screen: 'HealthVault', operation: 'fetch_document_bytes');
@@ -164,13 +156,17 @@ class VaultRepository {
   /// offline; a document that fails is simply retried on the next load.
   Future<Set<String>> saveForOffline(List<PatientDocumentDto> documents) async {
     final saved = await savedDocumentIds();
-    if (offline == null) return saved;
+    final store = offline;
+    if (store == null) return saved;
     final newestFirst = [...documents]
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     var fetched = 0;
     for (final doc in newestFirst) {
       if (fetched >= prefetchLimit || isOffline) break;
       if (saved.contains(doc.id)) continue;
+      // The space is used up: an older document would push out a newer one,
+      // and both would be downloaded again at every visit.
+      if (await store.isFull) break;
       fetched++;
       try {
         await fetchDocumentBytes(doc.appointmentId, doc.id);

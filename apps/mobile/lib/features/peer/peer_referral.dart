@@ -38,7 +38,7 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
   int _step = 0;
   final _search = TextEditingController();
   final _reason = TextEditingController();
-  List<ReferralDoctor>? _doctors;
+  late List<ReferralDoctor>? _doctors = widget.repo.savedReferralDoctors;
   String? _error, _specialty;
   ReferralDoctor? _doctor;
   bool _sending = false;

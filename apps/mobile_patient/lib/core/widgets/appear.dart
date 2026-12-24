@@ -2,9 +2,11 @@
 
 import 'package:flutter/material.dart';
 
-/// Fades its child in with a small rise when it first appears (product owner,
-/// 2026-12-24), the same motion as the Care app. [index] staggers the items
-/// of a list or grid; items past the first screenful do not wait. Items a
+/// Glides its child up into place when it first appears (product owner,
+/// 2026-12-24), the same motion as the Care app. It is on screen from the
+/// first frame and never fades: a fade showed a blank page first, then cards
+/// popping in one by one ("opening every section provides a short glitch").
+/// [index] settles the items of a list or grid one after another. Items a
 /// list builds while it is being scrolled are simply there. Still when
 /// Android's "remove animations" is on, and on weak phones.
 class Appear extends StatefulWidget {
@@ -17,13 +19,13 @@ class Appear extends StatefulWidget {
 }
 
 class _AppearState extends State<Appear> with SingleTickerProviderStateMixin {
-  static const _step = 45, _play = 280, _staggered = 9;
-  late final int _wait = widget.index < _staggered ? widget.index * _step : 0;
+  // All start together and each takes a little longer than the one before.
+  static const _first = 240, _more = 35, _last = 8;
   late final _c = AnimationController(
-      vsync: this, duration: Duration(milliseconds: _wait + _play));
-  late final _t = CurvedAnimation(
-      parent: _c,
-      curve: Interval(_wait / (_wait + _play), 1, curve: Curves.easeOutCubic));
+      vsync: this,
+      duration: Duration(
+          milliseconds: _first + _more * widget.index.clamp(0, _last)));
+  late final _t = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
 
   @override
   void didChangeDependencies() {
@@ -58,13 +60,12 @@ class _AppearState extends State<Appear> with SingleTickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) => FadeTransition(
-      opacity: _t,
-      child: AnimatedBuilder(
-          animation: _t,
-          child: widget.child,
-          builder: (_, child) => Transform.translate(
-              offset: Offset(0, 14 * (1 - _t.value)), child: child)));
+  Widget build(BuildContext context) => AnimatedBuilder(
+      animation: _t,
+      // Drawn once; only its place changes from frame to frame.
+      child: RepaintBoundary(child: widget.child),
+      builder: (_, child) => Transform.translate(
+          offset: Offset(0, 16 * (1 - _t.value)), child: child));
 }
 
 /// The items of a page's list, arriving one after another. Gaps between them

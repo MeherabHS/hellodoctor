@@ -1,5 +1,5 @@
-// Weak phones (2026-12-24): no decorative motion and no live blur, the same
-// screens otherwise. Any failure to ask the phone keeps the full look.
+// Weak phones (2026-12-24): no decorative motion, the same screens otherwise.
+// No phone draws a live blur. Any failure to ask the phone keeps the full look.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,8 +45,7 @@ void main() {
       home: Scaffold(
           body: const Column(children: [
             Appear(
-                index: 4,
-                child: GlassCard(live: true, hero: true, child: Text('Hello'))),
+                index: 4, child: GlassCard(hero: true, child: Text('Hello'))),
           ]),
           bottomNavigationBar: PillBottomNav(
               items: const [
@@ -59,23 +58,19 @@ void main() {
               activeFill: Colors.white,
               inactiveColor: Colors.grey)));
 
-  testWidgets('a weak phone gets the same screen, still and without blur',
-      (tester) async {
+  testWidgets('a weak phone gets the same screen, still', (tester) async {
     LightMode.on = true;
     await tester.pumpWidget(screen());
     expect(find.text('Hello'), findsOneWidget);
     expect(find.text('Home'), findsOneWidget);
-    expect(
-        tester
-            .widgetList<BackdropFilter>(find.byType(BackdropFilter))
-            .where((blur) => blur.enabled),
-        isEmpty);
+    expect(find.byType(BackdropFilter), findsNothing);
     expect(tester.hasRunningAnimations, isFalse);
   });
 
-  testWidgets('other phones keep the blur and the entrance', (tester) async {
+  testWidgets('other phones keep the entrance, also without a live blur',
+      (tester) async {
     await tester.pumpWidget(screen());
-    expect(find.byType(BackdropFilter), findsNWidgets(2));
+    expect(find.byType(BackdropFilter), findsNothing);
     await tester.pump(const Duration(milliseconds: 16));
     expect(tester.hasRunningAnimations, isTrue);
     await tester.pumpAndSettle();

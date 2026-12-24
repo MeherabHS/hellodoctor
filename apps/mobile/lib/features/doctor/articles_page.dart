@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/care_colors.dart';
 import '../../core/theme/care_glass.dart';
+import '../../core/widgets/refresh_line.dart';
 import '../../core/widgets/doctor_widgets.dart';
 import '../../core/widgets/glass.dart';
 import '../../core/widgets/motion.dart';
@@ -28,7 +29,7 @@ class DoctorArticlesPage extends StatefulWidget {
 
 class _ArticlesState extends State<DoctorArticlesPage> {
   late final repo = ArticlesRepository(widget.api);
-  List<DoctorArticle> rows = [];
+  late List<DoctorArticle> rows = repo.saved ?? [];
   bool loading = true, more = false;
   String? error;
   @override
@@ -92,14 +93,14 @@ class _ArticlesState extends State<DoctorArticlesPage> {
             Text(
                 'Write educational content related to your specialty. Publish directly to the patient feed.',
                 style: TextStyle(height: 1.4, color: context.care.slate)),
-            const SizedBox(height: 14),
+            SizedBox(
+                height: 14,
+                child: Center(
+                    child:
+                        RefreshLine(refreshing: loading && rows.isNotEmpty))),
             if (error != null) InlineError(error!, onRetry: () => load()),
             if (loading && rows.isEmpty)
-              const Skeleton(padding: EdgeInsets.zero)
-            else if (loading)
-              const Padding(
-                  padding: EdgeInsets.only(bottom: 10),
-                  child: LinearProgressIndicator()),
+              const Skeleton(padding: EdgeInsets.zero),
             if (!loading && rows.isEmpty && error == null)
               Appear(
                   child: GlassCard(

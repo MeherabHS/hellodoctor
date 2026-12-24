@@ -111,6 +111,78 @@ void main() {
     expect(slow.calls, [null, 'dep-1']);
     expect(home.state.upcoming.map((a) => a.id), ['dep-appointment']);
   });
+
+  // 2026-12-24: every refresh showed the saved copy for a moment, so the
+  // consultation card left Home and came back and the page jumped.
+  group('a refresh', () {
+    late _KeptHomeRepository kept;
+    late HomeCubit home;
+    late List<HomeState> seen;
+    AppointmentSummaryDto inCall(String id) => AppointmentSummaryDto.fromJson(
+        {..._appointmentJson, 'id': id, 'status': 'IN_CONSULTATION'});
+
+    setUp(() async {
+      kept = _KeptHomeRepository()
+        ..result = [inCall('now')]
+        ..saved = [inCall('saved')];
+      home = HomeCubit(kept);
+      addTearDown(home.close);
+      await home.load();
+      seen = [];
+      final sub = home.stream.listen(seen.add);
+      addTearDown(sub.cancel);
+    });
+
+    test('keeps the card on screen', () async {
+      kept.result = [inCall('new')];
+      await home.load();
+      await Future<void>.delayed(Duration.zero);
+      expect(seen.map((s) => s.homeCardAppointment()?.id), ['now', 'new']);
+    });
+
+    test('keeps an unbooked family member\'s page still', () async {
+      kept.result = const [];
+      home.setActiveProfile('dep-1');
+      await Future<void>.delayed(Duration.zero);
+      seen.clear();
+      await home.load();
+      await Future<void>.delayed(Duration.zero);
+      expect(seen, isNotEmpty);
+      expect(seen.any((s) => s.loading || s.fromCache), isFalse);
+    });
+
+    test('that fails takes the card away: it may no longer be true', () async {
+      kept.error = const ApiException(503, 'Service unavailable');
+      await home.load();
+      await Future<void>.delayed(Duration.zero);
+      expect(home.state.homeCardAppointment(), isNull);
+      expect(home.state.upcoming.map((a) => a.id), ['saved']);
+      expect(home.state.error, isNotNull);
+      // The next good answer brings it back.
+      kept.error = null;
+      await home.load();
+      expect(home.state.homeCardAppointment()?.id, 'now');
+    });
+
+    test('interrupted by a switch never shows the other person\'s card',
+        () async {
+      kept.hold = Completer();
+      final loading = home.load();
+      await Future<void>.delayed(Duration.zero);
+      seen.clear();
+      home.setActiveProfile('dep-1');
+      expect(home.state.upcoming, isEmpty);
+      expect(home.state.homeCardAppointment(), isNull);
+      kept.result = [inCall('dep')];
+      kept.hold!.complete();
+      kept.hold = null;
+      await loading;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(
+          seen.map((s) => s.homeCardAppointment()?.id).toSet(), {null, 'dep'});
+      expect(home.state.homeCardAppointment()?.id, 'dep');
+    });
+  });
 }
 
 class _SlowHomeRepository extends FakeHomeRepository {
@@ -127,6 +199,28 @@ class _SlowHomeRepository extends FakeHomeRepository {
       AppointmentSummaryDto.fromJson(
           {..._appointmentJson, 'id': 'dep-appointment'})
     ];
+  }
+
+  @override
+  Future<bool> hasPastAppointments({String? profileId}) async => true;
+}
+
+/// Has a saved copy, and can fail or be held open.
+class _KeptHomeRepository extends FakeHomeRepository {
+  List<AppointmentSummaryDto> saved = const [];
+  Object? error;
+  Completer<void>? hold;
+  @override
+  Future<List<AppointmentSummaryDto>> cachedUpcomingAppointments() async =>
+      saved;
+  @override
+  Future<List<AppointmentSummaryDto>> upcomingAppointments(
+      {String? profileId}) async {
+    final answer = result;
+    await hold?.future;
+    if (error != null) throw error!;
+    calls.add(profileId);
+    return (hold == null ? result : answer) ?? const [];
   }
 
   @override

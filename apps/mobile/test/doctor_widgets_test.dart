@@ -621,6 +621,9 @@ void main() {
             lastUpdated: DateTime(2026, 10, 5, 8, 42))));
     expect(find.textContaining('Offline'), findsOneWidget);
     expect(find.textContaining('Last updated'), findsOneWidget);
+    // The line waits a second, so that a quick refresh does not flash it
+    // (refresh_line.dart).
+    await tester.pump(const Duration(milliseconds: 1100));
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
   });
 

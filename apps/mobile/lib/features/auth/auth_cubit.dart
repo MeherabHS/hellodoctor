@@ -5,8 +5,10 @@ import 'dart:convert';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/network/api_client.dart';
 import '../../core/cache/doctor_cache_store.dart';
+import '../../core/cache/saved_content.dart';
+import '../../core/cache/saved_documents.dart';
+import '../../core/cache/saved_photos.dart';
 import '../../core/notifications/background_sync_worker.dart';
-import '../../core/widgets/person_photo.dart';
 import '../notifications/notification_repository.dart';
 
 sealed class AuthState {
@@ -102,7 +104,6 @@ class AuthCubit extends Cubit<AuthState> {
       // No session left for the background inbox sync to use.
       unawaited(cancelBackgroundSync());
       cache?.clear();
-      PersonPhotoCache.clear();
       if (!isClosed) emit(const SignedOut());
     };
   }
@@ -479,10 +480,22 @@ class AuthCubit extends Cubit<AuthState> {
       // session; the doctor shell schedules it again after the next sign-in.
       unawaited(cancelBackgroundSync());
       await cache?.clear();
-      PersonPhotoCache.clear();
       _challenge = null;
       emit(SignedOut(notice: notice));
       _busy = false;
+    }
+  }
+
+  /// However a session ends (sign-out, expiry, a failed restore), nothing of
+  /// the account stays on the phone. Not awaited: deleting files must never
+  /// hold up signing out, and the key goes first.
+  @override
+  void onChange(Change<AuthState> change) {
+    super.onChange(change);
+    if (change.nextState is SignedOut) {
+      unawaited(SavedPhotos.clear());
+      unawaited(SavedContent.clear());
+      unawaited(SavedDocuments.clear());
     }
   }
 

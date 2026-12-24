@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
@@ -34,6 +36,9 @@ class FakeVaultRepository extends VaultRepository {
 
   List<PatientDocumentDto>? documentsResult;
   Object? documentsError;
+
+  /// While set, a request waits for it and then answers what it was asked.
+  Completer<void>? hold;
   String? lastProfileId;
   int callCount = 0;
 
@@ -42,7 +47,9 @@ class FakeVaultRepository extends VaultRepository {
     callCount++;
     lastProfileId = profileId;
     if (documentsError != null) throw documentsError!;
-    return documentsResult ?? const [];
+    final answer = documentsResult ?? const <PatientDocumentDto>[];
+    await hold?.future;
+    return answer;
   }
 
   @override
@@ -119,6 +126,63 @@ void main() {
       cubit.setActiveProfile(null);
       await Future<void>.delayed(Duration.zero);
       expect(repo.lastProfileId, isNull);
+    });
+
+    // 2026-12-24: a switch during a load kept the previous person's
+    // documents under the new name until the next refresh.
+    test('during a load never shows the other person\'s documents', () async {
+      repo.documentsResult = [PatientDocumentDto.fromJson(_prescriptionJson)];
+      repo.hold = Completer();
+      final loading = cubit.load(); // self, held open
+      await Future<void>.delayed(Duration.zero);
+      final seen = <VaultState>[];
+      final sub = cubit.stream.listen(seen.add);
+      addTearDown(sub.cancel);
+      cubit.setActiveProfile('dep-1');
+      repo.documentsResult = [PatientDocumentDto.fromJson(_intakeJson)];
+      repo.hold!.complete();
+      repo.hold = null;
+      await loading;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(repo.lastProfileId, 'dep-1');
+      expect(cubit.state.documents.map((d) => d.id), ['doc-1']);
+      expect(
+          seen.expand((s) => s.documents).map((d) => d.id).toSet(), {'doc-1'});
+      expect(cubit.state.loading, isFalse);
+    });
+
+    test('after a load clears the other person\'s documents at once', () async {
+      repo.documentsResult = [PatientDocumentDto.fromJson(_prescriptionJson)];
+      await cubit.load();
+      cubit.setActiveProfile('dep-1');
+      expect(cubit.state.documents, isEmpty);
+      expect(cubit.state.loading, isTrue);
+    });
+  });
+
+  group('refresh of a family member\'s list', () {
+    setUp(() async {
+      repo.documentsResult = [PatientDocumentDto.fromJson(_intakeJson)];
+      cubit.setActiveProfile('dep-1');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(cubit.state.documents, hasLength(1));
+    });
+
+    test('keeps the list on screen', () async {
+      final seen = <VaultState>[];
+      final sub = cubit.stream.listen(seen.add);
+      addTearDown(sub.cancel);
+      await cubit.load();
+      await Future<void>.delayed(Duration.zero);
+      expect(seen, isNotEmpty);
+      expect(seen.every((s) => s.documents.length == 1 && !s.loading), isTrue);
+    });
+
+    test('that fails says so and shows nothing stale', () async {
+      repo.documentsError = const ApiException(500, 'Server error.');
+      await cubit.load();
+      expect(cubit.state.error, isNotNull);
+      expect(cubit.state.documents, isEmpty);
     });
   });
 }

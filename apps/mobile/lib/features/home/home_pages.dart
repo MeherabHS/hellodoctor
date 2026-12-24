@@ -274,7 +274,6 @@ class HomePage extends StatelessWidget {
                           padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
                           child: GlassCard(
                               hero: true,
-                              live: true,
                               radius: 24,
                               padding:
                                   const EdgeInsets.fromLTRB(19, 17, 19, 17),

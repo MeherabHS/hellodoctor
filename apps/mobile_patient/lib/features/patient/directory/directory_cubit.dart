@@ -86,7 +86,11 @@ class DirectoryCubit extends Cubit<DirectoryState> {
   final DirectoryRepository repo;
   final ConnectivityService? connectivity;
   StreamSubscription<NetworkStatus>? _connectivitySubscription;
-  bool _refreshInFlight = false;
+
+  /// The tab being loaded. An answer for a tab that is no longer chosen is
+  /// dropped: on a slow connection the previous tab's doctors showed under
+  /// the new one.
+  String? _loadingTab;
 
   String? _modalityQuery(String tab) => switch (tab) {
         'video' => 'VIDEO',
@@ -94,13 +98,16 @@ class DirectoryCubit extends Cubit<DirectoryState> {
         _ => null,
       };
 
-  Future<void> load() async {
-    if (_refreshInFlight) return;
-    _refreshInFlight = true;
-    final cached = state.modalityTab == 'all'
-        ? await repo.cachedDoctors()
-        : const <PublicDoctorDto>[];
-    if (isClosed) return;
+  /// [quiet]: the list on screen is brought up to date; nothing on the page
+  /// says so, and a failure leaves it as it is.
+  Future<void> load({bool quiet = false}) async {
+    if (quiet && (state.doctors.isEmpty || state.error != null)) quiet = false;
+    final tab = state.modalityTab;
+    if (_loadingTab == tab) return;
+    _loadingTab = tab;
+    final cached = repo.savedDoctors(_modalityQuery(tab)) ??
+        (tab == 'all' ? await repo.cachedDoctors() : const []);
+    if (isClosed || _loadingTab != tab) return;
     if (cached.isNotEmpty && state.doctors.isEmpty) {
       emit(state.copyWith(
           loading: false,
@@ -108,7 +115,7 @@ class DirectoryCubit extends Cubit<DirectoryState> {
           offline: false,
           error: null,
           doctors: cached));
-    } else {
+    } else if (!quiet) {
       emit(state.copyWith(
           loading: state.doctors.isEmpty,
           refreshing: state.doctors.isNotEmpty,
@@ -116,9 +123,8 @@ class DirectoryCubit extends Cubit<DirectoryState> {
           error: null));
     }
     try {
-      final doctors =
-          await repo.search(modality: _modalityQuery(state.modalityTab));
-      if (isClosed) return;
+      final doctors = await repo.search(modality: _modalityQuery(tab));
+      if (isClosed || _loadingTab != tab) return;
       emit(state.copyWith(
           loading: false,
           refreshing: false,
@@ -126,7 +132,7 @@ class DirectoryCubit extends Cubit<DirectoryState> {
           error: null,
           doctors: doctors));
     } catch (e) {
-      if (isClosed) return;
+      if (isClosed || _loadingTab != tab || quiet) return;
       emit(state.copyWith(
         loading: false,
         refreshing: false,
@@ -137,7 +143,7 @@ class DirectoryCubit extends Cubit<DirectoryState> {
                 'Unable to load the specialist directory.'),
       ));
     } finally {
-      _refreshInFlight = false;
+      if (_loadingTab == tab) _loadingTab = null;
     }
   }
 

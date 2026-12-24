@@ -404,7 +404,11 @@ class _ChatThreadState extends State<ChatThreadPage> {
   final _acknowledged = <String>{};
   final _displayed = <String>{};
   bool _ackBusy = false;
-  List<MessageDto> messages = [];
+
+  /// Opens with the messages last seen on this phone; [load] adds what came
+  /// since.
+  late List<MessageDto> messages =
+      context.read<DoctorCubit>().repo.savedMessages(widget.chat.id) ?? [];
   bool loading = true, sending = false, uploadingAttachment = false;
   Uint8List? pendingAttachment;
   String? pendingMime, pendingUploadKey, attachmentError;
@@ -633,6 +637,15 @@ class _ChatThreadState extends State<ChatThreadPage> {
       messages = merge(messages, next);
       error = null;
       _afterRefresh(next);
+    } on ApiException catch (e) {
+      if (e.status == 403 || e.status == 404) {
+        // The doctor's access to this chat has ended.
+        if (mounted) {
+          context.read<DoctorCubit>().repo.forgetMessages(widget.chat.id);
+        }
+        messages = [];
+      }
+      error = 'Unable to load this conversation.';
     } catch (_) {
       error = 'Unable to load this conversation.';
     } finally {

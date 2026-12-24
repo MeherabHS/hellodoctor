@@ -46,6 +46,10 @@ class PatientGlass extends ThemeExtension<PatientGlass> {
   /// The soft lift under glass (outside the card only).
   final Color shadow;
 
+  /// The bottom bar over [page]: its glass made solid, so words scrolling
+  /// under it never mix with the names of the tabs.
+  Color bar(Color page) => Color.alphaBlend(nav, page);
+
   static const light = PatientGlass(
     page: Color(0xFFE9F1ED),
     ring: Color(0x21009A73),

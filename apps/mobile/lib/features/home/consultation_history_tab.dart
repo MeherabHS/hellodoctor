@@ -4,6 +4,7 @@ import '../../core/theme/care_colors.dart';
 import '../../core/theme/care_glass.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../core/network/keep_fresh.dart';
 import '../../core/time/kenya_time.dart';
 import '../../core/widgets/doctor_widgets.dart';
 import '../../core/widgets/glass.dart';
@@ -54,28 +55,74 @@ String historyWhen(DateTime? utc) {
 
 class ConsultationHistoryTab extends StatefulWidget {
   const ConsultationHistoryTab(
-      {super.key, required this.onBack, required this.onOpenAppointments});
+      {super.key,
+      required this.onBack,
+      required this.onOpenAppointments,
+      this.kept});
   final VoidCallback onBack;
   final VoidCallback onOpenAppointments;
+
+  /// The list from the last visit, kept by the signed-in shell. It is shown at
+  /// once and refreshed quietly, instead of placeholders on every visit.
+  final List<AppointmentDto>? kept;
   @override
   State<ConsultationHistoryTab> createState() => _ConsultationHistoryTabState();
 }
 
 class _ConsultationHistoryTabState extends State<ConsultationHistoryTab> {
-  final items = <AppointmentDto>[];
-  bool loading = false, hasMore = true, loaded = false;
+  late final items = widget.kept ?? <AppointmentDto>[];
+  bool loading = false, hasMore = true;
+  late bool loaded = items.isNotEmpty;
+
+  /// Older pages are being fetched, not the first one.
+  bool _more = false;
   String? error;
   int filter = 0; // 0 all, 1 video, 2 chat
 
   @override
   void initState() {
     super.initState();
+    // The first visit since the app was opened: as last seen on this phone.
+    if (items.isEmpty) {
+      items.addAll(context.read<DoctorCubit>().repo.savedHistory ?? const []);
+      _sort();
+    }
     _load(reset: true);
+  }
+
+  void _sort() => items.sort(
+      (a, b) => (b.start ?? DateTime(0)).compareTo(a.start ?? DateTime(0)));
+
+  /// Brings the open list up to date; a failure leaves it as it is.
+  Future<void> _refresh() async {
+    if (loading) return;
+    if (!loaded || error != null) return _load(reset: true);
+    final repo = context.read<DoctorCubit>().repo;
+    try {
+      final rows = <AppointmentDto>[];
+      bool more;
+      do {
+        final page = await repo.consultationHistory(offset: rows.length);
+        rows.addAll(page);
+        more = page.length == 100;
+      } while (more && rows.length < items.length);
+      if (!mounted || loading) return;
+      setState(() {
+        items
+          ..clear()
+          ..addAll(rows);
+        _sort();
+        hasMore = more;
+      });
+    } catch (_) {/* the next time */}
   }
 
   Future<void> _load({bool reset = false}) async {
     if (loading) return;
-    setState(() => loading = true);
+    setState(() {
+      loading = true;
+      _more = !reset;
+    });
     try {
       final rows = await context
           .read<DoctorCubit>()
@@ -86,8 +133,7 @@ class _ConsultationHistoryTabState extends State<ConsultationHistoryTab> {
         if (reset) items.clear();
         final known = items.map((a) => a.id).toSet();
         items.addAll(rows.where((a) => known.add(a.id)));
-        items.sort((a, b) =>
-            (b.start ?? DateTime(0)).compareTo(a.start ?? DateTime(0)));
+        _sort();
         hasMore = rows.length == 100;
         error = null;
         loaded = true;
@@ -171,61 +217,64 @@ class _ConsultationHistoryTabState extends State<ConsultationHistoryTab> {
                   ])),
               const SizedBox(height: 23),
               Expanded(
-                  child: RefreshIndicator(
-                      onRefresh: () => _load(reset: true),
-                      child: ListView(
-                          // Ends above the floating bottom bar.
-                          padding: EdgeInsets.fromLTRB(10, 0, 11,
-                              24 + MediaQuery.paddingOf(context).bottom),
-                          children: [
-                            if (error != null && items.isEmpty)
-                              ErrorPanel(error!,
-                                  onRetry: () => _load(reset: true))
-                            else if (!loaded)
-                              const Skeleton(
-                                  height: 168,
-                                  gap: 13.5,
-                                  padding: EdgeInsets.zero)
-                            else if (shown.isEmpty)
-                              Appear(
-                                  key: ValueKey('empty-$filter'),
-                                  child: _EmptyHistory(
-                                      title: switch (filter) {
-                                        1 when completed.isNotEmpty =>
-                                          'No video consultations yet',
-                                        2 when completed.isNotEmpty =>
-                                          'No chat consultations yet',
-                                        _ => 'No consultation history yet',
-                                      },
-                                      onOpenAppointments:
-                                          widget.onOpenAppointments))
-                            else ...[
-                              if (error != null)
-                                InlineError(error!, onRetry: () => _load()),
-                              for (final (i, a) in shown.indexed)
-                                Appear(
-                                    key: ValueKey('$filter-${a.id}'),
-                                    index: i,
-                                    child: HistoryCard(
-                                        appointment: a,
-                                        previousCount: _earlier(a).length,
-                                        onOpen: () => _open(a))),
-                            ],
-                            if (loaded && loading)
-                              const Padding(
-                                  padding: EdgeInsets.all(18),
-                                  child: Center(
-                                      child: CircularProgressIndicator())),
-                            if (loaded &&
-                                hasMore &&
-                                !loading &&
-                                items.isNotEmpty)
-                              TextButton(
-                                  onPressed: () => _load(),
-                                  child: Text('Load more history',
-                                      style: TextStyle(
-                                          color: context.care.primaryInk))),
-                          ])))
+                  child: KeepFresh(
+                      refresh: _refresh,
+                      child: RefreshIndicator(
+                          onRefresh: () => _load(reset: true),
+                          child: ListView(
+                              // Ends above the floating bottom bar.
+                              padding: EdgeInsets.fromLTRB(10, 0, 11,
+                                  24 + MediaQuery.paddingOf(context).bottom),
+                              children: [
+                                if (error != null && items.isEmpty)
+                                  ErrorPanel(error!,
+                                      onRetry: () => _load(reset: true))
+                                else if (!loaded)
+                                  const Skeleton(
+                                      height: 168,
+                                      gap: 13.5,
+                                      padding: EdgeInsets.zero)
+                                else if (shown.isEmpty)
+                                  Appear(
+                                      key: ValueKey('empty-$filter'),
+                                      child: _EmptyHistory(
+                                          title: switch (filter) {
+                                            1 when completed.isNotEmpty =>
+                                              'No video consultations yet',
+                                            2 when completed.isNotEmpty =>
+                                              'No chat consultations yet',
+                                            _ => 'No consultation history yet',
+                                          },
+                                          onOpenAppointments:
+                                              widget.onOpenAppointments))
+                                else ...[
+                                  if (error != null)
+                                    InlineError(error!, onRetry: () => _load()),
+                                  for (final (i, a) in shown.indexed)
+                                    Appear(
+                                        key: ValueKey('$filter-${a.id}'),
+                                        index: i,
+                                        child: HistoryCard(
+                                            appointment: a,
+                                            previousCount: _earlier(a).length,
+                                            onOpen: () => _open(a))),
+                                ],
+                                // Not for the quiet refresh of a first page.
+                                if (loaded && loading && _more)
+                                  const Padding(
+                                      padding: EdgeInsets.all(18),
+                                      child: Center(
+                                          child: CircularProgressIndicator())),
+                                if (loaded &&
+                                    hasMore &&
+                                    !loading &&
+                                    items.isNotEmpty)
+                                  TextButton(
+                                      onPressed: () => _load(),
+                                      child: Text('Load more history',
+                                          style: TextStyle(
+                                              color: context.care.primaryInk))),
+                              ]))))
             ])));
   }
 }

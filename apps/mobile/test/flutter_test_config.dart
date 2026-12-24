@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hellodoctor_mobile/core/cache/saved_content.dart';
+import 'package:hellodoctor_mobile/core/cache/saved_photos.dart';
 
 /// Directory-level test configuration (auto-discovered by `flutter test`,
 /// applied to every test file under this directory — see
@@ -72,5 +74,11 @@ class _TolerantGoldenFileComparator extends LocalFileComparator {
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   goldenFileComparator =
       _TolerantGoldenFileComparator(Uri.parse('test/flutter_test_config.dart'));
+  // What one test loaded must not be on the page of the next, as after a
+  // sign-out.
+  setUp(() async {
+    await SavedPhotos.clear();
+    await SavedContent.clear();
+  });
   await testMain();
 }

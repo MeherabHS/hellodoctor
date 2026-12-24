@@ -12,6 +12,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/network/api_client.dart';
 import '../../core/network/chat_live.dart';
+import '../../core/network/keep_fresh.dart';
 import '../../core/widgets/motion.dart';
 import '../../core/widgets/person_photo.dart';
 import '../doctor/agora_page.dart';
@@ -36,11 +37,22 @@ void openPeerCall(BuildContext context, PeerRepository repo, String requestId,
 // Chats (references 05 and 05b)
 // ---------------------------------------------------------------------------
 
+/// What the Peer tabs last showed, so coming back to one shows it at once
+/// while it is fetched again. Kept by the signed-in shell and gone with it.
+/// Requests are left out: a request that was answered must not stay on screen
+/// to be answered again.
+class PeerSeen {
+  List<PeerChatSummary>? chats;
+}
+
 class PeerChatsTab extends StatefulWidget {
   const PeerChatsTab(
-      {super.key, required this.repo, required this.onViewRequests});
+      {super.key, required this.repo, required this.onViewRequests, this.seen});
   final PeerRepository repo;
   final VoidCallback onViewRequests;
+
+  /// What this tab last showed, kept by the shell (see [PeerSeen]).
+  final PeerSeen? seen;
   @override
   State<PeerChatsTab> createState() => _PeerChatsTabState();
 }
@@ -53,6 +65,18 @@ class _PeerChatsTabState extends State<PeerChatsTab> {
   void _reload() => setState(() {
         _load = widget.repo.chats();
       });
+
+  /// Brings the open list up to date; a failure leaves it as it is.
+  Future<void> _refresh() async {
+    try {
+      final chats = await widget.repo.chats();
+      if (mounted) {
+        setState(() {
+          _load = peerFresh(chats);
+        });
+      }
+    } catch (_) {/* the next time */}
+  }
 
   Future<void> _filter() async {
     final picked = await showModalBottomSheet<String>(
@@ -90,124 +114,133 @@ class _PeerChatsTabState extends State<PeerChatsTab> {
       .then((_) => _reload());
 
   @override
-  Widget build(BuildContext context) => RefreshIndicator(
-      onRefresh: () async {
-        _reload();
-        await _load;
-      },
-      child: PeerLoader<List<PeerChatSummary>>(
-          future: _load,
-          onRetry: _reload,
-          // Starts where the rows will be, below the title and tabs.
-          firstLoad: const Skeleton(
-              count: 5,
-              height: 88,
-              radius: 22,
-              gap: 10,
-              padding: EdgeInsets.fromLTRB(14, 126, 14, 0)),
-          builder: (chats) {
-            final sorted = [...chats]..sort((a, b) =>
-                (b.lastMessageAt ?? b.start)
-                    .compareTo(a.lastMessageAt ?? a.start));
-            final active =
-                sorted.where((c) => c.requestStatus != 'COMPLETED').toList();
-            final archived =
-                sorted.where((c) => c.requestStatus == 'COMPLETED').toList();
-            final q = query.trim().toLowerCase();
-            final shown = [sorted, active, archived][tab]
-                .where((c) =>
-                    (mode == 'ALL' || c.supportType == mode) &&
-                    (q.isEmpty ||
-                        c.name.toLowerCase().contains(q) ||
-                        (c.lastMessage ?? '').toLowerCase().contains(q)))
-                .toList();
-            return ListView(padding: peerTabEnd(context), children: [
-              PeerHeader(
-                  title: 'Chats',
-                  subtitle: chats.isEmpty
-                      ? 'Your conversations and support sessions'
-                      : 'Your peer support conversations',
-                  actions: [
-                    PeerCircleButton(
-                        key: const ValueKey('peer-chats-search'),
-                        icon: Icons.search_rounded,
-                        tooltip: 'Search',
-                        active: searching,
-                        onTap: () => setState(() {
-                              searching = !searching;
-                              if (!searching) query = '';
-                            })),
-                    PeerCircleButton(
-                        icon: Icons.filter_alt_outlined,
-                        tooltip: 'Filter',
-                        active: mode != 'ALL',
-                        onTap: _filter),
-                  ]),
-              if (searching)
-                Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-                    child: TextField(
-                        key: const ValueKey('peer-chats-query'),
-                        autofocus: true,
-                        onChanged: (v) => setState(() => query = v),
-                        decoration: InputDecoration(
-                            hintText: 'Search conversations',
-                            prefixIcon: const Icon(Icons.search_rounded),
-                            filled: true,
-                            fillColor: context.care.surface,
-                            border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(24),
-                                borderSide:
-                                    BorderSide(color: context.care.line))))),
-              PeerPillTabs(
-                  labels: const ['All Chats', 'Active', 'Archived'],
-                  selected: tab,
-                  counts: {if (chats.isNotEmpty) 0: chats.length},
-                  icons: chats.isEmpty
-                      ? const {
-                          0: Icons.chat_bubble_outline_rounded,
-                          1: Icons.bolt_rounded,
-                          2: Icons.check_box_outlined
-                        }
-                      : const {},
-                  onSelected: (i) => setState(() => tab = i)),
-              const SizedBox(height: 14),
-              if (chats.isEmpty)
-                Appear(
-                    child: PeerEmptyState(
-                        asset: 'assets/peer/empty_chats.webp',
-                        title: 'No conversations yet',
-                        body:
-                            'Your chats will appear here once you accept a support request or start a session.',
-                        action: 'View Requests',
-                        actionIcon: Icons.chat_bubble_outline_rounded,
-                        onAction: widget.onViewRequests))
-              else if (shown.isEmpty)
-                Appear(
-                    key: ValueKey('none-$tab-$mode'),
-                    child: Padding(
-                        padding: const EdgeInsets.all(36),
-                        child: Text(
-                            q.isNotEmpty || mode != 'ALL'
-                                ? 'No conversations match your search.'
-                                : tab == 2
-                                    ? 'Conversations move here when you mark a session complete. They stay open.'
-                                    : 'No active conversations.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: context.care.grey))))
-              else
-                for (final (i, c) in shown.indexed)
-                  Appear(
-                      key: ValueKey('$tab-$mode-${c.id}'),
-                      index: i,
-                      child: Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                          child: _ChatRow(
-                              chat: c,
-                              api: widget.repo.api,
-                              onTap: () => _open(c)))),
-            ]);
-          }));
+  Widget build(BuildContext context) => KeepFresh(
+      refresh: _refresh,
+      every: const Duration(seconds: 30),
+      child: RefreshIndicator(
+          onRefresh: () async {
+            _reload();
+            await _load;
+          },
+          child: PeerLoader<List<PeerChatSummary>>(
+              future: _load,
+              onRetry: _reload,
+              // Nothing is decided in this list; a chat loads its own messages.
+              keepShown: true,
+              last: widget.seen?.chats ?? widget.repo.savedChats,
+              // Starts where the rows will be, below the title and tabs.
+              firstLoad: const Skeleton(
+                  count: 5,
+                  height: 88,
+                  radius: 22,
+                  gap: 10,
+                  padding: EdgeInsets.fromLTRB(14, 126, 14, 0)),
+              builder: (chats) {
+                widget.seen?.chats = chats;
+                final sorted = [...chats]..sort((a, b) =>
+                    (b.lastMessageAt ?? b.start)
+                        .compareTo(a.lastMessageAt ?? a.start));
+                final active = sorted
+                    .where((c) => c.requestStatus != 'COMPLETED')
+                    .toList();
+                final archived = sorted
+                    .where((c) => c.requestStatus == 'COMPLETED')
+                    .toList();
+                final q = query.trim().toLowerCase();
+                final shown = [sorted, active, archived][tab]
+                    .where((c) =>
+                        (mode == 'ALL' || c.supportType == mode) &&
+                        (q.isEmpty ||
+                            c.name.toLowerCase().contains(q) ||
+                            (c.lastMessage ?? '').toLowerCase().contains(q)))
+                    .toList();
+                return ListView(padding: peerTabEnd(context), children: [
+                  PeerHeader(
+                      title: 'Chats',
+                      subtitle: chats.isEmpty
+                          ? 'Your conversations and support sessions'
+                          : 'Your peer support conversations',
+                      actions: [
+                        PeerCircleButton(
+                            key: const ValueKey('peer-chats-search'),
+                            icon: Icons.search_rounded,
+                            tooltip: 'Search',
+                            active: searching,
+                            onTap: () => setState(() {
+                                  searching = !searching;
+                                  if (!searching) query = '';
+                                })),
+                        PeerCircleButton(
+                            icon: Icons.filter_alt_outlined,
+                            tooltip: 'Filter',
+                            active: mode != 'ALL',
+                            onTap: _filter),
+                      ]),
+                  if (searching)
+                    Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                        child: TextField(
+                            key: const ValueKey('peer-chats-query'),
+                            autofocus: true,
+                            onChanged: (v) => setState(() => query = v),
+                            decoration: InputDecoration(
+                                hintText: 'Search conversations',
+                                prefixIcon: const Icon(Icons.search_rounded),
+                                filled: true,
+                                fillColor: context.care.surface,
+                                border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(24),
+                                    borderSide: BorderSide(
+                                        color: context.care.line))))),
+                  PeerPillTabs(
+                      labels: const ['All Chats', 'Active', 'Archived'],
+                      selected: tab,
+                      counts: {if (chats.isNotEmpty) 0: chats.length},
+                      icons: chats.isEmpty
+                          ? const {
+                              0: Icons.chat_bubble_outline_rounded,
+                              1: Icons.bolt_rounded,
+                              2: Icons.check_box_outlined
+                            }
+                          : const {},
+                      onSelected: (i) => setState(() => tab = i)),
+                  const SizedBox(height: 14),
+                  if (chats.isEmpty)
+                    Appear(
+                        child: PeerEmptyState(
+                            asset: 'assets/peer/empty_chats.webp',
+                            title: 'No conversations yet',
+                            body:
+                                'Your chats will appear here once you accept a support request or start a session.',
+                            action: 'View Requests',
+                            actionIcon: Icons.chat_bubble_outline_rounded,
+                            onAction: widget.onViewRequests))
+                  else if (shown.isEmpty)
+                    Appear(
+                        key: ValueKey('none-$tab-$mode'),
+                        child: Padding(
+                            padding: const EdgeInsets.all(36),
+                            child: Text(
+                                q.isNotEmpty || mode != 'ALL'
+                                    ? 'No conversations match your search.'
+                                    : tab == 2
+                                        ? 'Conversations move here when you mark a session complete. They stay open.'
+                                        : 'No active conversations.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: context.care.grey))))
+                  else
+                    for (final (i, c) in shown.indexed)
+                      Appear(
+                          key: ValueKey('$tab-$mode-${c.id}'),
+                          index: i,
+                          child: Padding(
+                              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                              child: _ChatRow(
+                                  chat: c,
+                                  api: widget.repo.api,
+                                  onTap: () => _open(c)))),
+                ]);
+              })));
 }
 
 class _ChatRow extends StatelessWidget {
@@ -331,6 +364,7 @@ class _PeerChatPageState extends State<PeerChatPage> {
   @override
   void initState() {
     super.initState();
+    _openSaved();
     _load();
     // Every 10 s, or every 30 s while live nudges arrive (a nudge for this
     // chat fetches it at once).
@@ -351,11 +385,32 @@ class _PeerChatPageState extends State<PeerChatPage> {
     super.dispose();
   }
 
+  /// The messages last seen on this phone are being read: no loading sign.
+  bool _opening = true;
+
+  Future<void> _openSaved() async {
+    final saved = widget.repo.savedMessages(widget.chatId);
+    if (saved != null) {
+      // Which side a bubble is on depends on who is signed in.
+      _me ??= peerUserIdFromToken(await widget.repo.api.read('access_token'));
+    }
+    if (!mounted) return;
+    setState(() {
+      _opening = false;
+      _messages ??= saved;
+    });
+  }
+
+  /// Messages added here (sent) since the page opened. An answer that was
+  /// already on its way then does not have them yet.
+  int _added = 0;
+
   Future<void> _load({bool quiet = false}) async {
     try {
+      final added = _added;
       final messages = await widget.repo.messages(widget.chatId);
       _me ??= peerUserIdFromToken(await widget.repo.api.read('access_token'));
-      if (!mounted) return;
+      if (!mounted || added != _added) return;
       final shown = _messages;
       final grew = messages.length != (shown?.length ?? -1);
       setState(() {
@@ -379,6 +434,7 @@ class _PeerChatPageState extends State<PeerChatPage> {
   }
 
   void _add(PeerChatMessage message) => setState(() {
+        _added++;
         _arrived = message.id;
         _messages = [...?_messages, message];
       });
@@ -657,7 +713,9 @@ class _PeerChatPageState extends State<PeerChatPage> {
                   ? Center(
                       child: TextButton(onPressed: _load, child: Text(_error!)))
                   : messages == null
-                      ? const Center(child: CircularProgressIndicator())
+                      ? _opening
+                          ? const SizedBox.shrink()
+                          : const Center(child: CircularProgressIndicator())
                       : messages.isEmpty
                           ? Center(
                               child: Text('No messages yet. Say hello.',

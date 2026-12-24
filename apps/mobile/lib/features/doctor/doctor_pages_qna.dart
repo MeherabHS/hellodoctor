@@ -317,17 +317,20 @@ class QnaPage extends StatelessWidget {
   Widget build(BuildContext c) {
     final cubit = c.read<DoctorCubit>();
     final s = c.watch<DoctorCubit>().state;
-    return QnaTriage(
-        role: QnaRole.doctor,
-        license: s.profile?.license,
-        questions: s.questions.cast<QnaDto>(),
-        loading: s.loading,
-        refreshing: s.refreshing,
-        offline: s.offline,
-        failed: s.error != null,
-        lastUpdated: s.lastUpdatedAt,
-        onRefresh: cubit.refreshQuestions,
-        onAnswer: cubit.repo.answer);
+    return KeepFresh(
+        refresh: () => cubit.refreshQuestions(quiet: true),
+        connectivity: cubit.connectivity,
+        child: QnaTriage(
+            role: QnaRole.doctor,
+            license: s.profile?.license,
+            questions: s.questions.cast<QnaDto>(),
+            loading: s.loading,
+            refreshing: s.refreshing,
+            offline: s.offline,
+            failed: s.error != null,
+            lastUpdated: s.lastUpdatedAt,
+            onRefresh: cubit.refreshQuestions,
+            onAnswer: cubit.repo.answer));
   }
 }
 

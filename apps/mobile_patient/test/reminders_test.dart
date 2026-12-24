@@ -267,6 +267,36 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('opening shows no loading circle and nothing jumps',
+        (tester) async {
+      tester.view.physicalSize = const Size(411, 923);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+          theme: PatientTokens.theme(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: RemindersPage(
+              nav: nav,
+              userId: 'user-a',
+              store: MemoryReminderStore(),
+              scheduler: FakeScheduler())));
+      final add = find.text('Add reminder');
+      double? first;
+      for (var i = 0; i < 40; i++) {
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        if (add.evaluate().isNotEmpty) {
+          final y = tester.getTopLeft(add).dy;
+          first ??= y;
+          // Only the short glide into place, upwards.
+          expect(y, inInclusiveRange(first - 16, first));
+        }
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(first, isNotNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     // F29 (bug audit 2026-12-22): "Rings in ..." and the Upcoming/Past split
     // froze while the screen stayed open.
     testWidgets('the countdown follows the clock while the screen is open',
@@ -353,7 +383,18 @@ void main() {
             clock: () => now);
         addTearDown(cubit.close);
         await cubit.load();
-        await pump(tester, size, CreateReminderPage(cubit: cubit));
+        // Opened over a page, as in the app, so saving can close it.
+        await pump(
+            tester,
+            size,
+            Builder(
+                builder: (context) => TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                            builder: (_) => CreateReminderPage(cubit: cubit))),
+                    child: const Text('open'))));
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.text('Create ART Reminder'), findsOneWidget);
 
@@ -373,6 +414,7 @@ void main() {
         await tester.tap(save);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+        expect(find.byType(CreateReminderPage), findsNothing);
         final saved = store.data['user-a']!.single;
         expect(saved.category, ReminderCategory.testing);
         expect(saved.title, 'My HIV test');

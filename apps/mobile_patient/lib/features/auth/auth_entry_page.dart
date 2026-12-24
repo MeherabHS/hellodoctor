@@ -1,7 +1,5 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/legal/legal_links.dart';
@@ -290,150 +288,144 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
       name: 'login',
       headerRows: 548,
       topColor: const Color(0xFFB9E6ED),
-      // Premium layer L2 (2026-12-22): real frosted glass over the clinic
-      // scene, brighter at the top edge.
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(36),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
-            decoration: BoxDecoration(
-                gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.white.withValues(alpha: .74),
-                      Colors.white.withValues(alpha: .56),
-                    ],
-                    stops: const [
-                      0,
-                      .45
-                    ]),
-                borderRadius: BorderRadius.circular(36),
-                border: Border.all(
-                    color: Colors.white.withValues(alpha: .9), width: 1.5)),
-            child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(left: 8),
-                    child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Text(l.signInWelcome,
-                                style: const TextStyle(
-                                    fontSize: 30,
-                                    height: 1.15,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -.4,
-                                    color: AuthColors.title)),
-                          ),
-                          // L1: switch language before having an account, as
-                          // on the welcome tour.
-                          SizedBox(
-                            width: 80,
-                            height: 30,
-                            child: OnboardingLanguageSwitch(
-                                fill: Colors.white.withValues(alpha: .8),
-                                active: PatientTokens.primary,
-                                text: AuthColors.title,
-                                fontSize: 13.5),
-                          ),
-                        ]),
-                  ),
-                  const SizedBox(height: 4),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 8),
-                    child: Text(l.signInSubtitle,
-                        style: const TextStyle(
-                            fontSize: 14, color: AuthColors.body)),
-                  ),
-                  const SizedBox(height: 22),
-                  PatientField(
-                      label: l.authEmailLabel,
-                      controller: email,
-                      hint: 'you@example.com',
-                      keyboardType: TextInputType.emailAddress,
-                      labelIcon: Icons.mail_outline_rounded,
-                      labelColor: AuthColors.label,
-                      fillColor: Colors.white.withValues(alpha: .62),
-                      borderColor: Colors.white,
-                      borderRadius: 18),
-                  const SizedBox(height: 16),
-                  PatientField(
-                      label: l.authPasswordLabel,
-                      controller: password,
-                      hint: l.signInPasswordHint,
-                      obscureText: _obscure,
-                      suffixIcon: _eye(),
-                      labelIcon: Icons.lock_outline_rounded,
-                      labelColor: AuthColors.label,
-                      fillColor: Colors.white.withValues(alpha: .62),
-                      borderColor: Colors.white,
-                      borderRadius: 18),
-                  Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                          onPressed: busy
-                              ? null
-                              : () => Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                      builder: (_) => ForgotPasswordPage(
-                                          auth: widget.auth))),
-                          child: Text(l.signInForgotPassword,
-                              style: const TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: AuthColors.link,
-                                  decoration: TextDecoration.underline,
-                                  decorationColor: AuthColors.link)))),
-                  _error(error),
-                  _note(error == null ? note : null),
-                  const SizedBox(height: 12),
-                  AuthPrimaryButton(
-                      label: l.signInButton,
-                      icon: Icons.login_rounded,
-                      busy: busy,
-                      gradient: const [
-                        AuthColors.buttonTop,
-                        AuthColors.buttonBottom
-                      ],
-                      // No new try while a server-requested wait runs.
-                      onPressed: busy || waiting ? null : submit),
-                  const SizedBox(height: 18),
-                  Row(children: [
-                    const SizedBox(
-                        width: 16, child: Divider(color: Color(0x66406058))),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Wrap(
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(l.signInNewHere,
-                                style: const TextStyle(
-                                    fontSize: 12.5, color: AuthColors.body)),
-                            GestureDetector(
-                                onTap: busy ? null : _openRegister,
-                                child: Text(l.signInCreateAccount,
-                                    style: const TextStyle(
-                                        fontSize: 12.5,
-                                        color: AuthColors.link,
-                                        fontWeight: FontWeight.w800,
-                                        decoration: TextDecoration.underline,
-                                        decorationColor: AuthColors.link))),
-                          ]),
-                    ),
-                    const SizedBox(width: 8),
-                    const SizedBox(
-                        width: 16, child: Divider(color: Color(0x66406058))),
-                  ]),
+      // Premium layer L2 (2026-12-22): frosted glass over the clinic scene,
+      // brighter at the top edge. The scene behind the card is already a
+      // blurred picture, so nothing is blurred live while typing.
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
+        decoration: BoxDecoration(
+            gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.white.withValues(alpha: .74),
+                  Colors.white.withValues(alpha: .56),
+                ],
+                stops: const [
+                  0,
+                  .45
                 ]),
-          ),
-        ),
+            borderRadius: BorderRadius.circular(36),
+            border: Border.all(
+                color: Colors.white.withValues(alpha: .9), width: 1.5)),
+        child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(l.signInWelcome,
+                            style: const TextStyle(
+                                fontSize: 30,
+                                height: 1.15,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -.4,
+                                color: AuthColors.title)),
+                      ),
+                      // L1: switch language before having an account, as
+                      // on the welcome tour.
+                      SizedBox(
+                        width: 80,
+                        height: 30,
+                        child: OnboardingLanguageSwitch(
+                            fill: Colors.white.withValues(alpha: .8),
+                            active: PatientTokens.primary,
+                            text: AuthColors.title,
+                            fontSize: 13.5),
+                      ),
+                    ]),
+              ),
+              const SizedBox(height: 4),
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Text(l.signInSubtitle,
+                    style:
+                        const TextStyle(fontSize: 14, color: AuthColors.body)),
+              ),
+              const SizedBox(height: 22),
+              PatientField(
+                  label: l.authEmailLabel,
+                  controller: email,
+                  hint: 'you@example.com',
+                  keyboardType: TextInputType.emailAddress,
+                  labelIcon: Icons.mail_outline_rounded,
+                  labelColor: AuthColors.label,
+                  fillColor: Colors.white.withValues(alpha: .62),
+                  borderColor: Colors.white,
+                  borderRadius: 18),
+              const SizedBox(height: 16),
+              PatientField(
+                  label: l.authPasswordLabel,
+                  controller: password,
+                  hint: l.signInPasswordHint,
+                  obscureText: _obscure,
+                  suffixIcon: _eye(),
+                  labelIcon: Icons.lock_outline_rounded,
+                  labelColor: AuthColors.label,
+                  fillColor: Colors.white.withValues(alpha: .62),
+                  borderColor: Colors.white,
+                  borderRadius: 18),
+              Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => Navigator.of(context).push(MaterialPageRoute(
+                              builder: (_) =>
+                                  ForgotPasswordPage(auth: widget.auth))),
+                      child: Text(l.signInForgotPassword,
+                          style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: AuthColors.link,
+                              decoration: TextDecoration.underline,
+                              decorationColor: AuthColors.link)))),
+              _error(error),
+              _note(error == null ? note : null),
+              const SizedBox(height: 12),
+              AuthPrimaryButton(
+                  label: l.signInButton,
+                  icon: Icons.login_rounded,
+                  busy: busy,
+                  gradient: const [
+                    AuthColors.buttonTop,
+                    AuthColors.buttonBottom
+                  ],
+                  // No new try while a server-requested wait runs.
+                  onPressed: busy || waiting ? null : submit),
+              const SizedBox(height: 18),
+              Row(children: [
+                const SizedBox(
+                    width: 16, child: Divider(color: Color(0x66406058))),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(l.signInNewHere,
+                            style: const TextStyle(
+                                fontSize: 12.5, color: AuthColors.body)),
+                        GestureDetector(
+                            onTap: busy ? null : _openRegister,
+                            child: Text(l.signInCreateAccount,
+                                style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: AuthColors.link,
+                                    fontWeight: FontWeight.w800,
+                                    decoration: TextDecoration.underline,
+                                    decorationColor: AuthColors.link))),
+                      ]),
+                ),
+                const SizedBox(width: 8),
+                const SizedBox(
+                    width: 16, child: Divider(color: Color(0x66406058))),
+              ]),
+            ]),
       ),
     );
   }

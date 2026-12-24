@@ -149,6 +149,12 @@ class HomeCubit extends Cubit<HomeState> {
   // silently snap back to "self" while a dependent is active.
   String? _activeProfileId;
 
+  /// The profile whose server answer is on screen, or null while there is
+  /// none. A refresh keeps it: falling back to the saved copy took the "next
+  /// step" card away and brought it back at every refresh, so the whole page
+  /// jumped (2026-12-24).
+  (String?,)? _live;
+
   /// Re-queries this Home card for a different profile (§5b — the Family
   /// Profiles switcher). A no-op if the id hasn't actually changed, so a
   /// rebuild that just re-reads the same active profile doesn't trigger a
@@ -156,7 +162,9 @@ class HomeCubit extends Cubit<HomeState> {
   void setActiveProfile(String? profileId) {
     if (profileId == _activeProfileId) return;
     _activeProfileId = profileId;
-    emit(state.copyWith(everBooked: null));
+    // Nothing of the other profile stays, also while a load still runs.
+    _live = null;
+    emit(state.copyWith(everBooked: null, upcoming: const [], fromCache: true));
     load();
   }
 
@@ -236,7 +244,9 @@ class HomeCubit extends Cubit<HomeState> {
       _refreshInFlight = false;
       return load();
     }
-    if (cached.isNotEmpty) {
+    if (_live == (profile,)) {
+      emit(state.copyWith(refreshing: true, offline: false, error: null));
+    } else if (cached.isNotEmpty) {
       emit(state.copyWith(
           loading: false,
           refreshing: true,
@@ -266,6 +276,7 @@ class HomeCubit extends Cubit<HomeState> {
         }
         if (isClosed || stale()) return;
       }
+      _live = (profile,);
       emit(state.copyWith(
         loading: false,
         refreshing: false,
@@ -278,9 +289,14 @@ class HomeCubit extends Cubit<HomeState> {
       ));
     } catch (e) {
       if (isClosed || stale()) return;
+      // Not known to be current any more: back to the saved copy, which the
+      // Home card never shows.
+      _live = null;
       emit(state.copyWith(
         loading: false,
         refreshing: false,
+        upcoming: cached,
+        fromCache: cached.isNotEmpty || state.fromCache,
         offline: cached.isNotEmpty && e is ApiException && e.status == null,
         error: e is ApiException
             ? e.userMessage

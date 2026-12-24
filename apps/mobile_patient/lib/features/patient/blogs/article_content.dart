@@ -69,7 +69,8 @@ const _sectionGreen = Color(0xFF0F7B2B);
 const _checkGreen = Color(0xFF1E9638);
 const _bodyInk = Color(0xFF0B2A3F);
 
-/// Uses the existing authenticated API transport, never untrusted response URLs or a disk cache.
+/// Uses the existing authenticated API transport, never untrusted response
+/// URLs. Downloaded once and then kept on the phone.
 class ArticleCover extends StatefulWidget {
   const ArticleCover(
       {super.key,
@@ -83,11 +84,11 @@ class ArticleCover extends StatefulWidget {
 }
 
 class _ArticleCoverState extends State<ArticleCover> {
-  late Future<List<int>> _bytes;
+  late Future<Uint8List?> _bytes;
   @override
   void initState() {
     super.initState();
-    _bytes = widget.repo.cover(widget.articleId);
+    _bytes = widget.repo.coverOnce(widget.articleId, widget.mediaId);
   }
 
   @override
@@ -95,16 +96,20 @@ class _ArticleCoverState extends State<ArticleCover> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.articleId != widget.articleId ||
         oldWidget.mediaId != widget.mediaId) {
-      _bytes = widget.repo.cover(widget.articleId);
+      _bytes = widget.repo.coverOnce(widget.articleId, widget.mediaId);
     }
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<List<int>>(
+  Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
       future: _bytes,
+      initialData: widget.repo.savedCover(widget.articleId, widget.mediaId),
       builder: (context, snapshot) {
         if (snapshot.hasError) return const SizedBox.shrink();
         if (!snapshot.hasData) {
+          if (snapshot.connectionState == ConnectionState.done) {
+            return const SizedBox.shrink();
+          }
           return const SizedBox(
               height: 150, child: Center(child: CircularProgressIndicator()));
         }
@@ -112,7 +117,7 @@ class _ArticleCoverState extends State<ArticleCover> {
             padding: const EdgeInsets.only(bottom: 14),
             child: ClipRRect(
                 borderRadius: BorderRadius.circular(16),
-                child: Image.memory(Uint8List.fromList(snapshot.data!),
+                child: Image.memory(snapshot.data!,
                     height: 150,
                     width: double.infinity,
                     fit: BoxFit.cover,

@@ -17,13 +17,14 @@ class MainActivity : FlutterActivity() {
     // including release) — not an oversight or a debug-only carve-out.
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SmoothScreen.request(this)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         DeviceProof.register(flutterEngine, this)
         BatteryOptimization.register(flutterEngine, this)
-        // Weak phones get no decorative motion or blur (lib/core/device/light_mode.dart).
+        // Weak phones get no decorative motion (lib/core/device/light_mode.dart).
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hellodoctor/device_class")
             .setMethodCallHandler { call, result ->
                 if (call.method != "lowMemory") { result.notImplemented() }

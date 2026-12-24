@@ -1,7 +1,10 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../../core/network/api_client.dart';
+import '../../../core/network/keep_fresh.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/widgets/patient_widgets.dart';
 import '../../../l10n/app_localizations.dart';
@@ -28,10 +31,32 @@ class BlogDetailPage extends StatefulWidget {
 class _BlogDetailPageState extends State<BlogDetailPage> {
   late Future<BlogArticleDto> _future;
 
+  /// The article as last read, on screen while it loads again.
+  late BlogArticleDto? _known = widget.repo.savedDetail(widget.articleId);
+
   @override
   void initState() {
     super.initState();
     _future = widget.repo.detail(widget.articleId);
+  }
+
+  /// An edited article changes on the open page; one taken off the server
+  /// leaves it. Nothing is rebuilt otherwise: a video or a quiz goes on.
+  Future<void> _refresh() async {
+    try {
+      final article = await widget.repo.newer(widget.articleId);
+      if (!mounted || article == null) return;
+      setState(() {
+        _known = article;
+        _future = SynchronousFuture(article);
+      });
+    } on ApiException catch (e) {
+      if (mounted && e.status == 404) {
+        setState(() {
+          _future = Future.error(e)..ignore();
+        });
+      }
+    } catch (_) {/* the next time */}
   }
 
   /// Reader per the product owner's article designs (flows, right panel):
@@ -46,7 +71,7 @@ class _BlogDetailPageState extends State<BlogDetailPage> {
     return FutureBuilder<BlogArticleDto>(
       future: _future,
       builder: (context, snapshot) {
-        final article = snapshot.data;
+        final article = snapshot.data ?? _known;
         return Scaffold(
           backgroundColor: PatientTokens.bg,
           body: SafeArea(
@@ -74,7 +99,10 @@ class _BlogDetailPageState extends State<BlogDetailPage> {
                               color: EduColors.heading))),
                 ]),
               ),
-              Expanded(child: _body(context, snapshot, l10n, language)),
+              Expanded(
+                  child: KeepFresh(
+                      refresh: _refresh,
+                      child: _body(context, snapshot, l10n, language))),
             ]),
           ),
         );
@@ -84,18 +112,23 @@ class _BlogDetailPageState extends State<BlogDetailPage> {
 
   Widget _body(BuildContext context, AsyncSnapshot<BlogArticleDto> snapshot,
       AppLocalizations l10n, String language) {
-    if (snapshot.connectionState != ConnectionState.done) {
+    final done = snapshot.connectionState == ConnectionState.done;
+    final error = done ? snapshot.error : null;
+    // Without a connection a saved article can still be read; one the server
+    // no longer publishes cannot.
+    if (error != null &&
+        (_known == null || error is! ApiException || error.status != null)) {
+      return ErrorPanel(l10n.blogsDetailLoadError,
+          onRetry: () =>
+              setState(() => _future = widget.repo.detail(widget.articleId)));
+    }
+    final article = snapshot.data ?? _known;
+    if (article == null) {
       return ListView(
         padding: const EdgeInsets.all(18),
         children: const [SkeletonBlock(height: 200)],
       );
     }
-    if (snapshot.hasError) {
-      return ErrorPanel(l10n.blogsDetailLoadError,
-          onRetry: () =>
-              setState(() => _future = widget.repo.detail(widget.articleId)));
-    }
-    final article = snapshot.data!;
     final topic = EducationTopic.fromApiKey(article.topicKey);
     final chip = topic?.title(l10n) ?? article.categoryFor(language);
     return ListView(

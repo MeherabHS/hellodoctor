@@ -4,6 +4,8 @@ import 'dart:async';
 
 import '../../../core/network/availability_refresh.dart';
 // ignore_for_file: prefer_const_constructors, prefer_const_literals_to_create_immutables, use_build_context_synchronously
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/cache/patient_cache_store.dart';
@@ -42,8 +44,13 @@ class DoctorProfilePage extends StatefulWidget {
     required this.cache,
     required this.connectivity,
     required this.familyProfilesCubit,
+    this.doctor,
   });
   final String doctorId;
+
+  /// The doctor as the list showed them: on screen at once while the page
+  /// loads the present details.
+  final PublicDoctorDto? doctor;
   final ApiClient api;
   final PatientCacheStore? cache;
   final ConnectivityService connectivity;
@@ -57,7 +64,8 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
   late final DirectoryRepository _repo;
   late final BookingRepository _bookingRepo;
   late Future<PublicDoctorDto> _future;
-  Future<List<DoctorSlotDto>>? _slotsFuture;
+  PublicDoctorDto? _known;
+  late Future<List<DoctorSlotDto>> _slotsFuture;
 
   /// The card shows a failed load. Marked handled here too, because the
   /// request can fail before the card starts listening, which Flutter would
@@ -81,14 +89,51 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
         cache: widget.cache, connectivity: widget.connectivity);
     _bookingRepo =
         BookingRepository(widget.api, connectivity: widget.connectivity);
+    _known = _repo.savedDoctor(widget.doctorId) ?? widget.doctor;
     _future = _repo.doctor(widget.doctorId);
+    // Asked for with the page, so the times are there when their tab opens.
+    _slotsFuture = _loadSlots();
     _availabilityRefresh = AvailabilityRefresh(() {
-      if (mounted && _tab == 'availability') {
+      if (!mounted) return;
+      unawaited(_refreshSlots());
+      unawaited(_reloadDoctor());
+    }, widget.connectivity);
+  }
+
+  void _reloadSlots() => setState(() {
+        _slotsFuture = _loadSlots();
+      });
+
+  /// The present times, in place of the ones on the page; a failure leaves
+  /// those (they were replaced by an error, or a loading box, each time).
+  Future<void> _refreshSlots() async {
+    try {
+      final slots = await _loadSlots();
+      if (mounted) {
         setState(() {
-          _slotsFuture = _loadSlots();
+          _slotsFuture = SynchronousFuture(slots);
         });
       }
-    }, widget.connectivity);
+    } catch (_) {/* the next time */}
+  }
+
+  /// The doctor's present details, while the page stays as it is.
+  Future<void> _reloadDoctor() async {
+    try {
+      final doctor = await _repo.doctor(widget.doctorId);
+      if (!mounted) return;
+      setState(() {
+        _known = doctor;
+        _future = SynchronousFuture(doctor);
+      });
+    } on ApiException catch (e) {
+      // No longer listed: nobody can be booked here any more.
+      if (mounted && e.status == 404) {
+        setState(() {
+          _future = Future.error(e)..ignore();
+        });
+      }
+    } catch (_) {/* the next time */}
   }
 
   void _openBooking(PublicDoctorDto doctor, String modality) {
@@ -197,19 +242,26 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
             child: FutureBuilder<PublicDoctorDto>(
               future: _future,
               builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return ListView(
-                    padding: const EdgeInsets.all(18),
-                    children: const [SkeletonBlock(height: 220)],
-                  );
-                }
-                if (snapshot.hasError) {
+                final done = snapshot.connectionState == ConnectionState.done;
+                final error = done ? snapshot.error : null;
+                // Without a connection the doctor stays on screen; a doctor
+                // the server no longer lists does not.
+                if (error != null &&
+                    (_known == null ||
+                        error is! ApiException ||
+                        error.status != null)) {
                   return ErrorPanel(
                       AppLocalizations.of(context).doctorProfileLoadError,
                       onRetry: () => setState(
                           () => _future = _repo.doctor(widget.doctorId)));
                 }
-                final doctor = snapshot.data!;
+                final doctor = snapshot.data ?? _known;
+                if (doctor == null) {
+                  return ListView(
+                    padding: const EdgeInsets.all(18),
+                    children: const [SkeletonBlock(height: 220)],
+                  );
+                }
                 return ListView(
                   padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
                   children: [
@@ -226,9 +278,12 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                               .doctorAvailabilityTab,
                           active: _tab == 'availability',
                           onTap: () {
-                            setState(() {
-                              _tab = 'availability';
-                              _slotsFuture = _loadSlots();
+                            setState(() => _tab = 'availability');
+                            // They came with the page: asked again now, or
+                            // tried again when that failed.
+                            _slotsFuture.then((_) => _refreshSlots(),
+                                onError: (_) {
+                              if (mounted) _reloadSlots();
                             });
                           }),
                     ]),
@@ -237,11 +292,9 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                       _AboutCard(doctor: doctor)
                     else
                       _AvailabilityCard(
-                          future: _slotsFuture!,
+                          future: _slotsFuture,
                           onSelectSlot: () => _handleSlotTap(doctor),
-                          onRetry: () => setState(() {
-                                _slotsFuture = _loadSlots();
-                              })),
+                          onRetry: _reloadSlots),
                     const SizedBox(height: 16),
                     if (doctor.supportsVideo) ...[
                       Text(AppLocalizations.of(context).consultVideo),

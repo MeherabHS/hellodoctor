@@ -3,6 +3,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../../../core/cache/saved_content.dart';
+import '../../../core/cache/saved_photos.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/client_error_reporter.dart';
 import '../../../core/network/connectivity_service.dart';
@@ -225,9 +227,17 @@ class PatientPeerRepository {
 
   Future<List<PeerNavigatorDto>> peers() => _run(
       'peers',
-      () async => _list(_data(await api.get('/peers')))
-          .map(PeerNavigatorDto.fromJson)
-          .toList());
+      () async =>
+          _list(await _keep('/peers')).map(PeerNavigatorDto.fromJson).toList());
+  List<PeerNavigatorDto>? get savedPeers =>
+      SavedContent.list('/peers', PeerNavigatorDto.fromJson);
+
+  /// A GET whose answer is kept, to show while the page loads again.
+  Future<dynamic> _keep(String path) async {
+    final raw = _data(await api.get(path));
+    SavedContent.write(path, raw);
+    return raw;
+  }
 
   Future<List<PeerOpenSlotDto>> openSlots(String peerId) => _run(
       'peer_slots',
@@ -250,9 +260,11 @@ class PatientPeerRepository {
 
   Future<List<PatientPeerRequestDto>> myRequests() => _run(
       'peer_requests',
-      () async => _list(_data(await api.get('/peer-requests')))
+      () async => _list(await _keep('/peer-requests'))
           .map(PatientPeerRequestDto.fromJson)
           .toList());
+  List<PatientPeerRequestDto>? get savedRequests =>
+      SavedContent.list('/peer-requests', PatientPeerRequestDto.fromJson);
 
   Future<PatientPeerRequestDto> cancel(String requestId) => _run(
       'peer_request_cancel',
@@ -261,15 +273,19 @@ class PatientPeerRepository {
 
   Future<List<PeerChatSummaryDto>> chats() => _run(
       'peer_chats',
-      () async => _list(_data(await api.get('/peer-chats')))
+      () async => _list(await _keep('/peer-chats'))
           .map(PeerChatSummaryDto.fromJson)
           .toList());
+  List<PeerChatSummaryDto>? get savedChats =>
+      SavedContent.list('/peer-chats', PeerChatSummaryDto.fromJson);
 
   Future<List<PeerChatMessageDto>> messages(String chatId) => _run(
       'peer_messages',
-      () async => _list(_data(await api.get('/peer-chats/$chatId/messages')))
+      () async => _list(await _keep('/peer-chats/$chatId/messages'))
           .map(PeerChatMessageDto.fromJson)
           .toList());
+  List<PeerChatMessageDto>? savedMessages(String chatId) => SavedContent.list(
+      '/peer-chats/$chatId/messages', PeerChatMessageDto.fromJson);
 
   Future<PeerChatMessageDto> send(String chatId, String content) => _run(
       'peer_send',
@@ -291,12 +307,18 @@ class PatientPeerRepository {
                     'base64_content': base64Encode(bytes)
                   })))));
 
-  /// Image bytes, held in memory only (never a disk cache).
-  Future<Uint8List> image(String chatId, String messageId) => _run(
-      'peer_image',
-      () async => base64Decode(_map(_data(await api
-              .get('/peer-chats/$chatId/messages/$messageId/attachment')))[
-          'base64_content'] as String));
+  /// Kept on the phone after the first opening: a sent picture never changes
+  /// (product owner, 2026-12-24).
+  Future<Uint8List> image(String chatId, String messageId) async {
+    final path = '/peer-chats/$chatId/messages/$messageId/attachment';
+    return (await SavedPhotos.load(
+        path,
+        () => _run(
+            'peer_image',
+            () async => base64Decode(
+                _map(_data(await api.get(path)))['base64_content'] as String)),
+        fixed: true))!;
+  }
 
   Future<void> markRead(String chatId) async {
     await api.post('/peer-chats/$chatId/read');
