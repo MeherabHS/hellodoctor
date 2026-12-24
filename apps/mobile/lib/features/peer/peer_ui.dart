@@ -70,6 +70,9 @@ String peerInitials(String name) {
   return parts.take(2).map((p) => p[0].toUpperCase()).join();
 }
 
+/// [text] with one closing dot: names such as "Amina W." already have it.
+String peerSentence(String text) => text.endsWith('.') ? text : '$text.';
+
 String peerErrorText(Object e) =>
     e is ApiException ? e.userMessage : 'Something went wrong. Please retry.';
 
@@ -193,6 +196,11 @@ class PeerAvatar extends StatelessWidget {
         api: client, path: photoPath, size: size, fallback: initials);
   }
 }
+
+/// Room at the end of a tab's list, so its last card scrolls clear of the
+/// glass bottom bar the page runs under. Needs a context inside the tab.
+EdgeInsets peerTabEnd(BuildContext context) =>
+    EdgeInsets.only(bottom: 24 + MediaQuery.paddingOf(context).bottom);
 
 /// Screen title, subtitle and round icon buttons (search, filter, calendar).
 class PeerHeader extends StatelessWidget {
@@ -481,9 +489,10 @@ class PeerStatusPill extends StatelessWidget {
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(icon, size: 15, color: fg),
           const SizedBox(width: 5),
-          Text(this.label ?? label,
-              style: TextStyle(
-                  fontSize: 12, fontWeight: FontWeight.w700, color: fg)),
+          Flexible(
+              child: Text(this.label ?? label,
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w700, color: fg))),
         ]));
   }
 }

@@ -121,94 +121,92 @@ class _PeerChatsTabState extends State<PeerChatsTab> {
                         c.name.toLowerCase().contains(q) ||
                         (c.lastMessage ?? '').toLowerCase().contains(q)))
                 .toList();
-            return ListView(
-                padding: const EdgeInsets.only(bottom: 24),
-                children: [
-                  PeerHeader(
-                      title: 'Chats',
-                      subtitle: chats.isEmpty
-                          ? 'Your conversations and support sessions'
-                          : 'Your peer support conversations',
-                      actions: [
-                        PeerCircleButton(
-                            key: const ValueKey('peer-chats-search'),
-                            icon: Icons.search_rounded,
-                            tooltip: 'Search',
-                            active: searching,
-                            onTap: () => setState(() {
-                                  searching = !searching;
-                                  if (!searching) query = '';
-                                })),
-                        PeerCircleButton(
-                            icon: Icons.filter_alt_outlined,
-                            tooltip: 'Filter',
-                            active: mode != 'ALL',
-                            onTap: _filter),
-                      ]),
-                  if (searching)
-                    Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-                        child: TextField(
-                            key: const ValueKey('peer-chats-query'),
-                            autofocus: true,
-                            onChanged: (v) => setState(() => query = v),
-                            decoration: InputDecoration(
-                                hintText: 'Search conversations',
-                                prefixIcon: const Icon(Icons.search_rounded),
-                                filled: true,
-                                fillColor: context.care.surface,
-                                border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(24),
-                                    borderSide: BorderSide(
-                                        color: context.care.line))))),
-                  PeerPillTabs(
-                      labels: const ['All Chats', 'Active', 'Archived'],
-                      selected: tab,
-                      counts: {if (chats.isNotEmpty) 0: chats.length},
-                      icons: chats.isEmpty
-                          ? const {
-                              0: Icons.chat_bubble_outline_rounded,
-                              1: Icons.bolt_rounded,
-                              2: Icons.check_box_outlined
-                            }
-                          : const {},
-                      onSelected: (i) => setState(() => tab = i)),
-                  const SizedBox(height: 14),
-                  if (chats.isEmpty)
-                    Appear(
-                        child: PeerEmptyState(
-                            asset: 'assets/peer/empty_chats.webp',
-                            title: 'No conversations yet',
-                            body:
-                                'Your chats will appear here once you accept a support request or start a session.',
-                            action: 'View Requests',
-                            actionIcon: Icons.chat_bubble_outline_rounded,
-                            onAction: widget.onViewRequests))
-                  else if (shown.isEmpty)
-                    Appear(
-                        key: ValueKey('none-$tab-$mode'),
-                        child: Padding(
-                            padding: const EdgeInsets.all(36),
-                            child: Text(
-                                q.isNotEmpty || mode != 'ALL'
-                                    ? 'No conversations match your search.'
-                                    : tab == 2
-                                        ? 'Conversations move here when you mark a session complete. They stay open.'
-                                        : 'No active conversations.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: context.care.grey))))
-                  else
-                    for (final (i, c) in shown.indexed)
-                      Appear(
-                          key: ValueKey('$tab-$mode-${c.id}'),
-                          index: i,
-                          child: Padding(
-                              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                              child: _ChatRow(
-                                  chat: c,
-                                  api: widget.repo.api,
-                                  onTap: () => _open(c)))),
-                ]);
+            return ListView(padding: peerTabEnd(context), children: [
+              PeerHeader(
+                  title: 'Chats',
+                  subtitle: chats.isEmpty
+                      ? 'Your conversations and support sessions'
+                      : 'Your peer support conversations',
+                  actions: [
+                    PeerCircleButton(
+                        key: const ValueKey('peer-chats-search'),
+                        icon: Icons.search_rounded,
+                        tooltip: 'Search',
+                        active: searching,
+                        onTap: () => setState(() {
+                              searching = !searching;
+                              if (!searching) query = '';
+                            })),
+                    PeerCircleButton(
+                        icon: Icons.filter_alt_outlined,
+                        tooltip: 'Filter',
+                        active: mode != 'ALL',
+                        onTap: _filter),
+                  ]),
+              if (searching)
+                Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                    child: TextField(
+                        key: const ValueKey('peer-chats-query'),
+                        autofocus: true,
+                        onChanged: (v) => setState(() => query = v),
+                        decoration: InputDecoration(
+                            hintText: 'Search conversations',
+                            prefixIcon: const Icon(Icons.search_rounded),
+                            filled: true,
+                            fillColor: context.care.surface,
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(24),
+                                borderSide:
+                                    BorderSide(color: context.care.line))))),
+              PeerPillTabs(
+                  labels: const ['All Chats', 'Active', 'Archived'],
+                  selected: tab,
+                  counts: {if (chats.isNotEmpty) 0: chats.length},
+                  icons: chats.isEmpty
+                      ? const {
+                          0: Icons.chat_bubble_outline_rounded,
+                          1: Icons.bolt_rounded,
+                          2: Icons.check_box_outlined
+                        }
+                      : const {},
+                  onSelected: (i) => setState(() => tab = i)),
+              const SizedBox(height: 14),
+              if (chats.isEmpty)
+                Appear(
+                    child: PeerEmptyState(
+                        asset: 'assets/peer/empty_chats.webp',
+                        title: 'No conversations yet',
+                        body:
+                            'Your chats will appear here once you accept a support request or start a session.',
+                        action: 'View Requests',
+                        actionIcon: Icons.chat_bubble_outline_rounded,
+                        onAction: widget.onViewRequests))
+              else if (shown.isEmpty)
+                Appear(
+                    key: ValueKey('none-$tab-$mode'),
+                    child: Padding(
+                        padding: const EdgeInsets.all(36),
+                        child: Text(
+                            q.isNotEmpty || mode != 'ALL'
+                                ? 'No conversations match your search.'
+                                : tab == 2
+                                    ? 'Conversations move here when you mark a session complete. They stay open.'
+                                    : 'No active conversations.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: context.care.grey))))
+              else
+                for (final (i, c) in shown.indexed)
+                  Appear(
+                      key: ValueKey('$tab-$mode-${c.id}'),
+                      index: i,
+                      child: Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                          child: _ChatRow(
+                              chat: c,
+                              api: widget.repo.api,
+                              onTap: () => _open(c)))),
+            ]);
           }));
 }
 
@@ -448,7 +446,8 @@ class _PeerChatPageState extends State<PeerChatPage> {
                 patientName: widget.name)));
     if (sent == null || !mounted) return;
     _add(sent);
-    peerToast(context, 'Referral sent to ${widget.name}.', success: true);
+    peerToast(context, peerSentence('Referral sent to ${widget.name}'),
+        success: true);
   }
 
   /// Chat options (+): photo from camera or gallery, or a doctor referral.
@@ -760,7 +759,9 @@ class _PeerChatPageState extends State<PeerChatPage> {
                                 width: 56,
                                 height: 56,
                                 child: Icon(Icons.send_rounded,
-                                    color: Colors.white, size: 26))))),
+                                    semanticLabel: 'Send message',
+                                    color: Colors.white,
+                                    size: 26))))),
               ])),
         ])));
   }

@@ -11,6 +11,7 @@ import '../../../core/l10n/kenya_time.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/time_format.dart';
+import '../../../core/widgets/black_app_bar.dart';
 import '../../../core/widgets/patient_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import '../profile/family_profiles_cubit.dart';
@@ -194,8 +195,7 @@ class _KindTabs extends StatelessWidget {
       ('INTAKE', l10n.vaultUploads),
     ];
     // Scrolls sideways: the three chips do not fit on a 360 dp phone.
-    return Container(
-      color: PatientTokens.surface,
+    return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
@@ -512,11 +512,7 @@ class _ImageViewerPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Colors.black,
-        appBar: AppBar(
-          backgroundColor: Colors.black,
-          foregroundColor: Colors.white,
-          title: Text(title),
-        ),
+        appBar: blackAppBar(title: title),
         body: Center(
           child: InteractiveViewer(
             child: Image.memory(
