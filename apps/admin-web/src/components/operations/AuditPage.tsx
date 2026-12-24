@@ -10,14 +10,16 @@ import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,eatDa
 
 /**
  * Operations & Safety → Rx & Q&A Audit (Operations board, panel 5).
- * Prescriptions: the backend's controlled-substance alerts. Q&A: doctors'
- * answers to patient questions; approve or flag with a note. A flagged answer
+ * Prescriptions: the backend's controlled-substance alerts. Q&A: doctors' and
+ * Peer Navigators' answers to patient questions; approve or flag with a note. A flagged answer
  * is hidden from patients until approved again. The patient who asked is
  * never shown, and a flagged prescription shows neither the patient nor the
  * doctor's notes (no clinical information about a patient in Admin).
  */
 const PAGE=20;
 const AUDIT_CHIP:Record<AuditStatus,{tone:ChipTone;label:string}>={UNREVIEWED:{tone:'warn',get label(){return tr('ui.awaitingReview')}},APPROVED:{tone:'success',get label(){return tr('ui.approved')}},FLAGGED:{tone:'danger',get label(){return tr('ui.flaggedHidden')}}};
+const byPeer=(a:QnaAnswer)=>a.channel==='PEER';
+const authorName=(a:QnaAnswer)=>byPeer(a)?a.peer_name??tr('ui.peerNavigator'):a.doctor_name??tr('ui2.doctor');
 const clip=(s:string,n=110)=>s.length>n?`${s.slice(0,n)}…`:s;
 
 export function AuditPage({alerts}:{alerts:ComplianceAlert[]}){
@@ -60,10 +62,10 @@ export function AuditPage({alerts}:{alerts:ComplianceAlert[]}){
         <div className="afya-filter-bar"><SearchField label={tr('ui.searchAnswers')} placeholder={tr('ui.searchByQuestionAnswerOrDoctor')} value={search} onChange={v=>{setSearch(v);setOffset(0);}}/></div>
         {error&&<div className="afya-login-error" role="alert" style={{marginBottom:12}}>{error} <button type="button" className="afya-btn-secondary" onClick={()=>setRevision(v=>v+1)}>{tr('ui.retry')}</button></div>}
         <div className="afya-table-wrap"><table className="admin-table">
-          <thead><tr><th>{tr('ui.question')}</th><th>{tr('ui.doctor')}</th><th>{tr('ui.answered')}</th><th>{tr('ui.review')}</th><th style={{textAlign:'right'}}>{tr('ui.actions')}</th></tr></thead>
+          <thead><tr><th>{tr('ui.question')}</th><th>{tr('ui.answeredBy')}</th><th>{tr('ui.answered')}</th><th>{tr('ui.review')}</th><th style={{textAlign:'right'}}>{tr('ui.actions')}</th></tr></thead>
           <tbody>{(page?.items??[]).map(a=><tr key={a.answer_id} className="admin-clickable-row" onClick={()=>setOpen(a)}>
             <td style={{maxWidth:440}}><div style={{fontWeight:700}}>{clip(a.question_text)}</div><div className="afya-stat-note">{a.category?`${a.category} · `:''}{clip(a.answer_text,90)}</div></td>
-            <td>{a.doctor_name??tr('ui2.doctor')}<div className="afya-stat-note">{a.doctor_specialty}</div></td>
+            <td>{authorName(a)}<div className="afya-stat-note">{byPeer(a)?tr('ui.peerNavigator'):a.doctor_specialty}</div></td>
             <td style={{whiteSpace:'nowrap'}}>{eatDate(a.answered_at)}</td>
             <td><Chip tone={AUDIT_CHIP[a.audit_status].tone}>{AUDIT_CHIP[a.audit_status].label}</Chip>{a.last_review&&<div className="afya-stat-note">{eatDate(a.last_review.reviewed_at)}</div>}</td>
             <td style={{textAlign:'right'}}><button type="button" className="afya-btn-secondary" onClick={e=>{e.stopPropagation();setOpen(a);}}>{tr('ui.review')}</button></td>
@@ -87,11 +89,11 @@ function ReviewPanel({answer,onClose,onReviewed}:{answer:QnaAnswer;onClose:()=>v
   const chip=AUDIT_CHIP[answer.audit_status];
   return <div className="admin-modal-backdrop" role="dialog" aria-modal="true" aria-label={tr('ui.reviewAnswer')} onClick={e=>{if(e.target===e.currentTarget&&!busy)onClose();}}>
     <div className="admin-modal-card" style={{maxWidth:720}}>
-      <div className="afya-modal-head"><div><div className="afya-modal-title">{tr('ui.reviewAnswer')}</div><div className="afya-modal-sub">{answer.doctor_name??tr('ui2.doctor')} · answered {eatDate(answer.answered_at)}</div></div>
+      <div className="afya-modal-head"><div><div className="afya-modal-title">{tr('ui.reviewAnswer')}</div><div className="afya-modal-sub">{authorName(answer)} · answered {eatDate(answer.answered_at)}</div></div>
         <button type="button" className="afya-icon-btn" aria-label={tr('ui.close')} onClick={onClose} disabled={busy}><X size={18}/></button></div>
       <div style={{padding:'18px 22px',overflowY:'auto',display:'flex',flexDirection:'column',gap:14}}>
         <div><span className="afya-field-label">{tr('mix.patientQuestion')}{answer.category?` · ${answer.category}`:''}</span><p className="afya-quote">{answer.question_text}</p></div>
-        <div><span className="afya-field-label">{tr('ui.doctorSAnswer')}</span><p className="afya-quote" style={{borderColor:'var(--afya-green-line)'}}>{answer.answer_text}</p></div>
+        <div><span className="afya-field-label">{byPeer(answer)?tr('ui.peerNavigatorSAnswer'):tr('ui.doctorSAnswer')}</span><p className="afya-quote" style={{borderColor:'var(--afya-green-line)'}}>{answer.answer_text}</p></div>
         <div style={{display:'flex',alignItems:'center',gap:8}}><span className="afya-field-label" style={{margin:0}}>{tr('ui.currentStatus')}</span><Chip tone={chip.tone}>{chip.label}</Chip></div>
         <div><span className="afya-field-label">{tr('ui.reviewHistory')}</span>
           {history===null?<p className="afya-stat-note">{tr('ui.loading')}</p>:history.length?<ol className="afya-timeline" style={{marginTop:8}}>{history.map(r=><li key={r.id}><div className="afya-timeline-head"><strong>{eatDate(r.reviewed_at)}</strong><Chip tone={r.decision==='FLAGGED'?'danger':'success'}>{r.decision==='FLAGGED'?tr('ui2.flagged'):tr('ui2.approved')}</Chip></div><div className="afya-stat-note">{r.note}</div></li>)}</ol>:<p className="afya-stat-note">{tr('ui.notReviewedYet')}</p>}

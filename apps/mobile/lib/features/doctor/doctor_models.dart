@@ -272,6 +272,8 @@ class QnaDto {
       this.answeringDoctor,
       this.answeredAt});
   final String id, question, status;
+
+  /// [answeringDoctor]: who answered, on the Peer Navigators' list a peer.
   final String? category, createdAt, answer, answeringDoctor, answeredAt;
   factory QnaDto.fromJson(Json j) => QnaDto(
       id: textOf(j['id']),
@@ -280,7 +282,8 @@ class QnaDto {
       category: optionalText(j['category']),
       createdAt: optionalText(j['created_at']),
       answer: optionalText(j['answer_text']),
-      answeringDoctor: optionalText(j['answering_doctor']),
+      answeringDoctor:
+          optionalText(j['answering_doctor'] ?? j['answering_peer']),
       answeredAt: optionalText(j['answered_at']));
 }
 

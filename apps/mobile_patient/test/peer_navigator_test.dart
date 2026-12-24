@@ -8,12 +8,14 @@ import 'package:hellodoctor_mobile_patient/core/l10n/kenya_time.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
 import 'package:hellodoctor_mobile_patient/core/network/screen_refresh.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_repository.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/modules/module_screens.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/modules/patient_modules.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/peer/peer_pages.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/peer/peer_repository.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_repository.dart';
 import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
+import 'package:intl/intl.dart' show DateFormat;
 
 import 'hold.dart';
 
@@ -54,8 +56,10 @@ PatientPeerRequestDto _req(String id, String status, {String? chat}) =>
         conversationId: chat);
 
 class _Repo extends PatientPeerRepository {
-  _Repo({this.peerList = const [_peer], this.requests = const []})
+  _Repo({this.peerList = const [_peer], this.requests = const [], this.slots})
       : super(_api());
+  final List<PeerOpenSlotDto>? slots;
+  Object? slotsError;
   final List<PeerNavigatorDto> peerList;
   List<PatientPeerRequestDto> requests;
   final created = <Map<String, String>>[];
@@ -65,16 +69,21 @@ class _Repo extends PatientPeerRepository {
   @override
   Future<List<PeerNavigatorDto>> peers() async => peerList;
   @override
-  Future<List<PeerOpenSlotDto>> openSlots(String peerId) async => [
-        PeerOpenSlotDto(
-            id: 's1',
-            start: _tomorrow10,
-            end: _tomorrow10.add(const Duration(minutes: 10))),
-        PeerOpenSlotDto(
-            id: 's2',
-            start: _tomorrow10.add(const Duration(hours: 1)),
-            end: _tomorrow10.add(const Duration(hours: 1, minutes: 10))),
-      ];
+  Future<List<PeerOpenSlotDto>> openSlots(String peerId) async {
+    if (slotsError != null) throw slotsError!;
+    return slots?.toList() ??
+        [
+          PeerOpenSlotDto(
+              id: 's1',
+              start: _tomorrow10,
+              end: _tomorrow10.add(const Duration(minutes: 10))),
+          PeerOpenSlotDto(
+              id: 's2',
+              start: _tomorrow10.add(const Duration(hours: 1)),
+              end: _tomorrow10.add(const Duration(hours: 1, minutes: 10))),
+        ];
+  }
+
   @override
   Future<PatientPeerRequestDto> request(
       {required String slotId,
@@ -167,7 +176,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Book Peer Support'), findsOneWidget);
     expect(find.text('Neema K.'), findsOneWidget);
-    expect(find.textContaining('Tomorrow'), findsOneWidget);
+    expect(find.text('Select Date'), findsOneWidget);
+    expect(find.text('Available Slots'), findsOneWidget);
+    expect(find.text('Times shown in EAT (UTC+3)'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('peer-request-support')));
     await tester.pumpAndSettle();
@@ -192,6 +203,96 @@ void main() {
     expect(find.text('Support Request Sent!'), findsOneWidget);
     expect(find.text('Waiting for peer acceptance'), findsOneWidget);
     expect(find.textContaining('as soon as Neema K. accepts'), findsOneWidget);
+  });
+
+  // Each day's times reserved the room of the bottom bar below them, which
+  // left a large empty space between the days (product owner, 2026-12-24).
+  testWidgets('one day of times at a time, with no empty space around them',
+      (tester) async {
+    _tall(tester);
+    tester.view.padding = const FakeViewPadding(bottom: 260);
+    final repo = _Repo(slots: [
+      for (var day = 0; day < 3; day++)
+        for (var i = 0; i < 6; i++)
+          PeerOpenSlotDto(
+              id: 'd$day-$i',
+              start: _tomorrow10.add(Duration(days: day, minutes: 10 * i)),
+              end: _tomorrow10.add(Duration(days: day, minutes: 10 * i + 10))),
+    ]);
+    await tester.pumpWidget(_host(BookPeerSupportPage(
+        repo: repo,
+        bookingRepo: BookingRepository(_api()),
+        nav: _nav,
+        peer: _peer)));
+    await tester.pumpAndSettle();
+    Finder day(int offset) => find.byKey(ValueKey(
+        'slot-day-${DateFormat('yyyy-MM-dd').format(kenyaTime(_tomorrow10.add(Duration(days: offset))))}'));
+    expect(day(0), findsOneWidget);
+    expect(day(2), findsOneWidget);
+    // The first day is open and its times are packed together.
+    expect(find.text('10:00 AM'), findsOneWidget);
+    expect(find.byKey(const ValueKey('slot-d0-5')), findsOneWidget);
+    expect(find.byKey(const ValueKey('slot-d1-0')), findsNothing);
+    final first = tester.getRect(find.byKey(const ValueKey('slot-d0-0')));
+    final last = tester.getRect(find.byKey(const ValueKey('slot-d0-5')));
+    // Two in a row with the wide test font: three rows, 8 apart.
+    expect(last.bottom - first.top, 3 * first.height + 16);
+    final topic = tester.getRect(find.byKey(const ValueKey('peer-topic')));
+    // Only the topic heading between them (the bottom bar is 100 high).
+    expect(topic.top - last.bottom, lessThan(100));
+
+    // Another day drops the time chosen on the first one.
+    await tester.tap(find.byKey(const ValueKey('slot-d0-0')));
+    await tester.tap(day(1));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('slot-d0-0')), findsNothing);
+    await tester.enterText(
+        find.byKey(const ValueKey('peer-topic')), 'Sticking to my PrEP');
+    await tester.tap(find.byKey(const ValueKey('peer-request-support')));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose a time.'), findsOneWidget);
+    expect(repo.created, isEmpty);
+
+    await tester.tap(find.byKey(const ValueKey('slot-d1-2')));
+    await tester.tap(find.byKey(const ValueKey('peer-request-support')));
+    await tester.pumpAndSettle();
+    expect(repo.created.single['slot'], 'd1-2');
+  });
+
+  testWidgets('a time that is gone leaves the page; a failed refresh does not',
+      (tester) async {
+    _tall(tester);
+    final slots = [
+      PeerOpenSlotDto(
+          id: 's1',
+          start: _tomorrow10,
+          end: _tomorrow10.add(const Duration(minutes: 10))),
+      PeerOpenSlotDto(
+          id: 's2',
+          start: _tomorrow10.add(const Duration(days: 1)),
+          end: _tomorrow10.add(const Duration(days: 1, minutes: 10))),
+    ];
+    final repo = _Repo(slots: slots);
+    await tester.pumpWidget(_host(BookPeerSupportPage(
+        repo: repo,
+        bookingRepo: BookingRepository(_api()),
+        nav: _nav,
+        peer: _peer)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('slot-s1')));
+
+    repo.slotsError = Exception('offline');
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('slot-s1')), findsOneWidget);
+
+    // Someone else took it: the next day opens instead.
+    repo.slotsError = null;
+    slots.removeAt(0);
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('slot-s1')), findsNothing);
+    expect(find.byKey(const ValueKey('slot-s2')), findsOneWidget);
   });
 
   testWidgets('the topic is capped at 200 characters', (tester) async {
@@ -421,7 +522,73 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Weka Msaada wa Rika'), findsOneWidget);
     expect(find.text('Omba Msaada'), findsOneWidget);
-    expect(find.textContaining('Kesho'), findsOneWidget);
+    expect(find.text('Chagua Tarehe'), findsOneWidget);
+  });
+
+  // Product owner, 2026-12-24: open questions answered by Peer Navigators.
+  testWidgets('Open questions on the Peer Navigator page reaches only peers',
+      (tester) async {
+    tester.view.physicalSize = const Size(400, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final asked = <Uri>[];
+    final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:1/api/v1'))
+      ..interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
+        asked.add(o.uri);
+        h.resolve(Response(requestOptions: o, statusCode: 200, data: {
+          'success': true,
+          'data': [
+            {
+              'id': 'q1',
+              'question_text': 'How do you remember your medicine?',
+              'status': 'ANSWERED',
+              'channel': 'PEER',
+              'created_at': '2026-12-24T08:00:00Z',
+              'answer_text': 'I set an alarm.',
+              'answering_peer': 'Neema Kamau',
+            }
+          ]
+        }));
+      }));
+    final api = ApiClient(dio: dio, tokenStore: _Tokens());
+    addTearDown(api.dispose);
+    final family = FamilyProfilesCubit(FamilyProfilesRepository(api));
+    addTearDown(family.close);
+    await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: PeerNavigatorPage(
+            nav: PatientShellNav(
+                openServices: () {},
+                openMessages: () {},
+                openProfile: () {},
+                select: (_) {}),
+            repo: _QuietRepo(api),
+            bookingRepo: BookingRepository(api),
+            familyProfilesCubit: family)));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder what) async {
+      await tester.ensureVisible(what);
+      await tester.pumpAndSettle();
+      await tester.tap(what);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byKey(const ValueKey('peer-open-questions')));
+    // The page the doctors have, with its topics.
+    expect(find.byType(SupportChatPage), findsOneWidget);
+    expect(find.text('Open questions'), findsOneWidget);
+    expect(find.text('Neema Kamau'), findsNothing);
+    await tap(find.byKey(const ValueKey('see-open-questions')));
+    final feed = asked.singleWhere((u) => u.path.endsWith('/qna/questions'));
+    expect(feed.queryParameters['channel'], 'PEER');
+    expect(find.text('Neema Kamau'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tap(find.text('ART'));
+    expect(find.byKey(const Key('qna-question')), findsOneWidget);
+    expect(find.text('Ask a Peer Navigator'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 
@@ -467,4 +634,11 @@ class _CountingRepo extends _Repo {
 
   @override
   Future<void> markRead(String chatId) async => reads++;
+}
+
+/// No requests of the patient's own to show.
+class _QuietRepo extends PatientPeerRepository {
+  _QuietRepo(super.api);
+  @override
+  Future<List<PatientPeerRequestDto>> myRequests() async => const [];
 }

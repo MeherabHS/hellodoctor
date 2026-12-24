@@ -104,6 +104,8 @@ mod patient_legal_v2_1;
 mod patient_quizzes;
 #[path = "cases/peer_navigators.rs"]
 mod peer_navigators;
+#[path = "cases/peer_questions.rs"]
+mod peer_questions;
 #[path = "cases/play_review_accounts.rs"]
 mod play_review_accounts;
 #[path = "cases/play_review_provisioning.rs"]

@@ -6,6 +6,7 @@ use crate::domain::ids::DoctorProfileId;
 use crate::error::AppError;
 use crate::repository::{doctor_repo, AppState};
 use crate::services::audit_service::{AuditLogEntry, AuditService};
+use crate::services::qna::{self, QnaChannel};
 use axum::{
     extract::{Path, Query, State},
     response::IntoResponse,
@@ -550,19 +551,8 @@ pub async fn list_open_questions(
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::DoctorQna)?;
     let (limit, offset) = page(&q);
-    let status = q.status.unwrap_or_else(|| "OPEN".into()).to_uppercase();
-    if !matches!(status.as_str(), "ALL" | "OPEN" | "ANSWERED") {
-        return Err(AppError::Validation(
-            "Question status must be ALL, OPEN or ANSWERED.".into(),
-        ));
-    }
-    // Doctors only see questions from their own group (services::play_review).
-    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
-    let mut tx = state.begin_authed(&ctx).await?;
-    let rows = sqlx::query("SELECT q.id, q.question_text, q.category, q.status, q.created_at, q.updated_at, a.answer_text, a.created_at AS answered_at, d.full_name AS answering_doctor FROM health_questions q LEFT JOIN health_answers a ON a.question_id=q.id LEFT JOIN doctor_public_directory d ON d.id=a.doctor_id WHERE (($3='ALL' AND q.status IN ('OPEN','ANSWERED')) OR q.status=$3) AND q.review_cohort=$4 ORDER BY q.created_at DESC LIMIT $1 OFFSET $2")
-        .bind(limit).bind(offset).bind(status).bind(review).fetch_all(&mut *tx).await?;
-    tx.commit().await?;
-    let data: Vec<_> = rows.into_iter().map(|r| json!({"id": r.get::<Uuid,_>("id"), "question_text": r.get::<String,_>("question_text"), "category": r.get::<Option<String>,_>("category"), "status": r.get::<String,_>("status"), "created_at": r.get::<DateTime<Utc>,_>("created_at"), "updated_at": r.get::<DateTime<Utc>,_>("updated_at"), "answer_text":r.get::<Option<String>,_>("answer_text"), "answered_at":r.get::<Option<DateTime<Utc>>,_>("answered_at"), "answering_doctor":r.get::<Option<String>,_>("answering_doctor")})).collect();
+    let data =
+        qna::list_for_answering(&state, &ctx, QnaChannel::Doctor, q.status, limit, offset).await?;
     Ok(Json(ApiResponse {
         success: true,
         data,
@@ -576,29 +566,21 @@ pub async fn answer_question(
     Json(body): Json<AnswerRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::DoctorQna)?;
-    if body.answer_text.trim().is_empty() || body.answer_text.len() > 4000 {
-        return Err(AppError::Validation(
-            "answer_text must contain 1-4000 characters.".into(),
-        ));
-    }
-    let doctor_id = ctx.verified_doctor_profile_id(&state).await?;
-    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
-    let mut tx = state.begin_authed(&ctx).await?;
-    let inserted = sqlx::query("INSERT INTO health_answers (id, question_id, doctor_id, answer_text, created_at, updated_at) SELECT $1, id, $2, $3, $4, $4 FROM health_questions WHERE id=$5 AND status='OPEN' AND review_cohort=$6 ON CONFLICT (question_id) DO NOTHING")
-        .bind(Uuid::new_v4()).bind(doctor_id).bind(body.answer_text.trim()).bind(Utc::now()).bind(question_id).bind(review).execute(&mut *tx).await?;
-    if inserted.rows_affected() != 1 {
-        return Err(AppError::Conflict(
-            "Question is unavailable or already answered.".into(),
-        ));
-    }
-    sqlx::query("UPDATE health_questions SET status='ANSWERED', updated_at=$2 WHERE id=$1 AND status='OPEN'")
-        .bind(question_id).bind(Utc::now()).execute(&mut *tx).await?;
-    tx.commit().await?;
+    let doctor_id = ctx.verified_doctor_profile_id(&state).await?.into_inner();
+    let data = qna::answer(
+        &state,
+        &ctx,
+        QnaChannel::Doctor,
+        doctor_id,
+        question_id,
+        &body.answer_text,
+    )
+    .await?;
     Ok((
         axum::http::StatusCode::CREATED,
         Json(ApiResponse {
             success: true,
-            data: json!({"question_id": question_id, "status": "ANSWERED"}),
+            data,
         }),
     ))
 }

@@ -1,9 +1,11 @@
 // Product owner (2026-12-23): a photo can come out sideways, and the person
 // must be able to turn it before it is sent.
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hellodoctor_mobile_patient/core/theme/tokens.dart';
 import 'package:hellodoctor_mobile_patient/core/widgets/photo_review.dart';
 import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
 import 'package:image/image.dart' as img;
@@ -77,6 +79,40 @@ void main() {
     final decoded = img.decodeJpg(result.single!.bytes)!;
     expect((decoded.width, decoded.height), (2, 4));
     expect(result.single!.mimeType, 'image/jpeg');
+  });
+
+  // The clock and battery stayed white on the light page behind the review,
+  // and the review's own title was dark on black (2026-12-24).
+  testWidgets('title and phone icons are readable on and after the black page',
+      (tester) async {
+    Brightness? icons() => SystemChrome.latestStyle?.statusBarIconBrightness;
+    await tester.pumpWidget(MaterialApp(
+      theme: PatientTokens.theme(),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Builder(
+        builder: (context) => Scaffold(
+          appBar: AppBar(title: const Text('Ask a health question')),
+          body: TextButton(
+            onPressed: () => reviewPhoto(context, _photo(4, 2), 'image/jpeg'),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(icons(), Brightness.dark);
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(icons(), Brightness.light);
+    final title = tester.renderObject<RenderParagraph>(find.descendant(
+        of: find.text('Check your photo'), matching: find.byType(RichText)));
+    expect(title.text.style!.color, Colors.white);
+
+    await tester.tap(find.byTooltip('Cancel'));
+    await tester.pumpAndSettle();
+    expect(icons(), Brightness.dark);
   });
 
   testWidgets('Cancel sends nothing', (tester) async {

@@ -9,17 +9,20 @@ import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
 import 'package:hellodoctor_mobile_patient/core/network/connectivity_service.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/directory/patient_directory_page.dart';
 import 'package:hellodoctor_mobile_patient/core/theme/tokens.dart';
+import 'package:hellodoctor_mobile_patient/core/widgets/patient_widgets.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/directory/consultation_actions.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/directory/directory_models.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/directory/directory_repository.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/directory/doctor_profile_page.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/modules/module_screens.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/modules/patient_modules.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_repository.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/qna/qna_ask_sheet.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/qna/qna_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/qna/qna_models.dart';
-import 'package:hellodoctor_mobile_patient/features/patient/qna/qna_page.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/qna/qna_repository.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/qna/question_cards.dart';
 import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
 import 'qna_cubit_test.dart' show FakeQnaRepository;
 
@@ -93,6 +96,27 @@ Widget host(Widget child, {double scale = 1, String language = 'en'}) =>
           child: RepaintBoundary(key: const Key('capture'), child: child!)),
       home: child,
     );
+
+/// The open questions page, over what the server returned.
+Widget questionCards(List<Map<String, dynamic>> rows) {
+  final cubit = QnaCubit(FakeQnaRepository()
+    ..feedResult = [for (final j in rows) AnsweredQuestionDto.fromJson(j)]);
+  addTearDown(cubit.close);
+  return OpenQuestionsPage(cubit: cubit);
+}
+
+Widget supportPage(QnaRepository repo, FamilyProfilesCubit family,
+        {QnaChannel channel = QnaChannel.doctor}) =>
+    SupportChatPage(
+        nav: PatientShellNav(
+            openServices: () {},
+            openMessages: () {},
+            openProfile: () {},
+            select: (_) {}),
+        repo: repo,
+        familyProfilesCubit: family,
+        channel: channel);
+
 Future<void> viewport(WidgetTester tester, double width) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = Size(width, 900);
@@ -211,17 +235,8 @@ void main() {
     expect(find.text('Weka miadi ya video'), findsOneWidget);
     expect(find.text('Weka miadi ya mazungumzo'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.pumpWidget(host(
-        Scaffold(
-            body: QnaFeed(
-                state: QnaState(questions: [
-                  AnsweredQuestionDto.fromJson(openJson),
-                  AnsweredQuestionDto.fromJson(answeredJson)
-                ]),
-                onAsk: () {},
-                onRefresh: () async {})),
-        scale: 1.5,
-        language: 'sw'));
+    await tester.pumpWidget(host(questionCards([openJson, answeredJson]),
+        scale: 1.5, language: 'sw'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('Linasubiri jibu'), findsOneWidget);
@@ -470,23 +485,18 @@ void main() {
     expect(find.textContaining('47278ee148'), findsNothing);
   });
   for (final width in [320.0, 360.0, 390.0, 412.0]) {
-    testWidgets('editorial Q&A open and answered at ${width}dp',
-        (tester) async {
+    testWidgets('Q&A cards open and answered at ${width}dp', (tester) async {
       await viewport(tester, width);
-      await tester.pumpWidget(host(Scaffold(
-          body: QnaFeed(
-              state: QnaState(questions: [
-                AnsweredQuestionDto.fromJson(openJson),
-                AnsweredQuestionDto.fromJson(answeredJson),
-                AnsweredQuestionDto.fromJson({
-                  ...answeredJson,
-                  'id': 'fixture',
-                  'category': 'WEB_FIXTURE',
-                  'question_text': 'Synthetic verification fixture'
-                })
-              ]),
-              onAsk: () {},
-              onRefresh: () async {}))));
+      await tester.pumpWidget(host(questionCards([
+        openJson,
+        answeredJson,
+        {
+          ...answeredJson,
+          'id': 'fixture',
+          'category': 'WEB_FIXTURE',
+          'question_text': 'Synthetic verification fixture'
+        }
+      ])));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('Awaiting answer'), findsOneWidget);
@@ -541,8 +551,13 @@ void main() {
     expect(cubit.state.questions.single.answerText, isEmpty);
     await capture(tester, 'question_submitted_320');
     repo.feedResult = List.of(cubit.state.questions);
-    await tester.tap(find.text('Back to questions'));
+    await tester.tap(find.text('See open questions'));
     await tester.pumpAndSettle();
+    expect(find.byType(QuestionCard), findsOneWidget);
+    // Back leads past the sent form, to where the question was asked from.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Question submitted'), findsNothing);
     await tester.tap(find.text('Ask'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('qna-question')), findsOneWidget);
@@ -613,6 +628,202 @@ void main() {
     expect(feed.first.isAnswered, false);
     expect(feed.last.isAnswered, true);
   });
+  test('the repository keeps the two channels apart on the wire', () async {
+    final dio = Dio();
+    final api = ApiClient(dio: dio, tokenStore: MemoryTokens());
+    final repo = QnaRepository(api);
+    addTearDown(api.dispose);
+    final requests = <RequestOptions>[];
+    var created = {...openJson, 'channel': 'PEER'};
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
+      requests.add(o);
+      h.resolve(Response(
+          requestOptions: o,
+          statusCode: o.method == 'POST' ? 201 : 200,
+          data: {
+            'success': true,
+            'data': o.method == 'POST'
+                ? created
+                : [
+                    // A server without the channel would send doctors' answers.
+                    answeredJson,
+                    {...openJson, 'channel': 'PEER'}
+                  ]
+          }));
+    }));
+    final peers = await repo.feed(channel: QnaChannel.peer);
+    expect(requests.last.queryParameters['channel'], 'PEER');
+    expect(peers.single.isAnswered, false);
+    expect((await repo.feed()).single.isAnswered, true);
+    expect(requests.last.queryParameters.containsKey('channel'), false);
+
+    await repo.submit(questionText: 'Question', channel: QnaChannel.peer);
+    expect(requests.last.data['channel'], 'PEER');
+    // Never reported as sent to a peer when it went to the doctors.
+    created = {...openJson};
+    await expectLater(
+        repo.submit(questionText: 'Question', channel: QnaChannel.peer),
+        throwsFormatException);
+    // A doctors' question looks the same as from earlier versions of the app.
+    await repo.submit(questionText: 'Question');
+    expect(requests.last.data.containsKey('channel'), false);
+  });
+
+  // Product owner, 2026-12-24: doctors and Peer Navigators have the same page.
+  // A topic opens the form at once, with no list screen in between. The page
+  // stays short: questions and answers show only behind "See open questions".
+  // A question goes to, and is answered by, the side it was asked on.
+  for (final (channel, language, scale) in [
+    (QnaChannel.doctor, 'en', 1.0),
+    (QnaChannel.doctor, 'sw', 1.5),
+    (QnaChannel.peer, 'en', 1.0),
+    (QnaChannel.peer, 'en', 1.5),
+    (QnaChannel.peer, 'sw', 1.0),
+    (QnaChannel.peer, 'sw', 1.5),
+  ]) {
+    testWidgets('open questions at 320dp: ${channel.name} $language x$scale',
+        (tester) async {
+      await viewport(tester, 320);
+      final sw = language == 'sw', peers = channel == QnaChannel.peer;
+      String say(String en, String kiswahili) => sw ? kiswahili : en;
+      final repo = FakeQnaRepository()
+        ..feedResult = [
+          for (final (id, name) in [('a1', null), ('a2', 'Neema Kamau')])
+            AnsweredQuestionDto.fromJson({
+              ...answeredJson,
+              'id': id,
+              if (peers) ...{
+                'answering_doctor': null,
+                'answering_doctor_specialty': null,
+                'answering_doctor_verified': false,
+                'channel': 'PEER',
+                'answering_peer': name,
+              },
+            })
+        ];
+      final family = FamilyProfilesCubit(FamilyProfilesRepository(repo.api));
+      addTearDown(family.close);
+      await tester.pumpWidget(host(supportPage(repo, family, channel: channel),
+          scale: scale, language: language));
+      await tester.pumpAndSettle();
+      Future<void> show(Finder what, [double step = 120]) async {
+        await tester.scrollUntilVisible(what, step,
+            scrollable: find.byType(Scrollable).first);
+        await tester.ensureVisible(what);
+        await tester.pumpAndSettle();
+      }
+
+      // To the very end of the page: no question on it, only the way to them.
+      final see = say('See open questions', 'Tazama maswali ya wazi');
+      await show(
+          find.text(say('Your privacy matters', 'Faragha yako ni muhimu')));
+      expect(find.byType(QuestionCard, skipOffstage: false), findsNothing);
+      await show(find.text(see), -120);
+      await tester.tap(find.text(see));
+      await tester.pumpAndSettle();
+      expect(find.byType(OpenQuestionsPage), findsOneWidget);
+      expect(find.text(say('Questions and answers', 'Maswali na majibu')),
+          findsOneWidget);
+      expect(repo.lastFeed, channel);
+      expect(find.byType(QuestionCard), findsWidgets);
+      // pageBack() knows only the English button.
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.byType(OpenQuestionsPage), findsNothing);
+
+      await show(find.text('PrEP'), -120);
+      await tester.tap(find.text('PrEP'));
+      await tester.pumpAndSettle();
+      // Straight to the form, with the topic chosen.
+      expect(
+          find.text(peers
+              ? say('What would you like to ask a Peer Navigator?',
+                  'Ungependa kumuuliza Mwelekezi Rika nini?')
+              : say('What would you like to ask a doctor?',
+                  'Ungependa kumuuliza daktari nini?')),
+          findsOneWidget);
+      expect(find.text('PrEP'), findsOneWidget);
+      await tester.enterText(
+          find.byKey(const Key('qna-question')), 'A general question');
+      await tester.ensureVisible(find.byKey(const Key('qna-submit')));
+      await tester.tap(find.byKey(const Key('qna-submit')));
+      await tester.pumpAndSettle();
+      expect((repo.lastChannel, repo.lastCategory), (channel, 'PrEP'));
+      expect(
+          find.text(peers
+              ? say('A Peer Navigator can now respond.',
+                  'Mwelekezi Rika sasa anaweza kujibu.')
+              : say('A verified doctor can now respond.',
+                  'Daktari aliyethibitishwa sasa anaweza kujibu.')),
+          findsOneWidget);
+      // The server now has it too.
+      repo.feedResult = [
+        AnsweredQuestionDto.fromJson({
+          ...openJson,
+          'id': 'mine',
+          'question_text': 'A general question',
+          'category': 'PrEP',
+          'channel': channel.code,
+        }),
+        ...repo.feedResult!
+      ];
+      await tester.tap(find.text(see));
+      await tester.pumpAndSettle();
+
+      Finder card(String id) => find.byKey(ValueKey('question-$id'));
+      Finder inCard(String id, String text) =>
+          find.descendant(of: card(id), matching: find.text(text));
+      await show(card('mine'));
+      expect(inCard('mine', 'A general question'), findsOneWidget);
+      expect(inCard('mine', say('Awaiting answer', 'Linasubiri jibu')),
+          findsOneWidget);
+      if (peers) {
+        // The role stands in for a withheld name; it is never left blank.
+        final role = say('Peer Navigator', 'Mwelekezi Rika');
+        await show(card('a1'));
+        expect(inCard('a1', role), findsOneWidget);
+        await show(card('a2'));
+        expect(inCard('a2', 'Neema Kamau'), findsOneWidget);
+        expect(inCard('a2', role), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('open questions page: every question, short answers whole',
+      (tester) async {
+    await viewport(tester, 360);
+    await tester.pumpWidget(host(questionCards([
+      for (var i = 0; i < 5; i++)
+        {...answeredJson, 'id': 'q$i', 'answer_text': 'Yes, it is.'}
+    ])));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 5; i++) {
+      await tester.scrollUntilVisible(find.byKey(ValueKey('question-q$i')), 120,
+          scrollable: find.byType(Scrollable).first);
+    }
+    // Nothing more to read, so nothing offers it.
+    expect(find.text('Read full answer'), findsNothing);
+  });
+
+  testWidgets('open questions page: none yet, and a failed load with Retry',
+      (tester) async {
+    await viewport(tester, 360);
+    final repo = FakeQnaRepository()
+      ..feedError = const ApiException(500, 'Server error.');
+    final cubit = QnaCubit(repo);
+    addTearDown(cubit.close);
+    await tester.pumpWidget(host(OpenQuestionsPage(cubit: cubit)));
+    await tester.pumpAndSettle();
+    expect(find.byType(InlineError), findsOneWidget);
+    expect(find.text('No questions yet'), findsNothing);
+    repo.feedError = null;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.byType(InlineError), findsNothing);
+    expect(find.text('No questions yet'), findsOneWidget);
+  });
+
   test('empty oversized and duplicate submits never reach repository twice',
       () async {
     final repo = FakeQnaRepository();
@@ -630,34 +841,46 @@ void main() {
 
   // Reported by the product owner (2026-12-22): the Q&A screen opened from
   // Support & chat had no back arrow.
-  testWidgets('the Q&A screen has a back arrow when opened as its own screen',
+  testWidgets('the pages for questions and a full answer have a way back',
       (tester) async {
+    await viewport(tester, 360);
+    final repo = FakeQnaRepository()
+      ..feedResult = [AnsweredQuestionDto.fromJson(answeredJson)];
+    final family = FamilyProfilesCubit(FamilyProfilesRepository(repo.api));
+    addTearDown(family.close);
     await tester.pumpWidget(host(Builder(
         builder: (context) => Scaffold(
             body: Center(
                 child: TextButton(
                     onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute(
-                            builder: (inner) => Scaffold(
-                                body: QnaFeed(
-                                    state: const QnaState(),
-                                    onBack: () => Navigator.maybePop(inner),
-                                    onAsk: () {},
-                                    onRefresh: () async {})))),
+                            builder: (_) => supportPage(repo, family))),
                     child: const Text('open')))))));
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    final back = find.byIcon(Icons.arrow_back_rounded);
-    expect(back.hitTestable(), findsOneWidget);
+    final see = find.text('See open questions');
+    await tester.scrollUntilVisible(see, 120,
+        scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(see);
+    await tester.pumpAndSettle();
+    await tester.tap(see);
+    await tester.pumpAndSettle();
+    final read = find.text('Read full answer');
+    await tester.ensureVisible(read);
+    await tester.pumpAndSettle();
+    await tester.tap(read);
+    await tester.pumpAndSettle();
+    expect(find.text('Ask a Doctor'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Ask a Doctor'), findsNothing);
+    expect(find.byType(OpenQuestionsPage), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final back = find.byIcon(Icons.arrow_back_rounded).hitTestable();
+    expect(back, findsOneWidget);
     await tester.tap(back);
     await tester.pumpAndSettle();
     expect(find.text('open'), findsOneWidget);
-
-    // Without a way back to offer (embedded), no arrow.
-    await tester.pumpWidget(host(Scaffold(
-        body: QnaFeed(
-            state: const QnaState(), onAsk: () {}, onRefresh: () async {}))));
-    await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
   });
 }

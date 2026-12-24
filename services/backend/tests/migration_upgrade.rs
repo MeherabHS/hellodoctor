@@ -177,6 +177,12 @@ async fn production_schema_upgrades_to_this_build() {
         review_questions, 0,
         "existing questions stay visible to real users"
     );
+    let moved: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM health_questions WHERE channel <> 'DOCTOR'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(moved, 0, "existing questions stay with the doctors");
     println!("data: row counts unchanged; no account, doctor or question in the review group");
 
     pool.close().await;

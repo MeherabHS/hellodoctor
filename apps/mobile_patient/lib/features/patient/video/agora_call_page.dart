@@ -1,6 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../../core/theme/tokens.dart';
@@ -225,16 +226,19 @@ class _AgoraCallPageState extends State<AgoraCallPage>
         if (didPop) return;
         await _back();
       },
-      child: Scaffold(
-        backgroundColor: inCall ? Colors.black : PatientTokens.bg,
-        appBar: inCall
-            ? null
-            : AppBar(
-                backgroundColor: PatientTokens.surface,
-                foregroundColor: PatientTokens.text,
-                title: Text(t.callTitle),
-              ),
-        body: _buildBody(context, t),
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: patientOverlayStyle(onBlack: inCall),
+        child: Scaffold(
+          backgroundColor: inCall ? Colors.black : PatientTokens.bg,
+          appBar: inCall
+              ? null
+              : AppBar(
+                  backgroundColor: PatientTokens.surface,
+                  foregroundColor: PatientTokens.text,
+                  title: Text(t.callTitle),
+                ),
+          body: _buildBody(context, t),
+        ),
       ),
     );
   }

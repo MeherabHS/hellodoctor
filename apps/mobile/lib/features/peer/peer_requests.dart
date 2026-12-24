@@ -198,118 +198,116 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
                 .toList();
             final shown =
                 [pending, accepted, items][tab].where(_matches).toList();
-            return ListView(
-                padding: const EdgeInsets.only(bottom: 24),
-                children: [
-                  PeerHeader(
-                      title: 'Support Requests',
-                      subtitle: 'Review and respond to peer support requests',
-                      actions: [
-                        PeerCircleButton(
-                            key: const ValueKey('peer-requests-search'),
-                            icon: Icons.search_rounded,
-                            tooltip: 'Search',
-                            active: searching,
-                            onTap: () => setState(() {
-                                  searching = !searching;
-                                  if (!searching) query = '';
-                                })),
-                        PeerCircleButton(
-                            key: const ValueKey('peer-requests-filter'),
-                            icon: Icons.filter_alt_outlined,
-                            tooltip: 'Filter',
-                            active: mode != 'ALL',
-                            onTap: _filter),
-                      ]),
-                  if (searching)
-                    Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-                        child: TextField(
-                            key: const ValueKey('peer-requests-query'),
-                            autofocus: true,
-                            onChanged: (v) => setState(() => query = v),
-                            decoration: InputDecoration(
-                                hintText: 'Search by name or topic',
-                                prefixIcon: const Icon(Icons.search_rounded),
-                                filled: true,
-                                fillColor: context.care.surface,
-                                border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(24),
-                                    borderSide: BorderSide(
-                                        color: context.care.line))))),
-                  PeerPillTabs(
-                      labels: const ['Pending', 'Accepted', 'All Requests'],
-                      selected: tab,
-                      counts: {0: pending.length, 1: accepted.length},
-                      onSelected: (i) => setState(() => tab = i)),
-                  if (items.isEmpty)
-                    Appear(
-                        child: PeerEmptyState(
-                            asset: 'assets/peer/empty_requests.webp',
-                            title: 'No support requests yet',
-                            body:
-                                'When patients send you a support request, it will appear here for your review.',
-                            action: 'Set Availability',
-                            actionIcon: Icons.notifications_none_rounded,
-                            onAction: widget.onSetAvailability,
-                            footer: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(Icons.edit_calendar_outlined,
-                                      color: context.care.grey),
-                                  const SizedBox(width: 10),
-                                  Flexible(
-                                      child: Text(
-                                          'Or create support slots from Schedule',
-                                          style: TextStyle(
-                                              fontSize: 14,
-                                              color: context.care.grey))),
-                                ])))
-                  else ...[
-                    if (tab == 0)
-                      AnimatedSize(
-                          // Keeps its place when the search field opens.
-                          key: const ValueKey('peer-requests-banner'),
-                          // 1 ms, not zero: ending at once would ask for a
-                          // new layout during its own.
-                          duration: Duration(
-                              milliseconds: motionOff(context) ? 1 : 220),
-                          curve: Curves.easeOutCubic,
-                          alignment: Alignment.topCenter,
-                          child: banner
-                              ? Appear(child: _pendingBanner())
-                              : const SizedBox(width: double.infinity)),
-                    if (shown.isEmpty)
-                      Appear(
-                          key: ValueKey('none-$tab-$mode'),
-                          child: Padding(
-                              padding: const EdgeInsets.all(36),
-                              child: Text(
-                                  query.isNotEmpty || mode != 'ALL'
-                                      ? 'No requests match your search.'
-                                      : tab == 0
-                                          ? 'No pending requests right now.'
-                                          : 'No accepted requests yet.',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(color: context.care.grey)))),
-                    for (final (i, r) in shown.indexed)
-                      Appear(
-                          key: ValueKey('$tab-$mode-${r.id}'),
-                          index: i,
-                          child: Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                              child: _RequestCard(
-                                  request: r,
-                                  api: widget.repo.api,
-                                  busy: _busy != null,
-                                  onOpen: () => _open(r),
-                                  onAccept: () => _accept(r),
-                                  onDecline: () => _decline(r),
-                                  onChat: r.conversationId == null
-                                      ? null
-                                      : () => _openChat(r)))),
-                  ],
-                ]);
+            return ListView(padding: peerTabEnd(context), children: [
+              PeerHeader(
+                  title: 'Support Requests',
+                  subtitle: 'Review and respond to peer support requests',
+                  actions: [
+                    PeerCircleButton(
+                        key: const ValueKey('peer-requests-search'),
+                        icon: Icons.search_rounded,
+                        tooltip: 'Search',
+                        active: searching,
+                        onTap: () => setState(() {
+                              searching = !searching;
+                              if (!searching) query = '';
+                            })),
+                    PeerCircleButton(
+                        key: const ValueKey('peer-requests-filter'),
+                        icon: Icons.filter_alt_outlined,
+                        tooltip: 'Filter',
+                        active: mode != 'ALL',
+                        onTap: _filter),
+                  ]),
+              if (searching)
+                Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                    child: TextField(
+                        key: const ValueKey('peer-requests-query'),
+                        autofocus: true,
+                        onChanged: (v) => setState(() => query = v),
+                        decoration: InputDecoration(
+                            hintText: 'Search by name or topic',
+                            prefixIcon: const Icon(Icons.search_rounded),
+                            filled: true,
+                            fillColor: context.care.surface,
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(24),
+                                borderSide:
+                                    BorderSide(color: context.care.line))))),
+              PeerPillTabs(
+                  labels: const ['Pending', 'Accepted', 'All Requests'],
+                  selected: tab,
+                  counts: {0: pending.length, 1: accepted.length},
+                  onSelected: (i) => setState(() => tab = i)),
+              if (items.isEmpty)
+                Appear(
+                    child: PeerEmptyState(
+                        asset: 'assets/peer/empty_requests.webp',
+                        title: 'No support requests yet',
+                        body:
+                            'When patients send you a support request, it will appear here for your review.',
+                        action: 'Set Availability',
+                        actionIcon: Icons.notifications_none_rounded,
+                        onAction: widget.onSetAvailability,
+                        footer: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.edit_calendar_outlined,
+                                  color: context.care.grey),
+                              const SizedBox(width: 10),
+                              Flexible(
+                                  child: Text(
+                                      'Or create support slots from Schedule',
+                                      style: TextStyle(
+                                          fontSize: 14,
+                                          color: context.care.grey))),
+                            ])))
+              else ...[
+                if (tab == 0)
+                  AnimatedSize(
+                      // Keeps its place when the search field opens.
+                      key: const ValueKey('peer-requests-banner'),
+                      // 1 ms, not zero: ending at once would ask for a
+                      // new layout during its own.
+                      duration:
+                          Duration(milliseconds: motionOff(context) ? 1 : 220),
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment.topCenter,
+                      child: banner
+                          ? Appear(child: _pendingBanner())
+                          : const SizedBox(width: double.infinity)),
+                if (shown.isEmpty)
+                  Appear(
+                      key: ValueKey('none-$tab-$mode'),
+                      child: Padding(
+                          padding: const EdgeInsets.all(36),
+                          child: Text(
+                              query.isNotEmpty || mode != 'ALL'
+                                  ? 'No requests match your search.'
+                                  : tab == 0
+                                      ? 'No pending requests right now.'
+                                      : 'No accepted requests yet.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: context.care.grey)))),
+                for (final (i, r) in shown.indexed)
+                  Appear(
+                      key: ValueKey('$tab-$mode-${r.id}'),
+                      index: i,
+                      child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                          child: _RequestCard(
+                              request: r,
+                              api: widget.repo.api,
+                              busy: _busy != null,
+                              onOpen: () => _open(r),
+                              onAccept: () => _accept(r),
+                              onDecline: () => _decline(r),
+                              onChat: r.conversationId == null
+                                  ? null
+                                  : () => _openChat(r)))),
+              ],
+            ]);
           }));
 }
 
@@ -538,7 +536,8 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
         callClosed: r.callClosed,
         missedAt: r.missedAt,
         referredAt: sent.sentAt));
-    peerToast(context, 'Referral sent to ${r.patientName}. It is in your chat.',
+    peerToast(context,
+        '${peerSentence('Referral sent to ${r.patientName}')} It is in your chat.',
         success: true);
   }
 
