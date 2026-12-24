@@ -2,49 +2,71 @@
 
 import 'dart:typed_data';
 
+import '../../../core/cache/saved_content.dart';
+import '../../../core/cache/saved_photos.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/client_error_reporter.dart';
 import 'facility_models.dart';
 
 /// Published facilities. Photos are fetched through the authenticated API and
-/// kept in a small in-memory cache keyed by their versioned path, so a new
-/// Admin photo (new path) is fetched without an app update.
+/// kept on the phone under their versioned path, so a new Admin photo (new
+/// path) is fetched without an app update.
 class FacilityRepository {
   FacilityRepository(this.api);
   final ApiClient api;
 
-  static final _photos = <String, Uint8List>{};
-  static const _maxPhotos = 40;
-
   dynamic _data(dynamic body) =>
       body is Map && body.containsKey('data') ? body['data'] : body;
 
-  Future<FacilityPage> list(FacilityFilter filter,
-      {int offset = 0, int limit = 20}) async {
-    try {
-      final response = await api.get('/facilities', query: {
+  static Map<String, dynamic> _query(
+          FacilityFilter filter, int offset, int limit) =>
+      {
         'limit': limit,
         'offset': offset,
         if (filter.search.trim().isNotEmpty) 'search': filter.search.trim(),
         if (filter.serviceCodes.isNotEmpty)
           'services': filter.serviceCodes.join(','),
         if (filter.youthFriendly) 'youth_friendly': true,
-      });
-      final body = response.data;
-      final rows = _data(body);
-      if (rows is! List) throw const FormatException('Unexpected response.');
-      return FacilityPage(
-        [
-          for (final r in rows)
-            if (r is Map) FacilityDto.fromJson(Map<String, dynamic>.from(r)),
-        ],
-        body is Map && body['total'] is int
-            ? body['total'] as int
-            : rows.length,
-        body is Map && body['next_offset'] is int
-            ? body['next_offset'] as int
-            : null,
-      );
+      };
+
+  FacilityPage _page(dynamic body) {
+    final rows = _data(body);
+    if (rows is! List) throw const FormatException('Unexpected response.');
+    return FacilityPage(
+      [
+        for (final r in rows)
+          if (r is Map) FacilityDto.fromJson(Map<String, dynamic>.from(r)),
+      ],
+      body is Map && body['total'] is int ? body['total'] as int : rows.length,
+      body is Map && body['next_offset'] is int
+          ? body['next_offset'] as int
+          : null,
+    );
+  }
+
+  /// The first page as last loaded, to show while it loads again.
+  FacilityPage? saved(FacilityFilter filter, {int limit = 20}) {
+    final body = SavedContent.peek(
+        SavedContent.keyOf('/facilities', _query(filter, 0, limit)));
+    if (body == null) return null;
+    try {
+      return _page(body);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<FacilityPage> list(FacilityFilter filter,
+      {int offset = 0, int limit = 20}) async {
+    try {
+      final query = _query(filter, offset, limit);
+      final response = await api.get('/facilities', query: query);
+      final page = _page(response.data);
+      if (offset == 0 && filter.search.trim().isEmpty) {
+        SavedContent.write(
+            SavedContent.keyOf('/facilities', query), response.data);
+      }
+      return page;
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,
           screen: 'Facilities', operation: 'list');
@@ -63,15 +85,12 @@ class FacilityRepository {
     }
   }
 
-  /// Cached photo bytes, if already loaded.
-  Uint8List? cachedPhoto(String path) => _photos[path];
+  /// The photo, when it is already in memory.
+  Uint8List? cachedPhoto(String path) => SavedPhotos.peek(path);
 
-  Future<Uint8List> photo(String path) async {
-    final cached = _photos[path];
-    if (cached != null) return cached;
-    final bytes = Uint8List.fromList(await api.getBytes(path));
-    if (_photos.length >= _maxPhotos) _photos.remove(_photos.keys.first);
-    _photos[path] = bytes;
-    return bytes;
-  }
+  /// The photo from memory, the phone or, the first time, the API. The path
+  /// carries the photo's version, so it never has to be asked for again.
+  Future<Uint8List?> photo(String path) =>
+      SavedPhotos.load(path, () => api.getBytes(path),
+          fixed: true, shrink: true);
 }

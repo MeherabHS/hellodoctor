@@ -11,8 +11,8 @@ abstract final class DeviceSettings {
   static const channel = MethodChannel('hellodoctor/device_settings');
 
   /// Weak phones (marked low-memory by Android, or under 3 GB) get no
-  /// decorative motion and no live blur, the same as the Care app. False
-  /// until [detect] says otherwise, so the first frame never waits.
+  /// decorative motion, the same as the Care app. False until [detect] says
+  /// otherwise, so the first frame never waits.
   static final weakPhone = ValueNotifier<bool>(false);
 
   static Future<void> detect() async =>

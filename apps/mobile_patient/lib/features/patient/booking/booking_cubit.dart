@@ -119,14 +119,21 @@ class BookingCubit extends Cubit<BookingState> {
   final String modality;
 
   int _slotsGeneration = 0;
-  Future<void> loadSlots() async {
+
+  /// [quiet]: the times on the page are brought up to date where they are.
+  /// Taken ones leave, new ones appear, and the chosen day and time stay. (The
+  /// page went back to a loading box and the first day every 30 seconds.)
+  Future<void> loadSlots({bool quiet = false}) async {
+    if (quiet && (state.loadingSlots || state.slotsError != null)) return;
     final generation = ++_slotsGeneration;
-    final previousId = state.selectedSlotId;
-    emit(state.copyWith(
-        loadingSlots: true,
-        slotsError: null,
-        slots: const [],
-        selectedSlotId: null));
+    final chosen = quiet ? null : state.selectedSlotId;
+    if (!quiet) {
+      emit(state.copyWith(
+          loadingSlots: true,
+          slotsError: null,
+          slots: const [],
+          selectedSlotId: null));
+    }
     try {
       final slots = await repo.slots(doctorId);
       if (isClosed || generation != _slotsGeneration) return;
@@ -136,6 +143,8 @@ class BookingCubit extends Cubit<BookingState> {
             DateTime(s.startTime.year, s.startTime.month, s.startTime.day));
       }
       final firstDate = dates.isEmpty ? null : (dates.toList()..sort()).first;
+      // Read now: a time chosen while this was loading counts.
+      final previousId = state.selectedSlotId ?? chosen;
       DoctorSlotDto? preserved;
       for (final slot in slots) {
         if (slot.id == previousId) {
@@ -144,7 +153,9 @@ class BookingCubit extends Cubit<BookingState> {
         }
       }
       final selectedDate = preserved == null
-          ? firstDate
+          ? (dates.contains(state.selectedDate)
+              ? state.selectedDate
+              : firstDate)
           : DateTime(preserved.startTime.year, preserved.startTime.month,
               preserved.startTime.day);
       emit(state.copyWith(
@@ -155,7 +166,7 @@ class BookingCubit extends Cubit<BookingState> {
             slots.any((s) => s.id == previousId) ? previousId : null,
       ));
     } catch (e) {
-      if (isClosed || generation != _slotsGeneration) return;
+      if (isClosed || generation != _slotsGeneration || quiet) return;
       emit(state.copyWith(
         loadingSlots: false,
         slotsError: e is ApiException

@@ -291,10 +291,11 @@ class _RemindersPageState extends State<RemindersPage>
                     ),
                     const SizedBox(height: 14),
                   ],
+                  // Read from the phone in a moment: the rest comes in with
+                  // the list. A loading circle showed for a single frame and
+                  // the page then jumped down.
                   if (state.loading)
-                    const Padding(
-                        padding: EdgeInsets.all(32),
-                        child: Center(child: CircularProgressIndicator()))
+                    const SizedBox.shrink()
                   else if (list.isEmpty)
                     AfyaUnavailableNote(
                         icon: Icons.notifications_none_rounded,
@@ -318,16 +319,19 @@ class _RemindersPageState extends State<RemindersPage>
                             onToggle: (on) => _cubit!.setEnabled(r.id, on),
                             onDelete: () => _delete(r)),
                       ),
-                  const SizedBox(height: 4),
-                  AfyaPillButton(
-                      label: l.remindersAdd,
-                      icon: Icons.add_alert_rounded,
-                      onPressed: _create),
-                  const SizedBox(height: 18),
-                  AfyaInfoCard(
-                      icon: Icons.lock_rounded,
-                      title: l.remindersPrivacy1,
-                      body: '${l.remindersPrivacy2}\n${l.remindersDeviceNote}'),
+                  if (!state.loading) ...[
+                    const SizedBox(height: 4),
+                    AfyaPillButton(
+                        label: l.remindersAdd,
+                        icon: Icons.add_alert_rounded,
+                        onPressed: _create),
+                    const SizedBox(height: 18),
+                    AfyaInfoCard(
+                        icon: Icons.lock_rounded,
+                        title: l.remindersPrivacy1,
+                        body:
+                            '${l.remindersPrivacy2}\n${l.remindersDeviceNote}'),
+                  ],
                 ]));
           }),
     );

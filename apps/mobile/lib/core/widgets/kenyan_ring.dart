@@ -1,6 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -15,8 +16,52 @@ class KenyanRingPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final r = size.shortestSide / 2;
-    final c = size.center(Offset.zero);
+    final side = size.shortestSide;
+    if (side <= 0) return;
+    final picture = _RingPicture.of(side);
+    canvas.drawImageRect(
+        picture,
+        Offset.zero & Size(picture.width.toDouble(), picture.height.toDouble()),
+        Rect.fromCenter(
+            center: size.center(Offset.zero), width: side, height: side),
+        Paint()
+          ..filterQuality = FilterQuality.low
+          ..colorFilter = ColorFilter.mode(color, BlendMode.srcIn));
+  }
+
+  @override
+  bool shouldRepaint(KenyanRingPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
+/// The ring drawn once per size, in white, and tinted where it is used. It is
+/// over a hundred small shapes behind every page: drawn afresh, the phone
+/// works them all out again for every frame of a scroll or an animation.
+abstract final class _RingPicture {
+  static final _kept = <int, ui.Image>{};
+
+  /// Two for the page corners and a few small ones.
+  static const _most = 6;
+
+  static ui.Image of(double side) {
+    final density =
+        ui.PlatformDispatcher.instance.implicitView?.devicePixelRatio ?? 1;
+    // The page rings are faint and larger than the screen; they need no more.
+    final pixels = (side * density).clamp(1, 900).round();
+    final kept = _kept.remove(pixels);
+    if (kept != null) return _kept[pixels] = kept;
+    if (_kept.length >= _most) _kept.remove(_kept.keys.first)!.dispose();
+    final recorder = ui.PictureRecorder();
+    _draw(Canvas(recorder), pixels / 2);
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(pixels, pixels);
+    picture.dispose();
+    return _kept[pixels] = image;
+  }
+
+  static void _draw(Canvas canvas, double r) {
+    final c = Offset(r, r);
+    const color = Color(0xFFFFFFFF);
     const n = 16;
     const step = 2 * math.pi / n;
     Offset pt(double radius, double a) =>
@@ -63,10 +108,6 @@ class KenyanRingPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = r * .018);
   }
-
-  @override
-  bool shouldRepaint(KenyanRingPainter oldDelegate) =>
-      oldDelegate.color != color;
 }
 
 /// The page behind every signed-in Doctor screen (see

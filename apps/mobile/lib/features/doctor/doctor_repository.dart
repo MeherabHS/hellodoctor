@@ -6,6 +6,9 @@ import 'dart:typed_data';
 import '../../core/network/client_error_reporter.dart';
 import '../../core/network/api_client.dart';
 import '../../core/cache/doctor_cache_store.dart';
+import '../../core/cache/saved_content.dart';
+import '../../core/cache/saved_documents.dart';
+import '../../core/cache/saved_photos.dart';
 import '../../core/network/connectivity_service.dart';
 import '../../core/video/join_eligibility.dart';
 import 'doctor_models.dart';
@@ -170,12 +173,20 @@ class DoctorRepository {
 
   Future<List<AppointmentDto>> consultationHistory({int offset = 0}) async {
     requireOnline();
-    return listData(data(await api.get('/doctor/appointments',
-            query: {'limit': 100, 'offset': offset, 'view': 'history'})))
+    final raw = listData(data(await api.get('/doctor/appointments',
+        query: {'limit': 100, 'offset': offset, 'view': 'history'})));
+    if (offset == 0) SavedContent.write(_historyKey, raw);
+    return raw
         .map(
             (e) => AppointmentDto.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
   }
+
+  static const _historyKey = '/doctor/appointments&view=history';
+
+  /// The first page of the consultation history as last loaded.
+  List<AppointmentDto>? get savedHistory =>
+      SavedContent.list(_historyKey, AppointmentDto.fromJson);
 
   Future<Json> duty() async {
     try {
@@ -326,15 +337,20 @@ class DoctorRepository {
     final raw = data(await api.post('/chat/$conversationId/attachments',
         idempotencyKey: requestKey,
         data: {'mime_type': mime, 'base64_content': base64Encode(bytes)}));
+    _keepNew(conversationId, [raw]);
     return MessageDto.fromJson(mapData(raw));
   }
 
+  /// Kept on the phone after the first opening: a sent picture never changes
+  /// (product owner, 2026-12-24).
   Future<Uint8List> clinicalImage(
       String conversationId, String messageId) async {
-    requireOnline();
-    final raw = mapData(data(
-        await api.get('/chat/$conversationId/messages/$messageId/attachment')));
-    return base64Decode(raw['base64_content'] as String);
+    final path = '/chat/$conversationId/messages/$messageId/attachment';
+    return (await SavedPhotos.load(path, () async {
+      requireOnline();
+      final raw = mapData(data(await api.get(path)));
+      return base64Decode(raw['base64_content'] as String);
+    }, fixed: true))!;
   }
 
   Future<void> acknowledgeConsultation(String appointmentId) async {
@@ -392,6 +408,7 @@ class DoctorRepository {
         conversation,
         await api.get('/chat/$conversation/messages',
             query: {'after_time': after.sentAt, 'after_id': after.id}))));
+    _keepNew(conversation, raw);
     return raw
         .map((e) => MessageDto.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
@@ -407,32 +424,36 @@ class DoctorRepository {
         .toList();
   }
 
+  /// The newest messages of a chat as last seen on this phone, to open it with
+  /// while the present ones load.
+  List<MessageDto>? savedMessages(String id) =>
+      SavedContent.list('/chat/$id/messages', MessageDto.fromJson);
+
+  /// The doctor may no longer see this chat: its messages leave the phone.
+  void forgetMessages(String id) => SavedContent.remove('/chat/$id/messages');
+
+  /// Adds messages that came in or were sent while the chat was open, so it
+  /// opens with them next time.
+  void _keepNew(String id, List<dynamic> added) {
+    final key = '/chat/$id/messages';
+    final kept = SavedContent.peek(key);
+    if (kept is! List || added.isEmpty) return;
+    final byId = {
+      for (final m in [...kept, ...added]) (m as Map)['id']: m
+    }.values.toList()
+      ..sort((a, b) => '${a['sent_at']}'.compareTo('${b['sent_at']}'));
+    SavedContent.write(
+        key, byId.length > 50 ? byId.sublist(byId.length - 50) : byId);
+  }
+
   Future<List<MessageDto>> messages(String id) async {
     try {
-      final cachedMessages = await cached('chat_messages');
-      if (isOffline && cachedMessages?.data is Map) {
-        try {
-          final raw = (cachedMessages!.data[id] as List?) ?? const [];
-          return raw
-              .map((e) =>
-                  MessageDto.fromJson(Map<String, dynamic>.from(e as Map)))
-              .toList();
-        } catch (_) {
-          // Fall through to the authoritative request/error path.
-        }
-      }
+      final saved = savedMessages(id);
+      if (isOffline && saved != null) return saved;
       requireOnline();
       final raw =
           listData(data(_receipted(id, await api.get('/chat/$id/messages'))));
-      final all = <String, dynamic>{};
-      if (cachedMessages?.data is Map) {
-        all.addAll(Map<String, dynamic>.from(cachedMessages!.data as Map));
-      }
-      all[id] = raw;
-      while (all.length > 20) {
-        all.remove(all.keys.first);
-      }
-      await cacheWrite('chat_messages', all, ttl: const Duration(hours: 24));
+      SavedContent.write('/chat/$id/messages', raw);
       return raw
           .map((e) => MessageDto.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
@@ -459,6 +480,7 @@ class DoctorRepository {
           data: {'content': content},
           idempotencyKey: _pendingMessages[id]!.key)));
       _pendingMessages.remove(id);
+      _keepNew(id, [message]);
       return message;
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,
@@ -814,8 +836,17 @@ class DoctorRepository {
   /// [documentUrl] and immediately redeems it for the actual bytes, in-memory
   /// — never via `launchUrl`/an external application. The grant is one-time
   /// (server-side `GETDEL`), so this must be called again for every retry
-  /// rather than reusing a previously-resolved URL.
+  /// rather than reusing a previously-resolved URL. A file opened before comes
+  /// from the phone ([SavedDocuments]).
   Future<TypedBytes> fetchDocumentBytes(String appointmentId, String documentId,
+          {String? currentAppointmentId}) =>
+      SavedDocuments.load(
+          '/appointments/$appointmentId/documents/$documentId'
+          '&current=${currentAppointmentId ?? ''}',
+          () => _downloadDocument(appointmentId, documentId,
+              currentAppointmentId: currentAppointmentId));
+
+  Future<TypedBytes> _downloadDocument(String appointmentId, String documentId,
       {String? currentAppointmentId}) async {
     final url = await documentUrl(appointmentId, documentId,
         currentAppointmentId: currentAppointmentId);

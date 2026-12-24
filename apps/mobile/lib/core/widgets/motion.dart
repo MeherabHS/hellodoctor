@@ -1,7 +1,5 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-import 'dart:math' as math;
-
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,8 +17,11 @@ import '../theme/care_glass.dart';
 bool motionOff(BuildContext context) =>
     LightMode.on || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
 
-/// Fades its child in with a small rise when it first appears. [index]
-/// staggers the items of a list; items past the first screenful do not wait.
+/// Glides its child up into place when it first appears. It is on screen from
+/// the first frame and never fades: a fade showed a blank page first, then
+/// cards popping in one by one (product owner, 2026-12-24: "opening every
+/// section provides a short glitch"). [index] settles the items of a list one
+/// after another.
 /// Give it a new key (such as the selected tab) to play again. Items a list
 /// builds while it is being scrolled are simply there, so scrolling back up
 /// never replays them.
@@ -34,14 +35,13 @@ class Appear extends StatefulWidget {
 }
 
 class _AppearState extends State<Appear> with SingleTickerProviderStateMixin {
-  static const _step = 45, _play = 280, _staggered = 8;
-  late final int _wait =
-      widget.index < _staggered ? math.max(0, widget.index) * _step : 0;
+  // All start together and each takes a little longer than the one before.
+  static const _first = 240, _more = 35, _last = 8;
   late final _c = AnimationController(
-      vsync: this, duration: Duration(milliseconds: _wait + _play));
-  late final _t = CurvedAnimation(
-      parent: _c,
-      curve: Interval(_wait / (_wait + _play), 1, curve: Curves.easeOutCubic));
+      vsync: this,
+      duration: Duration(
+          milliseconds: _first + _more * widget.index.clamp(0, _last)));
+  late final _t = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
 
   @override
   void didChangeDependencies() {
@@ -64,13 +64,12 @@ class _AppearState extends State<Appear> with SingleTickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) => FadeTransition(
-      opacity: _t,
-      child: AnimatedBuilder(
-          animation: _t,
-          child: widget.child,
-          builder: (_, child) => Transform.translate(
-              offset: Offset(0, 14 * (1 - _t.value)), child: child)));
+  Widget build(BuildContext context) => AnimatedBuilder(
+      animation: _t,
+      // Drawn once; only its place changes from frame to frame.
+      child: RepaintBoundary(child: widget.child),
+      builder: (_, child) => Transform.translate(
+          offset: Offset(0, 16 * (1 - _t.value)), child: child));
 }
 
 /// Presses its child in a little while a finger is down and springs back on
@@ -120,7 +119,9 @@ class _PressableState extends State<Pressable> {
           scale: _down && !motionOff(context) ? widget.scale : 1,
           duration: Duration(milliseconds: _down ? 90 : 160),
           curve: Curves.easeOut,
-          child: widget.child));
+          // No filterQuality: it draws through an extra picture filter, which
+          // froze the very first press while the phone prepared it.
+          child: RepaintBoundary(child: widget.child)));
 }
 
 /// A number that rolls to its new value when it changes. The first value
@@ -270,35 +271,53 @@ class _SkeletonState extends State<Skeleton>
   }
 
   @override
-  Widget build(BuildContext context) {
-    final g = context.glass;
-    return Semantics(
-        label: 'Loading',
-        child: IgnorePointer(
-            child: SingleChildScrollView(
-                physics: const NeverScrollableScrollPhysics(),
-                padding: widget.padding,
-                child: AnimatedBuilder(
-                    animation: _c,
-                    builder: (_, __) => Column(children: [
-                          for (var i = 0; i < widget.count; i++)
-                            Container(
-                                height: widget.height,
-                                margin: EdgeInsets.only(bottom: widget.gap),
-                                decoration: BoxDecoration(
-                                    borderRadius:
-                                        BorderRadius.circular(widget.radius),
-                                    border: Border.all(color: g.cardLine),
-                                    gradient: LinearGradient(
-                                        begin: Alignment(-3 + 4 * _c.value, 0),
-                                        end: Alignment(-1 + 4 * _c.value, 0),
-                                        colors: [
-                                          g.selected,
-                                          g.card,
-                                          g.selected
-                                        ])))
-                        ])))));
+  Widget build(BuildContext context) => Semantics(
+      label: 'Loading',
+      child: IgnorePointer(
+          child: SingleChildScrollView(
+              physics: const NeverScrollableScrollPhysics(),
+              padding: widget.padding,
+              child: RepaintBoundary(
+                  child: CustomPaint(
+                      size: Size(double.infinity,
+                          widget.count * (widget.height + widget.gap)),
+                      painter: _SkeletonPainter(_c, widget, context.glass))))));
+}
+
+/// All the placeholders in one drawing. Only the light moves: nothing is
+/// built or laid out again from frame to frame.
+class _SkeletonPainter extends CustomPainter {
+  _SkeletonPainter(this.light, this.cards, this.glass) : super(repaint: light);
+  final Animation<double> light;
+  final Skeleton cards;
+  final CareGlass glass;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final at = 4 * light.value;
+    final fill = Paint()
+      ..shader = LinearGradient(
+              begin: Alignment(-3 + at, 0),
+              end: Alignment(-1 + at, 0),
+              colors: [glass.selected, glass.card, glass.selected])
+          .createShader(Rect.fromLTWH(0, 0, size.width, cards.height));
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..color = glass.cardLine;
+    for (var i = 0; i < cards.count; i++) {
+      final card = RRect.fromRectAndRadius(
+          Rect.fromLTWH(
+              0, i * (cards.height + cards.gap), size.width, cards.height),
+          Radius.circular(cards.radius));
+      canvas
+        ..drawRRect(card, fill)
+        ..drawRRect(card.deflate(.5), line);
+    }
   }
+
+  @override
+  bool shouldRepaint(_SkeletonPainter old) =>
+      old.cards != cards || old.glass != glass;
 }
 
 /// Tabs in one rounded track with a pill that slides to the selected one.

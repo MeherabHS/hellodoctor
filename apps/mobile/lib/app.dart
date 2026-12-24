@@ -2,9 +2,13 @@
 
 import 'features/peer/peer_pages.dart';
 import 'features/peer/peer_repository.dart';
+import 'features/home/first_pages.dart';
+import 'core/widgets/ready_artwork.dart';
+import 'core/device/light_mode.dart';
 import 'core/notifications/notification_taps.dart';
 import 'features/notifications/notification_navigation.dart';
 import 'core/l10n/doctor_locale.dart';
+import 'core/theme/calm_scroll.dart';
 import 'core/theme/care_colors.dart';
 import 'core/theme/care_glass.dart';
 import 'core/theme/care_theme.dart';
@@ -22,6 +26,9 @@ import 'core/network/client_error_reporter.dart';
 import 'core/notifications/push_notification_service.dart';
 import 'core/network/connectivity_service.dart';
 import 'core/cache/doctor_cache_store.dart';
+import 'core/cache/saved_content.dart';
+import 'core/cache/saved_documents.dart';
+import 'core/cache/saved_photos.dart';
 import 'core/notifications/background_sync_worker.dart';
 import 'core/notifications/battery_optimization.dart';
 import 'core/notifications/local_notification_service.dart';
@@ -34,6 +41,7 @@ import 'features/auth/forgot_password_page.dart';
 import 'features/auth/welcome_pages.dart';
 export 'features/auth/doctor_registration_page.dart' show RegistrationPage;
 import 'features/doctor/doctor_cubit.dart';
+import 'features/doctor/doctor_models.dart';
 import 'features/doctor/doctor_pages.dart';
 import 'features/doctor/doctor_repository.dart';
 import 'features/notifications/notification_cubit.dart';
@@ -123,6 +131,10 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
     try {
       secureStore = SecureTokenStore();
       cache = DoctorCacheStore(secureStore!);
+      // Photos and pages opened before: encrypted, small, wiped at sign-out.
+      SavedPhotos.configure(secureStore!);
+      SavedContent.configure(secureStore!);
+      SavedDocuments.configure(secureStore!);
       connectivity = ConnectivityService();
       api = ApiClient(tokenStore: secureStore);
       ClientErrorReporter.current = ClientErrorReporter(api!,
@@ -187,6 +199,7 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
                       Widget application(Widget home, {bool doctor = false}) =>
                           MaterialApp(
                               key: ValueKey(state is SignedIn),
+                              scrollBehavior: const CalmScrollBehavior(),
                               locale: locale!.locale,
                               localizationsDelegates:
                                   AppLocalizations.localizationsDelegates,
@@ -556,6 +569,9 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
   /// The tab the schedule was opened from, for its back arrow.
   int _scheduleFrom = 1;
 
+  /// What the History tab last showed; gone with the shell at sign-out.
+  final _history = <AppointmentDto>[];
+
   void openSchedule() => setState(() {
         if (!_schedule) _scheduleFrom = tab;
         tab = 1;
@@ -623,7 +639,7 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      context.read<DoctorCubit>().loadAll();
+      unawaited(_makeReady(context.read<DoctorCubit>().loadAll()));
       unawaited(
           checkDoctorAppUpdate(context, context.read<DoctorCubit>().repo.api));
       context.read<NotificationCubit>().load();
@@ -636,6 +652,22 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
       unawaited(_initLocalNotificationDelivery()
           .then((_) => _registerDeviceBestEffort()));
     });
+  }
+
+  /// Gets the other pages ready once Home itself is on screen and loaded.
+  Future<void> _makeReady(Future<void> home) async {
+    // A weak phone keeps its memory free; there each page unpacks its own.
+    if (!LightMode.on) {
+      await readyArtwork(context,
+          folders: const ['assets/doctor/', 'assets/history/'],
+          dark: Theme.of(context).brightness == Brightness.dark);
+    }
+    await home;
+    if (!mounted || !SavedContent.keeps) return;
+    final doctor = context.read<DoctorCubit>();
+    if (doctor.state.profile?.verified ?? false) {
+      await prepareDoctorPages(doctor.repo, still: () => mounted);
+    }
   }
 
   /// Bootstraps Layers 2/3 of the no-external-push notification delivery
@@ -726,7 +758,9 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
           : AppointmentsPage(
               onBack: () => selectTab(0), onOpenSchedule: openSchedule),
       ConsultationHistoryTab(
-          onBack: () => selectTab(0), onOpenAppointments: () => selectTab(1)),
+          kept: _history,
+          onBack: () => selectTab(0),
+          onOpenAppointments: () => selectTab(1)),
       MorePage(onBack: () => selectTab(0)),
     ];
     final shell = Scaffold(

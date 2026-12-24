@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../core/network/keep_fresh.dart';
 import '../../../l10n/app_localizations.dart';
 import '../home/brand_header.dart';
 import '../modules/afya_module_widgets.dart';
@@ -29,8 +30,7 @@ class FacilityDirectoryPage extends StatefulWidget {
   State<FacilityDirectoryPage> createState() => _FacilityDirectoryPageState();
 }
 
-class _FacilityDirectoryPageState extends State<FacilityDirectoryPage>
-    with WidgetsBindingObserver {
+class _FacilityDirectoryPageState extends State<FacilityDirectoryPage> {
   final _scroll = ScrollController();
   final _searchController = TextEditingController();
   Timer? _debounce, _statusTimer;
@@ -43,16 +43,14 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(() {
       if (_scroll.position.extentAfter < 300) _loadMore();
     });
-    _reload();
+    _openSaved();
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _debounce?.cancel();
     _statusTimer?.cancel();
     _scroll.dispose();
@@ -60,10 +58,40 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage>
     super.dispose();
   }
 
-  /// Opening status is computed by the server; refresh on return to the app.
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _loaded) _reload(quiet: true);
+  /// Brings the open list up to date where it is: a facility that was added,
+  /// changed or taken off, and the opening status, which the server computes.
+  Future<void> _refresh() async {
+    if (_loading || _loadingMore) return;
+    if (!_loaded || _failed) return _reload(quiet: _loaded);
+    final generation = _generation;
+    try {
+      final fresh = <FacilityDto>[];
+      int? next = 0;
+      do {
+        final page = await widget.repo.list(_filter, offset: next!);
+        fresh.addAll(page.items);
+        next = page.nextOffset;
+      } while (next != null && fresh.length < _items.length);
+      // Another filter or the next page was asked for meanwhile.
+      if (!mounted || generation != _generation || _loadingMore) return;
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(fresh);
+        _nextOffset = next;
+      });
+      _scheduleStatusRefresh();
+    } catch (_) {/* the next time */}
+  }
+
+  /// The facilities as last seen, at once, and then their present state.
+  void _openSaved() {
+    final saved = widget.repo.saved(_filter);
+    if (saved != null) {
+      _items.addAll(saved.items);
+      _loaded = true;
+    }
+    _reload(quiet: saved != null);
   }
 
   Future<void> _reload({bool quiet = false}) async {
@@ -140,7 +168,16 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage>
 
   void _setFilter(FacilityFilter next) {
     _filter = next;
-    _reload();
+    final saved = widget.repo.saved(next);
+    if (saved != null) {
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(saved.items);
+        _nextOffset = null;
+      });
+    }
+    _reload(quiet: saved != null);
   }
 
   void _onSearch(String value) {
@@ -198,90 +235,92 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage>
       title: l.facilitiesTitle,
       nav: widget.nav,
       appHeader: widget.appHeader,
-      child: RefreshIndicator(
-        onRefresh: () => _reload(quiet: true),
-        child: ListView(
-          controller: _scroll,
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding:
-              clearBottomBar(context, const EdgeInsets.fromLTRB(20, 0, 20, 24)),
-          children: appearAll([
-            Text(l.facilitiesSubtitle,
-                style: const TextStyle(
-                    fontSize: 14, height: 1.4, color: FacColors.body)),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _searchController,
-              onChanged: _onSearch,
-              textInputAction: TextInputAction.search,
-              maxLength: 100,
-              decoration: InputDecoration(
-                counterText: '',
-                hintText: l.facilitiesSearchHint,
-                prefixIcon: const Icon(Icons.search_rounded),
-                filled: true,
-                fillColor: FacColors.field,
-                contentPadding: const EdgeInsets.symmetric(vertical: 14),
-                border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(28),
-                    borderSide: BorderSide.none),
-              ),
-            ),
-            const SizedBox(height: 14),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(children: [
-                _chip(
-                    l.facilitiesChipTesting,
-                    _filter.testing,
-                    () => _setFilter(
-                        _filter.copyWith(testing: !_filter.testing))),
-                _chip(
-                    l.facilitiesChipPrepArt,
-                    _filter.prepArt,
-                    () => _setFilter(
-                        _filter.copyWith(prepArt: !_filter.prepArt))),
-                _chip(
-                    l.facilitiesChipYouth,
-                    _filter.youthFriendly,
-                    () => _setFilter(_filter.copyWith(
-                        youthFriendly: !_filter.youthFriendly))),
-              ]),
-            ),
-            const SizedBox(height: 8),
-            if (_loading && _items.isEmpty)
-              for (var i = 0; i < 3; i++) const _SkeletonRow()
-            else if (_failed && _items.isEmpty)
-              _ErrorPanel(onRetry: _reload)
-            else if (_items.isEmpty)
-              FacilityEmptyState(filtered: _filter.isFiltered)
-            else ...[
-              // A refresh failed: the list is the last one that loaded.
-              if (_failed)
-                Padding(
-                  key: const ValueKey('facilities-stale'),
-                  padding: const EdgeInsets.only(bottom: 8),
+      child: KeepFresh(
+          refresh: _refresh,
+          child: RefreshIndicator(
+            onRefresh: () => _reload(quiet: true),
+            child: ListView(
+              controller: _scroll,
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: clearBottomBar(
+                  context, const EdgeInsets.fromLTRB(20, 0, 20, 24)),
+              children: appearAll([
+                Text(l.facilitiesSubtitle,
+                    style: const TextStyle(
+                        fontSize: 14, height: 1.4, color: FacColors.body)),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _searchController,
+                  onChanged: _onSearch,
+                  textInputAction: TextInputAction.search,
+                  maxLength: 100,
+                  decoration: InputDecoration(
+                    counterText: '',
+                    hintText: l.facilitiesSearchHint,
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    filled: true,
+                    fillColor: FacColors.field,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(28),
+                        borderSide: BorderSide.none),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
                   child: Row(children: [
-                    Expanded(
-                        child: Text(l.facilitiesLoadError,
-                            style: const TextStyle(color: FacColors.body))),
-                    TextButton(
-                        onPressed: () => _reload(quiet: true),
-                        child: Text(l.facilitiesRetry)),
+                    _chip(
+                        l.facilitiesChipTesting,
+                        _filter.testing,
+                        () => _setFilter(
+                            _filter.copyWith(testing: !_filter.testing))),
+                    _chip(
+                        l.facilitiesChipPrepArt,
+                        _filter.prepArt,
+                        () => _setFilter(
+                            _filter.copyWith(prepArt: !_filter.prepArt))),
+                    _chip(
+                        l.facilitiesChipYouth,
+                        _filter.youthFriendly,
+                        () => _setFilter(_filter.copyWith(
+                            youthFriendly: !_filter.youthFriendly))),
                   ]),
                 ),
-              for (final f in _items)
-                FacilityCard(
-                    facility: f, repo: widget.repo, onOpen: () => _open(f)),
-              if (_loadingMore)
-                const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Center(child: CircularProgressIndicator())),
-            ],
-            const SizedBox(height: 16),
-          ]),
-        ),
-      ),
+                const SizedBox(height: 8),
+                if (_loading && _items.isEmpty)
+                  for (var i = 0; i < 3; i++) const _SkeletonRow()
+                else if (_failed && _items.isEmpty)
+                  _ErrorPanel(onRetry: _reload)
+                else if (_items.isEmpty)
+                  FacilityEmptyState(filtered: _filter.isFiltered)
+                else ...[
+                  // A refresh failed: the list is the last one that loaded.
+                  if (_failed)
+                    Padding(
+                      key: const ValueKey('facilities-stale'),
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(children: [
+                        Expanded(
+                            child: Text(l.facilitiesLoadError,
+                                style: const TextStyle(color: FacColors.body))),
+                        TextButton(
+                            onPressed: () => _reload(quiet: true),
+                            child: Text(l.facilitiesRetry)),
+                      ]),
+                    ),
+                  for (final f in _items)
+                    FacilityCard(
+                        facility: f, repo: widget.repo, onOpen: () => _open(f)),
+                  if (_loadingMore)
+                    const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Center(child: CircularProgressIndicator())),
+                ],
+                const SizedBox(height: 16),
+              ]),
+            ),
+          )),
     );
   }
 }

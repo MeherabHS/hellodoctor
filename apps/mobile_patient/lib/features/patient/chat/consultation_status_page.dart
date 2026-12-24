@@ -30,8 +30,14 @@ class ConsultationStatusPage extends StatefulWidget {
       required this.appointment,
       required this.repo,
       required this.familyProfilesCubit,
+      this.statusIsCurrent = false,
       this.myUserId});
   final AppointmentSummaryDto appointment;
+
+  /// The server gave [appointment] its status moments ago (a booking just
+  /// made, a list just loaded): the page opens with it instead of "Checking",
+  /// and still asks again at once. Never true for a copy saved on the phone.
+  final bool statusIsCurrent;
   final BookingRepository repo;
   final FamilyProfilesCubit familyProfilesCubit;
   final String? myUserId;
@@ -134,8 +140,10 @@ class _ConsultationStatusPageState extends State<ConsultationStatusPage> {
       MaterialPageRoute(
           builder: (_) => PostConsultationPage(
               appointment: widget.appointment,
-              clinicalOutcome: detail?.clinicalOutcome,
-              completedAt: DateTime.tryParse(detail?.completedAt ?? ''),
+              clinicalOutcome:
+                  detail?.clinicalOutcome ?? widget.appointment.clinicalOutcome,
+              completedAt: DateTime.tryParse(
+                  detail?.completedAt ?? widget.appointment.completedAt ?? ''),
               repo: widget.repo,
               familyProfilesCubit: widget.familyProfilesCubit)));
 
@@ -182,7 +190,7 @@ class _ConsultationStatusPageState extends State<ConsultationStatusPage> {
     final l = AppLocalizations.of(context);
     final video = a.modality == 'VIDEO';
     final status = _status;
-    final known = detail != null;
+    final known = detail != null || widget.statusIsCurrent;
     final lapsed = known && _lapsed;
     final active = known && _activeStatuses.contains(status) && !lapsed;
     final completed = known && status == 'COMPLETED';

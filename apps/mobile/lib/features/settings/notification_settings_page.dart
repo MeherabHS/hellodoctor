@@ -38,9 +38,18 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
     _load();
   }
 
-  Future<void> _load() async {
+  /// The settings on the server now. The page opens with the last ones seen;
+  /// a change made before the present ones are here waits for them, so it can
+  /// never put back a setting changed on another phone.
+  NotificationPreferencesDto? _server;
+  Future<void>? _loadingNow;
+
+  Future<void> _load() => _loadingNow = _fetch();
+
+  Future<void> _fetch() async {
     setState(() {
-      _loading = true;
+      _prefs ??= context.read<NotificationCubit>().repo.savedPreferences;
+      _loading = _prefs == null;
       _error = null;
     });
     try {
@@ -56,7 +65,8 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
       }
       if (!mounted) return;
       setState(() {
-        _prefs = prefs;
+        _server = prefs;
+        if (!_saving) _prefs = prefs;
         _loading = false;
       });
     } catch (_) {
@@ -68,12 +78,23 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
     }
   }
 
-  Future<void> _save(NotificationPreferencesDto next) async {
+  Future<void> _save(
+      NotificationPreferencesDto Function(NotificationPreferencesDto now)
+          change) async {
     final previous = _prefs;
+    if (previous == null) return;
     setState(() {
-      _prefs = next;
+      _prefs = change(previous);
       _saving = true;
     });
+    await _loadingNow;
+    if (!mounted) return;
+    final server = _server;
+    if (server == null) {
+      setState(() => _saving = false); // the page shows that loading failed
+      return;
+    }
+    final next = change(server);
     try {
       final repo = context.read<NotificationCubit>().repo;
       final saved = await repo.updatePreferences(
@@ -91,13 +112,13 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
           ?.setLanguage(saved.preferredLanguage);
       if (!mounted) return;
       setState(() {
-        _prefs = saved;
+        _prefs = _server = saved;
         _saving = false;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _prefs = previous;
+        _prefs = server;
         _saving = false;
       });
       showMessage(context, doctorL10n(context).notificationSettingsError);
@@ -127,9 +148,9 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
     if (!mounted || picked == null) return;
     final formatted =
         '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
-    await _save(isStart
-        ? current.copyWith(quietHoursStartLocal: formatted)
-        : current.copyWith(quietHoursEndLocal: formatted));
+    await _save((now) => isStart
+        ? now.copyWith(quietHoursStartLocal: formatted)
+        : now.copyWith(quietHoursEndLocal: formatted));
   }
 
   @override
@@ -170,7 +191,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                             prefs.preferredLanguage == 'en',
                                         onTap: _saving
                                             ? null
-                                            : () => _save(prefs.copyWith(
+                                            : () => _save((now) => now.copyWith(
                                                 preferredLanguage: 'en')))),
                                 const SizedBox(width: 8),
                                 Expanded(
@@ -180,7 +201,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                             prefs.preferredLanguage == 'sw',
                                         onTap: _saving
                                             ? null
-                                            : () => _save(prefs.copyWith(
+                                            : () => _save((now) => now.copyWith(
                                                 preferredLanguage: 'sw')))),
                               ]),
                             ]))),
@@ -194,9 +215,10 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                     value: prefs.greetingNotificationsEnabled,
                                     onChanged: _saving
                                         ? null
-                                        : (value) => _save(prefs.copyWith(
-                                            greetingNotificationsEnabled:
-                                                value))))),
+                                        : (value) => _save((now) =>
+                                            now.copyWith(
+                                                greetingNotificationsEnabled:
+                                                    value))))),
                         Appear(
                             index: 2,
                             child: _Reveal(
@@ -211,9 +233,10 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                                 prefs.religiousGreetingsEnabled,
                                             onChanged: _saving
                                                 ? null
-                                                : (value) => _save(prefs.copyWith(
-                                                    religiousGreetingsEnabled:
-                                                        value))))))),
+                                                : (value) => _save((now) =>
+                                                    now.copyWith(
+                                                        religiousGreetingsEnabled:
+                                                            value))))))),
                         const SizedBox(height: 10),
                         Appear(
                             index: 3,
@@ -224,8 +247,9 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                     value: prefs.operationalEnabled,
                                     onChanged: _saving
                                         ? null
-                                        : (value) => _save(prefs.copyWith(
-                                            operationalEnabled: value))))),
+                                        : (value) => _save((now) =>
+                                            now.copyWith(
+                                                operationalEnabled: value))))),
                         const SizedBox(height: 10),
                         Appear(
                             index: 4,
@@ -236,8 +260,9 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                     value: prefs.engagementEnabled,
                                     onChanged: _saving
                                         ? null
-                                        : (value) => _save(prefs.copyWith(
-                                            engagementEnabled: value))))),
+                                        : (value) => _save((now) =>
+                                            now.copyWith(
+                                                engagementEnabled: value))))),
                         const SizedBox(height: 10),
                         Appear(
                             index: 5,
@@ -249,7 +274,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                   value: prefs.quietHoursEnabled,
                                   onChanged: _saving
                                       ? null
-                                      : (value) => _save(prefs.copyWith(
+                                      : (value) => _save((now) => now.copyWith(
                                           quietHoursEnabled: value))),
                               _Reveal(
                                   open: prefs.quietHoursEnabled,

@@ -2,9 +2,8 @@
 
 import 'package:flutter/material.dart';
 
-import '../device/light_mode.dart';
 import '../theme/care_glass.dart';
-import 'glass.dart';
+import 'motion.dart';
 
 /// One tab of [PillBottomNav].
 class PillNavItem {
@@ -17,8 +16,9 @@ class PillNavItem {
 
 /// Bottom navigation as a floating frosted-glass pill (product owner,
 /// 2026-12-04), shared by the Doctor and Peer navigator shells. The shells
-/// extend their body under the bar, so page content shows through it
-/// blurred. Inactive tabs are icons only; the active tab widens into the
+/// extend their body under the bar. The glass is solid and has no live
+/// blur: a blur under the bar was worked out again for every frame of every
+/// scroll and animation. Inactive tabs are icons only; the active tab widens into the
 /// glass capsule every selected chip and main action copies (frost design,
 /// 2026-12-22). Every tab keeps its label as the tooltip, which screen
 /// readers announce.
@@ -43,88 +43,113 @@ class PillBottomNav extends StatelessWidget {
   Widget build(BuildContext context) {
     const radius = BorderRadius.all(Radius.circular(height / 2));
     final g = context.glass;
-    // Without the blur the bar is solid, so text scrolling under it never
-    // mixes with the tab names.
     final page = Theme.of(context).scaffoldBackgroundColor;
-    final fill = LightMode.on
-        ? Color.alphaBlend(g.nav, page.a == 0 ? g.page : page)
-        : g.nav;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: BackdropFilter(
-          enabled: !LightMode.on,
-          filter: GlassCard.blur,
-          child: Container(
-            height: height,
-            // 5 (not 6) keeps every tab >=48 dp tall inside the 1 dp border.
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-                borderRadius: radius,
-                color: fill,
-                border: Border.all(color: g.navLine)),
-            child: Row(children: [
-              for (var i = 0; i < items.length; i++)
-                Expanded(
-                  flex: selected == i ? 5 : 2,
-                  child: Tooltip(
-                    message: items[i].label,
-                    child: Semantics(
-                      button: true,
-                      selected: selected == i,
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          key: items[i].key,
-                          borderRadius: BorderRadius.circular(24),
-                          onTap: () => onSelected(i),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            curve: Curves.easeOut,
-                            alignment: Alignment.center,
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            decoration: BoxDecoration(
-                                color: selected == i
-                                    ? activeFill
-                                    : Colors.transparent,
-                                border: Border.all(
-                                    color: selected == i
-                                        ? g.selectedLine
-                                        : Colors.transparent),
-                                borderRadius: BorderRadius.circular(24)),
-                            child: selected == i
-                                ? FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(items[i].activeIcon,
-                                              size: 24, color: activeColor),
-                                          const SizedBox(width: 6),
-                                          Text(items[i].label,
-                                              maxLines: 1,
-                                              textScaler: MediaQuery
-                                                      .textScalerOf(context)
-                                                  .clamp(maxScaleFactor: 1.2),
-                                              style: TextStyle(
-                                                  fontSize: 13.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: activeColor)),
-                                        ]),
-                                  )
-                                : Icon(items[i].icon,
-                                    size: 25, color: inactiveColor),
-                          ),
+      child: RepaintBoundary(
+        child: Container(
+          height: height,
+          // 5 (not 6) keeps every tab >=48 dp tall inside the 1 dp border.
+          padding: const EdgeInsets.all(5),
+          decoration: BoxDecoration(
+              borderRadius: radius,
+              color: g.bar(page.a == 0 ? g.page : page),
+              border: Border.all(color: g.navLine)),
+          child: Row(children: [
+            for (var i = 0; i < items.length; i++)
+              _PillTab(
+                  item: items[i],
+                  selected: selected == i,
+                  onTap: () => onSelected(i),
+                  activeColor: activeColor,
+                  activeFill: activeFill,
+                  activeLine: g.selectedLine,
+                  inactiveColor: inactiveColor),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// A tab that widens while its name slides out beside the icon. The letters
+/// keep their size on the way, so nothing is drawn twice.
+class _PillTab extends StatelessWidget {
+  const _PillTab(
+      {required this.item,
+      required this.selected,
+      required this.onTap,
+      required this.activeColor,
+      required this.activeFill,
+      required this.activeLine,
+      required this.inactiveColor});
+  final PillNavItem item;
+  final bool selected;
+  final VoidCallback onTap;
+  final Color activeColor, activeFill, activeLine, inactiveColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = Row(mainAxisSize: MainAxisSize.min, children: [
+      const SizedBox(width: 6),
+      Text(item.label,
+          maxLines: 1,
+          textScaler:
+              MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.2),
+          style: TextStyle(
+              fontSize: 13.5, fontWeight: FontWeight.w700, color: activeColor)),
+    ]);
+    return TweenAnimationBuilder<double>(
+        tween: Tween(end: selected ? 1 : 0),
+        duration: Duration(milliseconds: motionOff(context) ? 0 : 220),
+        curve: Curves.easeOut,
+        builder: (context, open, _) => Expanded(
+              flex: 200 + (300 * open).round(),
+              child: Tooltip(
+                message: item.label,
+                child: Semantics(
+                  button: true,
+                  selected: selected,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      key: item.key,
+                      borderRadius: BorderRadius.circular(24),
+                      // The pill itself answers the tap; a grey ripple over
+                      // it only made it look dirty while it moved.
+                      splashFactory: NoSplash.splashFactory,
+                      highlightColor: Colors.transparent,
+                      onTap: onTap,
+                      child: Container(
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                            color: activeFill.withValues(
+                                alpha: activeFill.a * open),
+                            border: Border.all(
+                                color: activeLine.withValues(
+                                    alpha: activeLine.a * open)),
+                            borderRadius: BorderRadius.circular(24)),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(selected ? item.activeIcon : item.icon,
+                                size: selected ? 24 : 25,
+                                color: selected ? activeColor : inactiveColor),
+                            // Only the chosen tab shows its name.
+                            if (selected)
+                              ClipRect(
+                                  child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      widthFactor: open,
+                                      child: name)),
+                          ]),
                         ),
                       ),
                     ),
                   ),
                 ),
-            ]),
-          ),
-        ),
-      ),
-    );
+              ),
+            ));
   }
 }

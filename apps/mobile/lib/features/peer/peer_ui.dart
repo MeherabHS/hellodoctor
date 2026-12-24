@@ -2,6 +2,7 @@
 
 import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/theme/care_colors.dart';
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 
 import '../../core/network/api_client.dart';
@@ -723,7 +724,8 @@ class PeerLoader<T> extends StatelessWidget {
       required this.builder,
       required this.onRetry,
       this.firstLoad,
-      this.keepShown = false});
+      this.keepShown = false,
+      this.last});
   final Future<T> future;
   final Widget Function(T data) builder;
   final VoidCallback onRetry;
@@ -734,9 +736,13 @@ class PeerLoader<T> extends StatelessWidget {
   /// Keeps the last result on screen while it is fetched again. Only where
   /// nothing can be decided from it: elsewhere old rows must not stay.
   final bool keepShown;
+
+  /// With [keepShown]: the result of an earlier visit, shown at once.
+  final T? last;
   @override
   Widget build(BuildContext context) => FutureBuilder<T>(
       future: future,
+      initialData: keepShown ? last : null,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done &&
             !(keepShown && snap.hasData)) {
@@ -759,6 +765,10 @@ class PeerLoader<T> extends StatelessWidget {
         return builder(snap.data as T);
       });
 }
+
+/// For [PeerLoader.future]: an answer fetched while the page stayed on
+/// screen. It replaces the old one in one frame, with no loading in between.
+Future<T> peerFresh<T>(T data) => SynchronousFuture<T>(data);
 
 /// A one-field dialog. Returns the text on confirm, null on cancel. The
 /// dialog owns its controller, so it is disposed only after the closing

@@ -67,6 +67,10 @@ class CareGlass extends ThemeExtension<CareGlass> {
   final Color nav;
   final Color navLine;
 
+  /// The bottom bar over [page]: its glass made solid, so words scrolling
+  /// under it never mix with the names of the tabs.
+  Color bar(Color page) => Color.alphaBlend(nav, page);
+
   /// Text on glass. Dark mode is slightly softer than plain surfaces.
   final Color text;
   final Color body;

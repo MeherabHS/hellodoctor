@@ -364,12 +364,16 @@ void main() {
     await tester.pump(const Duration(minutes: 1));
     await tester.pump();
     expect(find.text('Grace Wanjiru'), findsOneWidget);
-    final row = tester.widget<FadeTransition>(find
-        .ancestor(
-            of: find.text('Sarah Nditiru'),
-            matching: find.byType(FadeTransition))
+    final row = tester.widget<Transform>(find
+        .descendant(
+            of: find
+                .ancestor(
+                    of: find.text('Sarah Nditiru'),
+                    matching: find.byType(Appear))
+                .first,
+            matching: find.byType(Transform))
         .first);
-    expect(row.opacity.value, 1);
+    expect(row.transform.getTranslation().y, 0);
     await tester.pumpAndSettle();
   });
 

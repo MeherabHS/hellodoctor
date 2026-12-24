@@ -3,6 +3,7 @@
 import 'dart:typed_data';
 
 import '../../../core/cache/patient_cache_store.dart';
+import '../../../core/cache/saved_content.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/client_error_reporter.dart';
 import '../../../core/network/connectivity_service.dart';
@@ -59,6 +60,9 @@ class DirectoryRepository {
           .map((e) =>
               PublicDoctorDto.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
+      if (specialty == null && (search == null || search.isEmpty)) {
+        SavedContent.write(_doctorsKey(modality), raw);
+      }
       // Only the unfiltered "all doctors" result is cached — caching every
       // distinct filter combination would need a keyed-by-query cache slot
       // this store doesn't have, and the unfiltered list is the one Home's
@@ -75,6 +79,17 @@ class DirectoryRepository {
       rethrow;
     }
   }
+
+  static String _doctorsKey(String? modality) => SavedContent.keyOf(
+      '/doctors', {if (modality != null) 'modality': modality});
+
+  /// The list as last loaded, to show while it loads again.
+  List<PublicDoctorDto>? savedDoctors(String? modality) =>
+      SavedContent.list(_doctorsKey(modality), PublicDoctorDto.fromJson);
+
+  /// One doctor as last loaded.
+  PublicDoctorDto? savedDoctor(String id) =>
+      SavedContent.one('/doctors/$id', PublicDoctorDto.fromJson);
 
   Future<List<PublicDoctorDto>> cachedDoctors() async {
     final saved = await cache?.read('doctors');
@@ -95,6 +110,7 @@ class DirectoryRepository {
       final raw = _data(await api.get('/doctors/$id'));
       final parsed =
           PublicDoctorDto.fromJson(Map<String, dynamic>.from(raw as Map));
+      SavedContent.write('/doctors/$id', raw);
       await cache?.write('doctor_detail', raw,
           ttl: const Duration(minutes: 15));
       return parsed;

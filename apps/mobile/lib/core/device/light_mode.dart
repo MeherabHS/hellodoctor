@@ -4,9 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// Light mode for weak phones (product owner, 2026-12-24): when Android marks
-/// the phone as low-memory, or it has less than 3 GB, decorative motion and
-/// live blur are off. Colours, cards and layout stay the same, and there is
-/// nothing to set.
+/// the phone as low-memory, or it has less than 3 GB, decorative motion is
+/// off. Colours, cards and layout stay the same, and there is nothing to set.
 abstract final class LightMode {
   static const channel = MethodChannel('hellodoctor/device_class');
 

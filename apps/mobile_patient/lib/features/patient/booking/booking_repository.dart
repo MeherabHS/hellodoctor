@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/cache/saved_content.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/client_error_reporter.dart';
 import '../../../core/network/connectivity_service.dart';
@@ -174,20 +175,38 @@ class BookingRepository {
   }
 
   /// `GET /patients/me/appointments?status=…` — consultation history.
-  /// [status] is `upcoming` or `past`; no caching (history drives routing).
   /// One page of consultation history; a full page means there may be more.
   static const historyPageSize = 100;
+
+  /// [status] is `upcoming` or `past`.
+  /// The first page as last loaded, to show while it loads again. Opening an
+  /// entry asks the server for its present state.
+  List<AppointmentSummaryDto>? savedAppointments(String status,
+          {String? profileId}) =>
+      SavedContent.list(
+          SavedContent.keyOf('/patients/me/appointments', {
+            'status': status,
+            'limit': historyPageSize,
+            if (profileId != null) 'profile_id': profileId,
+          }),
+          AppointmentSummaryDto.fromJson);
 
   Future<List<AppointmentSummaryDto>> myAppointments(String status,
       {String? profileId, int offset = 0}) async {
     try {
       requireOnline();
-      final raw = _data(await api.get('/patients/me/appointments', query: {
+      final query = {
         'status': status,
         'limit': historyPageSize,
         if (offset > 0) 'offset': offset,
         if (profileId != null) 'profile_id': profileId,
-      }));
+      };
+      final raw =
+          _data(await api.get('/patients/me/appointments', query: query));
+      if (offset == 0) {
+        SavedContent.write(
+            SavedContent.keyOf('/patients/me/appointments', query), raw);
+      }
       return (raw as List)
           .map((e) => AppointmentSummaryDto.fromJson(
               Map<String, dynamic>.from(e as Map)))

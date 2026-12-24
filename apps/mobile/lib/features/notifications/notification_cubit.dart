@@ -166,8 +166,14 @@ class NotificationCubit extends Cubit<NotificationState> {
   Future<void> load() async {
     if (_loadInFlight) return;
     _loadInFlight = true;
-    final hadItems = state.items.isNotEmpty;
-    emit(state.copyWith(loading: !hadItems, refreshing: hadItems, error: null));
+    // Notices seen before the app was closed are there at once.
+    final shown =
+        state.items.isEmpty ? repo.savedList ?? state.items : state.items;
+    emit(state.copyWith(
+        items: shown,
+        loading: shown.isEmpty,
+        refreshing: shown.isNotEmpty,
+        error: null));
     final generation = _readGeneration;
     try {
       final results = await Future.wait([repo.list(), repo.unreadCount()]);

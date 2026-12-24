@@ -1,6 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import 'dart:math';
+import '../../core/cache/saved_content.dart';
 import '../../core/network/api_client.dart';
 
 String articleCreationKey() =>
@@ -40,10 +41,17 @@ class ArticlesRepository {
 
   Future<List<DoctorArticle>> list({int offset = 0}) async {
     final response = await api.get('/doctor/articles?limit=20&offset=$offset');
+    if (offset == 0) {
+      SavedContent.write('/doctor/articles', response.data['data']);
+    }
     return (response.data['data'] as List)
         .map((v) => DoctorArticle.fromJson(Map<String, dynamic>.from(v)))
         .toList();
   }
+
+  /// The first page as last loaded.
+  List<DoctorArticle>? get saved =>
+      SavedContent.list('/doctor/articles', DoctorArticle.fromJson);
 
   Future<DoctorArticle> save(
       {DoctorArticle? article,

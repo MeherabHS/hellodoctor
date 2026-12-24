@@ -403,7 +403,11 @@ class _EncounterHistoryState extends State<EncounterHistoryPage> {
               future: details,
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
-                  return const Skeleton(padding: EdgeInsets.all(18));
+                  // What the list already knew is there at once.
+                  return ListView(padding: const EdgeInsets.all(18), children: [
+                    Appear(child: _encounterCard(context)),
+                    const Skeleton(padding: EdgeInsets.only(top: 14)),
+                  ]);
                 }
                 if (snapshot.hasError) {
                   return const Center(

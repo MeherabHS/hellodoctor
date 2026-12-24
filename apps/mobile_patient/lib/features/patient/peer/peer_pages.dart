@@ -10,6 +10,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/network/keep_fresh.dart';
 import '../../../core/network/screen_refresh.dart';
 import '../../../core/l10n/kenya_time.dart';
 import '../../../core/network/api_client.dart';
@@ -159,13 +160,22 @@ class PeerNavigatorListPage extends StatefulWidget {
 }
 
 class _PeerNavigatorListPageState extends State<PeerNavigatorListPage> {
-  List<PeerNavigatorDto>? peers;
+  late List<PeerNavigatorDto>? peers = widget.repo.savedPeers;
   Object? error;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  /// Brings the open list up to date; a failure leaves it as it is.
+  Future<void> _refresh() async {
+    if (peers == null || error != null) return _load();
+    try {
+      final list = await widget.repo.peers();
+      if (mounted) setState(() => peers = list);
+    } catch (_) {/* the next time */}
   }
 
   Future<void> _load() async {
@@ -184,48 +194,54 @@ class _PeerNavigatorListPageState extends State<PeerNavigatorListPage> {
     return AfyaModuleScaffold(
       title: l.peerChooseTitle,
       nav: widget.nav,
-      child: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-            padding: clearBottomBar(context, _pad),
-            children: appearAll([
-              if (error != null)
-                InlineError(l.peerLoadError, onRetry: _load)
-              else if (peers == null)
-                const Column(children: [
-                  SkeletonBlock(height: 96),
-                  SizedBox(height: 12),
-                  SkeletonBlock(height: 96),
-                ])
-              else if (peers!.isEmpty)
-                AfyaUnavailableNote(
-                    icon: Icons.people_alt_rounded,
-                    character: AfyaCharacter.peer,
-                    title: l.peerNoneTitle,
-                    body: l.peerNoneBody)
-              else
-                for (final p in peers!)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: _PeerCard(
-                      key: ValueKey('peer-${p.id}'),
-                      name: p.fullName,
-                      subtitle: p.nextAvailable == null
-                          ? l.peerNoSlotsYet
-                          : l.peerNextAvailable(
-                              formatEatDateTime(p.nextAvailable!)),
-                      trailing: const Icon(Icons.chevron_right_rounded,
-                          color: PatientTokens.navy),
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => BookPeerSupportPage(
-                              repo: widget.repo,
-                              bookingRepo: widget.bookingRepo,
-                              nav: widget.nav,
-                              peer: p))),
-                    ),
-                  ),
-            ])),
-      ),
+      child: KeepFresh(
+          refresh: _refresh,
+          connectivity: widget.bookingRepo.connectivity,
+          child: RefreshIndicator(
+            onRefresh: _load,
+            child: ListView(
+                padding: clearBottomBar(context, _pad),
+                children: appearAll([
+                  if (error != null)
+                    InlineError(l.peerLoadError, onRetry: _load),
+                  if (peers == null && error != null)
+                    const SizedBox.shrink()
+                  else if (peers == null)
+                    const Column(children: [
+                      SkeletonBlock(height: 96),
+                      SizedBox(height: 12),
+                      SkeletonBlock(height: 96),
+                    ])
+                  else if (peers!.isEmpty)
+                    AfyaUnavailableNote(
+                        icon: Icons.people_alt_rounded,
+                        character: AfyaCharacter.peer,
+                        title: l.peerNoneTitle,
+                        body: l.peerNoneBody)
+                  else
+                    for (final p in peers!)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _PeerCard(
+                          key: ValueKey('peer-${p.id}'),
+                          name: p.fullName,
+                          subtitle: p.nextAvailable == null
+                              ? l.peerNoSlotsYet
+                              : l.peerNextAvailable(
+                                  formatEatDateTime(p.nextAvailable!)),
+                          trailing: const Icon(Icons.chevron_right_rounded,
+                              color: PatientTokens.navy),
+                          onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) => BookPeerSupportPage(
+                                      repo: widget.repo,
+                                      bookingRepo: widget.bookingRepo,
+                                      nav: widget.nav,
+                                      peer: p))),
+                        ),
+                      ),
+                ])),
+          )),
     );
   }
 }
@@ -704,8 +720,16 @@ class PatientPeerRequestsSection extends StatefulWidget {
 
 class _PatientPeerRequestsSectionState
     extends State<PatientPeerRequestsSection> {
-  List<PatientPeerRequestDto>? requests;
-  bool failed = false;
+  late List<PatientPeerRequestDto>? requests =
+      _shown(widget.repo.savedRequests);
+
+  static List<PatientPeerRequestDto>? _shown(
+          List<PatientPeerRequestDto>? all) =>
+      all
+          ?.where((r) => const {'PENDING', 'ACCEPTED', 'COMPLETED', 'DECLINED'}
+              .contains(r.status))
+          .take(10)
+          .toList();
 
   @override
   void initState() {
@@ -723,20 +747,11 @@ class _PatientPeerRequestsSectionState
     try {
       final list = await widget.repo.myRequests();
       if (mounted) {
-        setState(() {
-          requests = list
-              .where((r) =>
-                  r.status == 'PENDING' ||
-                  r.status == 'ACCEPTED' ||
-                  r.status == 'COMPLETED' ||
-                  r.status == 'DECLINED')
-              .take(10)
-              .toList();
-          failed = false;
-        });
+        setState(() => requests = _shown(list));
       }
     } catch (_) {
-      if (mounted) setState(() => failed = true);
+      // The requests last seen stay; what can be done with one is decided by
+      // the server when it is tried.
     }
   }
 
@@ -778,8 +793,16 @@ class _PatientPeerRequestsSectionState
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    return KeepFresh(
+        refresh: _load,
+        every: const Duration(seconds: 30),
+        connectivity: widget.bookingRepo.connectivity,
+        child: _list(l));
+  }
+
+  Widget _list(AppLocalizations l) {
     final list = requests;
-    if (failed || list == null || list.isEmpty) return const SizedBox.shrink();
+    if (list == null || list.isEmpty) return const SizedBox.shrink();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const SizedBox(height: 16),
       Text(l.peerMyRequests,
@@ -1013,6 +1036,10 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
         interval: const Duration(seconds: 10),
         intervalFor: () => _live.pollEvery(const Duration(seconds: 10)),
         networkChanges: widget.repo.connectivity?.changes);
+    // The conversation as last seen; opening it marks it read as before.
+    _messages = widget.repo.savedMessages(widget.chatId);
+    _readPending = true;
+    if (_messages != null) _toBottom();
     _load();
   }
 
@@ -1213,6 +1240,7 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
                 padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
                 child: FutureBuilder<List<PatientPeerRequestDto>>(
                     future: load,
+                    initialData: widget.repo.savedRequests,
                     builder: (_, snap) {
                       PatientPeerRequestDto? r;
                       for (final x in snap.data ?? const []) {
@@ -1310,6 +1338,10 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
               ]),
             ),
           ),
+          if (_error != null && messages != null)
+            Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: InlineError(l.peerChatLoadError, onRetry: _load)),
           Expanded(
             child: _error != null && messages == null
                 ? Padding(

@@ -37,7 +37,6 @@ class DoctorCacheStore {
     'duty',
     'slots',
     'chats',
-    'chat_messages',
     'questions',
     'profile',
     'summaries',
@@ -47,7 +46,12 @@ class DoctorCacheStore {
   /// removed (2026-12-04). Never written any more; still deleted on sign-out
   /// and scope change so no financial record outlives the session.
   static const _legacyStatementIndex = 'doctor_statement_cache_keys_v1';
-  static const _legacyKeys = <String>['wallet', 'ledger', 'payout_method'];
+  static const _legacyKeys = <String>[
+    'wallet', 'ledger', 'payout_method', //
+    // Kept by SavedContent since 2026-12-24: all chats in one entry had to be
+    // read and written again each time a chat opened.
+    'chat_messages',
+  ];
   String? _scope;
   int _generation = 0;
   Future<void> _operations = Future<void>.value();

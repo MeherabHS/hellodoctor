@@ -320,6 +320,12 @@ class _FakeRepo extends PeerRepository {
 class _SlowRepo extends _FakeRepo {
   Completer<void>? gate;
   @override
+  Future<List<PeerChatSummary>> chats() async {
+    await gate?.future;
+    return super.chats();
+  }
+
+  @override
   Future<List<PeerInboxItem>> requests({String? status}) async {
     final answer = [...items];
     await gate?.future;
@@ -778,7 +784,9 @@ void main() {
     // 1. Select a doctor: Continue stays off until one is chosen.
     expect(find.text('Refer to a Doctor'), findsOneWidget);
     expect(find.text('HIV Care'), findsWidgets);
-    expect(find.textContaining('Next available: Today'), findsOneWidget);
+    // Two hours from now: from 10 PM on, that is tomorrow.
+    final day = peerDayLabel(DateTime.now().add(const Duration(hours: 2)));
+    expect(find.textContaining('Next available: $day'), findsOneWidget);
     final continueButton = find.descendant(
         of: find.byKey(const ValueKey('referral-continue')),
         matching: find.byType(FilledButton));
@@ -922,6 +930,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No conversations yet'), findsOneWidget);
     expect(find.text('View Requests'), findsOneWidget);
+  });
+
+  testWidgets('coming back to Chats shows the last list while it reloads',
+      (tester) async {
+    _phone(tester);
+    final repo = _SlowRepo();
+    final seen = PeerSeen();
+    Widget chats(Key key) => _host(Scaffold(
+        body: PeerChatsTab(
+            key: key, repo: repo, onViewRequests: () {}, seen: seen)));
+    await tester.pumpWidget(chats(const ValueKey(1)));
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.text('Neema K.'), findsOneWidget);
+
+    repo.gate = Completer<void>();
+    await tester.pumpWidget(chats(const ValueKey(2)));
+    expect(find.text('Neema K.'), findsOneWidget, reason: 'on the first frame');
+    expect(find.byType(Skeleton), findsNothing);
+    repo.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Neema K.'), findsOneWidget);
   });
 
   testWidgets('chat: own messages right with ticks; send text and a photo',
@@ -1116,27 +1146,33 @@ void main() {
     await tester.pumpWidget(_host(Scaffold(
         body: PeerRequestsTab(repo: _FakeRepo(), onSetAvailability: () {}))));
     await tester.pumpAndSettle();
-    double shown() => tester
-        .widget<FadeTransition>(find
-            .ancestor(
-                of: find.text('Amina M.'),
-                matching: find.byType(FadeTransition))
+    // How far below its place the entrance still holds the card.
+    double below() => tester
+        .widget<Transform>(find
+            .descendant(
+                of: find
+                    .ancestor(
+                        of: find.text('Amina M.'),
+                        matching: find.byType(Appear))
+                    .first,
+                matching: find.byType(Transform))
             .first)
-        .opacity
-        .value;
+        .transform
+        .getTranslation()
+        .y;
     await tester.tap(find.byKey(const ValueKey('peer-requests-search')));
     await tester.pump();
-    expect(shown(), 1);
+    expect(below(), 0);
     await tester.enterText(
         find.byKey(const ValueKey('peer-requests-query')), 'amina');
     await tester.pump();
-    expect(shown(), 1);
+    expect(below(), 0);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('peer-pill-All Requests')));
     await tester.pump();
-    expect(shown(), lessThan(1), reason: 'another tab comes in as new');
+    expect(below(), greaterThan(0), reason: 'another tab comes in as new');
     await tester.pumpAndSettle();
-    expect(shown(), 1);
+    expect(below(), 0);
   });
 
   testWidgets(

@@ -11,6 +11,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/profile/patient_profile_page.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/services/patient_services_page.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/home/patient_home_page.dart';
 import 'package:hellodoctor_mobile_patient/app.dart';
 import 'package:hellodoctor_mobile_patient/core/device/device_settings.dart';
 import 'package:hellodoctor_mobile_patient/core/l10n/locale_controller.dart';
@@ -281,34 +284,49 @@ void main() {
   });
 
   group('animations', () {
-    double opacity(WidgetTester tester, String text) => tester
-        .widget<FadeTransition>(find
-            .ancestor(
-                of: find.text(text), matching: find.byType(FadeTransition))
+    // How far below its place the entrance still holds an item.
+    double below(WidgetTester tester, String text) => tester
+        .widget<Transform>(find
+            .descendant(
+                of: find
+                    .ancestor(
+                        of: find.text(text), matching: find.byType(Appear))
+                    .first,
+                matching: find.byType(Transform))
             .first)
-        .opacity
-        .value;
+        .transform
+        .getTranslation()
+        .y;
     Widget list(List<Widget> items) =>
         _host(Scaffold(body: ListView(children: appearAll(items))));
 
-    testWidgets('items arrive one after another, then rest', (tester) async {
+    testWidgets('items are there at once and settle one after another',
+        (tester) async {
       await tester.pumpWidget(list(const [
         Text('first'),
         SizedBox(height: 10),
         Text('second'),
       ]));
+      // Never see-through: a fade showed an empty page first.
+      expect(
+          find.descendant(
+              of: find.byType(Appear),
+              matching: find.byWidgetPredicate((w) =>
+                  w is FadeTransition || w is Opacity || w is AnimatedOpacity)),
+          findsNothing);
       await tester.pump(const Duration(milliseconds: 100));
-      expect(opacity(tester, 'first'), greaterThan(opacity(tester, 'second')));
-      expect(opacity(tester, 'second'), greaterThan(0));
+      expect(below(tester, 'first'), greaterThan(0));
+      expect(below(tester, 'first'), lessThan(below(tester, 'second')));
+      expect(below(tester, 'second'), lessThan(16));
       await tester.pumpAndSettle();
-      expect(opacity(tester, 'second'), 1);
+      expect(below(tester, 'second'), 0);
     });
 
     testWidgets("Android's remove animations shows them at once",
         (tester) async {
       removeAnimations(tester);
       await tester.pumpWidget(list(const [Text('first'), Text('second')]));
-      expect(opacity(tester, 'second'), 1);
+      expect(below(tester, 'second'), 0);
     });
 
     testWidgets('new data in the same place does not play again',
@@ -316,11 +334,41 @@ void main() {
       await tester.pumpWidget(list(const [Text('one')]));
       await tester.pumpAndSettle();
       await tester.pumpWidget(list(const [Text('two')]));
-      expect(opacity(tester, 'two'), 1);
+      expect(below(tester, 'two'), 0);
       await tester.pumpWidget(list(const [Center(child: Text('three'))]));
       await tester.pump(const Duration(milliseconds: 60));
-      expect(opacity(tester, 'three'), lessThan(1));
+      expect(below(tester, 'three'), greaterThan(0));
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('a tab is built when first opened, kept, and rests when hidden',
+        (tester) async {
+      _phone(tester);
+      await tester.pumpWidget(_app());
+      await _settle(tester);
+      Finder page(Type type) => find.byType(type, skipOffstage: false);
+      expect(page(PatientHomePage), findsOneWidget);
+      expect(page(PatientServicesPage), findsNothing);
+      expect(page(PatientProfilePage), findsNothing);
+
+      await tester.tap(find.byTooltip('Services').last);
+      await tester.pump();
+      expect(find.byType(PatientServicesPage), findsOneWidget);
+      expect(page(PatientHomePage), findsOneWidget,
+          reason: 'it keeps its place');
+      expect(TickerMode.valuesOf(tester.element(page(PatientHomePage))).enabled,
+          isFalse);
+      expect(
+          TickerMode.valuesOf(tester.element(page(PatientServicesPage)))
+              .enabled,
+          isTrue);
+
+      await tester.tap(find.byTooltip('Home').last);
+      await tester.pump();
+      expect(TickerMode.valuesOf(tester.element(page(PatientHomePage))).enabled,
+          isTrue);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 2));
     });
 
     testWidgets('the tab pill slides to the chosen side', (tester) async {
@@ -368,7 +416,8 @@ void main() {
       expect(DeviceSettings.weakPhone.value, isFalse);
     });
 
-    testWidgets('has no live blur in the bottom bar', (tester) async {
+    testWidgets('has no live blur in the bottom bar; nor has any other',
+        (tester) async {
       _phone(tester);
       for (final weak in [false, true]) {
         DeviceSettings.weakPhone.value = weak;
@@ -376,9 +425,8 @@ void main() {
             key: UniqueKey(),
             bottomNavigationBar:
                 PatientBottomNav(selected: 0, onSelected: (_) {}))));
-        expect(
-            tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled,
-            !weak);
+        expect(find.byType(PatientBottomNav), findsOneWidget);
+        expect(find.byType(BackdropFilter), findsNothing);
       }
     });
   });

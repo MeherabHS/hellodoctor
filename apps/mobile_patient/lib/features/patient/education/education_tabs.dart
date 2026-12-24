@@ -2,6 +2,8 @@
 
 import 'package:flutter/material.dart';
 
+import '../../../core/network/keep_fresh.dart';
+
 import '../../../l10n/app_localizations.dart';
 import '../blogs/blog_detail_page.dart';
 import '../blogs/blogs_repository.dart';
@@ -54,88 +56,102 @@ class _EduTabFeedState extends State<EduTabFeed> {
     final l = AppLocalizations.of(context);
     final videos = widget.kind == EduTabKind.videos;
     final standalone = _standalone;
-    return ListenableBuilder(
-      listenable: Listenable.merge([_feed, if (standalone != null) standalone]),
-      builder: (context, _) {
-        final anyLoading = _feed.loading || (standalone?.loading ?? false);
-        final noneYet =
-            _feed.items.isEmpty && (standalone?.items.isEmpty ?? true);
-        if (anyLoading && noneYet) {
-          return const Padding(
-              padding: EdgeInsets.all(32),
-              child: Center(child: CircularProgressIndicator()));
-        }
-        if (_feed.failed && _feed.items.isEmpty) {
-          return EduErrorPanel(onRetry: _retryFailed);
-        }
-        // Quizzes come from two requests; a failed standalone request is an
-        // error, not "no quizzes" (bug audit F16).
-        final standaloneFailed =
-            standalone != null && standalone.failed && standalone.items.isEmpty;
-        final items = videos
-            ? _feed.items.where((a) => a.isVideo).toList()
-            : [
-                ...?standalone?.items.where((a) => a.quiz != null),
-                ..._feed.items.where((a) => a.quiz != null),
-              ];
-        if (items.isEmpty && standaloneFailed) {
-          return EduErrorPanel(onRetry: _retryFailed);
-        }
-        if (items.isEmpty && !_feed.hasMore) {
-          return videos
-              ? EduEmptyCard(
-                  asset: 'assets/education/tab_empty_videos.webp',
-                  color: const Color(0xFFEAF6FE),
-                  title: l.eduNoVideosTitle,
-                  body: l.eduNoVideosBody)
-              : EduEmptyCard(
-                  asset: 'assets/education/tab_empty_quizzes.webp',
-                  color: const Color(0xFFF1EDFE),
-                  title: l.eduNoQuizzesTitle,
-                  body: l.eduNoQuizzesBody);
-        }
-        return Column(children: [
-          if (standaloneFailed)
-            Row(key: const ValueKey('edu-quizzes-partial'), children: [
-              Expanded(
-                  child: Text(l.eduLoadError,
-                      style: const TextStyle(
-                          fontSize: 12.5, color: EduColors.meta))),
-              TextButton(onPressed: _retryFailed, child: Text(l.eduRetry)),
-            ]),
-          const Divider(height: 1, color: EduColors.divider),
-          for (final a in items)
-            if (videos)
-              EduVideoRow(
-                  video: a, repo: widget.repo, fallbackArt: _art(a.topicKey))
-            else
-              EduArticleRow(
-                  article: a,
-                  repo: widget.repo,
-                  fallbackArt: _art(a.topicKey),
-                  trailingMeta: Row(children: [
-                    const Icon(Icons.quiz_outlined,
-                        size: 16, color: EduColors.meta),
-                    const SizedBox(width: 5),
-                    Text(l.eduQuizQuestions(a.quiz!.questionCount),
-                        style: const TextStyle(
-                            fontSize: 12.5, color: EduColors.meta)),
-                  ]),
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) =>
-                          BlogDetailPage(articleId: a.id, repo: widget.repo)))),
-          if (_feed.hasMore)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: OutlinedButton(
-                  onPressed: _feed.loading
-                      ? null
-                      : () => _feed.load(language: _language!, more: true),
-                  child: Text(l.eduLoadMore)),
-            ),
-        ]);
-      },
-    );
+    return KeepFresh(
+        refresh: () async {
+          final language = _language!;
+          await _feed.refresh(language);
+          await standalone?.refresh(language);
+        },
+        child: ListenableBuilder(
+          listenable:
+              Listenable.merge([_feed, if (standalone != null) standalone]),
+          builder: (context, _) {
+            final waiting = (_feed.loading && !_feed.loaded) ||
+                (standalone != null &&
+                    standalone.loading &&
+                    !standalone.loaded);
+            final items = videos
+                ? _feed.items.where((a) => a.isVideo).toList()
+                : [
+                    ...?standalone?.items.where((a) => a.quiz != null),
+                    ..._feed.items.where((a) => a.quiz != null),
+                  ];
+            if (waiting && items.isEmpty) {
+              return const Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Center(child: CircularProgressIndicator()));
+            }
+            if (_feed.failed && _feed.items.isEmpty) {
+              return EduErrorPanel(onRetry: _retryFailed);
+            }
+            // Quizzes come from two requests; a failed standalone request is an
+            // error, not "no quizzes" (bug audit F16).
+            final standaloneFailed = standalone != null &&
+                standalone.failed &&
+                standalone.items.isEmpty;
+            if (items.isEmpty && standaloneFailed) {
+              return EduErrorPanel(onRetry: _retryFailed);
+            }
+            if (items.isEmpty && !_feed.hasMore) {
+              return videos
+                  ? EduEmptyCard(
+                      asset: 'assets/education/tab_empty_videos.webp',
+                      color: const Color(0xFFEAF6FE),
+                      title: l.eduNoVideosTitle,
+                      body: l.eduNoVideosBody)
+                  : EduEmptyCard(
+                      asset: 'assets/education/tab_empty_quizzes.webp',
+                      color: const Color(0xFFF1EDFE),
+                      title: l.eduNoQuizzesTitle,
+                      body: l.eduNoQuizzesBody);
+            }
+            return Column(children: [
+              // Also when the list shown is the last one that loaded.
+              if (standaloneFailed ||
+                  _feed.failed ||
+                  (standalone?.failed ?? false))
+                Row(key: const ValueKey('edu-quizzes-partial'), children: [
+                  Expanded(
+                      child: Text(l.eduLoadError,
+                          style: const TextStyle(
+                              fontSize: 12.5, color: EduColors.meta))),
+                  TextButton(onPressed: _retryFailed, child: Text(l.eduRetry)),
+                ]),
+              const Divider(height: 1, color: EduColors.divider),
+              for (final a in items)
+                if (videos)
+                  EduVideoRow(
+                      video: a,
+                      repo: widget.repo,
+                      fallbackArt: _art(a.topicKey))
+                else
+                  EduArticleRow(
+                      article: a,
+                      repo: widget.repo,
+                      fallbackArt: _art(a.topicKey),
+                      trailingMeta: Row(children: [
+                        const Icon(Icons.quiz_outlined,
+                            size: 16, color: EduColors.meta),
+                        const SizedBox(width: 5),
+                        Text(l.eduQuizQuestions(a.quiz!.questionCount),
+                            style: const TextStyle(
+                                fontSize: 12.5, color: EduColors.meta)),
+                      ]),
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => BlogDetailPage(
+                              articleId: a.id, repo: widget.repo)))),
+              if (_feed.hasMore)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: OutlinedButton(
+                      onPressed: _feed.loading
+                          ? null
+                          : () => _feed.load(language: _language!, more: true),
+                      child: Text(l.eduLoadMore)),
+                ),
+            ]);
+          },
+        ));
   }
 
   /// Reloads whichever request failed.

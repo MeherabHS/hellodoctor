@@ -59,7 +59,8 @@ class _PatientBookingPageState extends State<PatientBookingPage> {
       ..loadSlots();
     _availabilityRefresh = AvailabilityRefresh(() {
       if (mounted && !_cubit.state.submitting && _cubit.state.result == null) {
-        _cubit.loadSlots();
+        // After a failure this tries again, with its loading box.
+        _cubit.loadSlots(quiet: _cubit.state.slotsError == null);
       }
     }, widget.repo.connectivity);
   }
@@ -100,6 +101,7 @@ class _PatientBookingPageState extends State<PatientBookingPage> {
                   status: result.status,
                   startTime: slot.startTime,
                   endTime: slot.endTime),
+              statusIsCurrent: true,
               repo: widget.repo,
               myUserId: myUserId,
               familyProfilesCubit: widget.familyProfilesCubit,

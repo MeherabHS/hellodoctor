@@ -8,7 +8,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/network/api_client.dart';
 import '../../core/cache/offline_documents.dart';
 import '../../core/cache/patient_cache_store.dart';
-import '../../core/widgets/person_photo.dart';
+import '../../core/cache/saved_content.dart';
+import '../../core/cache/saved_photos.dart';
 import '../../core/validation/kenya_phone.dart';
 import '../notifications/notification_repository.dart';
 import 'auth_repository.dart';
@@ -232,7 +233,6 @@ class AuthCubit extends Cubit<AuthState> {
       authDiag('auth.signedOutByExpiry', {'state': authStateName(state)});
       cache?.clear();
       unawaited(OfflineDocuments.clear());
-      PersonPhotoCache.clear();
       unawaited(LocalNotificationService.clearShownServerNotifications());
       if (!isClosed) emit(const SignedOut());
     };
@@ -593,10 +593,21 @@ class AuthCubit extends Cubit<AuthState> {
       await api.clearSession();
       await cache?.clear();
       unawaited(OfflineDocuments.clear());
-      PersonPhotoCache.clear();
       unawaited(LocalNotificationService.clearShownServerNotifications());
       emit(SignedOut(notice: notice));
       _busy = false;
+    }
+  }
+
+  /// However a session ends (sign-out, expiry, a failed restore), nothing of
+  /// the account stays on the phone. Not awaited: deleting files must never
+  /// hold up signing out, and the key goes first.
+  @override
+  void onChange(Change<AuthState> change) {
+    super.onChange(change);
+    if (change.nextState is SignedOut) {
+      unawaited(SavedPhotos.clear());
+      unawaited(SavedContent.clear());
     }
   }
 

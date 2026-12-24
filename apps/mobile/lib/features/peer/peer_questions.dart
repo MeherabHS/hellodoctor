@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../../core/network/keep_fresh.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/kenyan_ring.dart';
 import '../doctor/doctor_models.dart' show QnaDto;
@@ -18,7 +19,9 @@ class PeerQuestionsPage extends StatefulWidget {
 }
 
 class _PeerQuestionsPageState extends State<PeerQuestionsPage> {
-  List<QnaDto> _questions = const [];
+  late List<QnaDto> _questions = _joined(
+      widget.repo.savedQuestions('OPEN') ?? const [],
+      widget.repo.savedQuestions('ANSWERED') ?? const []);
   bool _loading = true, _refreshing = false, _failed = false;
   DateTime? _updated;
   int _turn = 0;
@@ -31,21 +34,22 @@ class _PeerQuestionsPageState extends State<PeerQuestionsPage> {
 
   /// Waiting questions are asked for on their own, so newer answered ones
   /// can never push an old one off the list.
-  Future<void> _refresh() async {
+  ///
+  /// [quiet]: the open page is brought up to date without saying so, and a
+  /// failure leaves it as it is.
+  Future<void> _refresh({bool quiet = false}) async {
+    if (quiet && (_refreshing || _failed)) return;
     final turn = ++_turn;
-    if (mounted) setState(() => _refreshing = true);
+    if (mounted && !quiet) setState(() => _refreshing = true);
     List<QnaDto>? loaded;
     try {
-      final open = await widget.repo.questions('OPEN');
-      final answered = await widget.repo.questions('ANSWERED');
-      // One answered in between is in both lists: the answered one counts.
-      loaded = {
-        for (final q in [...open, ...answered]) q.id: q
-      }.values.toList()
-        ..sort((a, b) => (b.createdAt ?? '').compareTo(a.createdAt ?? ''));
+      // Together: one after the other took twice as long.
+      final both = await Future.wait(
+          [widget.repo.questions('OPEN'), widget.repo.questions('ANSWERED')]);
+      loaded = _joined(both[0], both[1]);
     } catch (_) {/* shown as failed below */}
     // Only the latest load counts: an older one can miss a new answer.
-    if (!mounted || turn != _turn) return;
+    if (!mounted || turn != _turn || (quiet && loaded == null)) return;
     setState(() {
       _loading = _refreshing = false;
       _failed = loaded == null;
@@ -56,19 +60,27 @@ class _PeerQuestionsPageState extends State<PeerQuestionsPage> {
     });
   }
 
+  /// One answered in between is in both lists: the answered one counts.
+  static List<QnaDto> _joined(List<QnaDto> open, List<QnaDto> answered) => {
+        for (final q in [...open, ...answered]) q.id: q
+      }.values.toList()
+        ..sort((a, b) => (b.createdAt ?? '').compareTo(a.createdAt ?? ''));
+
   @override
   Widget build(BuildContext context) => Theme(
       data: Theme.of(context).brightness == Brightness.dark
           ? DoctorTokens.doctorDarkTheme()
           : DoctorTokens.doctorTheme(),
       child: KenyanRingBackdrop(
-          child: QnaTriage(
-              role: QnaRole.peer,
-              questions: _questions,
-              loading: _loading,
-              refreshing: _refreshing,
-              failed: _failed,
-              lastUpdated: _updated,
-              onRefresh: _refresh,
-              onAnswer: widget.repo.answerQuestion)));
+          child: KeepFresh(
+              refresh: () => _refresh(quiet: true),
+              child: QnaTriage(
+                  role: QnaRole.peer,
+                  questions: _questions,
+                  loading: _loading,
+                  refreshing: _refreshing,
+                  failed: _failed,
+                  lastUpdated: _updated,
+                  onRefresh: _refresh,
+                  onAnswer: widget.repo.answerQuestion))));
 }

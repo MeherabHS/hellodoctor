@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/cache/saved_content.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/client_error_reporter.dart';
 import 'qna_models.dart';
@@ -22,25 +23,46 @@ class QnaRepository {
     throw const FormatException('Unexpected response shape.');
   }
 
-  Future<List<AnsweredQuestionDto>> feed(
-      {QnaChannel channel = QnaChannel.doctor, int? limit, int? offset}) async {
-    try {
-      final raw =
-          _listData(_data(await api.get('/patients/me/qna/questions', query: {
+  static Map<String, dynamic> _feedQuery(
+          QnaChannel channel, int? limit, int? offset) =>
+      {
         'include_own_open': true,
         // Left out for the doctors, the server's own default, so this also
         // works with a server from before the channel.
         if (channel != QnaChannel.doctor) 'channel': channel.code,
         if (limit != null) 'limit': limit,
         if (offset != null) 'offset': offset,
-      })));
-      return raw
-          .map((e) =>
-              AnsweredQuestionDto.fromJson(Map<String, dynamic>.from(e as Map)))
-          // The channel check keeps a doctor's answer from ever being shown
-          // as a Peer Navigator's, whatever the server sends.
-          .where((q) => !q.isInternalFixture && q.channel == channel)
-          .toList();
+      };
+
+  /// The channel check keeps a doctor's answer from ever being shown as a Peer
+  /// Navigator's, whatever the server sends.
+  static List<AnsweredQuestionDto> _shown(
+          Iterable<AnsweredQuestionDto> all, QnaChannel channel) =>
+      all.where((q) => !q.isInternalFixture && q.channel == channel).toList();
+
+  /// The questions as last loaded, to show while they load again.
+  List<AnsweredQuestionDto>? savedFeed(QnaChannel channel) {
+    final saved = SavedContent.list(
+        SavedContent.keyOf(
+            '/patients/me/qna/questions', _feedQuery(channel, null, null)),
+        AnsweredQuestionDto.fromJson);
+    return saved == null ? null : _shown(saved, channel);
+  }
+
+  Future<List<AnsweredQuestionDto>> feed(
+      {QnaChannel channel = QnaChannel.doctor, int? limit, int? offset}) async {
+    try {
+      final query = _feedQuery(channel, limit, offset);
+      final raw = _listData(
+          _data(await api.get('/patients/me/qna/questions', query: query)));
+      if (offset == null) {
+        SavedContent.write(
+            SavedContent.keyOf('/patients/me/qna/questions', query), raw);
+      }
+      return _shown(
+          raw.map((e) => AnsweredQuestionDto.fromJson(
+              Map<String, dynamic>.from(e as Map))),
+          channel);
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,
           screen: 'Qna', operation: 'load');

@@ -2,6 +2,7 @@
 
 import 'dart:io' show Platform;
 import 'dart:math';
+import '../../core/cache/saved_content.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/client_error_reporter.dart';
 import 'notification_models.dart';
@@ -41,12 +42,23 @@ class NotificationRepository {
     return NotificationDto.fromJson(raw);
   }
 
+  /// The newest notifications as last loaded.
+  List<NotificationDto>? get savedList =>
+      SavedContent.list('/notifications', NotificationDto.fromJson);
+
+  /// The settings as last loaded.
+  NotificationPreferencesDto? get savedPreferences => SavedContent.one(
+      '/notifications/preferences', NotificationPreferencesDto.fromJson);
+
   Future<List<NotificationDto>> list({int? offset, int? limit}) async {
     try {
       final raw = _listData(_data(await api.get('/notifications', query: {
         if (limit != null) 'limit': limit,
         if (offset != null) 'offset': offset,
       })));
+      if (offset == null && limit == null) {
+        SavedContent.write('/notifications', raw);
+      }
       return raw
           .map((e) =>
               NotificationDto.fromJson(Map<String, dynamic>.from(e as Map)))
@@ -146,6 +158,7 @@ class NotificationRepository {
   Future<NotificationPreferencesDto> getPreferences() async {
     try {
       final raw = _mapData(_data(await api.get('/notifications/preferences')));
+      SavedContent.write('/notifications/preferences', raw);
       return NotificationPreferencesDto.fromJson(raw);
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,

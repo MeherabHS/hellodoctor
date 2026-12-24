@@ -78,6 +78,9 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
   bool loading = true, past = false, hasMore = false, loadingMore = false;
   int pageDepth = 1;
   String? error;
+
+  /// When the server last gave this list; null while it is a saved copy.
+  DateTime? _answered;
   late final ScreenRefresh _screenRefresh;
   late final LiveChatHook _live;
   int generation = 0;
@@ -100,6 +103,7 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
   @override
   void initState() {
     super.initState();
+    _showSaved();
     refresh();
     _screenRefresh = ScreenRefresh(refresh,
         interval: const Duration(seconds: 30),
@@ -120,13 +124,24 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
           pageDepth = 1;
           hasMore = false;
           loadingMore = false;
-          appointments = [];
-          peerChats = [];
-          loading = true;
+          _showSaved();
         });
         refresh();
       }
     });
+  }
+
+  /// The active profile's chats as last seen, until the new answer comes in.
+  void _showSaved() {
+    final saved = widget.repo.savedConsultations(
+        profileId: widget.familyProfilesCubit.state.activeProfileId);
+    final active = widget.familyProfilesCubit.state.activeProfile;
+    appointments = saved ?? [];
+    _answered = null;
+    peerChats = active == null || active.isSelf
+        ? widget.peerRepo?.savedChats ?? []
+        : [];
+    loading = saved == null;
   }
 
   @override
@@ -174,6 +189,7 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
         setState(() {
           peerChats = peers;
           appointments = next;
+          _answered = DateTime.now();
           pageDepth = (next.length / 100).ceil().clamp(1, depth);
           hasMore = more;
           loadingMore = false;
@@ -309,11 +325,16 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
       };
 
   Future<void> _open(AppointmentSummaryDto a) async {
+    final answered = _answered;
+    final current = error == null &&
+        answered != null &&
+        DateTime.now().difference(answered) < const Duration(minutes: 1);
     await Navigator.push(
         context,
         MaterialPageRoute(
             builder: (_) => ConsultationStatusPage(
                 appointment: a,
+                statusIsCurrent: current,
                 repo: BookingRepository(widget.repo.api,
                     connectivity: widget.repo.connectivity),
                 familyProfilesCubit: widget.familyProfilesCubit,

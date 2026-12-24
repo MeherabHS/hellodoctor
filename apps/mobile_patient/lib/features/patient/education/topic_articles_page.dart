@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/network/keep_fresh.dart';
 import '../../../core/widgets/appear.dart';
 import 'package:flutter/material.dart';
 
@@ -61,63 +62,78 @@ class _TopicArticlesPageState extends State<TopicArticlesPage> {
       title: topic.title(l),
       nav: widget.nav,
       appHeader: widget.appHeader,
-      child: RefreshIndicator(
-        onRefresh: () => _feed.load(language: _language!),
-        child: ListenableBuilder(
-          listenable: _feed,
-          builder: (context, _) => ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: clearBottomBar(
-                context, const EdgeInsets.fromLTRB(16, 6, 16, 24)),
-            children: appearAll([
-              TopicBanner(topic: topic),
-              const SizedBox(height: 22),
-              if (_feed.loaded || _feed.items.isNotEmpty)
-                Text(l.eduArticlesCount(_feed.items.length),
-                    style: const TextStyle(
-                        fontSize: 24,
-                        letterSpacing: -.3,
-                        fontWeight: FontWeight.w800,
-                        color: EduColors.heading)),
-              const SizedBox(height: 12),
-              if (_feed.loading && _feed.items.isEmpty)
-                const Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Center(child: CircularProgressIndicator()))
-              else if (_feed.failed && _feed.items.isEmpty)
-                EduErrorPanel(onRetry: () => _feed.load(language: _language!))
-              else if (_feed.items.isEmpty)
-                EduEmptyCard(
-                    asset: topic.emptyAsset,
-                    color: topic.emptyColor,
-                    title: l.eduNoArticlesTitle,
-                    body: topic.emptyBody(l))
-              else ...[
-                const Divider(height: 1, color: EduColors.divider),
-                for (final a in _feed.items)
-                  EduArticleRow(
-                      article: a,
-                      repo: widget.repo,
-                      fallbackArt: topic.thumbnail,
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => BlogDetailPage(
-                              articleId: a.id, repo: widget.repo)))),
-                if (_feed.hasMore)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Center(
-                      child: OutlinedButton(
-                          onPressed: _feed.loading
-                              ? null
-                              : () =>
-                                  _feed.load(language: _language!, more: true),
-                          child: Text(l.eduLoadMore)),
-                    ),
-                  ),
-              ],
-            ]),
-          ),
-        ),
+      child: KeepFresh(
+        refresh: () => _feed.refresh(_language!),
+        child: RefreshIndicator(
+            onRefresh: () => _feed.load(language: _language!),
+            child: ListenableBuilder(
+              listenable: _feed,
+              builder: (context, _) => ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: clearBottomBar(
+                    context, const EdgeInsets.fromLTRB(16, 6, 16, 24)),
+                children: appearAll([
+                  TopicBanner(topic: topic),
+                  const SizedBox(height: 22),
+                  if (_feed.loaded || _feed.items.isNotEmpty)
+                    Text(l.eduArticlesCount(_feed.items.length),
+                        style: const TextStyle(
+                            fontSize: 24,
+                            letterSpacing: -.3,
+                            fontWeight: FontWeight.w800,
+                            color: EduColors.heading)),
+                  const SizedBox(height: 12),
+                  if (_feed.loading && !_feed.loaded)
+                    const Padding(
+                        padding: EdgeInsets.all(32),
+                        child: Center(child: CircularProgressIndicator()))
+                  else if (_feed.failed && _feed.items.isEmpty)
+                    EduErrorPanel(
+                        onRetry: () => _feed.load(language: _language!))
+                  else if (_feed.items.isEmpty)
+                    EduEmptyCard(
+                        asset: topic.emptyAsset,
+                        color: topic.emptyColor,
+                        title: l.eduNoArticlesTitle,
+                        body: topic.emptyBody(l))
+                  else ...[
+                    // A refresh failed: the list is the last one that loaded.
+                    if (_feed.failed)
+                      Row(key: const ValueKey('edu-topic-stale'), children: [
+                        Expanded(
+                            child: Text(l.eduLoadError,
+                                style: const TextStyle(
+                                    fontSize: 12.5, color: EduColors.meta))),
+                        TextButton(
+                            onPressed: () => _feed.load(language: _language!),
+                            child: Text(l.eduRetry)),
+                      ]),
+                    const Divider(height: 1, color: EduColors.divider),
+                    for (final a in _feed.items)
+                      EduArticleRow(
+                          article: a,
+                          repo: widget.repo,
+                          fallbackArt: topic.thumbnail,
+                          onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) => BlogDetailPage(
+                                      articleId: a.id, repo: widget.repo)))),
+                    if (_feed.hasMore)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Center(
+                          child: OutlinedButton(
+                              onPressed: _feed.loading
+                                  ? null
+                                  : () => _feed.load(
+                                      language: _language!, more: true),
+                              child: Text(l.eduLoadMore)),
+                        ),
+                      ),
+                  ],
+                ]),
+              ),
+            )),
       ),
     );
   }

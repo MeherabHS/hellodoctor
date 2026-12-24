@@ -8,6 +8,7 @@ import '../theme/tokens.dart';
 import 'empty_art.dart';
 import 'glass.dart';
 import '../utils/time_format.dart';
+import 'refresh_line.dart';
 
 class PatientCard extends StatelessWidget {
   const PatientCard(
@@ -172,7 +173,7 @@ class CacheStatusBar extends StatelessWidget {
     final updated = lastUpdated?.toLocal();
     final time = updated == null ? null : formatTime12h(updated);
     return Column(children: [
-      if (refreshing) const LinearProgressIndicator(minHeight: 2),
+      RefreshLine(refreshing: refreshing),
       if (offline)
         Container(
           width: double.infinity,
@@ -187,12 +188,17 @@ class CacheStatusBar extends StatelessWidget {
                     : AppLocalizations.of(context).cacheOfflineUpdated(time))),
           ]),
         )
-      else if (time != null)
+      // While refreshing its line is kept free, so the page does not move when
+      // the time comes in.
+      else if (time != null || refreshing)
         Align(
             alignment: Alignment.centerLeft,
             child: Padding(
                 padding: const EdgeInsets.fromLTRB(18, 6, 18, 2),
-                child: Text(AppLocalizations.of(context).cacheLastUpdated(time),
+                child: Text(
+                    time == null
+                        ? ''
+                        : AppLocalizations.of(context).cacheLastUpdated(time),
                     style: const TextStyle(
                         fontSize: 11, color: PatientTokens.textSub)))),
     ]);

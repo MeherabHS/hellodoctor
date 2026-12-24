@@ -201,23 +201,29 @@ void main() {
     await tester.pumpWidget(harness(cubit));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump(const Duration(milliseconds: 900));
-    double shown(String id) => tester
-        .widget<FadeTransition>(find
-            .ancestor(
-                of: find.textContaining('($id)'),
-                matching: find.byType(FadeTransition))
+    // How far below its place the entrance still holds the row.
+    double below(String id) => tester
+        .widget<Transform>(find
+            .descendant(
+                of: find
+                    .ancestor(
+                        of: find.textContaining('($id)'),
+                        matching: find.byType(Appear))
+                    .first,
+                matching: find.byType(Transform))
             .first)
-        .opacity
-        .value;
-    expect(shown('n-old'), 1);
+        .transform
+        .getTranslation()
+        .y;
+    expect(below('n-old'), 0);
 
     items.insert(0, _n('n-new', read: true));
     await cubit.refresh();
     await tester.pump();
-    expect(shown('n-new'), lessThan(1));
-    expect(shown('n-old'), 1);
+    expect(below('n-new'), greaterThan(0));
+    expect(below('n-old'), 0);
     await tester.pump(const Duration(milliseconds: 900));
-    expect(shown('n-new'), 1);
+    expect(below('n-new'), 0);
     expect(tester.takeException(), isNull);
   });
 }

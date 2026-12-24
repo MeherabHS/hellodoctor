@@ -34,6 +34,12 @@ class StatusRepository extends FakeBookingRepository {
   Future<AppointmentDetailDto> appointment(String id) async => detail;
 }
 
+class SlowStatusRepository extends FakeBookingRepository {
+  final answer = Completer<AppointmentDetailDto>();
+  @override
+  Future<AppointmentDetailDto> appointment(String id) => answer.future;
+}
+
 void main() {
   test('double tap and repeat after success cannot create another booking',
       () async {
@@ -117,6 +123,53 @@ void main() {
         expect(find.textContaining(text), findsNothing, reason: text);
       }
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await family.close();
+    });
+  }
+
+  // Opened from a list or a booking of this moment, the page must not say
+  // "Checking" first; opened from a saved copy, it must.
+  for (final current in [true, false]) {
+    testWidgets(
+        current
+            ? 'a status the server gave just now shows at once'
+            : 'a saved status is never shown as the present one',
+        (tester) async {
+      final family =
+          FamilyProfilesCubit(FamilyProfilesRepository(ApiClient(dio: Dio())));
+      final repo = SlowStatusRepository();
+      await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: ConsultationStatusPage(
+              statusIsCurrent: current,
+              appointment: AppointmentSummaryDto(
+                  id: 'a',
+                  appointmentNumber: 'HD1',
+                  doctorId: 'd',
+                  doctorDisplayName: 'Dr. Wanjiku',
+                  primarySpecialty: 'General Medicine',
+                  modality: 'CHAT',
+                  status: 'CONFIRMED',
+                  startTime: DateTime(2026, 11, 1),
+                  endTime: DateTime(2026, 11, 1, 1)),
+              repo: repo,
+              familyProfilesCubit: family)));
+      await tester.pump();
+      expect(find.text('Consultation confirmed'),
+          current ? findsOneWidget : findsNothing);
+      expect(find.text('Checking your consultation'),
+          current ? findsNothing : findsOneWidget);
+      expect(find.text('Open chat waiting room'),
+          current ? findsOneWidget : findsNothing);
+      // It is asked again in both cases, and the answer wins.
+      repo.answer
+          .complete(const AppointmentDetailDto(id: 'a', status: 'CANCELLED'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('This consultation is closed'), findsOneWidget);
+      expect(find.text('Open chat waiting room'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       await family.close();
     });

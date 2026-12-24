@@ -68,25 +68,47 @@ class VaultCubit extends Cubit<VaultState> {
   bool _refreshInFlight = false;
   String? _activeProfileId;
 
+  /// The profile whose server list is on screen, or null while there is none.
+  /// A refresh keeps it; a family member's list has no saved copy, so it used
+  /// to vanish behind the loading rows every time (2026-12-24).
+  (String?,)? _live;
+
   /// Re-queries the vault for a different profile (§5b). A no-op if the id
   /// hasn't actually changed.
   void setActiveProfile(String? profileId) {
     if (profileId == _activeProfileId) return;
     _activeProfileId = profileId;
+    // Nobody sees another person's documents, also while a load still runs.
+    _live = null;
+    emit(state.copyWith(loading: true, documents: const []));
     load();
   }
 
-  Future<void> load() async {
+  /// [quiet]: brings the list on screen up to date; a failure leaves it.
+  Future<void> load({bool quiet = false}) async {
     if (_refreshInFlight) return;
     _refreshInFlight = true;
-    final viewingSelf = _activeProfileId == null;
+    // As on Home: a switch while this runs drops its results and loads the
+    // new profile when it ends.
+    final profile = _activeProfileId;
+    bool stale() => profile != _activeProfileId;
+    final viewingSelf = profile == null;
     final cached = viewingSelf
         ? await repo.cachedDocuments()
         : const <PatientDocumentDto>[];
     final saved = await repo.savedDocumentIds();
     if (isClosed) return;
+    if (stale()) {
+      _refreshInFlight = false;
+      return load();
+    }
     emit(state.copyWith(savedIds: saved));
-    if (cached.isNotEmpty) {
+    if (_live != (profile,) || state.error != null) quiet = false;
+    if (quiet) {
+      // Nothing on the page says that it is being asked again.
+    } else if (_live == (profile,)) {
+      emit(state.copyWith(refreshing: true, offline: false, error: null));
+    } else if (cached.isNotEmpty) {
       emit(state.copyWith(
           loading: false,
           refreshing: true,
@@ -102,8 +124,9 @@ class VaultCubit extends Cubit<VaultState> {
           documents: const []));
     }
     try {
-      final documents = await repo.documents(profileId: _activeProfileId);
-      if (isClosed) return;
+      final documents = await repo.documents(profileId: profile);
+      if (isClosed || stale()) return;
+      _live = (profile,);
       emit(state.copyWith(
         loading: false,
         refreshing: false,
@@ -114,10 +137,12 @@ class VaultCubit extends Cubit<VaultState> {
       ));
       unawaited(_saveForOffline(documents));
     } catch (e) {
-      if (isClosed) return;
+      if (isClosed || stale() || quiet) return;
+      _live = null;
       emit(state.copyWith(
         loading: false,
         refreshing: false,
+        documents: cached,
         offline: cached.isNotEmpty && e is ApiException && e.status == null,
         error: e is ApiException
             ? e.userMessage
@@ -125,6 +150,7 @@ class VaultCubit extends Cubit<VaultState> {
       ));
     } finally {
       _refreshInFlight = false;
+      if (!isClosed && stale()) unawaited(load());
     }
   }
 

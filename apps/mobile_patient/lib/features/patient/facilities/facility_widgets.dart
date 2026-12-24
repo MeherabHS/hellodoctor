@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -118,7 +119,7 @@ class FacilityPhoto extends StatefulWidget {
 }
 
 class _FacilityPhotoState extends State<FacilityPhoto> {
-  Future<Uint8List>? _bytes;
+  Future<Uint8List?>? _bytes;
   @override
   void initState() {
     super.initState();
@@ -151,7 +152,14 @@ class _FacilityPhotoState extends State<FacilityPhoto> {
     final cached = widget.facility.imagePath == null
         ? null
         : widget.repo.cachedPhoto(widget.facility.imagePath!);
+    // Unpacked at the size it is shown: a full-size photo takes 5 MB of
+    // memory, and a list of them pushed the app's own artwork out.
+    final media = MediaQuery.of(context);
+    final wide = widget.width.isFinite ? widget.width : media.size.width;
+    final pixels =
+        (math.max(wide, widget.height * 1.8) * media.devicePixelRatio).round();
     Widget image(Uint8List bytes) => Image.memory(bytes,
+        cacheWidth: pixels,
         width: widget.width,
         height: widget.height,
         fit: BoxFit.cover,
@@ -164,7 +172,7 @@ class _FacilityPhotoState extends State<FacilityPhoto> {
           ? image(cached)
           : _bytes == null
               ? placeholder
-              : FutureBuilder<Uint8List>(
+              : FutureBuilder<Uint8List?>(
                   future: _bytes,
                   builder: (context, s) =>
                       s.hasData ? image(s.data!) : placeholder),

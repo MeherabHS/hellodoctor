@@ -440,7 +440,8 @@ void main() {
   // bookable slots right now."
   testWidgets('a failed slot request shows an error and Retry, not no slots',
       (tester) async {
-    await pumpProfile(tester, failSlotLoads: 1, openSlot: false);
+    // Asked for with the page and again when the tab opens.
+    await pumpProfile(tester, failSlotLoads: 2, openSlot: false);
     expect(find.text('No upcoming bookable slots right now.'), findsNothing);
     final retry = find.byKey(const ValueKey('doctor-slots-retry'));
     expect(retry, findsOneWidget);

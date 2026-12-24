@@ -12,6 +12,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:provider/provider.dart';
 
 import 'core/cache/offline_documents.dart';
+import 'core/cache/saved_content.dart';
+import 'core/cache/saved_photos.dart';
 import 'features/onboarding/onboarding_page.dart';
 import 'core/cache/patient_cache_store.dart';
 import 'core/l10n/locale_controller.dart';
@@ -21,9 +23,11 @@ import 'core/network/screen_refresh.dart';
 import 'core/network/client_error_reporter.dart';
 import 'core/notifications/push_notification_service.dart';
 import 'core/network/connectivity_service.dart';
+import 'core/theme/calm_scroll.dart';
 import 'core/theme/tokens.dart';
 import 'core/widgets/afya_bottom_nav.dart';
 import 'core/widgets/patient_splash.dart';
+import 'core/widgets/ready_artwork.dart';
 import 'core/widgets/startup_error_page.dart';
 import 'features/auth/auth_cubit.dart';
 import 'features/auth/auth_entry_page.dart';
@@ -31,6 +35,7 @@ import 'features/auth/profile_completion_page.dart';
 import 'features/notifications/notification_cubit.dart';
 import 'features/notifications/notification_repository.dart';
 import 'features/patient/chat/patient_chat_list_page.dart';
+import 'features/patient/first_pages.dart';
 import 'features/patient/home/home_cubit.dart';
 import 'features/patient/home/home_repository.dart';
 import 'features/patient/home/home_tips.dart';
@@ -132,6 +137,8 @@ class _AppState extends State<HelloDoctorPatientApp>
       cache = PatientCacheStore(secureStore!);
       // Offline Health Records: encrypted document copies, wiped at sign-out.
       OfflineDocuments.configure(secureStore!);
+      SavedPhotos.configure(secureStore!);
+      SavedContent.configure(secureStore!);
       connectivity = ConnectivityService();
       api = widget.apiClientFactory?.call(secureStore!) ??
           ApiClient(tokenStore: secureStore);
@@ -193,6 +200,7 @@ class _AppState extends State<HelloDoctorPatientApp>
           value: auth!,
           child: BlocBuilder<AuthCubit, AuthState>(builder: (context, state) {
             Widget application(Widget home) => MaterialApp(
+                  scrollBehavior: const CalmScrollBehavior(),
                   navigatorObservers: [screenRouteObserver],
                   // A changed home does not dismiss routes pushed above it.
                   // Recreate the Navigator only at the authentication boundary:
@@ -427,9 +435,9 @@ class PatientShell extends StatefulWidget {
 class _PatientShellState extends State<PatientShell> {
   int tab = 0;
 
-  /// Messages is built on first visit, not at boot, so opening the app does
-  /// not add a consultation-list request to the startup traffic.
-  bool _messagesVisited = false;
+  /// A tab is built on its first visit, not at boot: the first screen comes
+  /// sooner, and Messages adds no request to the startup traffic.
+  final _visited = {0};
 
   late final _nav = PatientShellNav(
     openServices: () => _selectTab(1),
@@ -444,11 +452,32 @@ class _PatientShellState extends State<PatientShell> {
   void initState() {
     super.initState();
     ClientErrorReporter.current?.screen = 'Home';
+    WidgetsBinding.instance.addPostFrameCallback((_) => _makeReady());
+  }
+
+  /// Gets the other pages ready once Home itself is on screen.
+  Future<void> _makeReady() async {
+    if (!mounted) return;
+    // A weak phone keeps its memory free; there each page unpacks its own.
+    if (!DeviceSettings.weakPhone.value) {
+      await readyArtwork(context,
+          folders: const [
+            'assets/illustrations/',
+            'assets/education/',
+            'assets/facilities/',
+          ],
+          dark: Theme.of(context).brightness == Brightness.dark);
+    }
+    if (!mounted || !SavedContent.keeps) return;
+    await prepareFirstPages(context.read<HomeCubit>().repo,
+        language: Localizations.localeOf(context).languageCode,
+        profileId: context.read<FamilyProfilesCubit>().state.activeProfileId,
+        still: () => mounted);
   }
 
   void _selectTab(int index) => setState(() {
         tab = index;
-        if (index == 2) _messagesVisited = true;
+        _visited.add(index);
         ClientErrorReporter.current?.screen = _screens[index];
       });
 
@@ -463,17 +492,24 @@ class _PatientShellState extends State<PatientShell> {
         child: _scaffold(context),
       );
 
+  Widget _tab(BuildContext context, int index) => switch (index) {
+        0 => PatientHomePage(nav: _nav),
+        1 => PatientServicesPage(nav: _nav),
+        2 => buildPatientMessagesTab(context, active: tab == 2),
+        _ => const PatientProfilePage(),
+      };
+
   Widget _scaffold(BuildContext context) => Scaffold(
         backgroundColor: PatientTokens.bg,
         // The glass nav bar shows the page scrolling under it.
         extendBody: true,
         body: IndexedStack(index: tab, children: [
-          PatientHomePage(nav: _nav),
-          PatientServicesPage(nav: _nav),
-          _messagesVisited
-              ? buildPatientMessagesTab(context, active: tab == 2)
-              : const SizedBox.shrink(),
-          const PatientProfilePage(),
+          for (var i = 0; i < _screens.length; i++)
+            if (_visited.contains(i))
+              // A hidden tab keeps its place but does no work.
+              TickerMode(enabled: i == tab, child: _tab(context, i))
+            else
+              const SizedBox.shrink(),
         ]),
         bottomNavigationBar: SafeArea(
             top: false,
