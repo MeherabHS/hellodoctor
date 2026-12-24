@@ -10,6 +10,12 @@ import 'package:hellodoctor_mobile/core/widgets/hold_to_confirm.dart';
 import 'hold.dart';
 
 Future<List<String>> _button(WidgetTester tester, {bool still = false}) async {
+  if (still) {
+    // The phone's own setting: it also shortens Flutter's animation clocks.
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+  }
   final done = <String>[];
   await tester.pumpWidget(MaterialApp(
       home: MediaQuery(
