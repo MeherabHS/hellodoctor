@@ -3,9 +3,11 @@
 import '../theme/care_colors.dart';
 import '../l10n/doctor_locale.dart';
 import 'package:flutter/material.dart';
+import '../theme/care_glass.dart';
 import '../theme/tokens.dart';
 import '../time/kenya_time.dart';
 import '../utils/time_format.dart';
+import 'glass.dart';
 
 class DoctorCard extends StatelessWidget {
   const DoctorCard(
@@ -15,11 +17,8 @@ class DoctorCard extends StatelessWidget {
   final Widget child;
   final EdgeInsets padding;
   @override
-  Widget build(BuildContext c) => Card(
-      shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(DoctorTokens.radius),
-          side: BorderSide(color: c.care.border)),
-      child: Padding(padding: padding, child: child));
+  Widget build(BuildContext c) =>
+      GlassCard(radius: DoctorTokens.radius, padding: padding, child: child);
 }
 
 class StatusChip extends StatelessWidget {
@@ -58,8 +57,7 @@ class DoctorPageHeader extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
       decoration: BoxDecoration(
-          color: context.care.surface,
-          border: Border(bottom: BorderSide(color: context.care.border))),
+          border: Border(bottom: BorderSide(color: context.glass.cardLine))),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         // These screens were tab roots and are now pushed from More or Home;
         // a pushed one needs a way back.

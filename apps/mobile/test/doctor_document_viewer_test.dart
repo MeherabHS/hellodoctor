@@ -76,7 +76,7 @@ void main() {
               documentId: 'doc-1',
               mimeType: 'image/jpeg')));
 
-      await tester.tap(find.byType(TextButton));
+      await tester.tap(find.byType(DocumentButton));
       await tester.pump();
       await tester.pump();
 
@@ -96,7 +96,7 @@ void main() {
               documentId: 'doc-1',
               mimeType: 'image/png')));
 
-      await tester.tap(find.byType(TextButton));
+      await tester.tap(find.byType(DocumentButton));
       await tester.pump();
       await tester.pump();
 
@@ -116,7 +116,7 @@ void main() {
               documentId: 'doc-1',
               mimeType: 'application/pdf')));
 
-      await tester.tap(find.byType(TextButton));
+      await tester.tap(find.byType(DocumentButton));
       await tester.pump();
       await tester.pump();
 
@@ -146,7 +146,7 @@ void main() {
               documentId: 'doc-1',
               mimeType: 'application/zip')));
 
-      await tester.tap(find.byType(TextButton));
+      await tester.tap(find.byType(DocumentButton));
       await tester.pump();
 
       expect(find.byType(ClinicalImageViewer), findsNothing);
@@ -165,7 +165,7 @@ void main() {
       await tester.pumpWidget(_harness(repo,
           const DocumentButton(appointmentId: 'apt-1', documentId: 'doc-1')));
 
-      await tester.tap(find.byType(TextButton));
+      await tester.tap(find.byType(DocumentButton));
       await tester.pump();
 
       expect(find.byType(ClinicalImageViewer), findsNothing);
@@ -185,7 +185,7 @@ void main() {
               documentId: 'doc-1',
               mimeType: 'image/jpeg')));
 
-      await tester.tap(find.byType(TextButton));
+      await tester.tap(find.byType(DocumentButton));
       await tester.pump();
       await tester.pump();
 
@@ -205,7 +205,7 @@ void main() {
               documentId: 'doc-1',
               mimeType: 'image/png')));
 
-      await tester.tap(find.byType(TextButton));
+      await tester.tap(find.byType(DocumentButton));
       await tester.pump();
       await tester.pump();
 
@@ -228,7 +228,7 @@ void main() {
               documentId: 'doc-1',
               mimeType: 'image/png')));
 
-      await tester.tap(find.byType(TextButton));
+      await tester.tap(find.byType(DocumentButton));
       await tester.pump();
       await tester.pump();
 
@@ -255,7 +255,7 @@ void main() {
               documentId: 'doc-1',
               mimeType: 'image/jpeg')));
 
-      await tester.tap(find.byType(TextButton));
+      await tester.tap(find.byType(DocumentButton));
       await tester.pump();
       await tester.pump();
       expect(find.text('Unable to open this image.'), findsOneWidget);

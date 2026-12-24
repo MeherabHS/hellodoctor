@@ -1,9 +1,11 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/network/api_client.dart';
+import '../../core/widgets/motion.dart';
 import '../../core/widgets/person_photo.dart';
 import 'peer_chats.dart';
 import 'peer_referral.dart';
@@ -20,7 +22,8 @@ Future<bool> peerDecline(
   final note = await peerPromptText(context,
       title: 'Decline this request?',
       hint: 'Optional note, e.g. a better time',
-      confirm: 'Decline',
+      confirm: 'Hold to decline',
+      hold: true,
       fieldKey: const ValueKey('peer-decline-note'),
       confirmKey: const ValueKey('peer-decline-confirm'));
   if (note == null) return false;
@@ -61,7 +64,10 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
     setState(() => _busy = r.id);
     try {
       await widget.repo.decide(r.id, 'accept');
-      if (mounted) peerToast(context, 'Request accepted. The chat is open.');
+      if (mounted) {
+        peerToast(context, 'Request accepted. The chat is open.',
+            success: true);
+      }
       _reload();
     } catch (e) {
       if (mounted) peerToast(context, peerErrorText(e));
@@ -128,6 +134,47 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
             r.topic.toLowerCase().contains(q));
   }
 
+  Widget _pendingBanner() => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+      child: PeerCard(
+          color: context.care
+              .pick(const Color(0xFFEAF6EF), CareDark.highlightSoft),
+          padding: const EdgeInsets.fromLTRB(14, 14, 6, 14),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Container(
+                width: 52,
+                height: 46,
+                decoration: BoxDecoration(
+                    color: context.care
+                        .pick(const Color(0xFFD5F0E0), CareDark.highlight),
+                    shape: BoxShape.circle),
+                child: Icon(Icons.handshake_outlined,
+                    color: context.care.peerGreenInk, size: 25)),
+            const SizedBox(width: 12),
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  Text('Pending Requests',
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: context.care.navy)),
+                  const SizedBox(height: 3),
+                  Text(
+                      'Review request details and accept to start a support conversation.',
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.35,
+                          color: context.care.grey)),
+                ])),
+            IconButton(
+                key: const ValueKey('peer-requests-banner-close'),
+                tooltip: 'Dismiss',
+                onPressed: () => setState(() => banner = false),
+                icon: Icon(Icons.close_rounded, color: context.care.grey)),
+          ])));
+
   @override
   Widget build(BuildContext context) => RefreshIndicator(
       onRefresh: () async {
@@ -137,6 +184,13 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
       child: PeerLoader<List<PeerInboxItem>>(
           future: _load,
           onRetry: _reload,
+          // Starts where the cards will be, below the title and tabs.
+          firstLoad: const Skeleton(
+              count: 3,
+              height: 236,
+              radius: 22,
+              gap: 14,
+              padding: EdgeInsets.fromLTRB(16, 126, 16, 0)),
           builder: (items) {
             final pending = items.where((r) => r.status == 'PENDING').toList();
             final accepted = items
@@ -189,101 +243,71 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
                       counts: {0: pending.length, 1: accepted.length},
                       onSelected: (i) => setState(() => tab = i)),
                   if (items.isEmpty)
-                    PeerEmptyState(
-                        asset: 'assets/peer/empty_requests.webp',
-                        title: 'No support requests yet',
-                        body:
-                            'When patients send you a support request, it will appear here for your review.',
-                        action: 'Set Availability',
-                        actionIcon: Icons.notifications_none_rounded,
-                        onAction: widget.onSetAvailability,
-                        footer: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(Icons.edit_calendar_outlined,
-                                  color: context.care.grey),
-                              const SizedBox(width: 10),
-                              Flexible(
-                                  child: Text(
-                                      'Or create support slots from Schedule',
-                                      style: TextStyle(
-                                          fontSize: 14,
-                                          color: context.care.grey))),
-                            ]))
+                    Appear(
+                        child: PeerEmptyState(
+                            asset: 'assets/peer/empty_requests.webp',
+                            title: 'No support requests yet',
+                            body:
+                                'When patients send you a support request, it will appear here for your review.',
+                            action: 'Set Availability',
+                            actionIcon: Icons.notifications_none_rounded,
+                            onAction: widget.onSetAvailability,
+                            footer: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.edit_calendar_outlined,
+                                      color: context.care.grey),
+                                  const SizedBox(width: 10),
+                                  Flexible(
+                                      child: Text(
+                                          'Or create support slots from Schedule',
+                                          style: TextStyle(
+                                              fontSize: 14,
+                                              color: context.care.grey))),
+                                ])))
                   else ...[
-                    if (banner && tab == 0)
-                      Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                          child: PeerCard(
-                              color: context.care.pick(const Color(0xFFEAF6EF),
-                                  CareDark.highlightSoft),
-                              padding: const EdgeInsets.fromLTRB(14, 14, 6, 14),
-                              child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Container(
-                                        width: 52,
-                                        height: 46,
-                                        decoration: BoxDecoration(
-                                            color: context.care.pick(
-                                                const Color(0xFFD5F0E0),
-                                                CareDark.highlight),
-                                            shape: BoxShape.circle),
-                                        child: Icon(Icons.handshake_outlined,
-                                            color: context.care.peerGreenInk,
-                                            size: 25)),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                        child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                          Text('Pending Requests',
-                                              style: TextStyle(
-                                                  fontSize: 15,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: context.care.navy)),
-                                          const SizedBox(height: 3),
-                                          Text(
-                                              'Review request details and accept to start a support conversation.',
-                                              style: TextStyle(
-                                                  fontSize: 12.5,
-                                                  height: 1.35,
-                                                  color: context.care.grey)),
-                                        ])),
-                                    IconButton(
-                                        key: const ValueKey(
-                                            'peer-requests-banner-close'),
-                                        tooltip: 'Dismiss',
-                                        onPressed: () =>
-                                            setState(() => banner = false),
-                                        icon: Icon(Icons.close_rounded,
-                                            color: context.care.grey)),
-                                  ]))),
+                    if (tab == 0)
+                      AnimatedSize(
+                          // Keeps its place when the search field opens.
+                          key: const ValueKey('peer-requests-banner'),
+                          // 1 ms, not zero: ending at once would ask for a
+                          // new layout during its own.
+                          duration: Duration(
+                              milliseconds: motionOff(context) ? 1 : 220),
+                          curve: Curves.easeOutCubic,
+                          alignment: Alignment.topCenter,
+                          child: banner
+                              ? Appear(child: _pendingBanner())
+                              : const SizedBox(width: double.infinity)),
                     if (shown.isEmpty)
-                      Padding(
-                          padding: const EdgeInsets.all(36),
-                          child: Text(
-                              query.isNotEmpty || mode != 'ALL'
-                                  ? 'No requests match your search.'
-                                  : tab == 0
-                                      ? 'No pending requests right now.'
-                                      : 'No accepted requests yet.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: context.care.grey))),
-                    for (final r in shown)
-                      Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                          child: _RequestCard(
-                              request: r,
-                              api: widget.repo.api,
-                              busy: _busy != null,
-                              onOpen: () => _open(r),
-                              onAccept: () => _accept(r),
-                              onDecline: () => _decline(r),
-                              onChat: r.conversationId == null
-                                  ? null
-                                  : () => _openChat(r))),
+                      Appear(
+                          key: ValueKey('none-$tab-$mode'),
+                          child: Padding(
+                              padding: const EdgeInsets.all(36),
+                              child: Text(
+                                  query.isNotEmpty || mode != 'ALL'
+                                      ? 'No requests match your search.'
+                                      : tab == 0
+                                          ? 'No pending requests right now.'
+                                          : 'No accepted requests yet.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: context.care.grey)))),
+                    for (final (i, r) in shown.indexed)
+                      Appear(
+                          key: ValueKey('$tab-$mode-${r.id}'),
+                          index: i,
+                          child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                              child: _RequestCard(
+                                  request: r,
+                                  api: widget.repo.api,
+                                  busy: _busy != null,
+                                  onOpen: () => _open(r),
+                                  onAccept: () => _accept(r),
+                                  onDecline: () => _decline(r),
+                                  onChat: r.conversationId == null
+                                      ? null
+                                      : () => _openChat(r)))),
                   ],
                 ]);
           }));
@@ -464,13 +488,26 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
   late PeerInboxItem r = widget.request;
   bool busy = false;
 
+  Future<void> _complete() async {
+    if (await confirmByHold(context,
+            title: 'Mark this session complete?',
+            message:
+                'Support calls for this session close. The chat stays open. This cannot be undone.',
+            holdLabel: 'Hold to complete',
+            icon: Icons.check_rounded,
+            cancelLabel: 'Not yet') &&
+        mounted) {
+      await _act('complete', 'Session marked complete. The chat stays open.');
+    }
+  }
+
   Future<void> _act(String action, String done) async {
     setState(() => busy = true);
     try {
       final updated = await widget.repo.decide(r.id, action);
       if (!mounted) return;
       setState(() => r = updated);
-      peerToast(context, done);
+      peerToast(context, done, success: true);
     } catch (e) {
       if (mounted) peerToast(context, peerErrorText(e));
     } finally {
@@ -501,8 +538,8 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
         callClosed: r.callClosed,
         missedAt: r.missedAt,
         referredAt: sent.sentAt));
-    peerToast(
-        context, 'Referral sent to ${r.patientName}. It is in your chat.');
+    peerToast(context, 'Referral sent to ${r.patientName}. It is in your chat.',
+        success: true);
   }
 
   Future<void> _decline() async {
@@ -560,245 +597,265 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
               subtitle:
                   'Review the request and decide to start a support session',
               onBack: () => Navigator.of(context).maybePop()),
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: PeerCard(
-                  color: context.care
-                      .pick(const Color(0xFFEDF7F1), CareDark.subtle),
-                  wave: true,
-                  padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
-                  child: Row(children: [
-                    Container(
-                        width: 66,
-                        height: 66,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                            color: context.care.pick(
-                                const Color(0xFFD6F1E1), CareDark.highlight),
-                            shape: BoxShape.circle),
-                        child: Text(peerInitials(r.patientName),
-                            style: TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w800,
-                                color: context.care.peerGreenInk))),
-                    const SizedBox(width: 14),
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                          Text(r.patientName,
-                              style: TextStyle(
-                                  fontSize: 21,
-                                  fontWeight: FontWeight.w800,
-                                  color: context.care.navy)),
-                          Text('Peer Support Request',
-                              style: TextStyle(
-                                  fontSize: 14.5, color: context.care.grey)),
-                          if (r.ageRange != null) ...[
-                            const SizedBox(height: 6),
-                            _AgeChip(r.ageRange!),
-                          ],
-                        ])),
-                    PeerStatusPill(r.displayStatus, pendingLabel: 'Waiting'),
-                  ]))),
-          Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: PeerCard(
+          Appear(
+              child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Column(children: [
-                    row(Icons.sms_outlined, 'Topic', r.topic),
-                    row(Icons.calendar_month_outlined, 'Date & Time',
-                        '${_when(r.start)} – ${peerTime(r.end)}'),
-                    row(
-                        r.isCall ? Icons.call_outlined : Icons.chat_outlined,
-                        'Requested Mode',
-                        r.isCall ? 'Call Support' : 'Chat Support',
-                        last: age == null),
-                    if (age != null)
-                      row(Icons.people_outline_rounded, 'Age Group', age,
-                          last: true),
-                  ]))),
-          Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: PeerCard(
-                  color: context.care
-                      .pick(const Color(0xFFEDF7F1), CareDark.subtle),
-                  child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(Icons.info_outline_rounded,
-                            color: context.care.peerGreenInk, size: 28),
+                  child: PeerCard(
+                      color: context.care
+                          .pick(const Color(0xFFEDF7F1), CareDark.subtle),
+                      wave: true,
+                      padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
+                      child: Row(children: [
+                        Container(
+                            width: 66,
+                            height: 66,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                                color: context.care.pick(
+                                    const Color(0xFFD6F1E1),
+                                    CareDark.highlight),
+                                shape: BoxShape.circle),
+                            child: Text(peerInitials(r.patientName),
+                                style: TextStyle(
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w800,
+                                    color: context.care.peerGreenInk))),
                         const SizedBox(width: 14),
                         Expanded(
                             child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                              Text(
-                                  pending
-                                      ? 'About the Request'
-                                      : accepted
-                                          ? 'Session Status'
-                                          : 'About this Session',
+                              Text(r.patientName,
                                   style: TextStyle(
-                                      fontSize: 16,
+                                      fontSize: 21,
                                       fontWeight: FontWeight.w800,
                                       color: context.care.navy)),
-                              const SizedBox(height: 4),
-                              Text(
-                                  switch (r.displayStatus) {
-                                    'MISSED' =>
-                                      'This session was missed: its time passed without a call or chat. You can still message them.',
-                                    'PENDING' =>
-                                      'The user has requested a peer support ${r.isCall ? 'call' : 'chat'} session on the topic above. You can accept to start a conversation or decline if you\'re not available.',
-                                    'ACCEPTED' =>
-                                      'Support session accepted and ready. After your conversation, mark the session as complete. The chat stays open.',
-                                    'COMPLETED' =>
-                                      'Session complete. You can still chat with them.',
-                                    _ =>
-                                      'This request is ${r.status.toLowerCase()}.',
-                                  },
+                              Text('Peer Support Request',
                                   style: TextStyle(
-                                      fontSize: 14,
-                                      height: 1.4,
+                                      fontSize: 14.5,
                                       color: context.care.grey)),
+                              if (r.ageRange != null) ...[
+                                const SizedBox(height: 6),
+                                _AgeChip(r.ageRange!),
+                              ],
                             ])),
-                      ]))),
-          Padding(
-              padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
-              child: pending
-                  ? Row(children: [
-                      Expanded(
-                          flex: 11,
-                          child: PeerPrimaryButton(
-                              key: const ValueKey('peer-detail-accept'),
-                              label: 'Accept Request',
-                              icon: Icons.check_rounded,
-                              busy: busy,
-                              onPressed: () => _act('accept',
-                                  'Request accepted. The chat is open.'))),
-                      const SizedBox(width: 14),
-                      Expanded(
-                          flex: 9,
-                          child: PeerDangerOutlineButton(
-                              key: const ValueKey('peer-detail-decline'),
-                              label: 'Decline',
-                              onPressed: busy ? null : _decline)),
-                    ])
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                          if (accepted && !r.callClosed)
-                            PeerPrimaryButton(
-                                key: const ValueKey('peer-detail-call'),
-                                label: 'Start Support Call',
-                                icon: Icons.call_rounded,
-                                onPressed: () => openPeerCall(
-                                    context, widget.repo, r.id,
-                                    chat: r.conversationId == null
-                                        ? null
-                                        : () => PeerChatPage(
-                                            repo: widget.repo,
-                                            chatId: r.conversationId!,
-                                            requestId: r.id,
-                                            name: r.patientName,
-                                            status: r.status,
-                                            callClosed: true))),
-                          if (r.conversationId != null) ...[
-                            const SizedBox(height: 12),
-                            SizedBox(
-                                height: 52,
-                                child: OutlinedButton.icon(
-                                    key: const ValueKey('peer-detail-chat'),
-                                    style: OutlinedButton.styleFrom(
-                                        foregroundColor: context.care.navy,
-                                        side: BorderSide(
-                                            color: context.care.line),
-                                        shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(16))),
-                                    onPressed: _chat,
-                                    icon: const Icon(
-                                        Icons.chat_bubble_outline_rounded),
-                                    label: const Text('Open Chat',
-                                        style: TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w700)))),
-                          ],
-                          if (accepted) ...[
-                            const SizedBox(height: 12),
-                            SizedBox(
-                                height: 52,
-                                child: OutlinedButton.icon(
-                                    key: const ValueKey('mark-complete'),
-                                    style: OutlinedButton.styleFrom(
-                                        foregroundColor:
-                                            context.care.peerGreenInk,
-                                        side: BorderSide(
-                                            color: context.care.peerGreenInk,
-                                            width: 1.3),
-                                        shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(16))),
-                                    onPressed: busy
-                                        ? null
-                                        : () => _act('complete',
-                                            'Session marked complete. The chat stays open.'),
-                                    icon: const Icon(Icons.check_rounded),
-                                    label: const Text('Mark Session Complete',
-                                        style: TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w800)))),
-                          ],
-                          // GHI programme: refer the patient to a doctor
-                          // (product owner, 2026-12-04). The referral card
-                          // goes into the session's chat.
-                          if ((accepted || r.status == 'COMPLETED') &&
-                              r.conversationId != null) ...[
-                            const SizedBox(height: 12),
-                            if (r.referredAt != null)
-                              Container(
-                                  key: const ValueKey('peer-referred'),
-                                  padding: const EdgeInsets.all(14),
-                                  decoration: BoxDecoration(
-                                      color: context.care.mint,
-                                      borderRadius: BorderRadius.circular(16)),
-                                  child: Row(children: [
-                                    Icon(Icons.medical_services_rounded,
-                                        color: context.care.peerGreenInk),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                        child: Text(
-                                            'Referred to a doctor. The referral card is in your chat.',
+                        PeerStatusPill(r.displayStatus,
+                            pendingLabel: 'Waiting'),
+                      ])))),
+          Appear(
+              index: 1,
+              child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: PeerCard(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Column(children: [
+                        row(Icons.sms_outlined, 'Topic', r.topic),
+                        row(Icons.calendar_month_outlined, 'Date & Time',
+                            '${_when(r.start)} – ${peerTime(r.end)}'),
+                        row(
+                            r.isCall
+                                ? Icons.call_outlined
+                                : Icons.chat_outlined,
+                            'Requested Mode',
+                            r.isCall ? 'Call Support' : 'Chat Support',
+                            last: age == null),
+                        if (age != null)
+                          row(Icons.people_outline_rounded, 'Age Group', age,
+                              last: true),
+                      ])))),
+          Appear(
+              index: 2,
+              child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: PeerCard(
+                      color: context.care
+                          .pick(const Color(0xFFEDF7F1), CareDark.subtle),
+                      child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(Icons.info_outline_rounded,
+                                color: context.care.peerGreenInk, size: 28),
+                            const SizedBox(width: 14),
+                            Expanded(
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                  Text(
+                                      pending
+                                          ? 'About the Request'
+                                          : accepted
+                                              ? 'Session Status'
+                                              : 'About this Session',
+                                      style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w800,
+                                          color: context.care.navy)),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                      switch (r.displayStatus) {
+                                        'MISSED' =>
+                                          'This session was missed: its time passed without a call or chat. You can still message them.',
+                                        'PENDING' =>
+                                          'The user has requested a peer support ${r.isCall ? 'call' : 'chat'} session on the topic above. You can accept to start a conversation or decline if you\'re not available.',
+                                        'ACCEPTED' =>
+                                          'Support session accepted and ready. After your conversation, mark the session as complete. The chat stays open.',
+                                        'COMPLETED' =>
+                                          'Session complete. You can still chat with them.',
+                                        _ =>
+                                          'This request is ${r.status.toLowerCase()}.',
+                                      },
+                                      style: TextStyle(
+                                          fontSize: 14,
+                                          height: 1.4,
+                                          color: context.care.grey)),
+                                ])),
+                          ])))),
+          Appear(
+              // The buttons of a new status come in again.
+              key: ValueKey(r.status),
+              index: 2,
+              child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+                  child: pending
+                      ? Row(children: [
+                          Expanded(
+                              flex: 11,
+                              child: PeerPrimaryButton(
+                                  key: const ValueKey('peer-detail-accept'),
+                                  label: 'Accept Request',
+                                  icon: Icons.check_rounded,
+                                  busy: busy,
+                                  onPressed: () => _act('accept',
+                                      'Request accepted. The chat is open.'))),
+                          const SizedBox(width: 14),
+                          Expanded(
+                              flex: 9,
+                              child: PeerDangerOutlineButton(
+                                  key: const ValueKey('peer-detail-decline'),
+                                  label: 'Decline',
+                                  onPressed: busy ? null : _decline)),
+                        ])
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                              if (accepted && !r.callClosed)
+                                PeerPrimaryButton(
+                                    key: const ValueKey('peer-detail-call'),
+                                    label: 'Start Support Call',
+                                    icon: Icons.call_rounded,
+                                    onPressed: () => openPeerCall(
+                                        context, widget.repo, r.id,
+                                        chat: r.conversationId == null
+                                            ? null
+                                            : () => PeerChatPage(
+                                                repo: widget.repo,
+                                                chatId: r.conversationId!,
+                                                requestId: r.id,
+                                                name: r.patientName,
+                                                status: r.status,
+                                                callClosed: true))),
+                              if (r.conversationId != null) ...[
+                                const SizedBox(height: 12),
+                                SizedBox(
+                                    height: 52,
+                                    child: OutlinedButton.icon(
+                                        key: const ValueKey('peer-detail-chat'),
+                                        style: OutlinedButton.styleFrom(
+                                            foregroundColor: context.care.navy,
+                                            side: BorderSide(
+                                                color: context.care.line),
+                                            shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(16))),
+                                        onPressed: _chat,
+                                        icon: const Icon(
+                                            Icons.chat_bubble_outline_rounded),
+                                        label: const Text('Open Chat',
                                             style: TextStyle(
-                                                fontSize: 14,
-                                                fontWeight: FontWeight.w600,
-                                                color: context.care.navy))),
-                                  ])),
-                            if (r.referredAt != null)
-                              const SizedBox(height: 12),
-                            SizedBox(
-                                height: 52,
-                                child: OutlinedButton.icon(
-                                    key: const ValueKey('peer-detail-refer'),
-                                    style: OutlinedButton.styleFrom(
-                                        foregroundColor: context.care.navy,
-                                        side: BorderSide(
-                                            color: context.care.line),
-                                        shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(16))),
-                                    onPressed: busy ? null : _refer,
-                                    icon: const Icon(
-                                        Icons.medical_services_outlined),
-                                    label: Text(
-                                        r.referredAt == null
-                                            ? 'Refer to a Doctor'
-                                            : 'Refer to Another Doctor',
-                                        style: const TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w700)))),
-                          ],
-                        ])),
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w700)))),
+                              ],
+                              if (accepted) ...[
+                                const SizedBox(height: 12),
+                                SizedBox(
+                                    height: 52,
+                                    child: OutlinedButton.icon(
+                                        key: const ValueKey('mark-complete'),
+                                        style: OutlinedButton.styleFrom(
+                                            foregroundColor:
+                                                context.care.peerGreenInk,
+                                            side: BorderSide(
+                                                color:
+                                                    context.care.peerGreenInk,
+                                                width: 1.3),
+                                            shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(16))),
+                                        onPressed: busy ? null : _complete,
+                                        icon: const Icon(Icons.check_rounded),
+                                        label: const Text(
+                                            'Mark Session Complete',
+                                            style: TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w800)))),
+                              ],
+                              // GHI programme: refer the patient to a doctor
+                              // (product owner, 2026-12-04). The referral card
+                              // goes into the session's chat.
+                              if ((accepted || r.status == 'COMPLETED') &&
+                                  r.conversationId != null) ...[
+                                const SizedBox(height: 12),
+                                if (r.referredAt != null)
+                                  Appear(
+                                      child: Container(
+                                          key: const ValueKey('peer-referred'),
+                                          padding: const EdgeInsets.all(14),
+                                          decoration: BoxDecoration(
+                                              color: context.care.mint,
+                                              borderRadius:
+                                                  BorderRadius.circular(16)),
+                                          child: Row(children: [
+                                            Icon(Icons.medical_services_rounded,
+                                                color:
+                                                    context.care.peerGreenInk),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                                child: Text(
+                                                    'Referred to a doctor. The referral card is in your chat.',
+                                                    style: TextStyle(
+                                                        fontSize: 14,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        color: context
+                                                            .care.navy))),
+                                          ]))),
+                                if (r.referredAt != null)
+                                  const SizedBox(height: 12),
+                                SizedBox(
+                                    height: 52,
+                                    child: OutlinedButton.icon(
+                                        key:
+                                            const ValueKey('peer-detail-refer'),
+                                        style: OutlinedButton.styleFrom(
+                                            foregroundColor: context.care.navy,
+                                            side: BorderSide(
+                                                color: context.care.line),
+                                            shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(16))),
+                                        onPressed: busy ? null : _refer,
+                                        icon: const Icon(
+                                            Icons.medical_services_outlined),
+                                        label: Text(
+                                            r.referredAt == null
+                                                ? 'Refer to a Doctor'
+                                                : 'Refer to Another Doctor',
+                                            style: const TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w700)))),
+                              ],
+                            ]))),
         ])));
   }
 }

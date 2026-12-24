@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/theme/care_colors.dart';
 import 'dart:async';
 
@@ -225,19 +226,46 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  bool _asking = false;
+
+  /// A live call never ends by a slip (product owner, 2026-12-24): it asks,
+  /// then wants the button held. A call that is not up is simply left.
+  Future<void> _askToLeave() async {
+    if (_controller.state != CallScreenState.connected &&
+        _controller.state != CallScreenState.reconnecting) {
+      return _leaveAndPop();
+    }
+    if (_asking) return;
+    _asking = true;
+    final leave = await confirmByHold(context,
+        title: 'End this call?',
+        message: widget.isPeerCall
+            ? 'The call ends for you. You can call again from the chat while the session is open.'
+            : 'The call ends for you. Next, you send the prescription or record that none is needed.',
+        holdLabel: 'Hold to end call',
+        icon: Icons.call_end,
+        cancelLabel: 'Keep talking',
+        danger: true);
+    _asking = false;
+    if (leave && mounted) await _leaveAndPop();
+  }
+
   Future<void> _leaveAndPop() async {
     // The Doctor ending a consultation call tells the server first, so the
     // empty room is a normal end rather than an interrupted call that needs
     // review (product owner decision 2026-12-23). Best effort and short:
     // leaving never waits long on it, and the server accepts it after the
     // leave too.
+    var told = !_started;
     if (_started && !widget.isPeerCall) {
       try {
         await _repo
             .endCall(widget.appointmentId)
             .timeout(const Duration(seconds: 3));
+        told = true;
       } catch (_) {
-        // Already reported by the repository; the call still ends.
+        // Already reported by the repository; the call still ends, and the
+        // close-out keeps telling the server.
       }
     }
     if (_started) await _controller.leave();
@@ -245,6 +273,7 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
     if (!widget.isPeerCall && (_everConnected || widget.closeOutOnExit)) {
       Navigator.of(context).pushReplacement(MaterialPageRoute(
           builder: (_) => CallCloseOutPage(
+              callEndTold: told,
               appointment:
                   CallCloseOutPage.resolve(context, widget.appointmentId))));
     } else {
@@ -258,14 +287,22 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        await _leaveAndPop();
+        await _askToLeave();
       },
       child: Scaffold(
         backgroundColor: Colors.black,
         appBar: _controller.state == CallScreenState.connected ||
                 _controller.state == CallScreenState.reconnecting
             ? null
-            : AppBar(title: const Text('Consultation call')),
+            : AppBar(
+                // White on the call's black page, in every theme.
+                backgroundColor: Colors.black,
+                foregroundColor: Colors.white,
+                titleTextStyle: Theme.of(context)
+                    .appBarTheme
+                    .titleTextStyle
+                    ?.copyWith(color: Colors.white),
+                title: const Text('Consultation call')),
         body: _buildBody(context),
       ),
     );
@@ -338,7 +375,7 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
         final chat = _chatLoader;
         return _InCallView(
             controller: _controller,
-            onLeave: _leaveAndPop,
+            onLeave: _askToLeave,
             onChat: chat == null ? null : () => showInCallChat(context, chat));
       case CallScreenState.failed:
         return _CenteredStatus(
@@ -466,6 +503,7 @@ class _InCallView extends StatelessWidget {
               ],
               _CallControlButton(
                 icon: Icons.call_end,
+                tooltip: 'End call',
                 background: Colors.red,
                 onTap: onLeave,
               ),

@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../device/light_mode.dart';
 import '../theme/care_glass.dart';
 import 'glass.dart';
 
@@ -42,11 +43,18 @@ class PillBottomNav extends StatelessWidget {
   Widget build(BuildContext context) {
     const radius = BorderRadius.all(Radius.circular(height / 2));
     final g = context.glass;
+    // Without the blur the bar is solid, so text scrolling under it never
+    // mixes with the tab names.
+    final page = Theme.of(context).scaffoldBackgroundColor;
+    final fill = LightMode.on
+        ? Color.alphaBlend(g.nav, page.a == 0 ? g.page : page)
+        : g.nav;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
       child: ClipRRect(
         borderRadius: radius,
         child: BackdropFilter(
+          enabled: !LightMode.on,
           filter: GlassCard.blur,
           child: Container(
             height: height,
@@ -54,7 +62,7 @@ class PillBottomNav extends StatelessWidget {
             padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
                 borderRadius: radius,
-                color: g.nav,
+                color: fill,
                 border: Border.all(color: g.navLine)),
             child: Row(children: [
               for (var i = 0; i < items.length; i++)

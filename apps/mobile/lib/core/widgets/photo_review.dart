@@ -99,6 +99,10 @@ class _PhotoReviewPageState extends State<PhotoReviewPage> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
+        titleTextStyle: Theme.of(context)
+            .appBarTheme
+            .titleTextStyle
+            ?.copyWith(color: Colors.white),
         title: Text(several
             ? 'Photo ${widget.position} of ${widget.total}'
             : 'Check your photo'),

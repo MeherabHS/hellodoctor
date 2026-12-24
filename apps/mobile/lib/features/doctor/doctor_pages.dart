@@ -1,6 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import '../../core/theme/care_colors.dart';
+import '../../core/theme/care_glass.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'dart:math';
 import 'dart:typed_data';
@@ -21,7 +22,10 @@ import '../../core/theme/tokens.dart';
 import '../../core/time/kenya_time.dart';
 import '../../core/time/server_clock.dart';
 import '../../core/widgets/doctor_widgets.dart';
-import '../../core/widgets/afya_auth_widgets.dart' show AfyaLogoMark;
+import '../../core/widgets/glass.dart';
+import '../../core/widgets/hold_to_confirm.dart';
+import '../../core/widgets/kenyan_ring.dart';
+import '../../core/widgets/motion.dart';
 import '../../core/widgets/person_photo.dart';
 import '../auth/auth_cubit.dart';
 import 'profile_photo_avatar.dart';
@@ -33,14 +37,7 @@ import 'doctor_repository.dart';
 import 'agora_page.dart';
 import 'articles_page.dart';
 import '../../core/video/call_screen_guard.dart';
-import '../peer/peer_ui.dart'
-    show
-        PeerAvatar,
-        PeerCard,
-        PeerCircleButton,
-        PeerHeader,
-        PeerPillTabs,
-        peerListTime;
+import '../peer/peer_ui.dart' show PeerAvatar, PeerHeader, peerListTime;
 import '../../core/widgets/photo_review.dart';
 
 part 'doctor_pages_queue.dart';
@@ -49,6 +46,7 @@ part 'doctor_pages_chat.dart';
 part 'doctor_pages_rx.dart';
 part 'doctor_pages_qna.dart';
 part 'doctor_pages_consultation.dart';
+part 'doctor_pages_case_history.dart';
 part 'doctor_pages_profile.dart';
 
 /// Shared across every "join/rejoin a live video consultation" entry point

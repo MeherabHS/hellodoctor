@@ -3,6 +3,7 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:pdfx/pdfx.dart';
+import '../../core/theme/care_glass.dart';
 
 /// Remediation E2: in-app clinical PDF viewer — opens a clinical
 /// attachment/prescription PDF without ever handing its bytes to an
@@ -93,6 +94,8 @@ class _ClinicalPdfViewerState extends State<ClinicalPdfViewer> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
+      // Solid, so the Kenyan ring never shows behind a clinical document.
+      backgroundColor: context.glass.page,
       appBar: AppBar(title: const Text('Clinical document')),
       body: SafeArea(
           child: _documentError != null

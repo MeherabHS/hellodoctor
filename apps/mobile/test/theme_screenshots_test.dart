@@ -12,7 +12,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/widgets/pill_bottom_nav.dart';
 import 'package:hellodoctor_mobile/core/widgets/doctor_widgets.dart';
+import 'package:hellodoctor_mobile/core/widgets/hold_to_confirm.dart';
 import 'package:hellodoctor_mobile/dev/design_preview_main.dart' as preview;
+import 'package:hellodoctor_mobile/features/doctor/doctor_pages.dart'
+    show CaseHistoryCard;
+import 'package:hellodoctor_mobile/features/home/home_pages.dart'
+    show AppointmentRow;
 
 final _out = Platform.environment['THEME_SHOTS'];
 
@@ -106,6 +111,29 @@ void main() {
     addTearDown(tester.view.reset);
     await preview.main();
     await _shot(tester, '0-home');
+    if (_screen == 'CALL_ENDED') {
+      await tester.tap(find.text('Patient Case History'));
+      await _shot(tester, 'case-history');
+      await _back(tester);
+    }
+    if (_screen == 'CALL') {
+      await tester.tap(find.byIcon(Icons.call_end));
+      await _settle(tester);
+      final finger = await tester
+          .startGesture(tester.getCenter(find.byType(HoldToConfirm)));
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump(const Duration(milliseconds: 620));
+      final view = tester.binding.renderViews.first;
+      final layer = view.debugLayer! as OffsetLayer;
+      final bytes = await tester.runAsync(() async {
+        final image =
+            await layer.toImage(Offset.zero & tester.view.physicalSize);
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        return data!.buffer.asUint8List();
+      });
+      File('$_out/hold-$_theme.png').writeAsBytesSync(bytes!);
+      await finger.up();
+    }
     if (_tag.isNotEmpty && _peerMode.isEmpty) return _finish(tester);
     if (_role == 'PEER') {
       const names = ['1-requests', '2-schedule', '3-chats', '4-profile'];
@@ -117,6 +145,20 @@ void main() {
     }
     await _tab(tester, 1);
     await _shot(tester, '1-appointments');
+    await tester.tap(find.byType(AppointmentRow).at(1));
+    await _shot(tester, '14-patient-details');
+    await tester.tap(find.text('History').last);
+    await _shot(tester, '15-patient-history');
+    await tester.tap(find.byType(CaseHistoryCard).first);
+    await _shot(tester, '17-past-visit');
+    await _back(tester);
+    await tester.tap(find.text('Files').last);
+    await _shot(tester, '16-patient-files');
+    await _back(tester);
+    for (final name in ['Upcoming', 'Completed']) {
+      await tester.tap(find.text(name).first);
+      await _shot(tester, '1-appointments-${name.toLowerCase()}');
+    }
     await _tab(tester, 2);
     await _shot(tester, '2-history');
     await _tab(tester, 3);
@@ -132,7 +174,10 @@ void main() {
     await _openFromList(
         tester, 'Answer HIV-related open questions from patients', '12-qna');
     final schedule = find.text('Availability & Schedule');
-    await tester.ensureVisible(schedule);
+    // The rows above may have been scrolled out of the lazily built list.
+    await tester.dragUntilVisible(
+        schedule, find.byType(ListView).last, const Offset(0, 200));
+    await _settle(tester);
     await tester.tap(schedule);
     await _shot(tester, '11-schedule');
     await _tab(tester, 0);

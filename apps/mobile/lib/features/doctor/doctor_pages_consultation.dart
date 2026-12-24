@@ -151,10 +151,11 @@ class _ConsultationState extends State<ConsultationPage> {
 
   @override
   Widget build(BuildContext c) {
-    final a = widget.appointment;
     final doctorOffline = c.watch<DoctorCubit>().state.offline;
     if (loading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return Scaffold(
+          appBar: AppBar(title: const Text('Consultation Notes')),
+          body: const SafeArea(child: Skeleton(padding: EdgeInsets.all(18))));
     }
     // The full error page only when nothing is saved: saved details stay
     // on screen with the error above them, which is what makes them useful
@@ -171,182 +172,112 @@ class _ConsultationState extends State<ConsultationPage> {
               offline: offline,
               refreshing: refreshing,
               lastUpdated: lastUpdated),
-          if (error != null) InlineError(error!, onRetry: load),
-          DoctorCard(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Text(a.patientName ?? 'Patient',
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w800)),
-                Text('Status: ${a.status}'),
-                if (summary?['chief_complaint'] != null)
-                  Text('Chief complaint: ${summary!['chief_complaint']}'),
-                if (summary?['clinical_notes'] != null)
-                  Text('Patient intake note: ${summary!['clinical_notes']}'),
-                const SizedBox(height: 12),
-                // Panel 7 also draws clinical notes, diagnosis, plan and
-                // follow-up fields. Nothing on the server stores them, so
-                // they are not offered: typing them here would lose them.
-                Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                        color: c.care.noticeBg,
-                        borderRadius: BorderRadius.circular(12)),
-                    child: Text(
-                        'Record the consultation outcome below. Written clinical notes, diagnosis, plan and follow-up cannot be saved in the app yet.',
-                        style: TextStyle(
-                            fontSize: 13.5,
-                            height: 1.4,
-                            color: c.care.fieldText))),
-                const SizedBox(height: 14),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  OutlinedButton.icon(
-                      onPressed: () => showModalBottomSheet(
-                          context: c,
-                          isScrollControlled: true,
-                          builder: (_) => HistoryPage(appointmentId: a.id)),
-                      icon: const Icon(Icons.history),
-                      label: const Text('Patient history')),
-                  FilledButton.icon(
-                      onPressed: a.joinBlocked
-                          ? null
-                          : () => _callScreenGuard.push(
-                              c, (_) => AgoraPage(appointmentId: a.id)),
-                      icon: const Icon(Icons.video_call),
-                      label: Text(a.joinLockedLabel ?? 'Join video call')),
-                  OutlinedButton.icon(
-                      onPressed: rxDispatchAllowed(a)
-                          ? () => Navigator.push(
-                              c,
-                              MaterialPageRoute(
-                                  builder: (_) =>
-                                      ScannerPage(initialAppointment: a)))
-                          : null,
-                      icon: const Icon(Icons.receipt_long),
-                      label: const Text('Prescription'))
-                ]),
-                const SizedBox(height: 12),
-                if (offline || doctorOffline)
-                  Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Text(
-                          'Internet connection is required to complete this consultation.',
-                          style: TextStyle(color: c.care.danger))),
-                SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                        onPressed: completing || offline || doctorOffline
-                            ? null
-                            : chooseCompletion,
-                        child: completing
-                            ? const CircularProgressIndicator()
-                            : const Text('Complete consultation')))
-              ]))
+          // Always takes this place, so an error coming or going does not
+          // make the cards below appear again.
+          error != null
+              ? InlineError(error!, onRetry: load)
+              : const SizedBox.shrink(),
+          Appear(child: _patientCard(c)),
+          const SizedBox(height: 12),
+          // Panel 7 also draws clinical notes, diagnosis, plan and
+          // follow-up fields. Nothing on the server stores them, so
+          // they are not offered: typing them here would lose them.
+          Appear(
+              index: 1,
+              child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                      color: c.care.noticeBg,
+                      borderRadius: BorderRadius.circular(12)),
+                  child: Text(
+                      'Record the consultation outcome below. Written clinical notes, diagnosis, plan and follow-up cannot be saved in the app yet.',
+                      style: TextStyle(
+                          fontSize: 13.5,
+                          height: 1.4,
+                          color: c.care.fieldText)))),
+          const SizedBox(height: 12),
+          Appear(index: 2, child: _outcomeCard(c, doctorOffline)),
         ]));
   }
-}
 
-class HistoryPage extends StatefulWidget {
-  const HistoryPage({super.key, required this.appointmentId});
-  final String appointmentId;
-  @override
-  State<HistoryPage> createState() => _HistoryState();
-}
-
-class _HistoryState extends State<HistoryPage> {
-  bool loading = true;
-  String? error;
-  List<Json> episodes = [];
-  @override
-  void initState() {
-    super.initState();
-    load();
+  /// Who the consultation is with and what they reported.
+  Widget _patientCard(BuildContext c) {
+    final a = widget.appointment;
+    final name = a.patientName ?? 'Patient';
+    final (avatar, ink) = _avatarColors(c, a.patientId ?? a.id);
+    final detail = TextStyle(height: 1.4, color: c.care.slate);
+    return DoctorCard(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      CircleAvatar(
+          radius: 22,
+          backgroundColor: avatar,
+          child: Text(_personInitials(name),
+              style: TextStyle(fontWeight: FontWeight.w800, color: ink))),
+      const SizedBox(width: 12),
+      Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(name,
+            style: TextStyle(
+                fontSize: 18, fontWeight: FontWeight.w800, color: c.care.navy)),
+        Text('Status: ${a.status}', style: detail),
+        if (summary?['chief_complaint'] != null)
+          Text('Chief complaint: ${summary!['chief_complaint']}',
+              style: detail),
+        if (summary?['clinical_notes'] != null)
+          Text('Patient intake note: ${summary!['clinical_notes']}',
+              style: detail),
+      ])),
+    ]));
   }
 
-  Future<void> load() async {
-    if (mounted) setState(() => loading = true);
-    try {
-      episodes =
-          await context.read<DoctorCubit>().repo.history(widget.appointmentId);
-      error = null;
-    } on ApiException catch (e) {
-      error = e.userMessage;
-    } catch (_) {
-      error = 'History is not available for this consultation.';
-    } finally {
-      if (mounted) setState(() => loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext c) {
-    Widget body;
-    if (loading) {
-      body = const Center(child: CircularProgressIndicator());
-    } else if (error != null) {
-      body = ErrorPanel(error!, onRetry: load);
-    } else if (episodes.isEmpty) {
-      body = const Center(child: Text('No authorized historical episodes.'));
-    } else {
-      body = ListView(
-          padding: const EdgeInsets.all(18),
-          children: episodes
-              .map((e) => DoctorCard(
-                  child: ListTile(
-                      title: Text(textOf(
-                          e['date'] ??
-                              e['scheduled_at'] ??
-                              e['historical_consultation_id'],
-                          'Episode')),
-                      subtitle: Text(textOf(
-                          e['summary'] ?? e['presenting_problem'],
-                          'Summary available')),
-                      onTap: () => openHistoryDetail(
-                          c,
-                          widget.appointmentId,
-                          textOf(e['historical_consultation_id'] ??
-                              e['historical_appointment_id'] ??
-                              e['id'])))))
-              .toList());
-    }
-    return SizedBox(
-        height: MediaQuery.sizeOf(c).height * .85,
-        child: Scaffold(
-            appBar: AppBar(title: const Text('Patient History')), body: body));
-  }
-}
-
-Future<void> openHistoryDetail(
-    BuildContext c, String appointment, String episode) async {
-  try {
-    final detail =
-        await c.read<DoctorCubit>().repo.historyDetail(appointment, episode);
-    if (c.mounted) {
-      final ended = filesAccessEnded(detail);
-      final documents = ended ? const <DocumentRef>[] : findDocumentIds(detail);
-      final historicalAppointment = textOf(detail['historical_appointment_id']);
-      showDialog(
-          context: c,
-          builder: (_) => AlertDialog(
-              title: const Text('Historical episode'),
-              content: SingleChildScrollView(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                    Text(const JsonEncoder.withIndent('  ').convert(detail)),
-                    if (ended) const Text(kFilesAccessEnded),
-                    for (final doc in documents)
-                      DocumentButton(
-                          appointmentId: historicalAppointment,
-                          currentAppointmentId: appointment,
-                          documentId: doc.id,
-                          mimeType: doc.mimeType)
-                  ]))));
-    }
-  } catch (e) {
-    if (c.mounted) showError(c, e);
+  Widget _outcomeCard(BuildContext c, bool doctorOffline) {
+    final a = widget.appointment;
+    return DoctorCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        OutlinedButton.icon(
+            onPressed: () => Navigator.push(
+                c,
+                MaterialPageRoute(
+                    builder: (_) => HistoryPage(appointmentId: a.id))),
+            icon: const Icon(Icons.history),
+            label: const Text('Patient history')),
+        FilledButton.icon(
+            onPressed: a.joinBlocked
+                ? null
+                : () => _callScreenGuard.push(
+                    c, (_) => AgoraPage(appointmentId: a.id)),
+            icon: const Icon(Icons.video_call),
+            label: Text(a.joinLockedLabel ?? 'Join video call')),
+        OutlinedButton.icon(
+            onPressed: rxDispatchAllowed(a)
+                ? () => Navigator.push(
+                    c,
+                    MaterialPageRoute(
+                        builder: (_) => ScannerPage(initialAppointment: a)))
+                : null,
+            icon: const Icon(Icons.receipt_long),
+            label: const Text('Prescription'))
+      ]),
+      const SizedBox(height: 12),
+      if (offline || doctorOffline)
+        Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+                'Internet connection is required to complete this consultation.',
+                style: TextStyle(color: c.care.danger))),
+      SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+              onPressed: completing || offline || doctorOffline
+                  ? null
+                  : chooseCompletion,
+              child: completing
+                  ? const CircularProgressIndicator()
+                  : const Text('Complete consultation')))
+    ]));
   }
 }
 
@@ -426,7 +357,11 @@ class DocumentButton extends StatefulWidget {
       required this.appointmentId,
       required this.documentId,
       this.currentAppointmentId,
-      this.mimeType});
+      this.mimeType,
+      this.title = 'Document',
+      this.icon = Icons.insert_drive_file_outlined});
+  final String title;
+  final IconData icon;
   final String appointmentId, documentId;
   final String? currentAppointmentId;
 
@@ -462,41 +397,77 @@ class _DocumentButtonState extends State<DocumentButton> {
     return result.bytes;
   }
 
+  Future<void> _open(BuildContext c) async {
+    setState(() => busy = true);
+    try {
+      final repo = c.read<DoctorCubit>().repo;
+      final mime = widget.mimeType?.toLowerCase();
+      if (mime == 'image/jpeg' || mime == 'image/png') {
+        if (c.mounted) {
+          await Navigator.push(
+              c,
+              MaterialPageRoute(
+                  builder: (_) => ClinicalImageViewer(
+                      load: () => _loadVerifiedBytes(repo))));
+        }
+      } else if (mime == 'application/pdf') {
+        if (c.mounted) {
+          await Navigator.push(
+              c,
+              MaterialPageRoute(
+                  builder: (_) =>
+                      ClinicalPdfViewer(load: () => _loadVerifiedBytes(repo))));
+        }
+      } else if (mounted) {
+        showMessage(c, 'This document type cannot be previewed in the app.');
+      }
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
-  Widget build(BuildContext c) => TextButton.icon(
-      onPressed: busy
-          ? null
-          : () async {
-              setState(() => busy = true);
-              try {
-                final repo = c.read<DoctorCubit>().repo;
-                final mime = widget.mimeType?.toLowerCase();
-                if (mime == 'image/jpeg' || mime == 'image/png') {
-                  if (c.mounted) {
-                    await Navigator.push(
-                        c,
-                        MaterialPageRoute(
-                            builder: (_) => ClinicalImageViewer(
-                                load: () => _loadVerifiedBytes(repo))));
-                  }
-                } else if (mime == 'application/pdf') {
-                  if (c.mounted) {
-                    await Navigator.push(
-                        c,
-                        MaterialPageRoute(
-                            builder: (_) => ClinicalPdfViewer(
-                                load: () => _loadVerifiedBytes(repo))));
-                  }
-                } else if (mounted) {
-                  showMessage(
-                      c, 'This document type cannot be previewed in the app.');
-                }
-              } catch (e) {
-                if (mounted) showError(context, e);
-              } finally {
-                if (mounted) setState(() => busy = false);
-              }
-            },
-      icon: const Icon(Icons.open_in_new),
-      label: Text(busy ? 'Opening…' : 'Open authorized document'));
+  Widget build(BuildContext c) {
+    final mime = widget.mimeType?.toLowerCase() ?? '';
+    final kind = mime == 'application/pdf'
+        ? 'PDF'
+        : mime.startsWith('image/')
+            ? 'Photo'
+            : 'File';
+    return Semantics(
+        button: true,
+        child: Material(
+            color: c.glass.capsule,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: c.glass.capsuleLine)),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+                onTap: busy ? null : () => _open(c),
+                child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(children: [
+                      GlassIconTile(widget.icon, color: c.care.primaryInk),
+                      const SizedBox(width: 12),
+                      Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                            Text(widget.title,
+                                style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: c.care.navy)),
+                            const SizedBox(height: 2),
+                            Text(busy ? 'Opening…' : '$kind • Tap to open',
+                                style: TextStyle(
+                                    fontSize: 12.5, color: c.care.slate)),
+                          ])),
+                      const SizedBox(width: 8),
+                      Icon(Icons.open_in_new,
+                          size: 20, color: c.care.primaryInk),
+                    ])))));
+  }
 }

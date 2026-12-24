@@ -3,6 +3,8 @@ package app.afyamkononi.doctor
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import android.app.ActivityManager
+import android.content.Context
 import android.os.Build
 import android.os.Bundle
 
@@ -21,6 +23,19 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         DeviceProof.register(flutterEngine, this)
         BatteryOptimization.register(flutterEngine, this)
+        // Weak phones get no decorative motion or blur (lib/core/device/light_mode.dart).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hellodoctor/device_class")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "lowMemory") { result.notImplemented() }
+                else {
+                    try {
+                        val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                        val memory = ActivityManager.MemoryInfo()
+                        manager.getMemoryInfo(memory)
+                        result.success(manager.isLowRamDevice || memory.totalMem < 3L * 1024 * 1024 * 1024)
+                    } catch (_: Exception) { result.success(false) }
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hellodoctor/build_metadata")
             .setMethodCallHandler { call, result ->
                 if (call.method != "get") { result.notImplemented() }

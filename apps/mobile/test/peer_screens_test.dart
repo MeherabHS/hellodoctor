@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -6,12 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
+import 'package:hellodoctor_mobile/core/widgets/motion.dart';
 import 'package:hellodoctor_mobile/features/auth/auth_cubit.dart';
 import 'package:hellodoctor_mobile/features/auth/welcome_pages.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_models.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_repository.dart';
 import 'package:hellodoctor_mobile/features/peer/peer_pages.dart';
 import 'package:hellodoctor_mobile/features/peer/peer_repository.dart';
+import 'hold.dart';
 
 class _MemoryStore implements TokenStore {
   final values = <String, String>{};
@@ -260,6 +263,17 @@ class _FakeRepo extends PeerRepository {
       ];
 }
 
+/// Holds the request list back until [gate] is completed.
+class _SlowRepo extends _FakeRepo {
+  Completer<void>? gate;
+  @override
+  Future<List<PeerInboxItem>> requests({String? status}) async {
+    final answer = [...items];
+    await gate?.future;
+    return answer;
+  }
+}
+
 class _FakeNotifications extends NotificationRepository {
   _FakeNotifications(this.items)
       : super(ApiClient(dio: Dio()), deviceIdStore: _MemoryStore());
@@ -428,6 +442,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const ValueKey('mark-complete')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('mark-complete')));
+    await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(repo.decisions, ['accept:r1', 'complete:r1']);
   });
@@ -484,6 +499,7 @@ void main() {
     expect(find.text(reason), findsOneWidget);
     expect(repo.referrals, isEmpty);
     await tester.tap(find.byKey(const ValueKey('referral-send')));
+    await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(repo.referrals, ['c3:d1:$reason']);
     expect(find.byKey(const ValueKey('peer-referred')), findsOneWidget);
@@ -750,6 +766,138 @@ void main() {
     final signOut = find.byKey(const ValueKey('peer-sign-out'));
     await tester.scrollUntilVisible(signOut, 200, scrollable: scroller);
     expect(signOut, findsOneWidget);
+  });
+
+  // Motion (product owner, 2026-12-24): at rest every screen is as before.
+  for (final still in [false, true]) {
+    testWidgets(
+        'requests: closing the banner leaves no gap'
+        '${still ? ' (animations off)' : ''}', (tester) async {
+      _phone(tester);
+      await tester.pumpWidget(MaterialApp(
+          builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: still),
+              child: child!),
+          home: Scaffold(
+              body: PeerRequestsTab(
+                  repo: _FakeRepo(), onSetAvailability: () {}))));
+      await tester.pumpAndSettle();
+      double gap() =>
+          tester.getTopLeft(find.byKey(const ValueKey('peer-request-r1'))).dy -
+          tester
+              .getBottomLeft(find.byKey(const ValueKey('peer-pill-Pending')))
+              .dy;
+      final close = find.byKey(const ValueKey('peer-requests-banner-close'));
+      expect(gap(), greaterThan(60));
+      await tester.tap(close);
+      await tester.pump();
+      expect(close, findsNothing, reason: 'its text goes at once');
+      await tester.pumpAndSettle();
+      expect(gap(), moreOrLessEquals(14));
+    });
+  }
+
+  testWidgets('requests: typing in the search does not replay the entrance',
+      (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(_host(Scaffold(
+        body: PeerRequestsTab(repo: _FakeRepo(), onSetAvailability: () {}))));
+    await tester.pumpAndSettle();
+    double shown() => tester
+        .widget<FadeTransition>(find
+            .ancestor(
+                of: find.text('Amina M.'),
+                matching: find.byType(FadeTransition))
+            .first)
+        .opacity
+        .value;
+    await tester.tap(find.byKey(const ValueKey('peer-requests-search')));
+    await tester.pump();
+    expect(shown(), 1);
+    await tester.enterText(
+        find.byKey(const ValueKey('peer-requests-query')), 'amina');
+    await tester.pump();
+    expect(shown(), 1);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('peer-pill-All Requests')));
+    await tester.pump();
+    expect(shown(), lessThan(1), reason: 'another tab comes in as new');
+    await tester.pumpAndSettle();
+    expect(shown(), 1);
+  });
+
+  testWidgets(
+      'requests: placeholders on the first load; an answered request is not '
+      'left on screen while the list reloads', (tester) async {
+    _phone(tester);
+    final repo = _SlowRepo()..gate = Completer<void>();
+    await tester.pumpWidget(_host(
+        Scaffold(body: PeerRequestsTab(repo: repo, onSetAvailability: () {}))));
+    await tester.pump();
+    expect(find.byType(Skeleton), findsOneWidget);
+    repo.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(Skeleton), findsNothing);
+
+    repo.gate = Completer<void>();
+    await tester.tap(find.byKey(const ValueKey('accept-r1')));
+    await tester.pump();
+    await tester.pump();
+    expect(repo.decisions, ['accept:r1']);
+    expect(find.byKey(const ValueKey('accept-r1')), findsNothing);
+    expect(find.byType(Skeleton), findsNothing);
+    expect(find.byType(SuccessTick), findsOneWidget);
+    repo.gate!.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('home: the counts stay while they are refreshed, then change',
+      (tester) async {
+    _phone(tester);
+    final repo = _SlowRepo();
+    await tester.pumpWidget(_app(repo));
+    await tester.pumpAndSettle();
+    Finder pending(String count) => find.descendant(
+        of: find.byKey(const ValueKey('peer-kpi-1')),
+        matching: find.text(count));
+    expect(pending('1'), findsOneWidget);
+    repo.items.add(_item('r3', 'PENDING'));
+    repo.gate = Completer<void>();
+    unawaited(tester
+        .state<RefreshIndicatorState>(find.byType(RefreshIndicator))
+        .show());
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(pending('1'), findsOneWidget);
+    repo.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(pending('2'), findsOneWidget);
+    expect(pending('1'), findsNothing);
+  });
+
+  testWidgets('chat: only a message that comes in while it is open slides in',
+      (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(_host(PeerChatPage(
+        repo: _FakeRepo(),
+        chatId: 'c2',
+        requestId: 'r2',
+        name: 'Neema K.',
+        status: 'ACCEPTED')));
+    await tester.pumpAndSettle();
+    Finder entrance(String id) => find.ancestor(
+        of: find.byKey(ValueKey('peer-message-$id')),
+        matching: find.byType(Appear));
+    expect(entrance('m1'), findsNothing);
+    expect(entrance('m2'), findsNothing);
+    await tester.enterText(
+        find.byKey(const ValueKey('peer-message-input')), 'See you then');
+    await tester.tap(find.byKey(const ValueKey('peer-send')));
+    await tester.pumpAndSettle();
+    expect(entrance('m3'), findsOneWidget);
+    expect(entrance('m2'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('sign-up shows the three peer documents and requires agreement',

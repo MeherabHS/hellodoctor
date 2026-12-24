@@ -1,5 +1,5 @@
-// Renders the Smart Rx screens with the real fonts, for comparing against
-// docs/design/doctor-ui/smart-rx-dispatch-flow.png. Skipped unless asked:
+// Renders the Prescriptions screens (redesigned 2026-12-24) with the real
+// fonts, to look at. Skipped unless asked:
 //   RX_SHOTS=<output folder> flutter test test/smart_rx_screenshots_test.dart
 import 'dart:async';
 import 'dart:io';
@@ -120,7 +120,7 @@ void main() {
               ],
               child: MaterialApp(
                   debugShowCheckedModeBanner: false,
-                  theme: DoctorTokens.theme(),
+                  theme: DoctorTokens.doctorTheme(),
                   home: page))));
       for (var i = 0; i < 8; i++) {
         await tester.pump(const Duration(milliseconds: 100));
@@ -138,7 +138,6 @@ void main() {
 
     // 2b. Page strip in every state.
     await show(Scaffold(
-        backgroundColor: DoctorTokens.bg,
         body: Padding(
             padding: const EdgeInsets.fromLTRB(18, 60, 18, 18),
             child: rxPageSlotsPreview(

@@ -8,8 +8,17 @@ import { Avatar, Badge, PageHeader, State, Stat } from './Common';
 import { Icon } from './Icons';
 import { date, time } from './Queue';
 
-const presets = [['Hydration & ORS', 'Oral hydration with ORS + Paracetamol 500mg (max 4/day). Avoid antibiotics without blood test.'], ['Fasting lab test', 'Fasting blood glucose & HbA1c test recommended at a verified lab. Cut refined sugars.'], ['Child care', 'Keep room humidified and provide warm fluids. If symptoms worsen, please visit hospital.']];
+const presets = [['How PrEP works', 'PrEP is medicine that people who do not have HIV take to prevent it. It works very well when taken as prescribed. Protection takes several days of daily tablets to build up, so use condoms until your clinic says you are covered. You need an HIV test before starting and regular tests, usually every 3 months, while using it. PrEP does not prevent other STIs or pregnancy, so condoms still help. A clinic can help you choose the option that suits you.'], ['Daily PrEP safety', 'Daily oral PrEP is safe for most people. Some feel mild nausea, headache or tiredness in the first weeks, and this usually passes. A clinician checks your health, including your kidneys when needed, before and during use. Please talk to a provider before you stop or restart PrEP.'], ['HIV testing', 'A test is the only way to know your HIV status. If you may have been exposed in the last 72 hours, go to a clinic now and ask for PEP, which can prevent HIV. For an earlier exposure, test now and again after 3 months, because a very recent infection may not show yet. If you have ongoing risk, test every 3 months; otherwise test once a year. Testing is private, and support is available whatever the result.'], ['PEP within 72 hours', 'If you think you were exposed to HIV in the last 72 hours, go to a clinic or hospital now and ask for PEP. It works best when started as soon as possible and is taken every day for 28 days. You will need an HIV test before and after. If you may be exposed often, ask about PrEP.'], ['Undetectable (U=U)', 'A person with HIV who takes ART as prescribed and keeps an undetectable viral load does not pass HIV to their sexual partners. This is called U=U: undetectable equals untransmittable. Regular viral load tests show whether treatment is working. Please do not stop ART without talking to your clinic.'], ['Missed a dose', 'If you miss a dose, take it as soon as you remember, unless it is almost time for the next one. Do not take a double dose. A daily alarm or the reminders in this app can help. If you often miss doses, or have missed several days, call or visit your clinic the same day, so that you can continue safely without a longer gap.'], ['Condoms and STIs', 'Condoms used correctly every time lower the risk of HIV, many other STIs and pregnancy. Sores, unusual discharge or pain when passing urine need a check at a clinic, for you and your partner. Many STIs show no signs, so regular checks matter.']];
 type Filter = 'all' | 'open' | 'answered';
+const maxAnswer = 4000;
+
+// The doctor's own words are never replaced: a suggestion goes under them, and only when all of it fits.
+function withPreset(answer: string, preset: string) {
+  const typed = answer.trimEnd();
+  if (typed.includes(preset)) return answer;
+  const next = !typed || presets.some(([, text]) => text === typed) ? preset : `${typed}\n\n${preset}`;
+  return next.length > maxAnswer ? answer : next;
+}
 
 export function Qna({ profile, onChanged }: { profile: Profile; onChanged: () => void }) {
   const questions = useResource<Question[]>('doctor/qna/questions?status=ALL&limit=100&offset=0');
@@ -64,8 +73,8 @@ function AnswerPanel({ question: q, profile, onClose, onAnswered }: { question: 
         : done ? <div className="am-success" role="status"><span className="am-success-mark"><Icon name="check" size={34} stroke={2.6}/></span><strong className="am-strong">Answer published</strong><p className="am-muted">Thank you for supporting community health.</p></div>
         : <>
           <div className="am-person"><Avatar name={profile.full_name} size="sm"/><div><strong>{profile.full_name}</strong><span>Your answer will show your name</span></div></div>
-          <div><span className="am-label">Quick start</span><div className="am-row" style={{ marginTop: 6, gap: 6 }}>{presets.map(([label, value]) => <button key={label} className="am-btn soft sm" disabled={busy} onClick={() => setAnswer(value)}>{label}</button>)}</div></div>
-          <label className="am-field"><span>Your answer</span><textarea id={`answer-${q.id}`} className="am-textarea" rows={7} maxLength={4000} value={answer} disabled={busy} onChange={e => setAnswer(e.target.value)} placeholder="Write clear, general guidance. Advise seeing a clinician when needed."/><small>{answer.length}/4000 · Do not ask for or include personal details.</small></label>
+          <div><span className="am-label">Quick start</span><div className="am-row" style={{ marginTop: 6, gap: 6 }}>{presets.map(([label, value]) => <button key={label} className="am-btn soft sm" disabled={busy} onClick={() => setAnswer(current => withPreset(current, value))}>{label}</button>)}</div></div>
+          <label className="am-field"><span>Your answer</span><textarea id={`answer-${q.id}`} className="am-textarea" rows={7} maxLength={maxAnswer} value={answer} disabled={busy} onChange={e => setAnswer(e.target.value)} placeholder="Write clear, general guidance. Advise seeing a clinician when needed."/><small>{answer.length}/{maxAnswer} · Do not ask for or include personal details.</small></label>
           <State error={error}/>
           <div className="am-row end"><button className="am-btn ghost" onClick={onClose} disabled={busy}>Cancel</button><button className="am-btn primary" disabled={busy || !answer.trim()} onClick={() => void publish()}><Icon name="send" size={16}/>{busy ? 'Publishing…' : 'Publish answer'}</button></div>
         </>}
