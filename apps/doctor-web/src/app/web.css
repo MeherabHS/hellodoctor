@@ -19,11 +19,12 @@
 
   --am-ink: #13302a;
   --am-text: #2c4741;
-  --am-muted: #607570;
-  --am-faint: #94a7a2;
+  /* Both read at 4.5:1 or better on the page and on cards. */
+  --am-muted: #4f645e;
+  --am-faint: #5d716c;
 
-  --am-bg: #f3f7f5;
-  --am-card: #ffffff;
+  --am-bg: #eaf2ee;
+  --am-card: rgba(255, 255, 255, .84);
   --am-line: #e2ebe7;
   --am-line-soft: #edf3f0;
   --am-head: #f7faf9;
@@ -205,9 +206,18 @@ img { max-width: 100%; }
   background: linear-gradient(120deg, #0d6b4f 0%, #0e8a5f 48%, #2a9d8f 100%);
   box-shadow: 0 12px 30px rgba(14, 138, 95, .22);
 }
-.am-hero::before, .am-hero::after { content: ''; position: absolute; border-radius: 50%; background: rgba(255,255,255,.08); pointer-events: none; }
-.am-hero::before { width: 320px; height: 320px; right: -80px; top: -150px; }
-.am-hero::after { width: 200px; height: 200px; right: 160px; bottom: -130px; }
+/* The apps' Kenyan beadwork ring (public/brand/kenyan-ring.svg), coloured by the background. */
+.am-hero::before, .am-hero::after, .am-main::before, .am-main::after, .am-sidebar::after, .am-stage::before {
+  content: ''; position: absolute; aspect-ratio: 1; pointer-events: none;
+  -webkit-mask: url(/brand/kenyan-ring.svg) center / contain no-repeat; mask: url(/brand/kenyan-ring.svg) center / contain no-repeat;
+}
+.am-hero::before { width: 420px; right: -110px; top: -190px; background: rgba(255,255,255,.17); }
+.am-hero::after { width: 260px; right: 230px; bottom: -190px; background: rgba(255,255,255,.10); }
+.am-main::before { position: fixed; z-index: 0; width: 620px; right: -230px; top: -150px; background: rgba(14,138,95,.10); }
+.am-main::after { position: fixed; z-index: 0; width: 520px; left: calc(var(--am-sidebar-w) - 200px); bottom: -220px; background: rgba(14,138,95,.08); }
+.am-sidebar::after { width: 300px; left: -120px; bottom: -110px; background: rgba(255,255,255,.055); }
+.am-stage::before { width: 640px; right: -240px; bottom: -240px; background: rgba(255,255,255,.05); }
+.am-content { position: relative; z-index: 1; }
 .am-hero h1 { color: #fff; font-size: 26px; font-weight: 800; }
 .am-hero p { color: rgba(255,255,255,.85); margin-top: 6px; }
 .am-hero .am-hero-meta { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; position: relative; z-index: 1; }
@@ -481,7 +491,22 @@ progress.am-meter { width: 100%; height: 8px; accent-color: var(--am-green); }
 .am-notice:last-child { border-bottom: 0; }
 .am-notice .am-notice-dot { width: 9px; height: 9px; margin-top: 6px; border-radius: 50%; background: transparent; flex-shrink: 0; }
 .am-notice.unread .am-notice-dot { background: var(--am-green); box-shadow: 0 0 0 3px var(--am-green-soft); }
-.am-toast { position: fixed; right: 24px; bottom: 24px; z-index: 130; width: min(380px, calc(100% - 32px)); padding: 18px; border-radius: 18px; background: #fff; border: 1px solid var(--am-line); box-shadow: var(--am-shadow-lift); animation: rise .2s ease; }
+.am-ready {
+  position: sticky; top: calc(var(--am-topbar-h) + 10px); z-index: 20; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 10px 12px 10px 14px; border-radius: 16px; background: #f0faf5; border: 1px solid var(--am-green-line); box-shadow: var(--am-shadow); animation: rise .2s ease;
+}
+.am-ready .am-stat-icon { width: 38px; height: 38px; border-radius: 12px; }
+.am-ready p { min-width: 180px; }
+.am-ready p strong, .am-ready p span { display: block; line-height: 1.35; }
+.am-ready p span { font-size: 12.5px; }
+.am-due { border-color: #f0dcae; }
+/* Cards arrive one after another when a page opens. */
+.am-arrive > * { animation: arrive .32s cubic-bezier(.2, .7, .3, 1) backwards; }
+.am-arrive > :nth-child(2) { animation-delay: .05s; }
+.am-arrive > :nth-child(3) { animation-delay: .1s; }
+.am-arrive > :nth-child(n+4) { animation-delay: .15s; }
+@keyframes arrive { from { opacity: 0; transform: translateY(12px); } }
+@media (prefers-reduced-motion: reduce) { .am-arrive > *, .am-ready { animation: none; } }
 
 /* ---------- Responsive ---------- */
 @media (max-width: 1280px) {
@@ -508,6 +533,9 @@ progress.am-meter { width: 100%; height: 8px; accent-color: var(--am-green); }
   .am-form-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
+  /* Name on the first line, badges and the button under it (names were cut to one letter). */
+  .am-list-row .am-time + .am-person { flex: 1 0 calc(100% - 100px); }
+  .am-ready p { flex: 1 0 calc(100% - 100px); }
   .am-grid.stats, .am-grid.three { grid-template-columns: minmax(0, 1fr); }
   /* Only the crowded top bar drops its search; page searches stay (bug audit D8). */
   .am-topbar .am-search { display: none; }

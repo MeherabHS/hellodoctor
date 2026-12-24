@@ -44,7 +44,7 @@ export function Qna({ profile, onChanged }: { profile: Profile; onChanged: () =>
       <Stat icon="checkCircle" label="Answered" value={n(answered.length)} sub="Published to the community"/>
       <Stat icon="help" tone="teal" label="All questions" value={n(all.length)}/>
     </div>
-    <div className={selected ? 'am-grid main-side' : 'am-stack'} style={{ alignItems: 'start' }}>
+    <div className={selected ? 'am-grid main-side align-start' : 'am-stack'}>
       <section className="am-card">
         <div className="am-card-head">
           <div className="am-tabs" aria-label="Question filter">{([['open', 'Awaiting answer', open.length], ['answered', 'Answered', answered.length], ['all', 'All', all.length]] as [Filter, string, number][]).map(([value, label, count]) => <button key={value} className="am-tab" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}<span className="am-tab-count">{count}</span></button>)}</div>

@@ -72,11 +72,11 @@ export function Summary({ appointment: a, history, documents, complete, action, 
 }
 
 const outcomes: [string, string, string][] = [
-  ['COMPLETED_WITH_RX', 'Completed with prescription', 'A prescription has been, or will be, uploaded.'],
+  ['COMPLETED_WITH_RX', 'Completed with prescription', 'Only after you have sent the prescription pages.'],
   ['COMPLETED_NO_RX', 'Completed without prescription', 'Advice given; no medicine prescribed.'],
   // No referral or escalation outcomes (product owner, 2026-11-24).
 ];
-export function Completion({ appointment: a, onCompleted, onClose, onView }: { appointment: Appointment; onCompleted: () => void; onClose: () => void; onView: () => void }) {
+export function Completion({ appointment: a, onCompleted, onClose, onView, onPrescribe }: { appointment: Appointment; onCompleted: () => void; onClose: () => void; onView: () => void; onPrescribe: () => void }) {
   const [outcome, setOutcome] = useState('COMPLETED_WITH_RX'); const [reason, setReason] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [confirmed, setConfirmed] = useState(false);
   const key = useRef(crypto.randomUUID()); const submitted = useRef(false); const previous = useRef('');
   async function submit(e: React.FormEvent) { e.preventDefault(); if (submitted.current) return; submitted.current = true; setBusy(true); setError(''); const body = outcome === 'COMPLETED_NO_RX' ? { reason } : { outcome }; const serialized = JSON.stringify(body); if (previous.current && previous.current !== serialized) key.current = crypto.randomUUID(); previous.current = serialized; try { await post(`consultations/${a.id}/${outcome === 'COMPLETED_NO_RX' ? 'complete-no-rx' : 'complete'}`, body, key.current); setConfirmed(true); onCompleted(); } catch (e) { setError(errorText(e)); } finally { submitted.current = false; setBusy(false); } }
@@ -95,6 +95,7 @@ export function Completion({ appointment: a, onCompleted, onClose, onView }: { a
         <span className="am-grow"><strong className="am-strong" style={{ display: 'block' }}>{label}</strong><span className="am-faint">{help}</span></span>
       </label>)}
     </fieldset>
+    {outcome === 'COMPLETED_WITH_RX' && <div className="am-callout"><Icon name="rx"/><span className="am-grow">Not sent it yet? Send the pages first, then complete.</span><button type="button" className="am-btn soft sm" disabled={busy} onClick={onPrescribe}>Send prescription</button></div>}
     {outcome === 'COMPLETED_NO_RX' && <label className="am-field"><span>Why no prescription?</span><textarea className="am-textarea" required maxLength={1000} rows={3} value={reason} disabled={busy} placeholder="For example: advice and follow-up only" onChange={e => setReason(e.target.value)}/></label>}
     <State error={error}/>
     <div className="am-row end"><button type="button" className="am-btn ghost" onClick={onClose} disabled={busy}>Cancel</button><button className="am-btn primary" type="submit" disabled={busy || (outcome === 'COMPLETED_NO_RX' && !reason.trim())}><Icon name="check" size={16}/>{busy ? 'Completing…' : 'Complete consultation'}</button></div>

@@ -137,16 +137,17 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
     <Shell profile={profile} photo={photo} page={page} go={go} navOpen={navOpen} setNavOpen={setNavOpen} search={search} onSearch={value => { setSearch(value); if (!['appointments', 'patients', 'consultation-history'].includes(page)) go('appointments'); }}
       duty={duty} onDuty={() => void toggleDuty()} unread={unread.data?.unread_count} onNotifications={() => setDialog('notifications')} onProfile={openProfile} onSettings={openSettings} onLogout={() => void logout()}
       liveCount={liveQueue.length} openQuestions={openQuestions.data?.length} offline={offline}>
-      <div key={`${page}-${revision}`} className="am-stack" style={{ gap: 22 }}>{view}</div>
+      {/* The dashboard and the list already lead with their own Start button. */}
+      {ready && !['telehealth', 'chat', 'dashboard', 'appointments'].includes(page) && <ReadyToast appointment={ready} onStart={() => action(consultationAction(ready)!, ready)} onDetails={() => action('summary', ready)}/>}
+      <div key={`${page}-${revision}`} className="am-stack am-arrive" style={{ gap: 22 }}>{view}</div>
       {pagedList && <div className="am-row" style={{ justifyContent: 'center' }}><button className="am-btn ghost" disabled={queue.moreBusy} onClick={() => void queue.loadMore()}>{queue.moreBusy ? 'Loading consultations…' : 'Load more consultations'}</button></div>}
     </Shell>
-    {ready && page !== 'telehealth' && page !== 'chat' && !dialog && <ReadyToast appointment={ready} onStart={() => action(consultationAction(ready)!, ready)} onDetails={() => action('summary', ready)}/>}
     {dialog === 'notifications' && <Drawer title="Notifications" subtitle="Updates about your consultations and account" onClose={close}><Notifications onChanged={() => void unread.refresh()} onOpen={openNotice}/></Drawer>}
     {dialog === 'summary' && chosen && <Drawer title={titles.summary} subtitle={chosen.appointment_number} onClose={close}><Summary appointment={chosen} history={() => setDialog('history')} documents={() => setDialog('documents')} complete={startCompletion} action={action} onDocument={showDocument}/></Drawer>}
     {dialog === 'history' && chosen && <Drawer title={titles.history} subtitle={`${chosen.patient_display_name} · access tied to ${chosen.appointment_number}`} onClose={close}><History appointment={chosen} onDocument={showDocument}/></Drawer>}
     {dialog === 'documents' && chosen && <Drawer title={titles.documents} subtitle={`${chosen.patient_display_name} · ${chosen.appointment_number}`} onClose={close}><Documents appointment={chosen} onDocument={showDocument}/></Drawer>}
     {dialog && !['notifications', 'summary', 'history', 'documents'].includes(dialog) && <Modal title={titles[dialog]} onClose={close} bare={dialog === 'completion'}>
-      {dialog === 'completion' && completing && <Completion key={completing.id} appointment={completing} onCompleted={() => { const id = completing.id; setCompletedIds(ids => ids.includes(id) ? ids : [...ids, id]); void queue.refresh(); }} onClose={close} onView={() => { setActive(completing); setDialog('summary'); }}/>}
+      {dialog === 'completion' && completing && <Completion key={completing.id} appointment={completing} onCompleted={() => { const id = completing.id; setCompletedIds(ids => ids.includes(id) ? ids : [...ids, id]); void queue.refresh(); }} onClose={close} onPrescribe={() => action('rx', completing)} onView={() => { setActive(completing); setDialog('summary'); }}/>}
       {dialog === 'slot' && <SlotForm onClose={close} onCreated={date => { setScheduleDate(date); if (page !== 'schedule') window.history.pushState({ doctorWebPage: 'schedule' }, '', '/'); setPage('schedule'); setRevision(r => r + 1); void queue.refresh(); }}/>}
       {dialog === 'gap' && <div className="am-callout blue"><Icon name="info"/><p>{gapMessage}</p></div>}
     </Modal>}

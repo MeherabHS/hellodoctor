@@ -22,6 +22,7 @@ export function Shell({ profile, photo, page, go, navOpen, setNavOpen, search, o
       { page: 'appointments', label: 'Appointments', icon: 'calendar', count: liveCount || undefined },
       { page: 'schedule', label: 'Schedule & Slots', icon: 'calendarPlus' },
       { page: 'telehealth', label: 'Consultation Room', icon: 'video' },
+      { page: 'rx', label: 'Prescriptions', icon: 'rx' },
       { page: 'consultation-history', label: 'Consultation History', icon: 'history' },
     ] },
     { label: 'Patient care', items: [
@@ -46,7 +47,6 @@ export function Shell({ profile, photo, page, go, navOpen, setNavOpen, search, o
     return () => { document.removeEventListener('keydown', key); previous?.focus(); };
   }, [navOpen, setNavOpen]);
   const verified = isProfessionallyVerified(profile);
-  const selected = page === 'rx' ? 'telehealth' : page;
   return <div className={`am-shell${navOpen ? ' nav-open' : ''}`}>
     <aside ref={sidebar} id="doctorWebSidebar" className="am-sidebar" aria-label="Doctor navigation">
       <div className="am-brand"><span className="am-brand-mark"><img src="/brand/afya_logo.png" alt=""/></span><span><span className="am-brand-name">AfyaMkononi</span><br/><span className="am-brand-sub">Doctor Portal</span></span></div>
@@ -57,7 +57,7 @@ export function Shell({ profile, photo, page, go, navOpen, setNavOpen, search, o
       <nav aria-label="Primary">
         {groups.filter(g => g.items.length).map(group => <div key={group.label}>
           <div className="am-nav-label">{group.label}</div>
-          {group.items.map(item => <button key={item.page} className="am-nav-item" data-page={item.page} aria-current={selected === item.page ? 'page' : undefined} onClick={() => go(item.page)}>
+          {group.items.map(item => <button key={item.page} className="am-nav-item" data-page={item.page} aria-current={page === item.page ? 'page' : undefined} onClick={() => go(item.page)}>
             <Icon name={item.icon} size={19}/><span>{item.label}</span>{item.count ? <span className="am-nav-count" aria-label={`${item.count} items`}>{item.count > 99 ? '99+' : item.count}</span> : null}
           </button>)}
         </div>)}

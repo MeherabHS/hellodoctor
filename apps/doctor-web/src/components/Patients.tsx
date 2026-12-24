@@ -8,7 +8,7 @@ import { Icon } from './Icons';
 import { ModalityBadge } from './Dashboard';
 import { ClinicalAction, QueueState, date, time } from './Queue';
 
-type PatientRow = { id: string; name: string; latest: Appointment; visits: Appointment[]; next?: Appointment; historyContext?: Appointment };
+type PatientRow = { id: string; name: string; latest: Appointment; visits: Appointment[]; held: Appointment[]; next?: Appointment; historyContext?: Appointment };
 /** Only patients this doctor has consulted, grouped from the doctor's own appointment list.
  * No medical conditions, allergies or cohorts: none are exposed to doctors. */
 function group(appointments: Appointment[], now: number): PatientRow[] {
@@ -17,7 +17,9 @@ function group(appointments: Appointment[], now: number): PatientRow[] {
   return [...map.entries()].map(([id, list]) => {
     const visits = list.slice().sort((x, y) => Date.parse(y.start_time) - Date.parse(x.start_time));
     const next = visits.filter(a => ['CONFIRMED', 'WAITING', 'IN_CONSULTATION'].includes(a.status) && Date.parse(a.end_time) > now).pop();
-    return { id, name: visits[0].patient_display_name, latest: visits[0], visits, next, historyContext: visits.find(a => a.history_access_active) };
+    // A booking still to come is "Next", not a visit or a last consultation.
+    const held = visits.filter(a => Date.parse(a.start_time) <= now);
+    return { id, name: visits[0].patient_display_name, latest: visits[0], visits, held, next, historyContext: visits.find(a => a.history_access_active) };
   }).sort((x, y) => Date.parse(y.latest.start_time) - Date.parse(x.latest.start_time));
 }
 
@@ -34,16 +36,16 @@ export function Patients({ queue, action, search }: { queue: QueueState; action:
   return <>
     <PageHeader title="My patients" subtitle="People you have consulted. Clinical history opens only while a consultation with them is active."/>
     <div className="am-callout blue"><Icon name="shield"/><span>For patient privacy, this list shows only patients from your own appointments. Clinical records stay tied to each consultation&apos;s access window.</span></div>
-    <div className={selected ? 'am-grid main-side' : 'am-stack'} style={{ alignItems: 'start' }}>
+    <div className={selected ? 'am-grid main-side align-start' : 'am-stack'}>
       <section className="am-card">
         <div className="am-card-head"><h2><Icon name="users"/>{patients.length} patient{patients.length === 1 ? '' : 's'}{queue.hasMore ? '+' : ''}</h2><label className="am-search" style={{ width: 300, maxWidth: '100%' }}><Icon name="search" size={16}/><span className="am-sr">Search patients</span><input value={query} placeholder="Search by name or appointment no." onChange={e => setQuery(e.target.value)}/></label></div>
         <State loading={queue.loading && !queue.data.length} error={queue.error} retry={() => void queue.refresh()} empty={!queue.loading && !queue.error && !rows.length ? (term ? 'No matching patients' : 'No patients yet') : undefined} icon="users" hint={term ? undefined : 'Patients appear here after they book a consultation with you.'}/>
         {rows.length > 0 && <div className="am-table-wrap"><table className="am-table">
           <thead><tr><th>Patient</th><th>Visits</th><th>Last consultation</th><th>Next</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
-          <tbody>{rows.map(p => { const st = appointmentStatus(p.latest); return <tr key={p.id} aria-selected={selectedId === p.id} style={{ cursor: 'pointer' }} onClick={() => setSelectedId(p.id)}>
+          <tbody>{rows.map(p => { const last = p.held[0], st = last && appointmentStatus(last); return <tr key={p.id} aria-selected={selectedId === p.id} style={{ cursor: 'pointer' }} onClick={() => setSelectedId(p.id)}>
             <td><div className="am-person"><Avatar name={p.name}/><div style={{ minWidth: 0 }}><strong>{p.name}</strong><span>{demographics(p.latest) || 'Patient'}</span></div></div></td>
-            <td><strong className="am-strong">{p.visits.length}</strong></td>
-            <td className="nowrap"><span className="am-strong">{date(p.latest.start_time)}</span><div><Badge tone={st.tone}>{st.label}</Badge></div></td>
+            <td><strong className="am-strong">{p.held.length}</strong></td>
+            <td className="nowrap">{last && st ? <div className="am-row" style={{ gap: 8, flexWrap: 'nowrap' }}><span className="am-strong">{date(last.start_time)}</span><Badge tone={st.tone}>{st.label}</Badge></div> : <span className="am-faint">First visit</span>}</td>
             <td>{p.next ? <><span className="am-strong">{date(p.next.start_time)}</span><div className="am-faint">{time(p.next.start_time)}</div></> : <span className="am-faint">—</span>}</td>
             <td><div className="am-row end" style={{ flexWrap: 'nowrap' }}>
               <button className="am-btn ghost sm" disabled={!p.historyContext} title={p.historyContext ? 'Open patient history' : 'History opens during an active consultation'} onClick={e => { e.stopPropagation(); if (p.historyContext) action('history', p.historyContext); }}><Icon name="history" size={15}/>History</button>
