@@ -45,6 +45,9 @@ class Story(unittest.TestCase):
         self.assertIn(code, status, f'{method} {path}: {code} {data}')
         return data
 
+    def test_a_complaint_gets_a_reference(self):
+        self.assertRegex(self.ok('patient', 'POST', '/grievances', {'target': 'APP'})['grievance_number'], r'^GRV-\d{8}-\d{8}$')
+
     def test_every_screen_has_something_to_show(self):
         for who, paths in {
             'patient': ['/patients/me', '/patients/me/profiles', '/patients/me/appointments?status=upcoming', '/patients/me/appointments?status=past',

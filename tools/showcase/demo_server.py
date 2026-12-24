@@ -590,6 +590,11 @@ def dependent(w, me, q, body, id_):
     return d
 
 
+@route('POST', '/grievances')
+def complaint(w, me, q, body):
+    return Reply({'id': uid(f'complaint/{time.time_ns()}'), 'grievance_number': f'GRV-{now().astimezone(KENYA):%Y%m%d}-00000001', 'status': 'OPEN'}, 201)
+
+
 @route('GET', '/config/app-version')
 def app_version(w, me, q, body):
     return {'doctor_app_min_build': 0}
