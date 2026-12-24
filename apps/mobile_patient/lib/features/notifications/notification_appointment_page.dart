@@ -72,19 +72,23 @@ class _AppointmentState extends State<NotificationAppointmentPage> {
                         ])));
               }
               final data = snapshot.data!;
-              return ListView(padding: const EdgeInsets.all(24), children: [
-                Text(l10n.appointmentReference,
-                    style: Theme.of(context).textTheme.labelLarge),
-                const SizedBox(height: 8),
-                Text(data['appointment_number']?.toString() ?? '',
-                    style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 24),
-                Text(
-                    data['lapsed'] == true
-                        ? l10n.apptStatusLapsed
-                        : statuses[data['status']] ?? l10n.appointmentTitle,
-                    style: Theme.of(context).textTheme.titleMedium),
-              ]);
+              return ListView(
+// Clear of Android's own buttons.
+                  padding: EdgeInsets.fromLTRB(
+                      24, 24, 24, 24 + MediaQuery.paddingOf(context).bottom),
+                  children: [
+                    Text(l10n.appointmentReference,
+                        style: Theme.of(context).textTheme.labelLarge),
+                    const SizedBox(height: 8),
+                    Text(data['appointment_number']?.toString() ?? '',
+                        style: Theme.of(context).textTheme.titleLarge),
+                    const SizedBox(height: 24),
+                    Text(
+                        data['lapsed'] == true
+                            ? l10n.apptStatusLapsed
+                            : statuses[data['status']] ?? l10n.appointmentTitle,
+                        style: Theme.of(context).textTheme.titleMedium),
+                  ]);
             }));
   }
 }

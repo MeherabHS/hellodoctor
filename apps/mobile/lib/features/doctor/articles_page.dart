@@ -357,71 +357,77 @@ class _EditorState extends State<_ArticleEditor> {
       ]),
       body: Form(
           key: form,
-          child: ListView(padding: const EdgeInsets.all(18), children: [
-            Align(
-                alignment: Alignment.centerLeft,
-                child: StatusChip(
-                    '${article?.status ?? 'DRAFT'}${article == null ? '' : ' · ${article!.specialty}'}')),
-            const SizedBox(height: 16),
-            field('Title', title, 160),
-            field('Summary', summary, 600, lines: 3),
-            field('Article', body, 30000, lines: 12),
-            TextField(
-                controller: references,
-                readOnly: busy || !(article?.editable ?? true),
-                minLines: 2,
-                maxLines: 6,
-                decoration: const InputDecoration(
-                    labelText: 'References (optional, one per line)')),
-            Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: GlassCard(
-                    radius: 16,
-                    padding: const EdgeInsets.all(14),
-                    child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(Icons.info_outline,
-                              size: 20, color: context.care.primaryInk),
-                          const SizedBox(width: 10),
-                          Expanded(
-                              child: Text(
-                                  'Use general educational content without identifiable patient information. Articles do not replace an individual consultation.',
-                                  style: TextStyle(
-                                      height: 1.4, color: context.care.slate))),
-                        ]))),
-            if (error != null)
-              Text(error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
-            if (notice != null)
-              Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Row(children: [
-                    SuccessTick(
-                        key: ValueKey(notice),
-                        size: 26,
-                        color: context.care.primaryInk),
-                    const SizedBox(width: 10),
-                    Expanded(
-                        child: Text(notice!,
-                            style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: context.care.primaryInk))),
-                  ])),
-            if (busy) const LinearProgressIndicator(),
-            if (article?.editable ?? true)
-              OutlinedButton(
-                  onPressed: busy ? null : () => save(false),
-                  child: Text(article?.status == 'PUBLISHED'
-                      ? 'Update published article'
-                      : 'Save draft')),
-            if (article?.publishable ?? true)
-              FilledButton(
-                  onPressed: busy ? null : () => save(true),
-                  child: const Text('Publish')),
-            if (article != null && article!.editable)
-              TextButton(
-                  onPressed: busy ? null : archive,
-                  child: const Text('Archive')),
-          ])));
+          child: ListView(
+// Clear of Android's own buttons.
+              padding: EdgeInsets.fromLTRB(
+                  18, 18, 18, 18 + MediaQuery.paddingOf(context).bottom),
+              children: [
+                Align(
+                    alignment: Alignment.centerLeft,
+                    child: StatusChip(
+                        '${article?.status ?? 'DRAFT'}${article == null ? '' : ' · ${article!.specialty}'}')),
+                const SizedBox(height: 16),
+                field('Title', title, 160),
+                field('Summary', summary, 600, lines: 3),
+                field('Article', body, 30000, lines: 12),
+                TextField(
+                    controller: references,
+                    readOnly: busy || !(article?.editable ?? true),
+                    minLines: 2,
+                    maxLines: 6,
+                    decoration: const InputDecoration(
+                        labelText: 'References (optional, one per line)')),
+                Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: GlassCard(
+                        radius: 16,
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(Icons.info_outline,
+                                  size: 20, color: context.care.primaryInk),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                  child: Text(
+                                      'Use general educational content without identifiable patient information. Articles do not replace an individual consultation.',
+                                      style: TextStyle(
+                                          height: 1.4,
+                                          color: context.care.slate))),
+                            ]))),
+                if (error != null)
+                  Text(error!,
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.error)),
+                if (notice != null)
+                  Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Row(children: [
+                        SuccessTick(
+                            key: ValueKey(notice),
+                            size: 26,
+                            color: context.care.primaryInk),
+                        const SizedBox(width: 10),
+                        Expanded(
+                            child: Text(notice!,
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: context.care.primaryInk))),
+                      ])),
+                if (busy) const LinearProgressIndicator(),
+                if (article?.editable ?? true)
+                  OutlinedButton(
+                      onPressed: busy ? null : () => save(false),
+                      child: Text(article?.status == 'PUBLISHED'
+                          ? 'Update published article'
+                          : 'Save draft')),
+                if (article?.publishable ?? true)
+                  FilledButton(
+                      onPressed: busy ? null : () => save(true),
+                      child: const Text('Publish')),
+                if (article != null && article!.editable)
+                  TextButton(
+                      onPressed: busy ? null : archive,
+                      child: const Text('Archive')),
+              ])));
 }

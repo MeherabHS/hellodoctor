@@ -82,7 +82,7 @@ class _EducationHubPageState extends State<EducationHubPage> {
       title: l.moduleHivPrevention,
       nav: widget.nav,
       appHeader: widget.appHeader,
-      child: ListView(
+      builder: (context) => ListView(
           padding: clearBottomBar(context, _pagePadding),
           children: appearAll([
             AfyaSegmentedTabs(labels: [
@@ -207,7 +207,7 @@ class _SupportChatPageState extends State<SupportChatPage> {
     return AfyaModuleScaffold(
       title: peers ? l.peerOpenQuestions : l.moduleSupportChat,
       nav: widget.nav,
-      child: ListView(
+      builder: (context) => ListView(
           padding: clearBottomBar(context, _pagePadding),
           children: appearAll([
             Container(
@@ -448,7 +448,7 @@ class _PeerNavigatorPageState extends State<PeerNavigatorPage> {
     return AfyaModuleScaffold(
       title: l.peerTitle,
       nav: nav,
-      child: ListView(
+      builder: (context) => ListView(
           padding: clearBottomBar(context, _pagePadding),
           children: appearAll([
             const AfyaCharacterCard('peer_navigator_hero',
@@ -597,7 +597,7 @@ class _HealthRecordsHubPageState extends State<HealthRecordsHubPage> {
     return AfyaModuleScaffold(
       title: l.moduleHealthRecords,
       nav: widget.nav,
-      child: ListView(
+      builder: (context) => ListView(
           padding: clearBottomBar(context, _pagePadding),
           children: appearAll([
             row(
@@ -672,7 +672,7 @@ class VideoConsultationPage extends StatelessWidget {
     return AfyaModuleScaffold(
       title: l.consultTitle,
       nav: nav,
-      child: ListView(
+      builder: (context) => ListView(
           padding: clearBottomBar(context, _pagePadding),
           children: appearAll([
             const AfyaCharacterCard('doctor_consult_hero',
@@ -794,7 +794,7 @@ class PrivacySecurityPage extends StatelessWidget {
       title: l.privacyTitle,
       nav: nav,
       selectedTab: 3,
-      child: ListView(
+      builder: (context) => ListView(
           padding: clearBottomBar(context, _pagePadding),
           children: appearAll([
             Container(

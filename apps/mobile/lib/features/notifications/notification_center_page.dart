@@ -155,7 +155,10 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                     : RefreshIndicator(
                         onRefresh: cubit.refresh,
                         child: ListView(
-                            padding: const EdgeInsets.only(bottom: 24),
+                            // Clear of Android's own buttons.
+                            padding: EdgeInsets.only(
+                                bottom:
+                                    24 + MediaQuery.paddingOf(context).bottom),
                             children: [
                               header,
                               if (s.unreadCount > 0)

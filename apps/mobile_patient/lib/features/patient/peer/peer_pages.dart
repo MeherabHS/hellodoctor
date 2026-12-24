@@ -194,7 +194,7 @@ class _PeerNavigatorListPageState extends State<PeerNavigatorListPage> {
     return AfyaModuleScaffold(
       title: l.peerChooseTitle,
       nav: widget.nav,
-      child: KeepFresh(
+      builder: (context) => KeepFresh(
           refresh: _refresh,
           connectivity: widget.bookingRepo.connectivity,
           child: RefreshIndicator(
@@ -367,18 +367,28 @@ class _BookPeerSupportPageState extends State<BookPeerSupportPage> {
                       ? PatientTokens.primaryDark
                       : PatientTokens.border,
                   width: selected ? 1.6 : 1)),
-          child: Row(children: [
-            Icon(icon, color: PatientTokens.navy, size: 22),
-            const SizedBox(width: 8),
-            Expanded(
-                child: Text(label,
-                    style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: PatientTokens.navy))),
+          child: Stack(children: [
+            Positioned.fill(
+              child: Row(children: [
+                Icon(icon, color: PatientTokens.navy, size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: Text(label,
+                        style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: PatientTokens.navy))),
+              ]),
+            ),
+            // In the corner: beside the words it took their room, and
+            // "Mazungumzo" broke in two.
             if (selected)
-              const Icon(Icons.check_circle_rounded,
-                  size: 18, color: PatientTokens.primaryDark),
+              const Positioned(
+                top: 5,
+                right: -6,
+                child: Icon(Icons.check_circle_rounded,
+                    size: 16, color: PatientTokens.primaryDark),
+              ),
           ]),
         ),
       ),
@@ -409,7 +419,7 @@ class _BookPeerSupportPageState extends State<BookPeerSupportPage> {
     return AfyaModuleScaffold(
       title: l.peerBookTitle,
       nav: widget.nav,
-      child: ListView(
+      builder: (context) => ListView(
           padding: clearBottomBar(context, _pad),
           children: appearAll([
             AfyaCard(
@@ -558,7 +568,8 @@ class PeerRequestSentPage extends StatelessWidget {
     return AfyaModuleScaffold(
       title: l.peerSentTitle,
       nav: nav,
-      child: ListView(padding: clearBottomBar(context, _pad), children: [
+      builder: (context) =>
+          ListView(padding: clearBottomBar(context, _pad), children: [
         const SizedBox(height: 8),
         Center(
           child: Container(

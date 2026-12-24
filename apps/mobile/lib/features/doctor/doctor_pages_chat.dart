@@ -126,7 +126,9 @@ class _ChatListState extends State<ChatListPage> {
                     : RefreshIndicator(
                         onRefresh: cubit.refreshChats,
                         child: ListView(
-                            padding: const EdgeInsets.only(bottom: 24),
+                            // Clear of Android's own buttons.
+                            padding: EdgeInsets.only(
+                                bottom: 24 + MediaQuery.paddingOf(c).bottom),
                             children: [
                               header([
                                 _ChatSearchButton(

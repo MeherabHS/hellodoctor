@@ -76,8 +76,16 @@ void main() {
         expect(tester.getRect(nav).bottom, 900 - inset);
         // Inactive tabs are icon-only (label in the tooltip); the active tab
         // shows its label inside the capsule.
-        expect(find.descendant(of: nav, matching: find.text('Home')),
-            findsOneWidget);
+        Finder name(String label) =>
+            find.descendant(of: nav, matching: find.text(label));
+        Finder tab(String label) =>
+            find.descendant(of: nav, matching: find.byTooltip(label));
+        expect(name('Home'), findsOneWidget);
+        for (final label in ['Services', 'Messages', 'Profile']) {
+          expect(name(label), findsNothing);
+          expect(tester.getSize(tab('Home')).width,
+              greaterThan(tester.getSize(tab(label)).width * 2));
+        }
         for (final label in ['Home', 'Services', 'Messages', 'Profile']) {
           final item =
               find.descendant(of: nav, matching: find.byTooltip(label));
@@ -92,7 +100,17 @@ void main() {
         }
         await tester.tap(
             find.descendant(of: nav, matching: find.byTooltip('Services')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 110));
+        // Half way: Services grows while Home shrinks; the bar stays put.
+        expect(tester.getSize(tab('Services')).width,
+            greaterThan(tester.getSize(tab('Messages')).width));
+        expect(tester.getRect(nav).bottom, 900 - inset);
         await tester.pumpAndSettle();
+        expect(name('Services'), findsOneWidget);
+        expect(name('Home'), findsNothing);
+        expect(tester.getSize(tab('Services')).width,
+            greaterThan(tester.getSize(tab('Home')).width * 2));
         expect(tester.getRect(nav).bottom, 900 - inset);
         expect(tester.takeException(), isNull);
       });

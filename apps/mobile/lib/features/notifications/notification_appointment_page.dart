@@ -84,7 +84,9 @@ class _AppointmentState extends State<NotificationAppointmentPage> {
               final data = snapshot.data!;
               final text = Theme.of(context).textTheme;
               return ListView(
-                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+// Clear of Android's own buttons.
+                  padding: EdgeInsets.fromLTRB(
+                      18, 12, 18, 24 + MediaQuery.paddingOf(context).bottom),
                   children: [
                     Appear(
                         child: GlassCard(

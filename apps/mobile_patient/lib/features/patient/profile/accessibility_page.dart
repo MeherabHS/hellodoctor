@@ -31,7 +31,9 @@ class AccessibilityPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: Text(l.a11yTitle)),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+// Clear of Android's own buttons.
+        padding: EdgeInsets.fromLTRB(
+            20, 8, 20, 24 + MediaQuery.paddingOf(context).bottom),
         children: appearAll([
           Text(l.a11yIntro,
               style: const TextStyle(
