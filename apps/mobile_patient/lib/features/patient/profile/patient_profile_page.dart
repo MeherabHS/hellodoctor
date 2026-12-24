@@ -24,6 +24,7 @@ import 'profile_photo_avatar.dart';
 import 'data_rights_page.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../core/widgets/kenyan_ring.dart';
+import '../../../core/widgets/hold_to_confirm.dart';
 
 /// `docs/design/prototype/index.html` view-7 — "PROFILE & FAMILY HEALTH HUB".
 ///
@@ -130,7 +131,7 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
-                      onPressed: () => context.read<AuthCubit>().logout(),
+                      onPressed: () => _logOut(context),
                       icon: const Icon(Icons.logout_rounded, size: 19),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: PatientTokens.urgentIcon,
@@ -149,6 +150,20 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
         ),
       ),
     );
+  }
+}
+
+Future<void> _logOut(BuildContext context) async {
+  final auth = context.read<AuthCubit>();
+  final l = AppLocalizations.of(context);
+  if (await confirmByHold(context,
+      title: l.logoutTitle,
+      message: l.logoutBody,
+      holdLabel: l.logoutHold,
+      keepLabel: l.logoutStay,
+      icon: Icons.logout_rounded,
+      time: HoldTime.medium)) {
+    await auth.logout();
   }
 }
 

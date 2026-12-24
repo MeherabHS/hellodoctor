@@ -16,6 +16,7 @@ import 'reminder_services.dart';
 import 'reminders_cubit.dart';
 import '../../../core/widgets/empty_art.dart';
 import '../../../core/widgets/success_check.dart';
+import '../../../core/widgets/hold_to_confirm.dart';
 
 /// Icon, tint and localized copy for a reminder category.
 class ReminderCategoryStyle {
@@ -221,22 +222,14 @@ class _RemindersPageState extends State<RemindersPage>
 
   Future<void> _delete(Reminder r) async {
     final l = AppLocalizations.of(context);
-    final ok = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-              title: Text(l.reminderDeleteTitle),
-              content: Text(r.title),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(context, false),
-                    child: Text(l.reminderCancel)),
-                TextButton(
-                    onPressed: () => Navigator.pop(context, true),
-                    child: Text(l.reminderDeleteConfirm,
-                        style: const TextStyle(color: PatientTokens.danger))),
-              ],
-            ));
-    if (ok == true) await _cubit!.remove(r.id);
+    final ok = await confirmByHold(context,
+        title: l.reminderDeleteTitle,
+        message: r.title,
+        holdLabel: l.reminderDeleteHold,
+        keepLabel: l.reminderCancel,
+        icon: Icons.delete_outline_rounded,
+        time: HoldTime.medium);
+    if (ok) await _cubit!.remove(r.id);
   }
 
   @override

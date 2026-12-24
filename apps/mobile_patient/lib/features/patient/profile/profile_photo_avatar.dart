@@ -11,6 +11,7 @@ import '../../../core/theme/tokens.dart';
 import '../../../l10n/app_localizations.dart';
 import 'profile_cubit.dart';
 import '../../../core/widgets/photo_review.dart';
+import '../../../core/widgets/hold_to_confirm.dart';
 
 /// Best-effort deletion of image_picker's own on-disk cache copy — same
 /// rationale and shape as `pre_consult_intake_modal.dart`'s
@@ -99,6 +100,15 @@ class _ProfilePhotoAvatarState extends State<ProfilePhotoAvatar> {
     final l10n = AppLocalizations.of(context);
     final cubit = context.read<ProfileCubit>();
     final messenger = ScaffoldMessenger.of(context);
+    if (!await confirmByHold(context,
+        title: l10n.photoRemoveTitle,
+        message: l10n.photoRemoveBody,
+        holdLabel: l10n.intakeRemoveHold,
+        keepLabel: MaterialLocalizations.of(context).cancelButtonLabel,
+        icon: Icons.delete_outline_rounded,
+        time: HoldTime.short)) {
+      return;
+    }
     final ok = await cubit.removePhoto();
     if (!ok) {
       messenger.showSnackBar(SnackBar(

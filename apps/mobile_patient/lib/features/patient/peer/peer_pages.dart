@@ -33,6 +33,7 @@ import 'peer_repository.dart';
 import '../../../core/widgets/empty_art.dart';
 import '../../../core/widgets/success_check.dart';
 import '../../../core/widgets/photo_review.dart';
+import '../../../core/widgets/hold_to_confirm.dart';
 
 /// Peer Navigator workflow, patient journey (board
 /// `docs/design/peer-navigator/peer-workflow-patient-journey.jpeg`, panels
@@ -755,21 +756,14 @@ class _PatientPeerRequestsSectionState
 
   Future<void> _cancel(PatientPeerRequestDto r) async {
     final l = AppLocalizations.of(context);
-    final ok = await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-              title: Text(l.peerCancelConfirmTitle),
-              content: Text(l.peerCancelConfirmBody),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(c, false),
-                    child: Text(l.peerKeepRequest)),
-                TextButton(
-                    onPressed: () => Navigator.pop(c, true),
-                    child: Text(l.peerCancelRequest)),
-              ],
-            ));
-    if (ok != true || !mounted) return;
+    final ok = await confirmByHold(context,
+        title: l.peerCancelConfirmTitle,
+        message: l.peerCancelConfirmBody,
+        holdLabel: l.peerCancelHold,
+        keepLabel: l.peerKeepRequest,
+        icon: Icons.event_busy_rounded,
+        time: HoldTime.medium);
+    if (!ok || !mounted) return;
     try {
       await widget.repo.cancel(r.id);
     } catch (e) {

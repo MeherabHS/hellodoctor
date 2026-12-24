@@ -15,6 +15,8 @@ import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profi
 import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_repository.dart';
 import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
 
+import 'hold.dart';
+
 class _Tokens implements TokenStore {
   @override
   Future<String?> read(String key) async => null;
@@ -247,8 +249,12 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('peer-cancel-r1')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Cancel request').last);
+    await tester.tap(find.text('Keep request'));
     await tester.pumpAndSettle();
+    expect(repo.cancelled, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('peer-cancel-r1')));
+    await tester.pumpAndSettle();
+    await holdToConfirm(tester);
     expect(repo.cancelled, ['r1']);
     expect(find.text('My support requests'), findsNothing);
   });

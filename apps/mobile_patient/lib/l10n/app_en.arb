@@ -3319,5 +3319,24 @@
         "type": "int"
       }
     }
-  }
+  },
+  "holdKeepHolding": "Keep holding until it fills",
+  "peerCancelHold": "Hold to cancel request",
+  "reminderDeleteHold": "Hold to delete",
+  "intakeRemoveHold": "Hold to remove",
+  "photoRemoveTitle": "Remove your photo?",
+  "photoRemoveBody": "You can add another photo at any time.",
+  "logoutTitle": "Log out?",
+  "logoutBody": "Your reminders and your message and consultation alerts stop on this phone until you sign in again.",
+  "logoutHold": "Hold to log out",
+  "logoutStay": "Stay signed in",
+  "callLeaveTitle": "Leave the call?",
+  "callLeaveBody": "You can join again while the call is still open.",
+  "callLeaveHold": "Hold to leave",
+  "callLeaveStay": "Stay in the call",
+  "dataRightsDeleteTitle": "Delete your account?",
+  "dataRightsDeleteHold": "Hold to request deletion",
+  "dataRightsWithdrawTitle": "Withdraw your consent?",
+  "dataRightsWithdrawBody": "This sends your request to our team for review.",
+  "dataRightsWithdrawHold": "Hold to send request"
 }
