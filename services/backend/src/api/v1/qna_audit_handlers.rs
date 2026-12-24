@@ -2,11 +2,12 @@
 
 //! Q&A answer audit (product owner, 2026-11-14; docs/admin-ui/ADMIN_REDESIGN_PLAN.md).
 //!
-//! An Admin lists doctors' answers to patient questions, marks an answer
-//! APPROVED or FLAGGED with a note, and sees every earlier review. A FLAGGED
-//! answer is hidden from patients (`patient_handlers::list_answered_questions`)
-//! until it is approved again. The question's patient author is never read
-//! here: only the question text, the doctor and dates.
+//! An Admin lists doctors' and Peer Navigators' answers to patient questions,
+//! marks an answer APPROVED or FLAGGED with a note, and sees every earlier
+//! review. A FLAGGED answer is hidden from patients
+//! (`patient_handlers::list_answered_questions`) until it is approved again.
+//! The question's patient author is never read here: only the question text,
+//! who answered and dates.
 use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
 use crate::error::AppError;
@@ -83,14 +84,17 @@ pub async fn list_answers(
         "SELECT jsonb_build_object(\
            'answer_id',a.id,'question_id',q.id,'question_text',q.question_text,'category',q.category,\
            'asked_at',q.created_at,'answer_text',a.answer_text,'answered_at',a.created_at,\
+           'channel',q.channel,\
            'doctor_id',a.doctor_id,'doctor_name',d.full_name,'doctor_specialty',d.primary_specialty,\
+           'peer_id',a.peer_id,'peer_name',p.full_name,\
            'audit_status',a.audit_status,'audit_updated_at',a.audit_updated_at,\
            'last_review',(SELECT jsonb_build_object('decision',r.decision,'note',r.note,'reviewed_at',r.reviewed_at,'reviewed_by',r.reviewed_by) \
               FROM health_answer_reviews r WHERE r.answer_id=a.id ORDER BY r.reviewed_at DESC, r.id DESC LIMIT 1)) \
          FROM health_answers a JOIN health_questions q ON q.id=a.question_id \
          LEFT JOIN doctor_profiles d ON d.id=a.doctor_id \
+         LEFT JOIN peer_profiles p ON p.id=a.peer_id \
          WHERE ($1='ALL' OR a.audit_status=$1) \
-           AND ($2='%%' OR q.question_text ILIKE $2 OR a.answer_text ILIKE $2 OR d.full_name ILIKE $2) \
+           AND ($2='%%' OR q.question_text ILIKE $2 OR a.answer_text ILIKE $2 OR d.full_name ILIKE $2 OR p.full_name ILIKE $2) \
          ORDER BY a.created_at DESC, a.id LIMIT $3 OFFSET $4",
     )
     .bind(status)
@@ -102,8 +106,9 @@ pub async fn list_answers(
     let total: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM health_answers a JOIN health_questions q ON q.id=a.question_id \
          LEFT JOIN doctor_profiles d ON d.id=a.doctor_id \
+         LEFT JOIN peer_profiles p ON p.id=a.peer_id \
          WHERE ($1='ALL' OR a.audit_status=$1) \
-           AND ($2='%%' OR q.question_text ILIKE $2 OR a.answer_text ILIKE $2 OR d.full_name ILIKE $2)",
+           AND ($2='%%' OR q.question_text ILIKE $2 OR a.answer_text ILIKE $2 OR d.full_name ILIKE $2 OR p.full_name ILIKE $2)",
     )
     .bind(status)
     .bind(&pattern)

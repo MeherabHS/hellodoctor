@@ -88,7 +88,7 @@ There is no search field on Home today. Pull-to-refresh reloads all three cubits
 
 Sheets: `_ProfileSwitcherSheet`, then `showAddDependentSheet`.
 
-Pushed from Home: 16 `NotificationCenterPage`, 20 `PatientDirectoryPage`, 24 `PatientChatListPage`, 27 `WaitingRoomPage`, 30 `HealthVaultPage`, 33 `QnaPage`.
+Pushed from Home: 16 `NotificationCenterPage`, 20 `PatientDirectoryPage`, 24 `PatientChatListPage`, 27 `WaitingRoomPage`, 30 `HealthVaultPage`, 33 `SupportChatPage`.
 
 ---
 
@@ -192,11 +192,11 @@ Tabs are three chips: All, e-Prescriptions, My Uploads. The backend has exactly 
 
 | # | Screen | File | State | API | Status |
 |---|---|---|---|---|---|
-| 33 | `QnaPage` (`QnaFeed`) | `features/patient/qna/qna_page.dart` | `QnaCubit` (page) | GET `/patients/me/qna/questions?include_own_open=true` | functional |
+| 33 | `SupportChatPage`, and `OpenQuestionsPage` behind its "See open questions" button (replaced `QnaPage`, 2026-12-24) | `features/patient/modules/module_screens.dart`, `features/patient/qna/question_cards.dart` | `QnaCubit` (page) | GET `/patients/me/qna/questions?include_own_open=true`, plus `channel=PEER` for Peer Navigators | functional |
 | 34 | `AskQuestionPage` | `features/patient/qna/qna_ask_sheet.dart` | `QnaCubit` | POST `/patients/me/qna/questions` | functional |
-| 35 | Full-answer page (inline `Scaffold`) | `features/patient/qna/qna_page.dart:165` | none | none | functional |
+| 35 | Full-answer page (`_FullAnswerPage`) | `features/patient/qna/question_cards.dart` | none | none | functional |
 
-Feed: title "Ask a Doctor", subtitle, "Ask" button, "Recent" list of `QuestionArticle` entries (category, "Anonymous", question, answering doctor, truncated answer, "Read full answer"). The ask form has a category dropdown fixed to five general-health topics, a 1 to 4,000 character question field (`Key('qna-question')`, `Key('qna-submit')`) and a profile selector.
+The page: topics that open the ask form with the topic chosen, "Ask a question (anonymous)" and "See open questions". That button opens the list of `QuestionCard` entries (topic, "Anonymous", question, who answered, up to four lines of the answer, "Read full answer" when there is more). Doctors (HIV Support Chat) and Peer Navigators (Peer Navigator > Open questions) share it. The ask form has a category dropdown fixed to five general-health topics, a 1 to 4,000 character question field (`Key('qna-question')`, `Key('qna-submit')`) and a profile selector.
 
 ---
 

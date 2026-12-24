@@ -303,6 +303,11 @@ BEGIN
        JOIN doctor_profiles d ON d.id = a.doctor_id
        JOIN users du ON du.id = d.user_id
       WHERE q.review_cohort <> du.is_play_review)
+  + (SELECT count(*) FROM health_answers a
+       JOIN health_questions q ON q.id = a.question_id
+       JOIN peer_profiles n ON n.id = a.peer_id
+       JOIN users nu ON nu.id = n.user_id
+      WHERE q.review_cohort <> nu.is_play_review)
   + (SELECT count(*) FROM health_questions q
        JOIN patient_profiles p ON p.id = q.author_patient_id
        LEFT JOIN patient_profiles g ON g.id = p.guardian_patient_id

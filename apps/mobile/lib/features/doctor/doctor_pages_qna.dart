@@ -3,11 +3,23 @@
 // Patient Q&A and the no-prescription reason dialog. Part of doctor_pages.dart.
 part of 'doctor_pages.dart';
 
-typedef _QnaSuggestion = ({String label, String text, String keywords});
+typedef QnaSuggestion = ({String label, String text, String keywords});
+
+/// Offered to doctors and to Peer Navigators: PEP cannot wait for a doctor.
+const _pepSuggestion = (
+  label: 'PEP within 72 hours',
+  text: 'If you think you were exposed to HIV in the last 72 hours, go to a '
+      'clinic or hospital now and ask for PEP. It works best when started '
+      'as soon as possible and is taken every day for 28 days. You will '
+      'need an HIV test before and after. If you may be exposed often, ask '
+      'about PrEP.',
+  keywords: 'pep exposed exposure condom broke burst rape raped unprotected '
+      'assault assaulted emergency hours',
+);
 
 /// Starting points for an answer (HIV and PrEP, product owner 2026-12-24).
 /// The Doctor web page offers the same texts: change both together.
-const _qnaSuggestions = <_QnaSuggestion>[
+const _qnaSuggestions = <QnaSuggestion>[
   (
     label: 'How PrEP works',
     text: 'PrEP is medicine that people who do not have HIV take to prevent '
@@ -40,16 +52,7 @@ const _qnaSuggestions = <_QnaSuggestion>[
         'the result.',
     keywords: 'test tested testing status results window',
   ),
-  (
-    label: 'PEP within 72 hours',
-    text: 'If you think you were exposed to HIV in the last 72 hours, go to a '
-        'clinic or hospital now and ask for PEP. It works best when started '
-        'as soon as possible and is taken every day for 28 days. You will '
-        'need an HIV test before and after. If you may be exposed often, ask '
-        'about PrEP.',
-    keywords: 'pep exposed exposure condom broke burst rape raped unprotected '
-        'assault assaulted emergency hours',
-  ),
+  _pepSuggestion,
   (
     label: 'Undetectable (U=U)',
     text: 'A person with HIV who takes ART as prescribed and keeps an '
@@ -78,24 +81,100 @@ const _qnaSuggestions = <_QnaSuggestion>[
   ),
 ];
 
+/// Starting points for a Peer Navigator, who shares support and points to a
+/// doctor or a clinic for anything medical.
+const _peerSuggestions = <QnaSuggestion>[
+  (
+    label: 'Ask a doctor',
+    text: 'This is a question for a doctor. In the AfyaMkononi app, open HIV '
+        'Support Chat and ask it there, or book a consultation. A doctor can '
+        'give you advice that is right for you.',
+    keywords: 'symptom symptoms pain sore rash fever sick bleeding pregnant '
+        'pregnancy result results dose doses side effects prep art',
+  ),
+  (
+    label: 'Talk to a peer',
+    text: 'You are not alone in this. If you would like to talk it through '
+        'privately, open Peer Navigator in the app and tap Start Chat to '
+        'book a time with one of us.',
+    keywords: 'alone lonely scared afraid nervous worried sad stress stigma '
+        'shame tell told partner family friend friends',
+  ),
+  (
+    label: 'Staying on track',
+    text: 'Many people find it easier to remember with a reminder at the same '
+        'time every day, or with help from someone they trust. If you often '
+        'miss doses, please tell your clinic. They want to help, not to '
+        'judge.',
+    keywords: 'remember reminder forget forgot miss missed late pills school',
+  ),
+  _pepSuggestion,
+];
+
+/// Who answers. Doctors and Peer Navigators work on the same screen
+/// ([QnaTriage]); only these words differ (product owner, 2026-12-24).
+enum QnaRole {
+  doctor(
+      title: 'Open Health Q&A Triage',
+      back: 'Back to Queue',
+      badge: 'Physician Community Care',
+      needs: 'Needs Doctor Advice',
+      hint: 'Write general health information…',
+      note:
+          'Check and edit before publishing. Your name appears with the answer.',
+      publish: 'Publish Verified Doctor Answer',
+      unnamed: 'Doctor',
+      suggestions: _qnaSuggestions),
+  peer(
+      title: 'Open Peer Q&A Triage',
+      back: 'Back',
+      badge: 'Peer Community Care',
+      needs: 'Needs Peer Support',
+      hint: 'Share what helps in daily life…',
+      note:
+          'For symptoms, medicine or test results, tell them to ask a doctor. Your name appears with the answer.',
+      publish: 'Publish Peer Navigator Answer',
+      // The server names only the signed-in peer's own answers.
+      unnamed: 'Another Peer Navigator',
+      suggestions: _peerSuggestions);
+
+  const QnaRole(
+      {required this.title,
+      required this.back,
+      required this.badge,
+      required this.needs,
+      required this.hint,
+      required this.note,
+      required this.publish,
+      required this.unnamed,
+      required this.suggestions});
+  final String title, back, badge, needs, hint, note, publish;
+
+  /// The author shown when the server gives no name.
+  final String unnamed;
+  final List<QnaSuggestion> suggestions;
+}
+
 /// The suggestions that share a whole word with [question] first, then the
-/// others; both in the order above. PEP leads whenever it fits: it only works
+/// others; both in the order of [all]. PEP leads whenever it fits: it only works
 /// within 72 hours.
-List<_QnaSuggestion> _qnaSuggestionsFor(String question) {
+List<QnaSuggestion> _qnaSuggestionsFor(
+    String question, List<QnaSuggestion> all) {
   final words = question.toLowerCase().split(RegExp(r'[^a-z0-9]+')).toSet();
-  bool fits(_QnaSuggestion s) => s.keywords.split(' ').any(words.contains);
-  bool urgent(_QnaSuggestion s) => s.label.startsWith('PEP') && fits(s);
+  bool fits(QnaSuggestion s) => s.keywords.split(' ').any(words.contains);
+  bool urgent(QnaSuggestion s) => s == _pepSuggestion && fits(s);
   return [
-    ..._qnaSuggestions.where(urgent),
-    ..._qnaSuggestions.where((s) => fits(s) && !urgent(s)),
-    ..._qnaSuggestions.where((s) => !fits(s)),
+    ...all.where(urgent),
+    ...all.where((s) => fits(s) && !urgent(s)),
+    ...all.where((s) => !fits(s)),
   ];
 }
 
 /// Q&A deliberately does not reuse `.dir-header`/`DoctorPageHeader`: its back
 /// button names the queue and the registration chip sits below the title.
 class _QnaFlowTop extends StatelessWidget {
-  const _QnaFlowTop({this.license});
+  const _QnaFlowTop(this.role, {this.license});
+  final QnaRole role;
   final String? license;
   @override
   Widget build(BuildContext c) => Container(
@@ -104,7 +183,7 @@ class _QnaFlowTop extends StatelessWidget {
           border: Border(bottom: BorderSide(color: c.glass.cardLine))),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         IconButton(
-            tooltip: 'Back to Queue',
+            tooltip: role.back,
             onPressed: () => Navigator.maybePop(c),
             icon: const Icon(Icons.arrow_back, size: 22),
             color: c.care.navy),
@@ -115,7 +194,7 @@ class _QnaFlowTop extends StatelessWidget {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Open Health Q&A Triage',
+                      Text(role.title,
                           style: TextStyle(
                               fontSize: 20,
                               fontWeight: FontWeight.w800,
@@ -144,7 +223,8 @@ Future<void> showDoctorQna(BuildContext context) {
 }
 
 class _QnaHeroBanner extends StatelessWidget {
-  const _QnaHeroBanner(this.waiting);
+  const _QnaHeroBanner(this.role, this.waiting);
+  final QnaRole role;
 
   /// Questions nobody has answered yet.
   final int waiting;
@@ -183,7 +263,7 @@ class _QnaHeroBanner extends StatelessWidget {
                             color: c.care.pick(const Color(0xFFA7F3D0),
                                 CareDark.highlightLine),
                             borderRadius: BorderRadius.circular(6)),
-                        child: Text('Physician Community Care',
+                        child: Text(role.badge,
                             style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w800,
@@ -231,20 +311,62 @@ class _QnaHeroBanner extends StatelessWidget {
       ]));
 }
 
-class QnaPage extends StatefulWidget {
+class QnaPage extends StatelessWidget {
   const QnaPage({super.key});
   @override
-  State<QnaPage> createState() => _QnaPageState();
+  Widget build(BuildContext c) {
+    final cubit = c.read<DoctorCubit>();
+    final s = c.watch<DoctorCubit>().state;
+    return QnaTriage(
+        role: QnaRole.doctor,
+        license: s.profile?.license,
+        questions: s.questions.cast<QnaDto>(),
+        loading: s.loading,
+        refreshing: s.refreshing,
+        offline: s.offline,
+        failed: s.error != null,
+        lastUpdated: s.lastUpdatedAt,
+        onRefresh: cubit.refreshQuestions,
+        onAnswer: cubit.repo.answer);
+  }
 }
 
-class _QnaPageState extends State<QnaPage> {
+/// The open question screen: the list, its filters and the answer cards, the
+/// same for every [QnaRole].
+class QnaTriage extends StatefulWidget {
+  const QnaTriage(
+      {super.key,
+      required this.role,
+      required this.questions,
+      required this.onRefresh,
+      required this.onAnswer,
+      this.license,
+      this.loading = false,
+      this.refreshing = false,
+      this.offline = false,
+      this.failed = false,
+      this.lastUpdated});
+  final QnaRole role;
+  final List<QnaDto> questions;
+  final Future<void> Function() onRefresh;
+  final Future<void> Function(String id, String answer) onAnswer;
+  final String? license;
+
+  /// [failed]: the last load did not work; [questions] may be older.
+  final bool loading, refreshing, offline, failed;
+  final DateTime? lastUpdated;
+  @override
+  State<QnaTriage> createState() => _QnaTriageState();
+}
+
+class _QnaTriageState extends State<QnaTriage> {
   final _drafts = <String, String>{};
   static const _filters = ['OPEN', 'ANSWERED', 'ALL'];
   String filter = 'OPEN';
   @override
   Widget build(BuildContext c) {
-    final s = c.watch<DoctorCubit>().state;
-    final allQuestions = s.questions.cast<QnaDto>();
+    final s = widget;
+    final allQuestions = s.questions;
     final questions = allQuestions
         .where((q) => filter == 'ALL' || q.status == filter)
         .toList();
@@ -254,7 +376,7 @@ class _QnaPageState extends State<QnaPage> {
         // inset: without this it renders straight under the status bar.
         body: SafeArea(
             child: Column(children: [
-      _QnaFlowTop(license: s.profile?.license),
+      _QnaFlowTop(s.role, license: s.license),
       Expanded(
           child: s.loading && questions.isEmpty
               ? const Skeleton(
@@ -262,11 +384,11 @@ class _QnaPageState extends State<QnaPage> {
                   height: 180,
                   radius: 20,
                   padding: EdgeInsets.fromLTRB(18, 12, 18, 8))
-              : s.error != null && questions.isEmpty
+              : s.failed && questions.isEmpty
                   ? ErrorPanel('Questions could not be loaded. Please retry.',
-                      onRetry: c.read<DoctorCubit>().refreshQuestions)
+                      onRetry: s.onRefresh)
                   : RefreshIndicator(
-                      onRefresh: c.read<DoctorCubit>().refreshQuestions,
+                      onRefresh: s.onRefresh,
                       // The keys keep each part (and the answers being
                       // typed) in place when a notice appears above it.
                       child: ListView(
@@ -277,15 +399,14 @@ class _QnaPageState extends State<QnaPage> {
                             CacheStatusBar(
                                 offline: s.offline,
                                 refreshing: s.refreshing,
-                                lastUpdated: s.lastUpdatedAt),
-                            if (s.error != null)
+                                lastUpdated: s.lastUpdated),
+                            if (s.failed)
                               InlineError(
                                   'Questions could not be refreshed. Please retry.',
-                                  onRetry:
-                                      c.read<DoctorCubit>().refreshQuestions),
+                                  onRetry: s.onRefresh),
                             Appear(
                                 key: const ValueKey('qna-banner'),
-                                child: _QnaHeroBanner(unanswered)),
+                                child: _QnaHeroBanner(s.role, unanswered)),
                             Appear(
                                 key: const ValueKey('qna-filters'),
                                 index: 1,
@@ -327,9 +448,14 @@ class _QnaPageState extends State<QnaPage> {
                                                   child: q.status == 'OPEN'
                                                       ? _QnaOpenCard(
                                                           key: ValueKey(q.id),
+                                                          role: s.role,
                                                           question: q,
-                                                          drafts: _drafts)
+                                                          drafts: _drafts,
+                                                          onAnswer: s.onAnswer,
+                                                          onRefresh:
+                                                              s.onRefresh)
                                                       : _QnaAnsweredCard(
+                                                          role: s.role,
                                                           question: q)))
                                       ]))
                             ]
@@ -369,8 +495,17 @@ class _QnaEmpty extends StatelessWidget {
 }
 
 class _QnaOpenCard extends StatefulWidget {
-  const _QnaOpenCard({super.key, required this.question, required this.drafts});
+  const _QnaOpenCard(
+      {super.key,
+      required this.role,
+      required this.question,
+      required this.drafts,
+      required this.onAnswer,
+      required this.onRefresh});
+  final QnaRole role;
   final QnaDto question;
+  final Future<void> Function(String id, String answer) onAnswer;
+  final Future<void> Function() onRefresh;
 
   /// Unpublished text by question, so changing tabs does not lose it.
   final Map<String, String> drafts;
@@ -379,7 +514,8 @@ class _QnaOpenCard extends StatefulWidget {
 }
 
 class _QnaAnsweredCard extends StatelessWidget {
-  const _QnaAnsweredCard({required this.question});
+  const _QnaAnsweredCard({required this.role, required this.question});
+  final QnaRole role;
   final QnaDto question;
   @override
   Widget build(BuildContext context) => GlassCard(
@@ -402,7 +538,7 @@ class _QnaAnsweredCard extends StatelessWidget {
                 fontSize: 14, height: 1.5, color: context.care.slate)),
         const SizedBox(height: 10),
         Text(
-            '${question.answeringDoctor ?? 'Doctor'} · ${_mediumDateTime(question.answeredAt)}',
+            '${question.answeringDoctor ?? role.unnamed} · ${_mediumDateTime(question.answeredAt)}',
             style: TextStyle(fontSize: 12, color: context.care.textSub)),
       ]));
 }
@@ -412,10 +548,11 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
   late final TextEditingController controller = TextEditingController(
       text: widget.drafts[widget.question.id])
     ..addListener(() => widget.drafts[widget.question.id] = controller.text);
-  late final suggestions = _qnaSuggestionsFor(widget.question.question);
+  late final suggestions =
+      _qnaSuggestionsFor(widget.question.question, widget.role.suggestions);
 
-  /// [answerPublished] also when another doctor answered first; [ownAnswer]
-  /// only when this doctor's answer was accepted.
+  /// [answerPublished] also when somebody else answered first; [ownAnswer]
+  /// only when this person's answer was accepted.
   bool publishing = false, answerPublished = false, ownAnswer = false;
 
   @override
@@ -430,7 +567,8 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
       showMessage(context, 'Write an answer before publishing.');
       return;
     }
-    final cubit = context.read<DoctorCubit>();
+    // This card can be gone by the time the server replies.
+    final card = widget;
     final messenger = ScaffoldMessenger.of(context);
     final send = await confirmByHold(context,
         title: 'Publish this answer?',
@@ -442,10 +580,10 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
     if (!send || !mounted || publishing) return;
     setState(() => publishing = true);
     try {
-      await cubit.repo.answer(widget.question.id, text);
-      widget.drafts.remove(widget.question.id);
+      await card.onAnswer(card.question.id, text);
+      card.drafts.remove(card.question.id);
       if (mounted) setState(() => answerPublished = ownAnswer = true);
-      await cubit.refreshQuestions();
+      await card.onRefresh();
       if (messenger.mounted) {
         messenger
             .showSnackBar(const SnackBar(content: Text('Answer published.')));
@@ -453,7 +591,7 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
     } catch (e) {
       if (e is ApiException && e.isConflict) {
         if (mounted) setState(() => answerPublished = true);
-        await cubit.refreshQuestions();
+        await card.onRefresh();
       }
       if (messenger.mounted) {
         messenger.showSnackBar(SnackBar(
@@ -466,14 +604,13 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
     }
   }
 
-  /// Puts a suggestion in the field. The doctor's own words are never
+  /// Puts a suggestion in the field. The writer's own words are never
   /// replaced: the suggestion then goes under them, and only when all of it
   /// fits, because half a sentence of advice could mislead.
   void suggest(String text) {
     final typed = controller.text.trimRight();
     if (typed.contains(text)) return;
-    final replace =
-        typed.isEmpty || _qnaSuggestions.any((s) => s.text == typed);
+    final replace = typed.isEmpty || suggestions.any((s) => s.text == typed);
     final next = replace ? text : '$typed\n\n$text';
     if (next.length > _maxLength) {
       showMessage(context,
@@ -512,7 +649,7 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
                       : 'This question has already been answered.'))
             ]),
             TextButton(
-                onPressed: c.read<DoctorCubit>().refreshQuestions,
+                onPressed: widget.onRefresh,
                 child: const Text('Refresh answer')),
           ]));
     }
@@ -554,7 +691,7 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
                                           const SizedBox(width: 6),
                                           Flexible(
                                               child: Text(
-                                                  'Needs Doctor Advice • ${_relativeAge(q.createdAt)}',
+                                                  '${widget.role.needs} • ${_relativeAge(q.createdAt)}',
                                                   maxLines: 1,
                                                   overflow:
                                                       TextOverflow.ellipsis,
@@ -613,13 +750,11 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
                                                   fontSize: 12,
                                                   color: context.care.textSub))
                                           : null,
-                                  decoration: const InputDecoration(
-                                      hintText:
-                                          'Write general health information…',
+                                  decoration: InputDecoration(
+                                      hintText: widget.role.hint,
                                       isDense: true)),
                               const SizedBox(height: 8),
-                              Text(
-                                  'Check and edit before publishing. Your name appears with the answer.',
+                              Text(widget.role.note,
                                   style: TextStyle(
                                       fontSize: 12,
                                       height: 1.35,
@@ -646,11 +781,11 @@ class _QnaOpenCardState extends State<_QnaOpenCard> {
                                                         color: Colors.white))
                                             : const Icon(Icons.send, size: 16),
                                         const SizedBox(width: 8),
-                                        const Flexible(
-                                            child: Text(
-                                                'Publish Verified Doctor Answer',
+                                        Flexible(
+                                            child: Text(widget.role.publish,
                                                 textAlign: TextAlign.center,
-                                                style: TextStyle(fontSize: 15)))
+                                                style: const TextStyle(
+                                                    fontSize: 15)))
                                       ]))
                             ]))
                   ])),

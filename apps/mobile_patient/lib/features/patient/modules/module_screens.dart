@@ -25,8 +25,9 @@ import '../profile/data_rights_page.dart';
 import '../profile/family_profiles_cubit.dart';
 import '../qna/qna_ask_sheet.dart';
 import '../qna/qna_cubit.dart';
-import '../qna/qna_page.dart';
+import '../qna/qna_models.dart';
 import '../qna/qna_repository.dart';
+import '../qna/question_cards.dart';
 import '../vault/health_vault_page.dart';
 import '../vault/vault_repository.dart';
 import 'afya_module_widgets.dart';
@@ -154,24 +155,29 @@ class _EducationHubPageState extends State<EducationHubPage> {
 // Panel 3 — HIV Support Chat (the existing anonymous Q&A)
 // ---------------------------------------------------------------------------
 
-/// Support landing over the existing anonymous Q&A. Category rows open the
-/// existing question feed; the call-to-action opens the existing ask form.
-/// Nothing here is live messaging, and the privacy card says so.
+/// The anonymous Q&A. A topic opens the ask form with that topic chosen, the
+/// call-to-action opens it without one, and "See open questions" lists the
+/// questions and answers. Nothing here is live messaging, and the privacy card says so.
+///
+/// Peer Navigators have the same page for the questions they answer, with
+/// [channel] set to them (product owner, 2026-12-24).
 class SupportChatPage extends StatefulWidget {
   const SupportChatPage(
       {super.key,
       required this.nav,
       required this.repo,
-      required this.familyProfilesCubit});
+      required this.familyProfilesCubit,
+      this.channel = QnaChannel.doctor});
   final PatientShellNav nav;
   final QnaRepository repo;
   final FamilyProfilesCubit familyProfilesCubit;
+  final QnaChannel channel;
   @override
   State<SupportChatPage> createState() => _SupportChatPageState();
 }
 
 class _SupportChatPageState extends State<SupportChatPage> {
-  late final QnaCubit _cubit = QnaCubit(widget.repo);
+  late final QnaCubit _cubit = QnaCubit(widget.repo, channel: widget.channel);
 
   @override
   void dispose() {
@@ -179,47 +185,27 @@ class _SupportChatPageState extends State<SupportChatPage> {
     super.dispose();
   }
 
-  void _openFeed() => Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => QnaPage(
-          repo: widget.repo, familyProfilesCubit: widget.familyProfilesCubit)));
+  void _ask([String? topic]) => showAskQuestionSheet(context,
+      cubit: _cubit,
+      familyProfilesCubit: widget.familyProfilesCubit,
+      topic: topic);
+
+  void _seeOpen() => Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => OpenQuestionsPage(cubit: _cubit)));
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    const green = [Color(0xFF22B886), Color(0xFF0C9A6C)];
-    const teal = [Color(0xFF16A7A2), Color(0xFF0B8389)];
-    const red = [Color(0xFFF4697A), Color(0xFFE23A50)];
-    const purple = [Color(0xFFA176EA), Color(0xFF7C4FD2)];
-    const indigo = [Color(0xFF6578EC), Color(0xFF3F51C9)];
-    final cats = <(Widget, String, String)>[
-      (
-        const AfyaGradientIcon(colors: green, icon: Icons.science_rounded),
-        l.supportCatTesting,
-        l.supportCatTestingDesc
-      ),
-      (
-        const AfyaGradientIcon(colors: teal, icon: Icons.medication_rounded),
-        l.supportCatPrep,
-        l.supportCatPrepDesc
-      ),
-      (
-        const AfyaGradientIcon(colors: red, ribbon: true),
-        l.supportCatArt,
-        l.supportCatArtDesc
-      ),
-      (
-        const AfyaGradientIcon(colors: purple, icon: Icons.favorite_rounded),
-        l.supportCatSexualHealth,
-        l.supportCatSexualHealthDesc
-      ),
-      (
-        const AfyaGradientIcon(colors: indigo, icon: Icons.psychology_rounded),
-        l.supportCatStigma,
-        l.supportCatStigmaDesc
-      ),
+    final peers = widget.channel == QnaChannel.peer;
+    final cats = [
+      ('HIV Testing', l.supportCatTesting, l.supportCatTestingDesc),
+      ('PrEP', l.supportCatPrep, l.supportCatPrepDesc),
+      ('ART', l.supportCatArt, l.supportCatArtDesc),
+      ('Sexual Health', l.supportCatSexualHealth, l.supportCatSexualHealthDesc),
+      ('Stigma & Mental Health', l.supportCatStigma, l.supportCatStigmaDesc),
     ];
     return AfyaModuleScaffold(
-      title: l.moduleSupportChat,
+      title: peers ? l.peerOpenQuestions : l.moduleSupportChat,
       nav: widget.nav,
       child: ListView(
           padding: clearBottomBar(context, _pagePadding),
@@ -241,10 +227,10 @@ class _SupportChatPageState extends State<SupportChatPage> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 14),
                 child: AfyaCard(
-                  onTap: _openFeed,
+                  onTap: () => _ask(c.$1),
                   padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
                   child: Row(children: [
-                    c.$1,
+                    QnaTopicIcon(c.$1),
                     const SizedBox(width: 14),
                     Expanded(
                       child: Column(
@@ -271,16 +257,31 @@ class _SupportChatPageState extends State<SupportChatPage> {
                 label: l.supportAskAnonymous,
                 icon: Icons.sms_rounded,
                 color: PatientTokens.tealCta,
-                onPressed: () => showAskQuestionSheet(context,
-                    cubit: _cubit,
-                    familyProfilesCubit: widget.familyProfilesCubit)),
+                onPressed: _ask),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+                key: const ValueKey('see-open-questions'),
+                onPressed: _seeOpen,
+                icon: const Icon(Icons.forum_outlined, size: 20),
+                label: Text(l.qnaSeeOpen, textAlign: TextAlign.center),
+                style: OutlinedButton.styleFrom(
+                    foregroundColor: PatientTokens.tealCta,
+                    backgroundColor: PatientTokens.capsule,
+                    side: const BorderSide(
+                        color: PatientTokens.tealCta, width: 1.4),
+                    minimumSize: const Size.fromHeight(52),
+                    shape: const StadiumBorder(),
+                    textStyle: const TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700))),
             const SizedBox(height: 16),
             const SupportWhatsAppCard(),
             const SizedBox(height: 16),
             AfyaInfoCard(
                 icon: Icons.lock_rounded,
                 title: l.supportPrivacyTitle,
-                body: l.supportPrivacyBody),
+                body: peers ? l.supportPeerPrivacyBody : l.supportPrivacyBody),
           ])),
     );
   }
@@ -382,7 +383,7 @@ class PeerNavigatorPage extends StatefulWidget {
   final String? myUserId;
 
   /// Lets a referral card in a chat opened from My requests book the doctor
-  /// (bug audit F10).
+  /// (bug audit F10), and an open question be asked for a family member.
   final FamilyProfilesCubit? familyProfilesCubit;
   @override
   State<PeerNavigatorPage> createState() => _PeerNavigatorPageState();
@@ -400,14 +401,26 @@ class _PeerNavigatorPageState extends State<PeerNavigatorPage> {
     if (mounted) setState(() => _refresh++);
   }
 
+  void _openQuestions(FamilyProfilesCubit family) =>
+      Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => SupportChatPage(
+              nav: widget.nav,
+              repo: QnaRepository(widget.repo.api),
+              familyProfilesCubit: family,
+              channel: QnaChannel.peer)));
+
   @override
   Widget build(BuildContext context) {
     final nav = widget.nav;
+    final family = widget.familyProfilesCubit;
     final l = AppLocalizations.of(context);
-    Widget feature(IconData icon, Color c, Color bg, String t, String d) =>
+    Widget feature(IconData icon, Color c, Color bg, String t, String d,
+            {Key? key, VoidCallback? onTap}) =>
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: AfyaCard(
+            key: key,
+            onTap: onTap,
             child: Row(children: [
               AfyaIconTile(icon: icon, color: c, background: bg, size: 46),
               const SizedBox(width: 14),
@@ -426,6 +439,9 @@ class _PeerNavigatorPageState extends State<PeerNavigatorPage> {
                               fontSize: 12.5, color: PatientTokens.ink)),
                     ]),
               ),
+              if (onTap != null)
+                const Icon(Icons.chevron_right_rounded,
+                    color: PatientTokens.navy),
             ]),
           ),
         );
@@ -465,6 +481,15 @@ class _PeerNavigatorPageState extends State<PeerNavigatorPage> {
                 familyProfilesCubit: widget.familyProfilesCubit,
                 refreshToken: _refresh),
             const SizedBox(height: 16),
+            if (family != null)
+              feature(
+                  Icons.forum_rounded,
+                  PatientTokens.tileBlue,
+                  PatientTokens.tileBlueBg,
+                  l.peerOpenQuestions,
+                  l.peerOpenQuestionsDesc,
+                  key: const ValueKey('peer-open-questions'),
+                  onTap: () => _openQuestions(family)),
             feature(
                 Icons.shield_outlined,
                 PatientTokens.tileGreen,

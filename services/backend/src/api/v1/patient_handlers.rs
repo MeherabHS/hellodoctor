@@ -18,6 +18,7 @@ use crate::domain::validation::normalize_kenya_phone_number;
 use crate::error::AppError;
 use crate::rate_limit;
 use crate::repository::{patient_repo, AppState};
+use crate::services::qna::QnaChannel;
 use axum::{
     extract::{Path, Query, State},
     response::IntoResponse,
@@ -691,6 +692,10 @@ pub struct QnaListQuery {
     /// Add only this account's own/guardian OPEN questions. Default preserves
     /// the existing public answered-feed contract and anonymous author grants.
     pub include_own_open: Option<bool>,
+    /// DOCTOR (default, so an older app never shows a Peer Navigator's answer
+    /// as a doctor's) or PEER.
+    #[serde(default)]
+    pub channel: QnaChannel,
 }
 
 /// Public answered feed, optionally including only the caller's own/guardian
@@ -711,19 +716,22 @@ pub async fn list_answered_questions(
     let rows = sqlx::query(
         "SELECT q.id, q.question_text, q.category, q.status, q.created_at, a.answer_text, \
                 a.created_at AS answered_at, d.full_name AS answering_doctor, \
-                d.primary_specialty AS answering_doctor_specialty, (d.professional_verification_status='VERIFIED') AS answering_doctor_verified \
+                d.primary_specialty AS answering_doctor_specialty, (d.professional_verification_status='VERIFIED') AS answering_doctor_verified, \
+                p.full_name AS answering_peer \
          FROM health_questions q \
          LEFT JOIN health_answers a ON a.question_id = q.id \
          LEFT JOIN doctor_public_directory d ON d.id = a.doctor_id \
+         LEFT JOIN peer_profiles p ON p.id = a.peer_id \
          WHERE ((q.status = 'ANSWERED' AND COALESCE(a.audit_status, 'UNREVIEWED') <> 'FLAGGED') \
             OR ($3 AND q.id IN (SELECT id FROM patient_owned_open_question_ids()))) \
-           AND (NOT q.review_cohort OR $4) \
+           AND (NOT q.review_cohort OR $4) AND q.channel = $5 \
          ORDER BY COALESCE(a.created_at,q.created_at) DESC, q.id LIMIT $1 OFFSET $2",
     )
     .bind(limit)
     .bind(offset)
     .bind(q.include_own_open.unwrap_or(false))
     .bind(review)
+    .bind(q.channel.as_str())
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -741,6 +749,9 @@ pub async fn list_answered_questions(
                 "answering_doctor": r.get::<Option<String>, _>("answering_doctor"),
                 "answering_doctor_specialty": r.get::<Option<String>, _>("answering_doctor_specialty"),
                 "answering_doctor_verified": r.get::<Option<bool>, _>("answering_doctor_verified").unwrap_or(false),
+                "channel": q.channel.as_str(),
+                // Empty once the Peer Navigator is no longer active.
+                "answering_peer": r.get::<Option<String>, _>("answering_peer"),
             })
         })
         .collect();
@@ -759,6 +770,9 @@ pub struct SubmitQuestionRequest {
     /// `AuthContext::acting_patient_profile_id`); the caller's own self
     /// profile when omitted.
     pub profile_id: Option<PatientProfileId>,
+    /// Who should answer: DOCTOR (default) or PEER.
+    #[serde(default)]
+    pub channel: QnaChannel,
 }
 
 /// `POST /patients/me/qna/questions` — the write half of gap #6. Closed by
@@ -801,15 +815,16 @@ pub async fn submit_question(
     let mut tx = state.begin_authed(&ctx).await?;
     let now = Utc::now();
     let row = sqlx::query(
-        "INSERT INTO health_questions (id, author_patient_id, question_text, category, status, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, 'OPEN', $5, $5) \
-         RETURNING id, question_text, category, status, created_at, updated_at",
+        "INSERT INTO health_questions (id, author_patient_id, question_text, category, channel, status, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $6, 'OPEN', $5, $5) \
+         RETURNING id, question_text, category, channel, status, created_at, updated_at",
     )
     .bind(uuid::Uuid::new_v4())
     .bind(author_id)
     .bind(text)
     .bind(category)
     .bind(now)
+    .bind(body.channel.as_str())
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -821,6 +836,7 @@ pub async fn submit_question(
                 "id": row.get::<uuid::Uuid, _>("id"),
                 "question_text": row.get::<String, _>("question_text"),
                 "category": row.get::<Option<String>, _>("category"),
+                "channel": row.get::<String, _>("channel"),
                 "status": row.get::<String, _>("status"),
                 "created_at": row.get::<chrono::DateTime<Utc>, _>("created_at"),
                 "updated_at": row.get::<chrono::DateTime<Utc>, _>("updated_at"),

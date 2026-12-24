@@ -25,9 +25,12 @@ class FakeQnaRepository extends QnaRepository {
   Object? feedError;
   Object? submitError;
   String? lastSubmittedText, lastCategory, lastProfileId;
+  QnaChannel? lastChannel, lastFeed;
 
   @override
-  Future<List<AnsweredQuestionDto>> feed({int? limit, int? offset}) async {
+  Future<List<AnsweredQuestionDto>> feed(
+      {QnaChannel channel = QnaChannel.doctor, int? limit, int? offset}) async {
+    lastFeed = channel;
     if (feedError != null) throw feedError!;
     return feedResult ?? const [];
   }
@@ -37,7 +40,9 @@ class FakeQnaRepository extends QnaRepository {
     required String questionText,
     String? category,
     String? profileId,
+    QnaChannel channel = QnaChannel.doctor,
   }) async {
+    lastChannel = channel;
     lastSubmittedText = questionText;
     lastCategory = category;
     lastProfileId = profileId;
@@ -47,6 +52,7 @@ class FakeQnaRepository extends QnaRepository {
       'question_text': questionText,
       'category': category,
       'status': 'OPEN',
+      'channel': channel.code,
       'created_at': '2026-10-14T08:00:00Z',
     });
   }
@@ -89,6 +95,19 @@ void main() {
       expect(cubit.state.error, isNotNull);
       expect(cubit.state.questions, isEmpty);
     });
+  });
+
+  test('a Peer Navigator cubit reads and asks only Peer Navigators', () async {
+    final peers = QnaCubit(repo, channel: QnaChannel.peer);
+    addTearDown(peers.close);
+    await peers.load();
+    await peers.submit(questionText: 'A question');
+    expect(
+        (repo.lastFeed, repo.lastChannel), (QnaChannel.peer, QnaChannel.peer));
+    await cubit.load();
+    await cubit.submit(questionText: 'A question');
+    expect((repo.lastFeed, repo.lastChannel),
+        (QnaChannel.doctor, QnaChannel.doctor));
   });
 
   group('submit', () {

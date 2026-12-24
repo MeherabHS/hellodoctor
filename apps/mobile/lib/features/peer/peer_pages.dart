@@ -15,6 +15,7 @@ import '../../core/widgets/afya_auth_widgets.dart';
 import '../../core/widgets/motion.dart';
 import '../../core/widgets/pill_bottom_nav.dart';
 import '../auth/auth_cubit.dart';
+import '../home/home_pages.dart' show BoardActionRow;
 import '../../core/network/api_client.dart';
 import '../../core/notifications/battery_optimization.dart';
 import '../../core/notifications/local_notification_service.dart';
@@ -26,6 +27,7 @@ import '../onboarding/peer_onboarding_page.dart';
 import 'peer_chats.dart';
 import 'peer_notifications.dart';
 import 'peer_profile_photo.dart';
+import 'peer_questions.dart';
 import 'peer_repository.dart';
 import 'peer_requests.dart';
 import 'peer_schedule.dart';
@@ -33,6 +35,7 @@ import 'peer_ui.dart';
 
 export 'peer_chats.dart';
 export 'peer_notifications.dart';
+export 'peer_questions.dart';
 export 'peer_requests.dart';
 export 'peer_schedule.dart';
 
@@ -345,10 +348,27 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
   late Future<(List<PeerInboxItem>, List<PeerChatSummary>)> _load = _fetch();
   int _unreadNotices = 0;
 
+  /// Open questions waiting for a Peer Navigator; null until known.
+  int? _waiting;
+
   @override
   void initState() {
     super.initState();
     _loadUnread();
+    _loadWaiting();
+  }
+
+  Future<void> _loadWaiting() async {
+    try {
+      final n = (await widget.repo.questions('OPEN')).length;
+      if (mounted) setState(() => _waiting = n);
+    } catch (_) {/* the card simply shows no count */}
+  }
+
+  Future<void> _openQuestions() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => PeerQuestionsPage(repo: widget.repo)));
+    _loadWaiting();
   }
 
   Future<void> _loadUnread() async {
@@ -366,6 +386,7 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
       _load = _fetch();
     });
     _loadUnread();
+    _loadWaiting();
     await _load;
   }
 
@@ -374,7 +395,7 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
     final first = widget.profile.fullName.split(' ').first;
     return RefreshIndicator(
         onRefresh: _refresh,
-        child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+        child: ListView(padding: peerTabEnd(context), children: [
           // Brand bar: logo, bell with unread dot, initials.
           Padding(
               padding: const EdgeInsets.fromLTRB(18, 12, 18, 10),
@@ -642,6 +663,20 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
                                   onTap: () => widget.onOpenSchedule(0)))),
                     ])));
           }),
+          // The same row as on the doctors' Home.
+          Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+              child: BoardActionRow(
+                  key: const ValueKey('peer-open-questions'),
+                  index: 6,
+                  icon: Icons.question_answer_outlined,
+                  title: 'Open questions',
+                  subtitle: switch (_waiting) {
+                    null => 'Answer anonymous community questions',
+                    0 => 'No unanswered questions',
+                    final n => '$n unanswered',
+                  },
+                  onTap: _openQuestions)),
         ]));
   }
 }
@@ -869,7 +904,7 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
 
   @override
   Widget build(BuildContext context) =>
-      ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+      ListView(padding: peerTabEnd(context), children: [
         const PeerHeader(
             title: 'My Profile',
             subtitle: 'View and manage your peer navigator profile'),

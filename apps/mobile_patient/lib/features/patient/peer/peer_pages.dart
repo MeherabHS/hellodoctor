@@ -13,6 +13,7 @@ import 'package:intl/intl.dart';
 import '../../../core/network/screen_refresh.dart';
 import '../../../core/l10n/kenya_time.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/network/availability_refresh.dart';
 import '../../../core/network/chat_live.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/initials.dart';
@@ -23,6 +24,7 @@ import '../../../core/widgets/person_photo.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../core/network/connectivity_service.dart';
 import '../booking/booking_repository.dart';
+import '../booking/slot_picker.dart';
 import '../directory/doctor_profile_page.dart';
 import '../profile/family_profiles_cubit.dart';
 import '../booking/pre_consult_intake_modal.dart' show deletePickedSourceFile;
@@ -252,9 +254,16 @@ class _BookPeerSupportPageState extends State<BookPeerSupportPage> {
   List<PeerOpenSlotDto>? slots;
   Object? loadError;
   String supportType = 'CHAT';
+  DateTime? day;
   String? slotId;
   String? error;
   bool busy = false;
+
+  /// Taken and past times leave the page by themselves, as when booking a
+  /// doctor.
+  late final _refresh = AvailabilityRefresh(() {
+    if (mounted && !busy && slots != null) _load();
+  }, widget.bookingRepo.connectivity);
 
   @override
   void initState() {
@@ -264,24 +273,34 @@ class _BookPeerSupportPageState extends State<BookPeerSupportPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _refresh.attach(context);
+  }
+
+  @override
   void dispose() {
+    _refresh.dispose();
     topic.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    setState(() => loadError = null);
+    if (loadError != null) setState(() => loadError = null);
     try {
       final list = await widget.repo.openSlots(widget.peer.id);
       list.sort((a, b) => a.start.compareTo(b.start));
-      if (mounted) {
-        setState(() {
-          slots = list;
-          if (!list.any((s) => s.id == slotId)) slotId = null;
-        });
-      }
+      // A request being sent keeps the time it was sent with.
+      if (!mounted || busy) return;
+      setState(() {
+        slots = list;
+        if (!list.any((s) => s.id == slotId)) slotId = null;
+        final days = slotDays(_choices);
+        if (!days.contains(day)) day = days.firstOrNull;
+      });
     } catch (e) {
-      if (mounted) setState(() => loadError = e);
+      // A failed refresh keeps the times already on the page.
+      if (mounted && slots == null) setState(() => loadError = e);
     }
   }
 
@@ -365,60 +384,8 @@ class _BookPeerSupportPageState extends State<BookPeerSupportPage> {
         ]),
       );
 
-  List<Widget> _slotGroups(AppLocalizations l) {
-    final groups = <String, List<PeerOpenSlotDto>>{};
-    for (final s in slots!) {
-      groups.putIfAbsent(_dayLabel(l, s.start), () => []).add(s);
-    }
-    return [
-      for (final entry in groups.entries) ...[
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Text(entry.key,
-              style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: PatientTokens.navy)),
-        ),
-        GridView.count(
-          crossAxisCount: 3,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 8,
-          crossAxisSpacing: 8,
-          childAspectRatio: 2.6,
-          children: [
-            for (final s in entry.value)
-              InkWell(
-                key: ValueKey('slot-${s.id}'),
-                borderRadius: BorderRadius.circular(10),
-                onTap: () => setState(() => slotId = s.id),
-                child: Container(
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                      color: slotId == s.id
-                          ? PatientTokens.primaryDark
-                          : PatientTokens.surface,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                          color: slotId == s.id
-                              ? PatientTokens.primaryDark
-                              : PatientTokens.border)),
-                  child: Text(_slotTime(s.start),
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: slotId == s.id
-                              ? Colors.white
-                              : PatientTokens.navy)),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-      ]
-    ];
-  }
+  List<SlotChoice> get _choices =>
+      [for (final s in slots!) (id: s.id, start: kenyaTime(s.start))];
 
   @override
   Widget build(BuildContext context) {
@@ -462,7 +429,7 @@ class _BookPeerSupportPageState extends State<BookPeerSupportPage> {
               const SizedBox(width: 10),
               _typeOption('CALL', Icons.videocam_outlined, l.peerSupportCall),
             ]),
-            _sectionTitle(Icons.calendar_month_outlined, l.peerAvailableSlots),
+            _sectionTitle(Icons.calendar_month_outlined, l.bookingSelectDate),
             if (loadError != null)
               InlineError(_errorText(l, loadError!), onRetry: _load)
             else if (slots == null)
@@ -472,7 +439,21 @@ class _BookPeerSupportPageState extends State<BookPeerSupportPage> {
                   style: const TextStyle(
                       fontSize: 13, color: PatientTokens.textSub))
             else
-              ..._slotGroups(l),
+              SlotPicker(
+                  slots: _choices,
+                  selectedDay: day,
+                  selectedSlotId: slotId,
+                  // While a request is being sent the choice is fixed.
+                  onDay: (value) {
+                    if (busy || value == day) return;
+                    setState(() {
+                      day = value;
+                      slotId = null;
+                    });
+                  },
+                  onSlot: (id) {
+                    if (!busy) setState(() => slotId = id);
+                  }),
             _sectionTitle(Icons.chat_outlined, l.peerTopicLabel),
             TextField(
               key: const ValueKey('peer-topic'),

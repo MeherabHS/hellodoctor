@@ -7,24 +7,33 @@ import '../../../l10n/app_localizations.dart';
 import '../profile/family_profiles_cubit.dart';
 import 'qna_cubit.dart';
 import 'qna_models.dart';
+import 'question_cards.dart';
 
 Future<void> showAskQuestionSheet(
   BuildContext context, {
   required QnaCubit cubit,
   required FamilyProfilesCubit familyProfilesCubit,
+  String? topic,
 }) async {
   cubit.resetSubmitState();
   await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => AskQuestionPage(
-          cubit: cubit, familyProfilesCubit: familyProfilesCubit)));
-  if (!cubit.isClosed && cubit.state.submitted) await cubit.load();
+          cubit: cubit,
+          familyProfilesCubit: familyProfilesCubit,
+          topic: topic)));
 }
 
 class AskQuestionPage extends StatefulWidget {
   const AskQuestionPage(
-      {super.key, required this.cubit, required this.familyProfilesCubit});
+      {super.key,
+      required this.cubit,
+      required this.familyProfilesCubit,
+      this.topic});
   final QnaCubit cubit;
   final FamilyProfilesCubit familyProfilesCubit;
+
+  /// The topic chosen beforehand, one of [qnaCategories].
+  final String? topic;
   @override
   State<AskQuestionPage> createState() => _AskQuestionPageState();
 }
@@ -32,7 +41,7 @@ class AskQuestionPage extends StatefulWidget {
 class _AskQuestionPageState extends State<AskQuestionPage> {
   final _form = GlobalKey<FormState>();
   final _question = TextEditingController();
-  String _category = qnaCategories.first;
+  late String _category = widget.topic ?? qnaCategories.first;
   String? _profileId;
   @override
   void initState() {
@@ -59,8 +68,10 @@ class _AskQuestionPageState extends State<AskQuestionPage> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final profiles = widget.familyProfilesCubit.state.profiles;
+    final peers = widget.cubit.channel == QnaChannel.peer;
     return Scaffold(
-      appBar: AppBar(title: Text(l.qnaAskAction)),
+      appBar:
+          AppBar(title: Text(peers ? l.qnaPeerScreenTitle : l.qnaAskAction)),
       body: SafeArea(
           child: BlocBuilder<QnaCubit, QnaState>(
               bloc: widget.cubit,
@@ -80,11 +91,18 @@ class _AskQuestionPageState extends State<AskQuestionPage> {
                                     Theme.of(context).textTheme.headlineSmall,
                                 textAlign: TextAlign.center),
                             const SizedBox(height: 12),
-                            Text(l.qnaSuccessBody, textAlign: TextAlign.center),
+                            Text(
+                                peers ? l.qnaPeerSuccessBody : l.qnaSuccessBody,
+                                textAlign: TextAlign.center),
                             const SizedBox(height: 28),
                             FilledButton(
-                                onPressed: () => Navigator.pop(context),
-                                child: Text(l.qnaBackToFeed,
+                                // In place of the form, so Back leads to the
+                                // page the question was asked from.
+                                onPressed: () => Navigator.of(context)
+                                    .pushReplacement(MaterialPageRoute<void>(
+                                        builder: (_) => OpenQuestionsPage(
+                                            cubit: widget.cubit))),
+                                child: Text(l.qnaSeeOpen,
                                     textAlign: TextAlign.center)),
                           ]));
                 }
@@ -92,7 +110,9 @@ class _AskQuestionPageState extends State<AskQuestionPage> {
                     key: _form,
                     child:
                         ListView(padding: const EdgeInsets.all(24), children: [
-                      Text(l.qnaScreenSubtitle),
+                      Text(peers
+                          ? l.qnaPeerScreenSubtitle
+                          : l.qnaScreenSubtitle),
                       const SizedBox(height: 24),
                       if (profiles.length > 1) ...[
                         Text(l.qnaAskingAs,
@@ -122,7 +142,7 @@ class _AskQuestionPageState extends State<AskQuestionPage> {
                           isExpanded: true,
                           items: qnaCategories
                               .map((c) => DropdownMenuItem(
-                                  value: c, child: Text(_categoryLabel(l, c))))
+                                  value: c, child: Text(qnaTopicLabel(l, c))))
                               .toList(),
                           onChanged: state.submitting
                               ? null
@@ -141,7 +161,8 @@ class _AskQuestionPageState extends State<AskQuestionPage> {
                           maxLength: 4000,
                           keyboardType: TextInputType.multiline,
                           decoration: InputDecoration(
-                              hintText: l.qnaHint, alignLabelWithHint: true),
+                              hintText: peers ? l.qnaPeerHint : l.qnaHint,
+                              alignLabelWithHint: true),
                           validator: (v) => v == null ||
                                   v.trim().isEmpty ||
                                   v.trim().runes.length > 4000
@@ -177,13 +198,4 @@ class _AskQuestionPageState extends State<AskQuestionPage> {
               })),
     );
   }
-
-  String _categoryLabel(AppLocalizations l, String c) => switch (c) {
-        'HIV Testing' => l.supportCatTesting,
-        'PrEP' => l.supportCatPrep,
-        'ART' => l.supportCatArt,
-        'Sexual Health' => l.supportCatSexualHealth,
-        'Stigma & Mental Health' => l.supportCatStigma,
-        _ => l.qnaTopicOther,
-      };
 }

@@ -503,7 +503,7 @@ Migration `20261215000001_qna_answer_audit` (reversible). Admin only (`ReviewQna
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/v1/admin/qna/answers?status=UNREVIEWED\|APPROVED\|FLAGGED\|ALL&search=&limit=&offset=` | Answers with question text, doctor, dates, `audit_status`, `last_review`; plus `total` and per-status `counts` |
+| `GET /api/v1/admin/qna/answers?status=UNREVIEWED\|APPROVED\|FLAGGED\|ALL&search=&limit=&offset=` | Answers with question text, `channel`, who answered (`doctor_*` or `peer_id`/`peer_name`), dates, `audit_status`, `last_review`; plus `total` and per-status `counts`. Search also covers the author's name |
 | `GET /api/v1/admin/qna/answers/{id}/reviews` | Every review of an answer, newest first |
 | `POST /api/v1/admin/qna/answers/{id}/reviews` `{decision: "APPROVED"\|"FLAGGED", note}` | Record a review (note required, ≤1000 chars). FLAGGED hides the answer from `GET /api/v1/patients/me/qna/questions` until it is APPROVED again. A trigger stops an Admin update from changing anything but the audit columns. Audited (`QNA_ANSWER_FLAGGED` / `_APPROVED`) |
 
@@ -618,6 +618,18 @@ data model supports detecting staleness; no login-time gate/UI is built yet).
 ### Patient Q&A owner-read correction (2026-10-14)
 
 `GET /api/v1/patients/me/qna/questions?include_own_open=true` additively includes the authenticated Patient's own and guardian-dependent OPEN questions alongside the public ANSWERED feed. Omitting the parameter preserves the answered-only result. Each row includes `status` (`OPEN`/`ANSWERED`) and `answering_doctor_verified`; OPEN answer/doctor fields are null. Author IDs remain inaccessible and are never serialized. POST returns the server-created OPEN DTO with HTTP 201. CHAT consultation availability continues to use the existing positive-fee directory contract and requires slot selection/payment.
+
+### Open questions for Peer Navigators (2026-12-24)
+Migration `20261224000002_peer_open_questions` (reversible while no Peer Navigator question exists). A question is sent to one of two channels and stays on it: `DOCTOR` (the default, and what every earlier question and app version uses) or `PEER`. Verified doctors answer only DOCTOR questions, approved Peer Navigators only PEER questions, one answer each. The database enforces it: an answer has exactly one author, whose kind must match the question's channel.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/v1/patients/me/qna/questions` `{question_text, category?, profile_id?, channel?}` | Asks the chosen channel |
+| `GET /api/v1/patients/me/qna/questions?channel=PEER` | That channel's feed. Rows add `channel` and `answering_peer` (null once the peer is no longer approved) |
+| `GET /api/v1/peer/qna/questions?status=OPEN\|ANSWERED\|ALL&limit=&offset=` | Approved Peer Navigators only. `answering_peer` is set on the caller's own answers and null on another peer's. Never says who asked |
+| `POST /api/v1/peer/qna/questions/{id}/answers` `{answer_text}` | Publishes the one answer (1-4000 characters). 409 when it is already answered or not a PEER question |
+
+Admins review and hide Peer Navigators' answers exactly like doctors' (section 8).
 
 ### Consultation client correction (2026-10-14)
 
