@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/widgets/appear.dart';
 import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
@@ -33,6 +34,7 @@ import 'peer_repository.dart';
 import '../../../core/widgets/empty_art.dart';
 import '../../../core/widgets/success_check.dart';
 import '../../../core/widgets/photo_review.dart';
+import '../../../core/widgets/hold_to_confirm.dart';
 
 /// Peer Navigator workflow, patient journey (board
 /// `docs/design/peer-navigator/peer-workflow-patient-journey.jpeg`, panels
@@ -182,43 +184,45 @@ class _PeerNavigatorListPageState extends State<PeerNavigatorListPage> {
       nav: widget.nav,
       child: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: clearBottomBar(context, _pad), children: [
-          if (error != null)
-            InlineError(l.peerLoadError, onRetry: _load)
-          else if (peers == null)
-            const Column(children: [
-              SkeletonBlock(height: 96),
-              SizedBox(height: 12),
-              SkeletonBlock(height: 96),
-            ])
-          else if (peers!.isEmpty)
-            AfyaUnavailableNote(
-                icon: Icons.people_alt_rounded,
-                character: AfyaCharacter.peer,
-                title: l.peerNoneTitle,
-                body: l.peerNoneBody)
-          else
-            for (final p in peers!)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: _PeerCard(
-                  key: ValueKey('peer-${p.id}'),
-                  name: p.fullName,
-                  subtitle: p.nextAvailable == null
-                      ? l.peerNoSlotsYet
-                      : l.peerNextAvailable(
-                          formatEatDateTime(p.nextAvailable!)),
-                  trailing: const Icon(Icons.chevron_right_rounded,
-                      color: PatientTokens.navy),
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => BookPeerSupportPage(
-                          repo: widget.repo,
-                          bookingRepo: widget.bookingRepo,
-                          nav: widget.nav,
-                          peer: p))),
-                ),
-              ),
-        ]),
+        child: ListView(
+            padding: clearBottomBar(context, _pad),
+            children: appearAll([
+              if (error != null)
+                InlineError(l.peerLoadError, onRetry: _load)
+              else if (peers == null)
+                const Column(children: [
+                  SkeletonBlock(height: 96),
+                  SizedBox(height: 12),
+                  SkeletonBlock(height: 96),
+                ])
+              else if (peers!.isEmpty)
+                AfyaUnavailableNote(
+                    icon: Icons.people_alt_rounded,
+                    character: AfyaCharacter.peer,
+                    title: l.peerNoneTitle,
+                    body: l.peerNoneBody)
+              else
+                for (final p in peers!)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _PeerCard(
+                      key: ValueKey('peer-${p.id}'),
+                      name: p.fullName,
+                      subtitle: p.nextAvailable == null
+                          ? l.peerNoSlotsYet
+                          : l.peerNextAvailable(
+                              formatEatDateTime(p.nextAvailable!)),
+                      trailing: const Icon(Icons.chevron_right_rounded,
+                          color: PatientTokens.navy),
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => BookPeerSupportPage(
+                              repo: widget.repo,
+                              bookingRepo: widget.bookingRepo,
+                              nav: widget.nav,
+                              peer: p))),
+                    ),
+                  ),
+            ])),
       ),
     );
   }
@@ -422,99 +426,101 @@ class _BookPeerSupportPageState extends State<BookPeerSupportPage> {
     return AfyaModuleScaffold(
       title: l.peerBookTitle,
       nav: widget.nav,
-      child: ListView(padding: clearBottomBar(context, _pad), children: [
-        AfyaCard(
-          color: PatientTokens.mintCard,
-          shadow: false,
-          child: Row(children: [
-            const Icon(Icons.groups_rounded,
-                size: 40, color: PatientTokens.primaryDark),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(l.peerBookBannerTitle,
-                        style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                            color: PatientTokens.navy)),
-                    const SizedBox(height: 2),
-                    Text(l.peerBookBannerBody,
-                        style: const TextStyle(
-                            fontSize: 12, color: PatientTokens.ink)),
-                  ]),
+      child: ListView(
+          padding: clearBottomBar(context, _pad),
+          children: appearAll([
+            AfyaCard(
+              color: PatientTokens.mintCard,
+              shadow: false,
+              child: Row(children: [
+                const Icon(Icons.groups_rounded,
+                    size: 40, color: PatientTokens.primaryDark),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(l.peerBookBannerTitle,
+                            style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: PatientTokens.navy)),
+                        const SizedBox(height: 2),
+                        Text(l.peerBookBannerBody,
+                            style: const TextStyle(
+                                fontSize: 12, color: PatientTokens.ink)),
+                      ]),
+                ),
+              ]),
             ),
-          ]),
-        ),
-        const SizedBox(height: 12),
-        _PeerCard(name: widget.peer.fullName),
-        _sectionTitle(Icons.support_agent_rounded, l.peerSupportType),
-        Row(children: [
-          _typeOption(
-              'CHAT', Icons.chat_bubble_outline_rounded, l.peerSupportChat),
-          const SizedBox(width: 10),
-          _typeOption('CALL', Icons.videocam_outlined, l.peerSupportCall),
-        ]),
-        _sectionTitle(Icons.calendar_month_outlined, l.peerAvailableSlots),
-        if (loadError != null)
-          InlineError(_errorText(l, loadError!), onRetry: _load)
-        else if (slots == null)
-          const SkeletonBlock(height: 90)
-        else if (slots!.isEmpty)
-          Text(l.peerNoOpenSlots,
-              style:
-                  const TextStyle(fontSize: 13, color: PatientTokens.textSub))
-        else
-          ..._slotGroups(l),
-        _sectionTitle(Icons.chat_outlined, l.peerTopicLabel),
-        TextField(
-          key: const ValueKey('peer-topic'),
-          controller: topic,
-          minLines: 3,
-          maxLines: 4,
-          maxLength: peerTopicMaxLength,
-          decoration: InputDecoration(
-            hintText: l.peerTopicHint,
-            filled: true,
-            fillColor: PatientTokens.surface,
-            border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: PatientTokens.border)),
-            enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: PatientTokens.border)),
-          ),
-        ),
-        if (error != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(error!,
-                key: const ValueKey('peer-book-error'),
-                style:
-                    const TextStyle(color: PatientTokens.danger, fontSize: 13)),
-          ),
-        const SizedBox(height: 4),
-        SizedBox(
-          height: 50,
-          child: FilledButton(
-            key: const ValueKey('peer-request-support'),
-            style: FilledButton.styleFrom(
-                backgroundColor: PatientTokens.primaryDark,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(25))),
-            onPressed: busy ? null : _submit,
-            child: busy
-                ? const SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2.4))
-                : Text(l.peerRequestSupport,
+            const SizedBox(height: 12),
+            _PeerCard(name: widget.peer.fullName),
+            _sectionTitle(Icons.support_agent_rounded, l.peerSupportType),
+            Row(children: [
+              _typeOption(
+                  'CHAT', Icons.chat_bubble_outline_rounded, l.peerSupportChat),
+              const SizedBox(width: 10),
+              _typeOption('CALL', Icons.videocam_outlined, l.peerSupportCall),
+            ]),
+            _sectionTitle(Icons.calendar_month_outlined, l.peerAvailableSlots),
+            if (loadError != null)
+              InlineError(_errorText(l, loadError!), onRetry: _load)
+            else if (slots == null)
+              const SkeletonBlock(height: 90)
+            else if (slots!.isEmpty)
+              Text(l.peerNoOpenSlots,
+                  style: const TextStyle(
+                      fontSize: 13, color: PatientTokens.textSub))
+            else
+              ..._slotGroups(l),
+            _sectionTitle(Icons.chat_outlined, l.peerTopicLabel),
+            TextField(
+              key: const ValueKey('peer-topic'),
+              controller: topic,
+              minLines: 3,
+              maxLines: 4,
+              maxLength: peerTopicMaxLength,
+              decoration: InputDecoration(
+                hintText: l.peerTopicHint,
+                filled: true,
+                fillColor: PatientTokens.surface,
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: PatientTokens.border)),
+                enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: PatientTokens.border)),
+              ),
+            ),
+            if (error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(error!,
+                    key: const ValueKey('peer-book-error'),
                     style: const TextStyle(
-                        fontSize: 15, fontWeight: FontWeight.w700)),
-          ),
-        ),
-      ]),
+                        color: PatientTokens.danger, fontSize: 13)),
+              ),
+            const SizedBox(height: 4),
+            SizedBox(
+              height: 50,
+              child: FilledButton(
+                key: const ValueKey('peer-request-support'),
+                style: FilledButton.styleFrom(
+                    backgroundColor: PatientTokens.primaryDark,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(25))),
+                onPressed: busy ? null : _submit,
+                child: busy
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.4))
+                    : Text(l.peerRequestSupport,
+                        style: const TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w700)),
+              ),
+            ),
+          ])),
     );
   }
 }
@@ -755,21 +761,14 @@ class _PatientPeerRequestsSectionState
 
   Future<void> _cancel(PatientPeerRequestDto r) async {
     final l = AppLocalizations.of(context);
-    final ok = await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-              title: Text(l.peerCancelConfirmTitle),
-              content: Text(l.peerCancelConfirmBody),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(c, false),
-                    child: Text(l.peerKeepRequest)),
-                TextButton(
-                    onPressed: () => Navigator.pop(c, true),
-                    child: Text(l.peerCancelRequest)),
-              ],
-            ));
-    if (ok != true || !mounted) return;
+    final ok = await confirmByHold(context,
+        title: l.peerCancelConfirmTitle,
+        message: l.peerCancelConfirmBody,
+        holdLabel: l.peerCancelHold,
+        keepLabel: l.peerKeepRequest,
+        icon: Icons.event_busy_rounded,
+        time: HoldTime.medium);
+    if (!ok || !mounted) return;
     try {
       await widget.repo.cancel(r.id);
     } catch (e) {

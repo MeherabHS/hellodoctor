@@ -1,6 +1,8 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 // ignore_for_file: prefer_const_constructors, prefer_const_literals_to_create_immutables, use_build_context_synchronously
+import '../../../core/widgets/appear.dart';
+import 'accessibility_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -24,6 +26,7 @@ import 'profile_photo_avatar.dart';
 import 'data_rights_page.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../core/widgets/kenyan_ring.dart';
+import '../../../core/widgets/hold_to_confirm.dart';
 
 /// `docs/design/prototype/index.html` view-7 — "PROFILE & FAMILY HEALTH HUB".
 ///
@@ -72,7 +75,7 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
               ]),
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-                children: [
+                children: appearAll([
                   Text(l10n.navProfile,
                       style: const TextStyle(
                           fontSize: 24,
@@ -119,6 +122,14 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                     },
                   ),
                   _SettingsTile(
+                    icon: Icons.accessibility_new_rounded,
+                    tint: PatientTokens.tileGreen,
+                    tintBg: PatientTokens.tileGreenBg,
+                    title: l10n.a11yTitle,
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => const AccessibilityPage())),
+                  ),
+                  _SettingsTile(
                     icon: Icons.lock_rounded,
                     tint: PatientTokens.tilePurple,
                     tintBg: PatientTokens.tilePurpleBg,
@@ -130,7 +141,7 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
-                      onPressed: () => context.read<AuthCubit>().logout(),
+                      onPressed: () => _logOut(context),
                       icon: const Icon(Icons.logout_rounded, size: 19),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: PatientTokens.urgentIcon,
@@ -142,13 +153,27 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                       label: Text(l10n.profileLogout),
                     ),
                   ),
-                ],
+                ]),
               ),
             );
           },
         ),
       ),
     );
+  }
+}
+
+Future<void> _logOut(BuildContext context) async {
+  final auth = context.read<AuthCubit>();
+  final l = AppLocalizations.of(context);
+  if (await confirmByHold(context,
+      title: l.logoutTitle,
+      message: l.logoutBody,
+      holdLabel: l.logoutHold,
+      keepLabel: l.logoutStay,
+      icon: Icons.logout_rounded,
+      time: HoldTime.medium)) {
+    await auth.logout();
   }
 }
 

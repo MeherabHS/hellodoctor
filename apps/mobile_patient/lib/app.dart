@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'core/device/device_settings.dart';
 import 'core/notifications/local_notification_service.dart';
 import 'core/notifications/notification_taps.dart';
 import 'features/notifications/notification_navigation.dart';
@@ -31,6 +32,7 @@ import 'features/notifications/notification_repository.dart';
 import 'features/patient/chat/patient_chat_list_page.dart';
 import 'features/patient/home/home_cubit.dart';
 import 'features/patient/home/home_repository.dart';
+import 'features/patient/home/home_tips.dart';
 import 'features/patient/home/patient_home_page.dart';
 import 'features/patient/modules/patient_modules.dart';
 import 'features/patient/profile/family_profiles_cubit.dart';
@@ -201,6 +203,19 @@ class _AppState extends State<HelloDoctorPatientApp>
                   localizationsDelegates:
                       AppLocalizations.localizationsDelegates,
                   supportedLocales: AppLocalizations.supportedLocales,
+                  // A weak phone is treated as if Android's "remove
+                  // animations" were on.
+                  builder: (context, child) => ValueListenableBuilder(
+                      valueListenable: DeviceSettings.weakPhone,
+                      child: child,
+                      builder: (context, weak, child) {
+                        final media = MediaQuery.of(context);
+                        return MediaQuery(
+                            data: media.copyWith(
+                                disableAnimations:
+                                    media.disableAnimations || weak),
+                            child: child!);
+                      }),
                   home: home,
                 );
             if (state is SignedIn) {
@@ -210,6 +225,7 @@ class _AppState extends State<HelloDoctorPatientApp>
                 store: secureStore!,
                 child: _SignedInRoot(
                   api: api!,
+                  store: secureStore!,
                   cache: cache!,
                   connectivity: connectivity!,
                 ),
@@ -241,10 +257,12 @@ class _AppState extends State<HelloDoctorPatientApp>
 class _SignedInRoot extends StatefulWidget {
   const _SignedInRoot({
     required this.api,
+    required this.store,
     required this.cache,
     required this.connectivity,
   });
   final ApiClient api;
+  final TokenStore store;
   final PatientCacheStore cache;
   final ConnectivityService connectivity;
 
@@ -276,7 +294,8 @@ class _SignedInRootState extends State<_SignedInRoot>
         HomeRepository(widget.api,
             cache: widget.cache, connectivity: widget.connectivity),
         connectivity: widget.connectivity,
-        reminders: SecureReminderStore());
+        reminders: SecureReminderStore(),
+        tips: HomeTipTurns(widget.store));
     _familyProfilesCubit = FamilyProfilesCubit(
         FamilyProfilesRepository(widget.api,
             cache: widget.cache, connectivity: widget.connectivity),

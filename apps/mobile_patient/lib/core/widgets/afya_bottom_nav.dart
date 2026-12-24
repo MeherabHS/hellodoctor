@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../device/device_settings.dart';
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -29,6 +30,7 @@ class PatientBottomNav extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final g = context.glass;
     final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final weak = DeviceSettings.weakPhone.value;
     final labels = [
       l10n.navHome,
       l10n.navServices,
@@ -45,13 +47,16 @@ class PatientBottomNav extends StatelessWidget {
       child: ClipRRect(
         borderRadius: radius,
         child: BackdropFilter(
+          enabled: !weak,
           filter: GlassCard.blur,
           child: Container(
             height: PatientTokens.navHeight,
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
             decoration: BoxDecoration(
                 borderRadius: radius,
-                color: g.nav,
+                // Solid without the blur, so text scrolling under the bar
+                // never mixes with the tab names.
+                color: weak ? Color.alphaBlend(g.nav, g.page) : g.nav,
                 border: Border.all(color: g.navLine)),
             child: Row(children: [
               for (var i = 0; i < items.length; i++)
@@ -86,12 +91,19 @@ class PatientBottomNav extends StatelessWidget {
                                             ? g.selectedLine
                                             : Colors.transparent),
                                     borderRadius: BorderRadius.circular(999)),
-                                child: Icon(
-                                    selected == i ? items[i].$2 : items[i].$1,
-                                    size: 23,
-                                    color: selected == i
-                                        ? g.selectedText
-                                        : g.navText),
+                                child: AnimatedScale(
+                                    scale: selected == i ? 1.08 : 1,
+                                    duration:
+                                        Duration(milliseconds: still ? 0 : 220),
+                                    curve: Curves.easeOutBack,
+                                    child: Icon(
+                                        selected == i
+                                            ? items[i].$2
+                                            : items[i].$1,
+                                        size: 23,
+                                        color: selected == i
+                                            ? g.selectedText
+                                            : g.navText)),
                               ),
                               const SizedBox(height: 2),
                               Text(labels[i],

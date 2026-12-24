@@ -8,6 +8,7 @@ import '../../../core/network/connectivity_service.dart';
 import '../reminders/reminder_models.dart';
 import '../reminders/reminder_services.dart';
 import 'home_models.dart';
+import 'home_tips.dart';
 import 'home_repository.dart';
 
 const _unset = Object();
@@ -24,6 +25,7 @@ class HomeState {
     this.everBooked,
     this.todayReminder,
     this.todayReminderAt,
+    this.tipTurn,
   });
   final bool loading, refreshing, offline;
   final String? error;
@@ -40,6 +42,21 @@ class HomeState {
   /// The reminder that rings next later today on this device, and when.
   final Reminder? todayReminder;
   final DateTime? todayReminderAt;
+
+  /// Whose turn it is on the friendly card; null when there is none to show
+  /// (not read yet, or put away for this visit).
+  final int? tipTurn;
+
+  /// The friendly card. Waits for the server's answer, so it never suggests
+  /// booking to someone who has a consultation coming up.
+  HomeTip? get tip {
+    final turn = tipTurn;
+    if (turn == null || offline || fromCache || lastUpdatedAt == null) {
+      return null;
+    }
+    return HomeTip.forTurn(turn,
+        neverBooked: everBooked == false, hasUpcoming: nextUpcoming != null);
+  }
 
   /// The single nearest upcoming confirmed/pending consultation, if any —
   /// shown on the Book Consultation landing.
@@ -77,6 +94,7 @@ class HomeState {
     Object? everBooked = _unset,
     Object? todayReminder = _unset,
     Object? todayReminderAt = _unset,
+    Object? tipTurn = _unset,
   }) =>
       HomeState(
         everBooked: identical(everBooked, _unset)
@@ -88,6 +106,7 @@ class HomeState {
         todayReminderAt: identical(todayReminderAt, _unset)
             ? this.todayReminderAt
             : todayReminderAt as DateTime?,
+        tipTurn: identical(tipTurn, _unset) ? this.tipTurn : tipTurn as int?,
         fromCache: fromCache ?? this.fromCache,
         loading: loading ?? this.loading,
         refreshing: refreshing ?? this.refreshing,
@@ -100,7 +119,7 @@ class HomeState {
 
 class HomeCubit extends Cubit<HomeState> {
   HomeCubit(this.repo,
-      {this.connectivity, this.reminders, DateTime Function()? now})
+      {this.connectivity, this.reminders, this.tips, DateTime Function()? now})
       : _now = now ?? DateTime.now,
         super(const HomeState()) {
     _connectivitySubscription = connectivity?.changes.listen((status) {
@@ -117,6 +136,10 @@ class HomeCubit extends Cubit<HomeState> {
   /// The device's reminders, for the "next step" card (none in tests that
   /// do not pass one).
   final ReminderStore? reminders;
+
+  /// Whose turn it is on the friendly card (none in tests that do not pass
+  /// one).
+  final HomeTipTurns? tips;
   final DateTime Function() _now;
   String? _reminderUser;
   StreamSubscription<NetworkStatus>? _connectivitySubscription;
@@ -142,7 +165,26 @@ class HomeCubit extends Cubit<HomeState> {
     if (userId == _reminderUser) return;
     _reminderUser = userId;
     unawaited(loadReminders());
+    unawaited(_loadTip(userId));
   }
+
+  /// This cubit lives for one signed-in visit, so each visit gets one card.
+  Future<void> _loadTip(String? userId) async {
+    final turns = tips;
+    if (turns == null || userId == null || userId.isEmpty) return;
+    final turn = await turns.read(userId);
+    if (isClosed || userId != _reminderUser) return;
+    emit(state.copyWith(tipTurn: turn));
+  }
+
+  /// The card reached the screen: the next visit gets the other one.
+  void tipShown() {
+    final turn = state.tipTurn, user = _reminderUser;
+    if (turn != null && user != null) unawaited(tips?.shown(user, turn));
+  }
+
+  /// Opened or put away: gone until the next visit.
+  void tipDone() => emit(state.copyWith(tipTurn: null));
 
   /// Finds the reminder that rings next later today (device time).
   Future<void> loadReminders() async {

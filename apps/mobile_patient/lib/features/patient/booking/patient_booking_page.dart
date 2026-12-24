@@ -127,6 +127,8 @@ class _PatientBookingPageState extends State<PatientBookingPage> {
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
                 child: Row(children: [
                   IconButton(
+                    tooltip:
+                        MaterialLocalizations.of(context).backButtonTooltip,
                     onPressed: () => Navigator.of(context).maybePop(),
                     icon: const Icon(Icons.arrow_back, size: 20),
                   ),

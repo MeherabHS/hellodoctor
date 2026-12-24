@@ -1,5 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
+
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +15,7 @@ import 'package:hellodoctor_mobile_patient/features/notifications/notification_r
 import 'package:hellodoctor_mobile_patient/features/patient/home/home_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/home/home_models.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/home/home_repository.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/home/home_tips.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/home/patient_home_page.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/modules/patient_modules.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_cubit.dart';
@@ -36,6 +39,18 @@ class _NoopStore implements TokenStore {
   Future<void> delete(String key) async {}
   @override
   Future<void> clear() async {}
+}
+
+class _MemoryStore implements TokenStore {
+  final values = <String, String>{};
+  @override
+  Future<String?> read(String key) async => values[key];
+  @override
+  Future<void> write(String key, String value) async => values[key] = value;
+  @override
+  Future<void> delete(String key) async => values.remove(key);
+  @override
+  Future<void> clear() async => values.clear();
 }
 
 class _Repo extends HomeRepository {
@@ -98,8 +113,8 @@ Future<void> _settle() async {
 
 /// Every request is answered here; past consultations as configured.
 class _HomeApi extends ApiClient {
-  _HomeApi({required bool bookedBefore})
-      : super(dio: _dio(bookedBefore), tokenStore: _NoopStore());
+  _HomeApi({required bool bookedBefore, String? upcoming})
+      : super(dio: _dio(bookedBefore, upcoming), tokenStore: _NoopStore());
   static const _self = {
     'id': 'p1',
     'user_id': 'u1',
@@ -107,7 +122,7 @@ class _HomeApi extends ApiClient {
     'date_of_birth': '2000-01-01',
     'gender': 'FEMALE',
   };
-  static Dio _dio(bool bookedBefore) =>
+  static Dio _dio(bool bookedBefore, String? upcoming) =>
       Dio(BaseOptions(baseUrl: 'https://example.test'))
         ..interceptors.add(InterceptorsWrapper(onRequest: (o, handler) {
           if (o.uri.path.endsWith('/photo')) {
@@ -124,7 +139,21 @@ class _HomeApi extends ApiClient {
                 ? const [
                     {'id': 'old-1'}
                   ]
-                : const [],
+                : !past && upcoming != null
+                    ? [
+                        {
+                          'id': 'a1',
+                          'appointment_number': 'HD-1',
+                          'doctor_id': 'd1',
+                          'doctor_display_name': 'Dr. Test',
+                          'primary_specialty': 'General',
+                          'modality': 'VIDEO',
+                          'status': 'CONFIRMED',
+                          'start_time': upcoming,
+                          'end_time': upcoming,
+                        }
+                      ]
+                    : const [],
             '/notifications/unread-count' => const {'unread_count': 0},
             '/notifications' => const [],
             _ => const <String, dynamic>{},
@@ -146,15 +175,20 @@ class _NoConnection implements Connectivity {
 Future<void> _pumpHome(WidgetTester tester,
     {required bool bookedBefore,
     ReminderStore? reminders,
-    bool offline = false}) async {
+    bool offline = false,
+    TokenStore? store,
+    String? upcoming}) async {
   tester.view.physicalSize = const Size(1080, 2400);
   tester.view.devicePixelRatio = 2.625;
   addTearDown(tester.view.reset);
-  final api = _HomeApi(bookedBefore: bookedBefore);
+  final api = _HomeApi(bookedBefore: bookedBefore, upcoming: upcoming);
   addTearDown(api.dispose);
   final connectivity = offline ? ConnectivityService(_NoConnection()) : null;
   final home = HomeCubit(HomeRepository(api, connectivity: connectivity),
-      connectivity: connectivity, reminders: reminders, now: () => _now);
+      connectivity: connectivity,
+      reminders: reminders,
+      tips: HomeTipTurns(store ?? _MemoryStore()),
+      now: () => _now);
   final profile = ProfileCubit(ProfileRepository(api));
   final family = FamilyProfilesCubit(FamilyProfilesRepository(api));
   final notifications = NotificationCubit(NotificationRepository(api));
@@ -288,16 +322,86 @@ void main() {
   group('Home: the next-step card', () {
     testWidgets('never booked: the first booking is offered', (tester) async {
       await _pumpHome(tester, bookedBefore: false);
-      expect(find.text('YOUR NEXT STEP'), findsOneWidget);
+      expect(find.text('FOR YOU, AMINA'), findsOneWidget);
       expect(find.text('Book your first consultation'), findsOneWidget);
       expect(find.widgetWithText(FilledButton, 'Book Consultation'),
           findsOneWidget);
     });
 
-    testWidgets('booked before and nothing due: no card', (tester) async {
+    // Product owner, 2026-12-24: every visit starts with one friendly card,
+    // a consultation and HIV reading in turn.
+    testWidgets('each visit: a consultation, then reading, in new words',
+        (tester) async {
+      final store = _MemoryStore();
+      final seen = <String>[];
+      for (var visit = 0; visit < 7; visit++) {
+        await tester.pumpWidget(const SizedBox());
+        await _pumpHome(tester, bookedBefore: true, store: store);
+        final learn = find.text('Start reading').evaluate().isNotEmpty;
+        expect(learn, visit.isOdd, reason: 'visit $visit');
+        expect(find.widgetWithText(FilledButton, 'Book Consultation'),
+            learn ? findsNothing : findsOneWidget);
+        seen.add([
+          'Something on your mind?',
+          'Got 5 minutes?',
+          'Questions about PrEP or HIV testing?',
+          'Know more, worry less',
+          'How have you been feeling?',
+          'Fact or myth?',
+        ].singleWhere((t) => find.text(t).evaluate().isNotEmpty));
+      }
+      expect(seen.take(6).toSet(), hasLength(6));
+      expect(seen.last, seen.first);
+      expect(store.values, {'home_tip_turn_v1:u1': '7'});
+    });
+
+    testWidgets('a refresh keeps the card and does not use up a turn',
+        (tester) async {
+      final store = _MemoryStore();
+      await _pumpHome(tester, bookedBefore: true, store: store);
+      final context = tester.element(find.byType(PatientHomePage));
+      unawaited(context.read<HomeCubit>().load());
+      await tester.pumpAndSettle();
+      expect(find.text('Something on your mind?'), findsOneWidget);
+      expect(store.values.values, ['1']);
+    });
+
+    testWidgets('Not now puts it away for this visit', (tester) async {
       await _pumpHome(tester, bookedBefore: true);
-      expect(find.text('YOUR NEXT STEP'), findsNothing);
+      await tester.tap(find.byTooltip('Not now'));
+      await tester.pumpAndSettle();
+      expect(find.text('FOR YOU, AMINA'), findsNothing);
+      final context = tester.element(find.byType(PatientHomePage));
+      unawaited(context.read<HomeCubit>().load());
+      await tester.pumpAndSettle();
+      expect(find.text('FOR YOU, AMINA'), findsNothing);
+    });
+
+    testWidgets('with a consultation coming up, reading is suggested instead',
+        (tester) async {
+      await _pumpHome(tester,
+          bookedBefore: false,
+          upcoming: DateTime.now()
+              .toUtc()
+              .add(const Duration(days: 2))
+              .toIso8601String());
+      expect(find.text('Got 5 minutes?'), findsOneWidget);
       expect(find.text('Book your first consultation'), findsNothing);
+    });
+
+    testWidgets('a card hidden behind a reminder keeps its turn',
+        (tester) async {
+      final store = _MemoryStore();
+      await _pumpHome(tester,
+          bookedBefore: true,
+          store: store,
+          reminders: _Reminders([
+            _reminder('prep', DateTime(2026, 12, 22, 20),
+                repeat: ReminderRepeat.daily),
+          ]));
+      expect(find.text('Reminder prep'), findsOneWidget);
+      expect(find.text('FOR YOU, AMINA'), findsNothing);
+      expect(store.values, isEmpty);
     });
 
     testWidgets('a reminder later today comes before the first booking',

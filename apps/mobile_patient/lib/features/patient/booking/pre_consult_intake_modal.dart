@@ -16,6 +16,7 @@ import '../../../l10n/app_localizations.dart';
 import 'booking_models.dart';
 import 'booking_repository.dart';
 import '../../../core/widgets/photo_review.dart';
+import '../../../core/widgets/hold_to_confirm.dart';
 
 /// `docs/design/prototype/index.html`'s `#preConsultIntakeModal`. Copy is corrected from
 /// the prototype's stale "Up to 5 Max" to the real, current
@@ -126,23 +127,14 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
   Future<void> _removeUploaded(IntakeUploadDto doc) async {
     if (_removingId != null || _uploading) return;
     final l10n = AppLocalizations.of(context);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(l10n.intakeRemoveUploadedTitle),
-        content: Text(l10n.intakeRemoveUploadedBody),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.of(c).pop(false),
-              child: Text(MaterialLocalizations.of(c).cancelButtonLabel)),
-          TextButton(
-              onPressed: () => Navigator.of(c).pop(true),
-              child: Text(l10n.intakeRemoveConfirm,
-                  style: const TextStyle(color: PatientTokens.danger))),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
+    final confirmed = await confirmByHold(context,
+        title: l10n.intakeRemoveUploadedTitle,
+        message: l10n.intakeRemoveUploadedBody,
+        holdLabel: l10n.intakeRemoveHold,
+        keepLabel: MaterialLocalizations.of(context).cancelButtonLabel,
+        icon: Icons.delete_outline_rounded,
+        time: HoldTime.medium);
+    if (!confirmed || !mounted) return;
     setState(() {
       _removingId = doc.id;
       _error = null;
@@ -328,6 +320,7 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
                         color: PatientTokens.text)),
               ),
               IconButton(
+                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
                   onPressed: () => Navigator.of(context).maybePop(),
                   icon: const Icon(Icons.close, size: 18)),
             ]),
@@ -501,9 +494,8 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
                                   IconButton(
                                       onPressed:
                                           _uploading ? null : () => _remove(i),
-                                      icon: const Icon(Icons.close, size: 16),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints()),
+                                      tooltip: l10n.intakeRemoveConfirm,
+                                      icon: const Icon(Icons.close, size: 16)),
                                 ]),
                               ),
                             ),

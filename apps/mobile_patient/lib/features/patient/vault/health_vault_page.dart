@@ -1,6 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 // ignore_for_file: prefer_const_constructors, prefer_const_literals_to_create_immutables, use_build_context_synchronously
+import '../../../core/widgets/appear.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -309,7 +310,7 @@ class _VaultList extends StatelessWidget {
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
-      children: [
+      children: appearAll([
         if (state.offline)
           const CacheStatusBar(offline: true, refreshing: false),
         for (final docs in ordered) ...[
@@ -324,7 +325,7 @@ class _VaultList extends StatelessWidget {
           ],
           const SizedBox(height: 8),
         ],
-      ],
+      ]),
     );
   }
 }

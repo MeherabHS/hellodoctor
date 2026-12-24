@@ -9,6 +9,7 @@ import '../../auth/auth_cubit.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/widgets/afya_widgets.dart';
 import '../../../core/widgets/glass.dart';
+import '../../../core/widgets/hold_to_confirm.dart';
 
 /// The request types `POST /patients/me/data-requests` accepts.
 const dataRequestTypeCodes = [
@@ -116,6 +117,7 @@ class _DataRightsPageState extends State<DataRightsPage> {
       setState(() => error = AppLocalizations.of(context).dataRightsTellUs);
       return;
     }
+    if (!await _sure() || !mounted) return;
     setState(() {
       busy = true;
       error = null;
@@ -132,6 +134,30 @@ class _DataRightsPageState extends State<DataRightsPage> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  /// The two requests that end the service are held the longest; the others
+  /// are sent straight away.
+  Future<bool> _sure() async {
+    final l = AppLocalizations.of(context);
+    final keep = MaterialLocalizations.of(context).cancelButtonLabel;
+    return switch (type) {
+      'DELETION' => confirmByHold(context,
+          title: l.dataRightsDeleteTitle,
+          message: l.dataRightsDeletionNote,
+          holdLabel: l.dataRightsDeleteHold,
+          keepLabel: keep,
+          icon: Icons.delete_forever_outlined,
+          time: HoldTime.long),
+      'WITHDRAWAL' => confirmByHold(context,
+          title: l.dataRightsWithdrawTitle,
+          message: l.dataRightsWithdrawBody,
+          holdLabel: l.dataRightsWithdrawHold,
+          keepLabel: keep,
+          icon: Icons.do_not_disturb_on_outlined,
+          time: HoldTime.long),
+      _ => true,
+    };
   }
 
   @override

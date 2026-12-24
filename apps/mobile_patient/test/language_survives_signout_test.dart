@@ -11,6 +11,7 @@ void main() {
       'access_token': 'a',
       'refresh_token': 'r',
       onboardingSeenKey: '1',
+      '$homeTipTurnKey:u1': '3',
     });
     final store = SecureTokenStore(const FlutterSecureStorage());
     final language = LocaleController(store);
@@ -21,6 +22,8 @@ void main() {
     expect(await store.read('access_token'), isNull);
     expect(await store.read('refresh_token'), isNull);
     expect(await store.read(onboardingSeenKey), '1');
+    // Or every sign-in would start with the same Home card.
+    expect(await store.read('$homeTipTurnKey:u1'), '3');
     final afterRestart = LocaleController(store);
     await afterRestart.load();
     expect(afterRestart.locale.languageCode, 'sw');

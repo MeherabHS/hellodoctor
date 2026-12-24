@@ -45,7 +45,10 @@ class _HoldToConfirmState extends State<HoldToConfirm>
   late final _fill = AnimationController(
       vsync: this,
       duration: HoldToConfirm.hold,
-      reverseDuration: const Duration(milliseconds: 220))
+      reverseDuration: const Duration(milliseconds: 220),
+      // The default runs 20 times faster under the phone's "remove
+      // animations", which turned the hold into a tap.
+      animationBehavior: AnimationBehavior.preserve)
     ..addStatusListener((status) {
       if (status == AnimationStatus.completed) _confirm();
     });

@@ -6,6 +6,9 @@ import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/auth_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/profile/data_rights_page.dart';
+import 'package:hellodoctor_mobile_patient/core/widgets/hold_to_confirm.dart';
+
+import 'hold.dart';
 
 /// Google Play: a signed-in patient can read the documents they agreed to
 /// and ask for their account to be deleted from inside the app.
@@ -109,6 +112,17 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('data-request-submit')));
     await tester.pumpAndSettle();
+    expect(find.text('Delete your account?'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('hold-cancel')));
+    await tester.pumpAndSettle();
+    expect(posted, isEmpty);
+
+    await tester.tap(find.byKey(const ValueKey('data-request-submit')));
+    await tester.pumpAndSettle();
+    await holdFor(tester, HoldTime.medium.duration);
+    expect(posted, isEmpty, reason: 'this one takes the longest hold');
+    await tester.pump(const Duration(milliseconds: 300));
+    await holdToConfirm(tester);
 
     expect(posted, [
       {'request_type': 'DELETION', 'details': defaultDeletionDetails},
@@ -148,6 +162,28 @@ void main() {
     expect(find.text('Omba kufutwa kwa akaunti'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('data-request-submit')));
     await tester.pumpAndSettle();
+    expect(find.text('Shikilia ili kuomba kufutwa'), findsNWidgets(2));
+    await holdToConfirm(tester);
     expect(find.text('Futa akaunti yangu · Limetumwa'), findsOneWidget);
+  });
+
+  testWidgets('withdrawing consent needs a reason, then the longest hold',
+      (tester) async {
+    await open(tester, type: 'WITHDRAWAL');
+    await tester.tap(find.byKey(const ValueKey('data-request-submit')));
+    await tester.pumpAndSettle();
+    expect(find.text('Tell us what you need.'), findsOneWidget);
+    expect(find.byType(HoldArea), findsNothing);
+
+    await tester.enterText(
+        find.byKey(const ValueKey('data-request-details')), 'I am moving.');
+    await tester.tap(find.byKey(const ValueKey('data-request-submit')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<HoldArea>(find.byType(HoldArea)).time, HoldTime.long);
+    expect(posted, isEmpty);
+    await holdToConfirm(tester);
+    expect(posted, [
+      {'request_type': 'WITHDRAWAL', 'details': 'I am moving.'},
+    ]);
   });
 }

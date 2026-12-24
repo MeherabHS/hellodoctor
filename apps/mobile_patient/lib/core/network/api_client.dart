@@ -68,6 +68,10 @@ const onboardingSeenKey = 'onboarding_seen_v1';
 /// session expiry keep it too (bug audit B3: it was deleted with the session).
 const localeStorageKey = 'patient_locale_v1';
 
+/// Whose turn it is on Home's friendly card, `home_tip_turn_v1:<account>`.
+/// Kept too: a turn, nothing about the person's health.
+const homeTipTurnKey = 'home_tip_turn_v1';
+
 class SecureTokenStore implements TokenStore {
   SecureTokenStore([FlutterSecureStorage? storage])
       : storage = storage ?? sessionSecureStorage;
@@ -87,6 +91,7 @@ class SecureTokenStore implements TokenStore {
         for (final e in (await storage.readAll()).entries)
           if (e.key == onboardingSeenKey ||
               e.key.startsWith('$onboardingSeenKey:') ||
+              e.key.startsWith('$homeTipTurnKey:') ||
               e.key == localeStorageKey)
             e.key: e.value
       };

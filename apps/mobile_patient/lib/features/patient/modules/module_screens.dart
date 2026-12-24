@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/widgets/appear.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -80,71 +81,72 @@ class _EducationHubPageState extends State<EducationHubPage> {
       title: l.moduleHivPrevention,
       nav: widget.nav,
       appHeader: widget.appHeader,
-      child:
-          ListView(padding: clearBottomBar(context, _pagePadding), children: [
-        AfyaSegmentedTabs(labels: [
-          l.eduTabLearn,
-          l.eduTabVideos,
-          l.eduTabQuizzes,
-          l.eduTabAudio
-        ], selected: _tab, onSelected: (i) => setState(() => _tab = i)),
-        const SizedBox(height: 18),
-        if (_tab == 0) ...[
-          for (final t in EducationTopic.values)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: AfyaCard(
-                color: PatientTokens.cardTint,
-                shadow: false,
-                padding: EdgeInsets.zero,
-                onTap: () => _openTopic(t),
-                child: Row(children: [
-                  AfyaArt(t.thumbnail, width: 104, height: 104),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(t.title(l),
-                                style: const TextStyle(
-                                    fontSize: 14.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: PatientTokens.navy)),
-                            const SizedBox(height: 6),
-                            Text(t.listDescription(l),
-                                style: const TextStyle(
-                                    fontSize: 13,
-                                    height: 1.4,
-                                    color: PatientTokens.ink)),
-                          ]),
-                    ),
+      child: ListView(
+          padding: clearBottomBar(context, _pagePadding),
+          children: appearAll([
+            AfyaSegmentedTabs(labels: [
+              l.eduTabLearn,
+              l.eduTabVideos,
+              l.eduTabQuizzes,
+              l.eduTabAudio
+            ], selected: _tab, onSelected: (i) => setState(() => _tab = i)),
+            const SizedBox(height: 18),
+            if (_tab == 0) ...[
+              for (final t in EducationTopic.values)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: AfyaCard(
+                    color: PatientTokens.cardTint,
+                    shadow: false,
+                    padding: EdgeInsets.zero,
+                    onTap: () => _openTopic(t),
+                    child: Row(children: [
+                      AfyaArt(t.thumbnail, width: 104, height: 104),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(t.title(l),
+                                    style: const TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: PatientTokens.navy)),
+                                const SizedBox(height: 6),
+                                Text(t.listDescription(l),
+                                    style: const TextStyle(
+                                        fontSize: 13,
+                                        height: 1.4,
+                                        color: PatientTokens.ink)),
+                              ]),
+                        ),
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 8),
+                        child: Icon(Icons.chevron_right_rounded,
+                            color: PatientTokens.navy),
+                      ),
+                    ]),
                   ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8),
-                    child: Icon(Icons.chevron_right_rounded,
-                        color: PatientTokens.navy),
-                  ),
-                ]),
-              ),
-            ),
-          const SizedBox(height: 4),
-          OutlinedButton(
-              onPressed: _openArticles, child: Text(l.eduAllArticles)),
-        ] else if (_tab == 1)
-          EduTabFeed(
-              key: const ValueKey('videos'),
-              kind: EduTabKind.videos,
-              repo: widget.repo)
-        else if (_tab == 2)
-          EduTabFeed(
-              key: const ValueKey('quizzes'),
-              kind: EduTabKind.quizzes,
-              repo: widget.repo)
-        else
-          const EduAudioEmpty(),
-      ]),
+                ),
+              const SizedBox(height: 4),
+              OutlinedButton(
+                  onPressed: _openArticles, child: Text(l.eduAllArticles)),
+            ] else if (_tab == 1)
+              EduTabFeed(
+                  key: const ValueKey('videos'),
+                  kind: EduTabKind.videos,
+                  repo: widget.repo)
+            else if (_tab == 2)
+              EduTabFeed(
+                  key: const ValueKey('quizzes'),
+                  kind: EduTabKind.quizzes,
+                  repo: widget.repo)
+            else
+              const EduAudioEmpty(),
+          ])),
     );
   }
 }
@@ -219,66 +221,67 @@ class _SupportChatPageState extends State<SupportChatPage> {
     return AfyaModuleScaffold(
       title: l.moduleSupportChat,
       nav: widget.nav,
-      child:
-          ListView(padding: clearBottomBar(context, _pagePadding), children: [
-        Container(
-          padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
-          decoration: BoxDecoration(
-              color: PatientTokens.cardTint,
-              borderRadius: BorderRadius.circular(12)),
-          child: Text('${l.supportIntro1}\n${l.supportIntro2}',
-              style: const TextStyle(
-                  fontSize: 15,
-                  height: 1.55,
-                  fontWeight: FontWeight.w700,
-                  color: PatientTokens.introBlue)),
-        ),
-        const SizedBox(height: 16),
-        for (final c in cats)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: AfyaCard(
-              onTap: _openFeed,
-              padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
-              child: Row(children: [
-                c.$1,
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(c.$2,
-                            style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                color: PatientTokens.navy)),
-                        const SizedBox(height: 4),
-                        Text(c.$3,
-                            style: const TextStyle(
-                                fontSize: 12.5, color: PatientTokens.ink)),
-                      ]),
-                ),
-                const Icon(Icons.chevron_right_rounded,
-                    color: PatientTokens.navy),
-              ]),
+      child: ListView(
+          padding: clearBottomBar(context, _pagePadding),
+          children: appearAll([
+            Container(
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
+              decoration: BoxDecoration(
+                  color: PatientTokens.cardTint,
+                  borderRadius: BorderRadius.circular(12)),
+              child: Text('${l.supportIntro1}\n${l.supportIntro2}',
+                  style: const TextStyle(
+                      fontSize: 15,
+                      height: 1.55,
+                      fontWeight: FontWeight.w700,
+                      color: PatientTokens.introBlue)),
             ),
-          ),
-        const SizedBox(height: 4),
-        AfyaPillButton(
-            label: l.supportAskAnonymous,
-            icon: Icons.sms_rounded,
-            color: PatientTokens.tealCta,
-            onPressed: () => showAskQuestionSheet(context,
-                cubit: _cubit,
-                familyProfilesCubit: widget.familyProfilesCubit)),
-        const SizedBox(height: 16),
-        const SupportWhatsAppCard(),
-        const SizedBox(height: 16),
-        AfyaInfoCard(
-            icon: Icons.lock_rounded,
-            title: l.supportPrivacyTitle,
-            body: l.supportPrivacyBody),
-      ]),
+            const SizedBox(height: 16),
+            for (final c in cats)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: AfyaCard(
+                  onTap: _openFeed,
+                  padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
+                  child: Row(children: [
+                    c.$1,
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(c.$2,
+                                style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: PatientTokens.navy)),
+                            const SizedBox(height: 4),
+                            Text(c.$3,
+                                style: const TextStyle(
+                                    fontSize: 12.5, color: PatientTokens.ink)),
+                          ]),
+                    ),
+                    const Icon(Icons.chevron_right_rounded,
+                        color: PatientTokens.navy),
+                  ]),
+                ),
+              ),
+            const SizedBox(height: 4),
+            AfyaPillButton(
+                label: l.supportAskAnonymous,
+                icon: Icons.sms_rounded,
+                color: PatientTokens.tealCta,
+                onPressed: () => showAskQuestionSheet(context,
+                    cubit: _cubit,
+                    familyProfilesCubit: widget.familyProfilesCubit)),
+            const SizedBox(height: 16),
+            const SupportWhatsAppCard(),
+            const SizedBox(height: 16),
+            AfyaInfoCard(
+                icon: Icons.lock_rounded,
+                title: l.supportPrivacyTitle,
+                body: l.supportPrivacyBody),
+          ])),
     );
   }
 }
@@ -429,70 +432,71 @@ class _PeerNavigatorPageState extends State<PeerNavigatorPage> {
     return AfyaModuleScaffold(
       title: l.peerTitle,
       nav: nav,
-      child:
-          ListView(padding: clearBottomBar(context, _pagePadding), children: [
-        const AfyaCharacterCard('peer_navigator_hero',
-            background: PatientTokens.mintCard),
-        const SizedBox(height: 14),
-        Text(l.peerHeadline,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: PatientTokens.navy)),
-        const SizedBox(height: 8),
-        Text(l.peerBody,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-                fontSize: 14,
-                height: 1.5,
-                fontWeight: FontWeight.w600,
-                color: PatientTokens.navy)),
-        const SizedBox(height: 14),
-        AfyaPillButton(
-            key: const ValueKey('peer-start-chat'),
-            label: l.peerStartChat,
-            icon: Icons.sms_rounded,
-            onPressed: _start),
-        PatientPeerRequestsSection(
-            repo: widget.repo,
-            bookingRepo: widget.bookingRepo,
-            myUserId: widget.myUserId,
-            familyProfilesCubit: widget.familyProfilesCubit,
-            refreshToken: _refresh),
-        const SizedBox(height: 16),
-        feature(
-            Icons.shield_outlined,
-            PatientTokens.tileGreen,
-            PatientTokens.tileGreenBg,
-            l.peerFeatReminders,
-            l.peerFeatRemindersDesc),
-        feature(
-            Icons.people_alt_rounded,
-            PatientTokens.tileGreen,
-            PatientTokens.tileGreenBg,
-            l.peerFeatFollowUp,
-            l.peerFeatFollowUpDesc),
-        feature(
-            Icons.groups_rounded,
-            PatientTokens.tileSlateBlue,
-            PatientTokens.tileSlateBlueBg,
-            l.peerFeatLinkage,
-            l.peerFeatLinkageDesc),
-        feature(
-            Icons.favorite_border_rounded,
-            PatientTokens.tileRed,
-            PatientTokens.tileRedBg,
-            l.peerFeatEmotional,
-            l.peerFeatEmotionalDesc),
-        const SizedBox(height: 4),
-        AfyaInfoCard(
-            icon: Icons.phone_rounded,
-            title: l.peerHereTitle,
-            body: l.peerHereBody,
-            background: PatientTokens.mintCard,
-            accent: PatientTokens.primaryDark),
-      ]),
+      child: ListView(
+          padding: clearBottomBar(context, _pagePadding),
+          children: appearAll([
+            const AfyaCharacterCard('peer_navigator_hero',
+                background: PatientTokens.mintCard),
+            const SizedBox(height: 14),
+            Text(l.peerHeadline,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: PatientTokens.navy)),
+            const SizedBox(height: 8),
+            Text(l.peerBody,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    fontSize: 14,
+                    height: 1.5,
+                    fontWeight: FontWeight.w600,
+                    color: PatientTokens.navy)),
+            const SizedBox(height: 14),
+            AfyaPillButton(
+                key: const ValueKey('peer-start-chat'),
+                label: l.peerStartChat,
+                icon: Icons.sms_rounded,
+                onPressed: _start),
+            PatientPeerRequestsSection(
+                repo: widget.repo,
+                bookingRepo: widget.bookingRepo,
+                myUserId: widget.myUserId,
+                familyProfilesCubit: widget.familyProfilesCubit,
+                refreshToken: _refresh),
+            const SizedBox(height: 16),
+            feature(
+                Icons.shield_outlined,
+                PatientTokens.tileGreen,
+                PatientTokens.tileGreenBg,
+                l.peerFeatReminders,
+                l.peerFeatRemindersDesc),
+            feature(
+                Icons.people_alt_rounded,
+                PatientTokens.tileGreen,
+                PatientTokens.tileGreenBg,
+                l.peerFeatFollowUp,
+                l.peerFeatFollowUpDesc),
+            feature(
+                Icons.groups_rounded,
+                PatientTokens.tileSlateBlue,
+                PatientTokens.tileSlateBlueBg,
+                l.peerFeatLinkage,
+                l.peerFeatLinkageDesc),
+            feature(
+                Icons.favorite_border_rounded,
+                PatientTokens.tileRed,
+                PatientTokens.tileRedBg,
+                l.peerFeatEmotional,
+                l.peerFeatEmotionalDesc),
+            const SizedBox(height: 4),
+            AfyaInfoCard(
+                icon: Icons.phone_rounded,
+                title: l.peerHereTitle,
+                body: l.peerHereBody,
+                background: PatientTokens.mintCard,
+                accent: PatientTokens.primaryDark),
+          ])),
     );
   }
 }
@@ -568,30 +572,36 @@ class _HealthRecordsHubPageState extends State<HealthRecordsHubPage> {
     return AfyaModuleScaffold(
       title: l.moduleHealthRecords,
       nav: widget.nav,
-      child:
-          ListView(padding: clearBottomBar(context, _pagePadding), children: [
-        row(Icons.verified_user_outlined, PatientTokens.tileGreen,
-            PatientTokens.tileGreenBg, l.recordsAll, l.recordsAllDesc, 'all'),
-        row(
-            Icons.event_note_rounded,
-            PatientTokens.tileRed,
-            PatientTokens.tileRedBg,
-            l.recordsPrescriptions,
-            l.recordsPrescriptionsDesc,
-            'PRESCRIPTION'),
-        row(
-            Icons.description_rounded,
-            PatientTokens.tealCta,
-            PatientTokens.infoCard,
-            l.recordsDocuments,
-            l.recordsDocumentsDesc,
-            'INTAKE'),
-        const SizedBox(height: 4),
-        AfyaInfoCard(
-            icon: Icons.lock_rounded,
-            title: l.recordsAccessTitle,
-            body: '${l.recordsAccess1}\n${l.recordsAccess2}'),
-      ]),
+      child: ListView(
+          padding: clearBottomBar(context, _pagePadding),
+          children: appearAll([
+            row(
+                Icons.verified_user_outlined,
+                PatientTokens.tileGreen,
+                PatientTokens.tileGreenBg,
+                l.recordsAll,
+                l.recordsAllDesc,
+                'all'),
+            row(
+                Icons.event_note_rounded,
+                PatientTokens.tileRed,
+                PatientTokens.tileRedBg,
+                l.recordsPrescriptions,
+                l.recordsPrescriptionsDesc,
+                'PRESCRIPTION'),
+            row(
+                Icons.description_rounded,
+                PatientTokens.tealCta,
+                PatientTokens.infoCard,
+                l.recordsDocuments,
+                l.recordsDocumentsDesc,
+                'INTAKE'),
+            const SizedBox(height: 4),
+            AfyaInfoCard(
+                icon: Icons.lock_rounded,
+                title: l.recordsAccessTitle,
+                body: '${l.recordsAccess1}\n${l.recordsAccess2}'),
+          ])),
     );
   }
 }
@@ -637,89 +647,90 @@ class VideoConsultationPage extends StatelessWidget {
     return AfyaModuleScaffold(
       title: l.consultTitle,
       nav: nav,
-      child:
-          ListView(padding: clearBottomBar(context, _pagePadding), children: [
-        const AfyaCharacterCard('doctor_consult_hero',
-            background: PatientTokens.doctorCard,
-            panel: PatientTokens.doctorPanel),
-        const SizedBox(height: 18),
-        Text(l.consultHeadline,
-            style: const TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.w800,
-                color: PatientTokens.navy)),
-        const SizedBox(height: 8),
-        Text(l.consultBody,
-            style: const TextStyle(
-                fontSize: 15, height: 1.5, color: PatientTokens.ink)),
-        const SizedBox(height: 10),
-        AfyaCheckRow(l.consultCheck1),
-        AfyaCheckRow(l.consultCheck2),
-        AfyaCheckRow(l.consultCheck3),
-        const SizedBox(height: 14),
-        AfyaPillButton(
-            label: l.consultCta,
-            icon: Icons.videocam_rounded,
-            onPressed: () => onFindDoctor('video')),
-        const SizedBox(height: 10),
-        Pressable(
-          child: OutlinedButton.icon(
-              onPressed: () => onFindDoctor('chat'),
-              icon: const Icon(Icons.chat_bubble_outline_rounded),
-              label: Text(l.consultCtaChat),
-              style: OutlinedButton.styleFrom(
-                  foregroundColor: PatientTokens.primaryDark,
-                  backgroundColor: Colors.white.withValues(alpha: .45),
-                  side: const BorderSide(
-                      color: PatientTokens.primaryDark, width: 1.5),
-                  minimumSize: const Size.fromHeight(52),
-                  shape: const StadiumBorder())),
-        ),
-        if (onHistory != null)
-          Align(
-            alignment: Alignment.center,
-            child: TextButton.icon(
-                onPressed: onHistory,
-                icon: const Icon(Icons.history_rounded, size: 18),
-                label: Text(l.consultHistoryLink)),
-          ),
-        const _MyUpcomingConsultation(),
-        const SizedBox(height: 18),
-        AfyaCard(
-          color: PatientTokens.urgentCard,
-          shadow: false,
-          onTap: () => dialEmergency(context),
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
-          child: Row(children: [
-            const PulseOnce(
-              color: PatientTokens.urgentIcon,
-              child: AfyaIconTile(
-                  icon: Icons.phone_rounded,
-                  color: Colors.white,
-                  background: PatientTokens.urgentIcon,
-                  size: 46),
+      child: ListView(
+          padding: clearBottomBar(context, _pagePadding),
+          children: appearAll([
+            const AfyaCharacterCard('doctor_consult_hero',
+                background: PatientTokens.doctorCard,
+                panel: PatientTokens.doctorPanel),
+            const SizedBox(height: 18),
+            Text(l.consultHeadline,
+                style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    color: PatientTokens.navy)),
+            const SizedBox(height: 8),
+            Text(l.consultBody,
+                style: const TextStyle(
+                    fontSize: 15, height: 1.5, color: PatientTokens.ink)),
+            const SizedBox(height: 10),
+            AfyaCheckRow(l.consultCheck1),
+            AfyaCheckRow(l.consultCheck2),
+            AfyaCheckRow(l.consultCheck3),
+            const SizedBox(height: 14),
+            AfyaPillButton(
+                label: l.consultCta,
+                icon: Icons.videocam_rounded,
+                onPressed: () => onFindDoctor('video')),
+            const SizedBox(height: 10),
+            Pressable(
+              child: OutlinedButton.icon(
+                  onPressed: () => onFindDoctor('chat'),
+                  icon: const Icon(Icons.chat_bubble_outline_rounded),
+                  label: Text(l.consultCtaChat),
+                  style: OutlinedButton.styleFrom(
+                      foregroundColor: PatientTokens.primaryDark,
+                      backgroundColor: Colors.white.withValues(alpha: .45),
+                      side: const BorderSide(
+                          color: PatientTokens.primaryDark, width: 1.5),
+                      minimumSize: const Size.fromHeight(52),
+                      shape: const StadiumBorder())),
             ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(l.consultUrgentTitle,
-                        style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: PatientTokens.urgentIcon)),
-                    const SizedBox(height: 4),
-                    Text(l.consultUrgentBody(EmergencyContact.kenyaNumber),
-                        style: const TextStyle(
-                            fontSize: 13.5,
-                            height: 1.45,
-                            color: PatientTokens.ink)),
-                  ]),
+            if (onHistory != null)
+              Align(
+                alignment: Alignment.center,
+                child: TextButton.icon(
+                    onPressed: onHistory,
+                    icon: const Icon(Icons.history_rounded, size: 18),
+                    label: Text(l.consultHistoryLink)),
+              ),
+            const _MyUpcomingConsultation(),
+            const SizedBox(height: 18),
+            AfyaCard(
+              color: PatientTokens.urgentCard,
+              shadow: false,
+              onTap: () => dialEmergency(context),
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
+              child: Row(children: [
+                const PulseOnce(
+                  color: PatientTokens.urgentIcon,
+                  child: AfyaIconTile(
+                      icon: Icons.phone_rounded,
+                      color: Colors.white,
+                      background: PatientTokens.urgentIcon,
+                      size: 46),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(l.consultUrgentTitle,
+                            style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: PatientTokens.urgentIcon)),
+                        const SizedBox(height: 4),
+                        Text(l.consultUrgentBody(EmergencyContact.kenyaNumber),
+                            style: const TextStyle(
+                                fontSize: 13.5,
+                                height: 1.45,
+                                color: PatientTokens.ink)),
+                      ]),
+                ),
+              ]),
             ),
-          ]),
-        ),
-      ]),
+          ])),
     );
   }
 }
@@ -758,46 +769,47 @@ class PrivacySecurityPage extends StatelessWidget {
       title: l.privacyTitle,
       nav: nav,
       selectedTab: 3,
-      child:
-          ListView(padding: clearBottomBar(context, _pagePadding), children: [
-        Container(
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
-          decoration: BoxDecoration(
-              color: PatientTokens.mintCard.withValues(alpha: .6),
-              borderRadius: BorderRadius.circular(14)),
-          child: Column(children: [
-            const AfyaIconTile(
-                icon: Icons.lock_rounded,
-                color: Colors.white,
-                background: PatientTokens.tealCta,
-                size: 46),
-            const SizedBox(height: 14),
-            Text(l.privacyHeadline,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    color: PatientTokens.navy)),
-          ]),
-        ),
-        const SizedBox(height: 12),
-        AfyaCheckRow(l.privacyCheck1),
-        AfyaCheckRow(l.privacyCheck2),
-        AfyaCheckRow(l.privacyCheck3),
-        AfyaCheckRow(l.privacyCheck4),
-        AfyaCheckRow(l.privacyCheck5),
-        AfyaCheckRow(l.privacyCheck6),
-        const SizedBox(height: 16),
-        AfyaInfoCard(
-            icon: Icons.verified_user_outlined,
-            title: l.privacyChoiceTitle,
-            body: l.privacyChoiceBody),
-        const SizedBox(height: 16),
-        OutlinedButton(
-            onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const DataRightsPage())),
-            child: Text(l.privacyDataRights)),
-      ]),
+      child: ListView(
+          padding: clearBottomBar(context, _pagePadding),
+          children: appearAll([
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
+              decoration: BoxDecoration(
+                  color: PatientTokens.mintCard.withValues(alpha: .6),
+                  borderRadius: BorderRadius.circular(14)),
+              child: Column(children: [
+                const AfyaIconTile(
+                    icon: Icons.lock_rounded,
+                    color: Colors.white,
+                    background: PatientTokens.tealCta,
+                    size: 46),
+                const SizedBox(height: 14),
+                Text(l.privacyHeadline,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        color: PatientTokens.navy)),
+              ]),
+            ),
+            const SizedBox(height: 12),
+            AfyaCheckRow(l.privacyCheck1),
+            AfyaCheckRow(l.privacyCheck2),
+            AfyaCheckRow(l.privacyCheck3),
+            AfyaCheckRow(l.privacyCheck4),
+            AfyaCheckRow(l.privacyCheck5),
+            AfyaCheckRow(l.privacyCheck6),
+            const SizedBox(height: 16),
+            AfyaInfoCard(
+                icon: Icons.verified_user_outlined,
+                title: l.privacyChoiceTitle,
+                body: l.privacyChoiceBody),
+            const SizedBox(height: 16),
+            OutlinedButton(
+                onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const DataRightsPage())),
+                child: Text(l.privacyDataRights)),
+          ])),
     );
   }
 }

@@ -13,6 +13,7 @@ import '../booking/booking_repository.dart';
 import 'in_call_chat.dart';
 import 'mint_failure.dart';
 import '../../../core/utils/time_format.dart';
+import '../../../core/widgets/hold_to_confirm.dart';
 
 /// A call failure in the patient's language, from its stable code (bug audit
 /// B6: the English text was shown as-is).
@@ -175,9 +176,37 @@ class _AgoraCallPageState extends State<AgoraCallPage>
     super.dispose();
   }
 
+  bool _leaving = false;
+
   Future<void> _leaveAndPop() async {
+    // Leaving twice would also close the page underneath.
+    if (_leaving) return;
+    _leaving = true;
     await _controller.leave();
     if (mounted) Navigator.of(context).pop();
+  }
+
+  bool get _inCall =>
+      _controller.state == CallScreenState.connected ||
+      _controller.state == CallScreenState.reconnecting;
+
+  /// The phone's back button: easy to swipe by accident, so a live call asks
+  /// first.
+  Future<void> _back() async {
+    if (_inCall) {
+      final t = AppLocalizations.of(context);
+      if (!await confirmByHold(context,
+              title: t.callLeaveTitle,
+              message: t.callLeaveBody,
+              holdLabel: t.callLeaveHold,
+              keepLabel: t.callLeaveStay,
+              icon: Icons.call_end,
+              time: HoldTime.short) ||
+          !mounted) {
+        return;
+      }
+    }
+    await _leaveAndPop();
   }
 
   bool get _isRunningLate {
@@ -189,13 +218,12 @@ class _AgoraCallPageState extends State<AgoraCallPage>
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    final inCall = _controller.state == CallScreenState.connected ||
-        _controller.state == CallScreenState.reconnecting;
+    final inCall = _inCall;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        await _leaveAndPop();
+        await _back();
       },
       child: Scaffold(
         backgroundColor: inCall ? Colors.black : PatientTokens.bg,
@@ -344,6 +372,7 @@ class _InCallView extends StatelessWidget {
             children: [
               _CallControlButton(
                 icon: controller.audioMuted ? Icons.mic_off : Icons.mic,
+                tooltip: controller.audioMuted ? t.callMicOn : t.callMicOff,
                 onTap: controller.toggleMute,
               ),
               const SizedBox(width: 16),
@@ -351,11 +380,14 @@ class _InCallView extends StatelessWidget {
                 icon: controller.videoEnabled
                     ? Icons.videocam
                     : Icons.videocam_off,
+                tooltip:
+                    controller.videoEnabled ? t.callCameraOff : t.callCameraOn,
                 onTap: controller.toggleVideo,
               ),
               const SizedBox(width: 16),
               _CallControlButton(
                 icon: Icons.cameraswitch_outlined,
+                tooltip: t.callCameraSwitch,
                 onTap: controller.switchCamera,
               ),
               const SizedBox(width: 16),
@@ -368,11 +400,7 @@ class _InCallView extends StatelessWidget {
                 ),
                 const SizedBox(width: 16),
               ],
-              _CallControlButton(
-                icon: Icons.call_end,
-                background: Colors.red,
-                onTap: onLeave,
-              ),
+              _LeaveCallButton(label: t.callLeaveHold, onLeave: onLeave),
             ],
           ),
         ),
@@ -386,27 +414,72 @@ class _CallControlButton extends StatelessWidget {
     super.key,
     required this.icon,
     required this.onTap,
-    this.background,
-    this.tooltip,
+    required this.tooltip,
   });
   final IconData icon;
   final Future<void> Function() onTap;
-  final Color? background;
-  final String? tooltip;
+  final String tooltip;
 
   @override
   Widget build(BuildContext context) {
-    final button = InkWell(
-      onTap: onTap,
-      customBorder: const CircleBorder(),
-      child: CircleAvatar(
-        radius: 26,
-        backgroundColor: background ?? Colors.white24,
-        child: Icon(icon, color: Colors.white),
-      ),
-    );
-    return tooltip == null ? button : Tooltip(message: tooltip!, child: button);
+    return Tooltip(
+        message: tooltip,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: CircleAvatar(
+            radius: 26,
+            backgroundColor: Colors.white24,
+            child: Icon(icon, color: Colors.white),
+          ),
+        ));
   }
+}
+
+/// Leaves the call when held, in one gesture: quick enough to get out of a
+/// call in a hurry, safe from a stray thumb. A short tap says what to do.
+class _LeaveCallButton extends StatelessWidget {
+  const _LeaveCallButton({required this.label, required this.onLeave});
+  final String label;
+  final Future<void> Function() onLeave;
+
+  @override
+  Widget build(BuildContext context) => HoldArea(
+      key: const ValueKey('call-leave'),
+      time: HoldTime.short,
+      label: label,
+      onHeld: onLeave,
+      builder: (context, fill, letGoEarly) =>
+          Stack(clipBehavior: Clip.none, children: [
+            const CircleAvatar(
+                radius: 26,
+                backgroundColor: Colors.red,
+                child: Icon(Icons.call_end, color: Colors.white)),
+            if (fill > 0)
+              Positioned(
+                  left: -6,
+                  top: -6,
+                  right: -6,
+                  bottom: -6,
+                  child: CircularProgressIndicator(
+                      value: fill, strokeWidth: 4, color: Colors.white)),
+            if (letGoEarly)
+              Positioned(
+                  right: 0,
+                  bottom: 66,
+                  child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 9),
+                      decoration: BoxDecoration(
+                          color: Colors.black87,
+                          borderRadius: BorderRadius.circular(12)),
+                      child: Text(label,
+                          softWrap: false,
+                          style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white)))),
+          ]));
 }
 
 class _CenteredStatus extends StatelessWidget {

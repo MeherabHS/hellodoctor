@@ -206,6 +206,7 @@ class _GrievanceModalState extends State<_GrievanceModal> {
           ]),
         ),
         IconButton(
+            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
             onPressed: () => Navigator.of(context).maybePop(),
             icon: const Icon(Icons.close, size: 18)),
       ]),

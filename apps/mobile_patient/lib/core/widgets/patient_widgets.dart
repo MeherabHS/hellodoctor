@@ -63,6 +63,7 @@ class PatientPageHeader extends StatelessWidget {
               padding: const EdgeInsets.only(right: 4),
               child: IconButton(
                   onPressed: () => Navigator.maybePop(context),
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.arrow_back_rounded,
                       size: 22, color: PatientTokens.text))),
@@ -84,6 +85,8 @@ class PatientPageHeader extends StatelessWidget {
         if (onRefresh != null)
           IconButton(
               onPressed: onRefresh,
+              tooltip: MaterialLocalizations.of(context)
+                  .refreshIndicatorSemanticLabel,
               icon: const Icon(Icons.refresh, size: 18),
               color: PatientTokens.primaryDark)
       ]));

@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/widgets/appear.dart';
 import 'package:flutter/material.dart';
 
 import '../../../l10n/app_localizations.dart';
@@ -68,7 +69,7 @@ class _TopicArticlesPageState extends State<TopicArticlesPage> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: clearBottomBar(
                 context, const EdgeInsets.fromLTRB(16, 6, 16, 24)),
-            children: [
+            children: appearAll([
               TopicBanner(topic: topic),
               const SizedBox(height: 22),
               if (_feed.loaded || _feed.items.isNotEmpty)
@@ -114,7 +115,7 @@ class _TopicArticlesPageState extends State<TopicArticlesPage> {
                     ),
                   ),
               ],
-            ],
+            ]),
           ),
         ),
       ),

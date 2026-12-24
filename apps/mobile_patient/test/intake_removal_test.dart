@@ -12,6 +12,8 @@ import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_repo
 import 'package:hellodoctor_mobile_patient/features/patient/booking/pre_consult_intake_modal.dart';
 import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
 
+import 'hold.dart';
+
 class _NoopStore implements TokenStore {
   @override
   Future<String?> read(String key) async => null;
@@ -100,8 +102,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('intake-remove-d2')));
     await tester.pumpAndSettle();
     expect(find.text('Remove this page?'), findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton, 'Remove'));
-    await tester.pumpAndSettle();
+    await holdToConfirm(tester);
 
     expect(repo.removed, ['d2']);
     expect(find.text('Page 2'), findsNothing);
@@ -132,8 +133,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('intake-remove-d1')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Remove'));
-    await tester.pumpAndSettle();
+    await holdToConfirm(tester);
 
     expect(find.text('Uploads can no longer be changed for this consultation.'),
         findsOneWidget);

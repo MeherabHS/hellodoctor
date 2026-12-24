@@ -11,6 +11,7 @@ import '../../../core/theme/tokens.dart';
 import '../../../l10n/app_localizations.dart';
 import 'profile_cubit.dart';
 import '../../../core/widgets/photo_review.dart';
+import '../../../core/widgets/hold_to_confirm.dart';
 
 /// Best-effort deletion of image_picker's own on-disk cache copy — same
 /// rationale and shape as `pre_consult_intake_modal.dart`'s
@@ -99,6 +100,15 @@ class _ProfilePhotoAvatarState extends State<ProfilePhotoAvatar> {
     final l10n = AppLocalizations.of(context);
     final cubit = context.read<ProfileCubit>();
     final messenger = ScaffoldMessenger.of(context);
+    if (!await confirmByHold(context,
+        title: l10n.photoRemoveTitle,
+        message: l10n.photoRemoveBody,
+        holdLabel: l10n.intakeRemoveHold,
+        keepLabel: MaterialLocalizations.of(context).cancelButtonLabel,
+        icon: Icons.delete_outline_rounded,
+        time: HoldTime.short)) {
+      return;
+    }
     final ok = await cubit.removePhoto();
     if (!ok) {
       messenger.showSnackBar(SnackBar(
@@ -158,55 +168,66 @@ class _ProfilePhotoAvatarState extends State<ProfilePhotoAvatar> {
           a.photoLoading != b.photoLoading,
       builder: (context, state) {
         final iconSize = widget.radius;
-        return GestureDetector(
-          onTap: state.photoSaving ? null : _openPicker,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              CircleAvatar(
-                radius: widget.radius,
-                backgroundColor: PatientTokens.primaryLight,
-                backgroundImage: state.photoBytes != null
-                    ? MemoryImage(state.photoBytes!)
-                    : null,
-                child: state.photoBytes != null
-                    ? null
-                    : state.photoLoading
-                        ? SizedBox(
-                            width: iconSize,
-                            height: iconSize,
-                            child:
-                                const CircularProgressIndicator(strokeWidth: 2))
-                        : Icon(Icons.person,
-                            size: iconSize, color: PatientTokens.primaryDark),
-              ),
-              if (state.photoSaving)
-                Positioned.fill(
-                  child: CircleAvatar(
+        final l10n = AppLocalizations.of(context);
+        final open = state.photoSaving ? null : _openPicker;
+        return Semantics(
+            button: true,
+            enabled: open != null,
+            label: state.photoBytes == null
+                ? l10n.profilePhotoAdd
+                : l10n.profilePhotoChange,
+            onTap: open,
+            excludeSemantics: true,
+            child: GestureDetector(
+              onTap: open,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  CircleAvatar(
                     radius: widget.radius,
-                    backgroundColor: Colors.black38,
-                    child: const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white)),
+                    backgroundColor: PatientTokens.primaryLight,
+                    backgroundImage: state.photoBytes != null
+                        ? MemoryImage(state.photoBytes!)
+                        : null,
+                    child: state.photoBytes != null
+                        ? null
+                        : state.photoLoading
+                            ? SizedBox(
+                                width: iconSize,
+                                height: iconSize,
+                                child: const CircularProgressIndicator(
+                                    strokeWidth: 2))
+                            : Icon(Icons.person,
+                                size: iconSize,
+                                color: PatientTokens.primaryDark),
                   ),
-                ),
-              Positioned(
-                bottom: -2,
-                right: -2,
-                child: Container(
-                  padding: const EdgeInsets.all(3),
-                  decoration: const BoxDecoration(
-                      color: Colors.white, shape: BoxShape.circle),
-                  child: Icon(Icons.camera_alt,
-                      size: widget.radius * 0.5,
-                      color: PatientTokens.primaryDark),
-                ),
+                  if (state.photoSaving)
+                    Positioned.fill(
+                      child: CircleAvatar(
+                        radius: widget.radius,
+                        backgroundColor: Colors.black38,
+                        child: const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white)),
+                      ),
+                    ),
+                  Positioned(
+                    bottom: -2,
+                    right: -2,
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: const BoxDecoration(
+                          color: Colors.white, shape: BoxShape.circle),
+                      child: Icon(Icons.camera_alt,
+                          size: widget.radius * 0.5,
+                          color: PatientTokens.primaryDark),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
-        );
+            ));
       },
     );
   }

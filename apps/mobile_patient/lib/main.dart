@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'app.dart';
+import 'core/device/device_settings.dart';
 import 'core/widgets/startup_error_page.dart';
 import 'core/network/client_error_reporter.dart';
 
@@ -17,6 +18,7 @@ void main() {
     ClientErrorBoundaries.install();
     ErrorWidget.builder =
         (details) => appErrorWidget(details, started: appFirstFrameShown);
+    unawaited(DeviceSettings.detect());
     runApp(const HelloDoctorPatientApp());
     WidgetsBinding.instance
         .addPostFrameCallback((_) => appFirstFrameShown = true);
