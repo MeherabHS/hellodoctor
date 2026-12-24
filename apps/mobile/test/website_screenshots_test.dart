@@ -306,7 +306,8 @@ Future<Widget> _app({required bool peer}) async {
   addTearDown(api.dispose);
   final appearance = CareThemeController(store);
   await appearance.choose(CareThemeChoice.light);
-  final theme = DoctorTokens.theme();
+  // As lib/app.dart: the frosted page is the Doctor's only.
+  final theme = peer ? DoctorTokens.theme() : DoctorTokens.doctorTheme();
   return CareThemeScope(
       controller: appearance,
       child: DoctorLocaleScope(
