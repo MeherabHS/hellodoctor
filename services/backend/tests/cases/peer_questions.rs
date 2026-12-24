@@ -605,3 +605,52 @@ async fn review_accounts_and_real_users_never_mix(pool: PgPool) {
     assert!(listed(&app, &real_patient, &feed, &real).await.is_some());
     assert!(listed(&app, &real_patient, &feed, &review).await.is_none());
 }
+
+/// Undoing the migration gives the doctors' own rules back and keeps their
+/// answers, and it refuses while it would lose a Peer Navigator's question.
+#[sqlx::test(migrations = "./migrations")]
+async fn the_migration_can_be_undone_until_a_peer_is_asked(pool: PgPool) {
+    const BEFORE: i64 = 20261224000001;
+    const RULES: &str = "SELECT jsonb_build_object(\
+        'policies', (SELECT jsonb_agg(to_jsonb(p) ORDER BY tablename, policyname) FROM pg_policies p \
+            WHERE tablename IN ('health_questions','health_answers')), \
+        'columns', (SELECT jsonb_agg(jsonb_build_array(table_name, column_name, is_nullable, is_generated) \
+            ORDER BY table_name, column_name) FROM information_schema.columns \
+            WHERE table_schema = 'public' AND table_name IN ('health_questions','health_answers')), \
+        'grants', (SELECT jsonb_agg(jsonb_build_array(table_name, column_name, privilege_type) \
+            ORDER BY table_name, column_name, privilege_type) FROM information_schema.column_privileges \
+            WHERE grantee = 'hellodoctor_api' AND table_name IN ('health_questions','health_answers')), \
+        'guard', pg_get_functiondef('guard_health_answer_audit'::regproc))";
+    let (app, pool) = test_app(pool).await;
+    let migrator = &hellodoctor_backend::migration_status::MIGRATOR;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let kept = ask(&app, &patient, json!({"question_text": "Is PrEP safe?"})).await;
+    assert_eq!(
+        reply(&app, &doctor, DOCTOR_LIST, &kept).await,
+        StatusCode::CREATED
+    );
+    let rules: Value = sqlx::query_scalar(RULES).fetch_one(&pool).await.unwrap();
+
+    migrator.undo(&pool, BEFORE).await.unwrap();
+    let undone: Value = sqlx::query_scalar(RULES).fetch_one(&pool).await.unwrap();
+    let text = undone.to_string();
+    assert!(text.contains("health_questions_status_update"));
+    assert!(text.contains(r#"["health_questions","question_text","UPDATE"]"#));
+    assert!(text.contains(r#"["health_answers","doctor_id","NO","NEVER"]"#));
+    for gone in ["peer_id", "channel", "author_closes"] {
+        assert!(!text.contains(gone), "{gone}");
+    }
+    assert_eq!(stored_answers(&pool, &kept).await, (1, "ANSWERED".into()));
+
+    migrator.run(&pool).await.unwrap();
+    let again: Value = sqlx::query_scalar(RULES).fetch_one(&pool).await.unwrap();
+    assert_eq!(again, rules);
+    assert!(listed(&app, &patient, ASK, &kept).await.is_some());
+
+    let asked = ask_peers(&app, &patient).await;
+    assert!(migrator.undo(&pool, BEFORE).await.is_err());
+    assert_eq!(stored_answers(&pool, &asked).await, (0, "OPEN".into()));
+    let refused: Value = sqlx::query_scalar(RULES).fetch_one(&pool).await.unwrap();
+    assert_eq!(refused, rules);
+}
