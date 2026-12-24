@@ -4,7 +4,7 @@
 import { useRef, useState } from 'react';
 import { api, errorText, post, useResource } from '../lib/client';
 import { Profile, Question } from '../lib/contracts';
-import { Avatar, Badge, PageHeader, State, Stat } from './Common';
+import { Avatar, Badge, Confirm, PageHeader, State, Stat } from './Common';
 import { Icon } from './Icons';
 import { date, time } from './Queue';
 
@@ -24,6 +24,8 @@ export function Qna({ profile, onChanged }: { profile: Profile; onChanged: () =>
   const questions = useResource<Question[]>('doctor/qna/questions?status=ALL&limit=100&offset=0');
   const [filter, setFilter] = useState<Filter>('open'); const [search, setSearch] = useState(''); const [paging, setPaging] = useState(false); const [pageError, setPageError] = useState(''); const [hasMore, setHasMore] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Kept per question: opening another one used to throw the typing away.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const all = questions.data ?? [], open = all.filter(q => q.status === 'OPEN'), answered = all.filter(q => q.status === 'ANSWERED');
   const term = search.trim().toLowerCase();
   const filtered = all.filter(q => (filter === 'all' || q.status === (filter === 'open' ? 'OPEN' : 'ANSWERED')) && (!term || `${q.question_text} ${q.category ?? ''} ${q.answer_text ?? ''}`.toLowerCase().includes(term)));
@@ -56,15 +58,18 @@ export function Qna({ profile, onChanged }: { profile: Profile; onChanged: () =>
         </article>)}</div>
         {partial && <div className="am-card-body am-row" style={{ justifyContent: 'center' }}><button className="am-btn ghost" disabled={paging} onClick={() => void more()}>{paging ? 'Loading…' : 'Load more questions'}</button></div>}
       </section>
-      {selected && <AnswerPanel key={selected.id} question={selected} profile={profile} onClose={() => setSelectedId(null)} onAnswered={refresh}/>}
+      {selected && <AnswerPanel key={selected.id} question={selected} profile={profile} answer={drafts[selected.id] ?? ''} setAnswer={text => setDrafts(all => ({ ...all, [selected.id]: text }))} onClose={() => setSelectedId(null)} onAnswered={refresh}/>}
     </div>
   </>;
 }
 
-function AnswerPanel({ question: q, profile, onClose, onAnswered }: { question: Question; profile: Profile; onClose: () => void; onAnswered: () => void }) {
-  const [answer, setAnswer] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [done, setDone] = useState(false); const lock = useRef(false);
-  async function publish() { if (lock.current || !answer.trim()) return; lock.current = true; setBusy(true); setError(''); try { await post(`doctor/qna/questions/${q.id}/answers`, { answer_text: answer }); setDone(true); onAnswered(); } catch (e) { setError(errorText(e)); if (e instanceof Error && 'status' in e && e.status === 409) onAnswered(); } finally { lock.current = false; setBusy(false); } }
-  return <section className="am-card" style={{ position: 'sticky', top: 'calc(var(--am-topbar-h) + 20px)' }} aria-label="Question detail">
+function AnswerPanel({ question: q, profile, answer, setAnswer, onClose, onAnswered }: { question: Question; profile: Profile; answer: string; setAnswer: (text: string) => void; onClose: () => void; onAnswered: () => void }) {
+  const [asking, setAsking] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [done, setDone] = useState(false); const lock = useRef(false);
+  async function publish() { setAsking(false); if (lock.current || !answer.trim()) return; lock.current = true; setBusy(true); setError(''); try { await post(`doctor/qna/questions/${q.id}/answers`, { answer_text: answer }); setDone(true); setAnswer(''); onAnswered(); } catch (e) { setError(errorText(e)); if (e instanceof Error && 'status' in e && e.status === 409) onAnswered(); } finally { lock.current = false; setBusy(false); } }
+  // The question sits outside the sticky panel, which would keep it under the top bar.
+  return <>
+    {asking && <Confirm icon="send" title="Publish this answer?" message="Everyone in the community can read it, with your name. It cannot be changed afterwards." keep="Keep editing" act="Publish" onClose={() => setAsking(false)} onConfirm={() => void publish()}/>}
+    <section className="am-card" style={{ position: 'sticky', top: 'calc(var(--am-topbar-h) + 20px)' }} aria-label="Question detail">
     <div className="am-card-head"><h2><Icon name="help"/>Question</h2><button className="am-close" aria-label="Close question" onClick={onClose}><Icon name="close"/></button></div>
     <div className="am-card-body am-stack">
       <div className="am-row" style={{ gap: 8 }}><Badge tone="teal">{q.category ?? 'General health'}</Badge><span className="am-faint">Asked {date(q.created_at)}, {time(q.created_at)}</span></div>
@@ -73,11 +78,12 @@ function AnswerPanel({ question: q, profile, onClose, onAnswered }: { question: 
         : done ? <div className="am-success" role="status"><span className="am-success-mark"><Icon name="check" size={34} stroke={2.6}/></span><strong className="am-strong">Answer published</strong><p className="am-muted">Thank you for supporting community health.</p></div>
         : <>
           <div className="am-person"><Avatar name={profile.full_name} size="sm"/><div><strong>{profile.full_name}</strong><span>Your answer will show your name</span></div></div>
-          <div><span className="am-label">Quick start</span><div className="am-row" style={{ marginTop: 6, gap: 6 }}>{presets.map(([label, value]) => <button key={label} className="am-btn soft sm" disabled={busy} onClick={() => setAnswer(current => withPreset(current, value))}>{label}</button>)}</div></div>
+          <div><span className="am-label">Quick start</span><div className="am-row" style={{ marginTop: 6, gap: 6 }}>{presets.map(([label, value]) => <button key={label} className="am-btn soft sm" disabled={busy} onClick={() => setAnswer(withPreset(answer, value))}>{label}</button>)}</div></div>
           <label className="am-field"><span>Your answer</span><textarea id={`answer-${q.id}`} className="am-textarea" rows={7} maxLength={maxAnswer} value={answer} disabled={busy} onChange={e => setAnswer(e.target.value)} placeholder="Write clear, general guidance. Advise seeing a clinician when needed."/><small>{answer.length}/{maxAnswer} · Do not ask for or include personal details.</small></label>
           <State error={error}/>
-          <div className="am-row end"><button className="am-btn ghost" onClick={onClose} disabled={busy}>Cancel</button><button className="am-btn primary" disabled={busy || !answer.trim()} onClick={() => void publish()}><Icon name="send" size={16}/>{busy ? 'Publishing…' : 'Publish answer'}</button></div>
+          <div className="am-row end"><button className="am-btn ghost" onClick={onClose} disabled={busy}>Close</button><button className="am-btn primary" disabled={busy || !answer.trim()} onClick={() => setAsking(true)}><Icon name="send" size={16}/>{busy ? 'Publishing…' : 'Publish answer'}</button></div>
         </>}
     </div>
-  </section>;
+  </section>
+  </>;
 }

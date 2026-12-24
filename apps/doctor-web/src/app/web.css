@@ -325,7 +325,7 @@ img { max-width: 100%; }
 
 /* ---------- Modal & drawer ---------- */
 .am-modal { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(10, 32, 27, .42); backdrop-filter: blur(3px); animation: fadeIn .15s ease; }
-.am-dialog { width: 100%; max-width: 560px; max-height: 90dvh; overflow: auto; background: #fff; border-radius: 22px; box-shadow: 0 24px 60px rgba(10,32,27,.25); animation: rise .18s ease; }
+.am-dialog { width: 100%; max-width: 560px; max-height: 90dvh; overflow: auto; background: #fff; color: var(--am-ink); border-radius: 22px; box-shadow: 0 24px 60px rgba(10,32,27,.25); animation: rise .18s ease; }
 .am-dialog.wide { max-width: 880px; }
 .am-dialog-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 22px; background: #fff; border-bottom: 1px solid var(--am-line-soft); }
 .am-dialog-head h2 { font-size: 17px; font-weight: 800; }

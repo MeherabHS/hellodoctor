@@ -52,6 +52,15 @@ export function Modal({ title, children, onClose, wide, bare }: { title: string;
   </div>;
 }
 
+/** Asks before a decision that cannot be taken back (product owner,
+ * 2026-12-24). The way out comes first, so Enter never acts by accident. */
+export function Confirm({ title, message, keep, act, icon, danger, onConfirm, onClose }: { title: string; message: string; keep: string; act: string; icon: React.ComponentProps<typeof Icon>['name']; danger?: boolean; onConfirm: () => void; onClose: () => void }) {
+  return <Modal title={title} onClose={onClose}><div className="am-stack">
+    <p className="am-muted">{message}</p>
+    <div className="am-row end"><button className="am-btn ghost" onClick={onClose}>{keep}</button><button className={`am-btn ${danger ? 'danger-solid' : 'primary'}`} onClick={onConfirm}><Icon name={icon} size={16}/>{act}</button></div>
+  </div></Modal>;
+}
+
 export function Drawer({ title, subtitle, children, footer, onClose }: { title: string; subtitle?: React.ReactNode; children: React.ReactNode; footer?: React.ReactNode; onClose: () => void }) {
   const ref = useDialogFocus(onClose);
   return <div className="am-drawer-wrap" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>

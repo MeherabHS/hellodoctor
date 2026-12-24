@@ -122,6 +122,14 @@ export function consultationActionLabel(a: ActionInput, now=Date.now()): string 
   }
   return 'Consultation unavailable';
 }
+/** A booked consultation with nothing left to start: finished, missed, or its
+ * joining window or chat time is over. The schedule then shows how it ended
+ * instead of "Booked" and "Not open yet". */
+export function consultationOver(a: ActionInput & {missed_at?:string|null}, now=Date.now()): boolean {
+  if (isMissed(a) || !['CONFIRMED','WAITING','IN_CONSULTATION'].includes(a.status)) return true;
+  if (a.modality === 'CHAT') return Boolean(a.chat_locked) || Boolean(a.chat_expires_at && Date.parse(a.chat_expires_at) <= now);
+  return a.status !== 'IN_CONSULTATION' && Boolean(a.join) && joinGate(a.join, now).state === 'closed';
+}
 export function chatActionLabel(c: Conversation, now=Date.now()): string {
   return chatLocked(c,now) ? 'View consultation history' : c.modality==='CHAT' && !c.last_message_at ? 'Start chat consultation' : 'Open chat';
 }

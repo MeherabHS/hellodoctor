@@ -15,6 +15,7 @@ export function callStatusText(a: Appointment | null, eligible: boolean, phase: 
   if (!eligible) {
     if (a.status === 'COMPLETED') return 'Consultation completed';
     if (['CANCELLED', 'EXPIRED', 'PREMATURE_TERMINATION', 'DISPUTED'].includes(a.status)) return 'Call ended';
+    if (a.missed_at && ['CONFIRMED', 'WAITING'].includes(a.status)) return 'Consultation missed';
     return 'Upcoming appointment';
   }
   switch (phase) {

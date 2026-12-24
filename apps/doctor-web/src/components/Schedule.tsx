@@ -1,13 +1,13 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 'use client';
-import { consultationAction, consultationActionLabel } from '../lib/contracts';
+import { consultationAction, consultationActionLabel, consultationOver } from '../lib/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, errorText, runtimeGeneration } from '../lib/client';
 import { Appointment, Slot } from '../lib/contracts';
 import { loadDoctorSlots } from '../lib/slot-list';
 import { startScheduleSync } from '../lib/schedule-sync';
-import { Avatar, Badge, Modal, PageHeader, State, type Tone } from './Common';
+import { Avatar, Badge, Modal, PageHeader, State, appointmentStatus, type Tone } from './Common';
 import { Icon } from './Icons';
 import { ClinicalAction, date, dayKey, time } from './Queue';
 import { EAT_NOTE } from '../lib/eat';
@@ -105,7 +105,11 @@ export function Schedule({ appointments, action, addSlot, gap, initialDate }: { 
 }
 const slotTone:Record<string,[string,Tone]>={AVAILABLE:['Available','green'],BOOKED:['Booked','blue'],BLOCKED:['Blocked','amber'],CANCELLED:['Cancelled','slate']};
 function SlotRow({s,a,pending,confirm,action,gap}:{s:Slot;a?:Appointment;pending:boolean;confirm:(intent:Intent)=>void;action:ClinicalAction;gap:(message:string)=>void}) {
-  const [label,tone]=slotTone[s.status]??[s.status.replaceAll('_',' '),'slate'];
+  const booked=s.status==='BOOKED';
+  // A booked slot shows how its consultation is going, or how it ended.
+  const over=booked&&(a?consultationOver(a):Date.parse(s.end_time)<=Date.now());
+  const state=booked&&a&&(over||a.status!=='CONFIRMED')?appointmentStatus(a):null;
+  const [label,tone]:[string,Tone]=state?(state.label==='Scheduled'?['Not held','slate']:[state.label,state.tone]):slotTone[s.status]??[s.status.replaceAll('_',' '),'slate'];
   const detail=s.status==='AVAILABLE'?(s.bookable?'Open for booking':'Start time has passed'):s.status==='BLOCKED'?'Not bookable until you reopen it':s.status==='CANCELLED'?'Removed from your schedule':null;
   return <tr data-slot-id={s.id} data-slot-status={s.status} style={s.status==='CANCELLED'?{opacity:.65}:undefined}>
     <td className="nowrap"><strong className="am-strong">{time(s.start_time)} – {time(s.end_time)}</strong></td>
@@ -113,7 +117,7 @@ function SlotRow({s,a,pending,confirm,action,gap}:{s:Slot;a?:Appointment;pending
     <td>{s.status==='BOOKED'&&s.patient_display_name?<div className="am-person"><Avatar name={s.patient_display_name} size="sm"/><div><strong>{s.patient_display_name}</strong><span>{a?`${a.modality==='VIDEO'?'Video':'Chat'} consultation · ${a.appointment_number}`:'Booked consultation'}</span></div></div>:<span className="am-muted">{detail}</span>}</td>
     <td><div className="am-row end" style={{flexWrap:'nowrap'}}>
       {(s.status==='AVAILABLE'||s.status==='BLOCKED')&&<><button className="am-btn ghost sm" disabled={pending} onClick={()=>confirm(s.status==='AVAILABLE'?'block':'unblock')}><Icon name={s.status==='AVAILABLE'?'ban':'check'} size={15}/>{s.status==='AVAILABLE'?'Block':'Reopen'}</button><button className="am-btn danger sm" disabled={pending} onClick={()=>confirm('cancel')}>Cancel</button></>}
-      {s.status==='BOOKED'&&<button className="am-btn primary sm" disabled={!a||!consultationAction(a)} title={a?consultationActionLabel(a):undefined} onClick={()=>a&&consultationAction(a)?action(consultationAction(a)!,a):gap('Refresh appointments to load this consultation.')}><Icon name="video" size={15}/>{a&&consultationAction(a)?'Start':'Not open yet'}</button>}
+      {booked&&!over&&<button className="am-btn primary sm" disabled={!a||!consultationAction(a)} title={a?consultationActionLabel(a):undefined} onClick={()=>a&&consultationAction(a)?action(consultationAction(a)!,a):gap('Refresh appointments to load this consultation.')}><Icon name="video" size={15}/>{a&&consultationAction(a)?'Start':'Not open yet'}</button>}
       {s.status==='BOOKED'&&a&&<button className="am-btn ghost sm" onClick={()=>action('summary',a)}>Details</button>}
     </div></td>
   </tr>;
