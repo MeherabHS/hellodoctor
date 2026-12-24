@@ -86,7 +86,7 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _controller = CallController(
-      engine: widget.engine ?? RealAgoraEngine(),
+      engine: widget.engine ?? createCallEngine(),
       mintToken: _mintToken,
       requestPermissions: widget.requestPermissions ?? _requestPermissions,
       telemetrySubmit: (events) async {

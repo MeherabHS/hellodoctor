@@ -1,0 +1,77 @@
+# Builds the three showcase apps for the emulator on the product owner's PC:
+# Patient, Doctor and Peer Navigator, side by side, talking only to
+# tools/showcase/demo_server.py on that PC. No secrets, no Firebase, no store
+# signing. The ids and names are changed in this runner's copy only, so the
+# real apps' Android settings stay as they are.
+name: Showcase apps (emulator)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/showcase-demo]
+    paths:
+      - .github/workflows/showcase-apks.yml
+      - apps/mobile/lib/dev/showcase_*.dart
+      - apps/mobile_patient/lib/dev/showcase_*.dart
+
+permissions:
+  contents: read
+
+concurrency:
+  group: showcase-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Patient, app: mobile_patient, id: app.afyamkononi.demo.patient, label: Afya Patient, role: PATIENT}
+          - {name: Doctor, app: mobile, id: app.afyamkononi.demo.doctor, label: Afya Doctor, role: DOCTOR}
+          - {name: Peer, app: mobile, id: app.afyamkononi.demo.peer, label: Afya Peer, role: PEER}
+    defaults:
+      run:
+        working-directory: apps/${{ matrix.app }}
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: '3.47.6'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Give this copy its own id and name
+        env:
+          ID: ${{ matrix.id }}
+          LABEL: ${{ matrix.label }}
+        run: |
+          set -euo pipefail
+          sed -i -E "s/^( *applicationId = )\"[^\"]+\"/\\1\"${ID}\"/" android/app/build.gradle.kts
+          sed -i -E "0,/android:label=\"[^\"]+\"/s//android:label=\"${LABEL}\"/" android/app/src/main/AndroidManifest.xml
+          grep -n "applicationId = \"${ID}\"" android/app/build.gradle.kts
+          grep -n "android:label=\"${LABEL}\"" android/app/src/main/AndroidManifest.xml
+      - name: Build
+        run: |
+          flutter build apk --release --target-platform android-x64 \
+            -t lib/dev/showcase_main.dart \
+            --dart-define=API_BASE_URL=http://10.0.2.2:8787/api/v1 \
+            --dart-define=ENVIRONMENT=development \
+            --dart-define=ALLOW_INSECURE_HTTP=true \
+            --dart-define=SHOWCASE_ROLE=${{ matrix.role }}
+          mkdir -p "$RUNNER_TEMP/out"
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/out/afya-showcase-${{ matrix.role }}.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: showcase-${{ matrix.role }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 30

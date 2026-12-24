@@ -52,6 +52,10 @@ abstract class AgoraEngineAdapter {
   Widget buildRemoteView({required int remoteUid, required String channelId});
 }
 
+/// Makes the call engine. The app never changes it; only the offline showcase
+/// (lib/dev/showcase_main.dart) puts a drawn stand-in here.
+AgoraEngineAdapter Function() createCallEngine = RealAgoraEngine.new;
+
 /// Real implementation backed by the Agora Flutter SDK
 /// (`package:agora_rtc_engine`). The App Certificate never appears here or
 /// anywhere else in this app — only the App ID (not secret) and a
