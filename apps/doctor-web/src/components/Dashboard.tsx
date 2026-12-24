@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { startScheduleSync } from '../lib/schedule-sync';
 import { useResource } from '../lib/client';
-import { Appointment, Profile, Question, RecordDto, consultationAction, consultationActionLabel } from '../lib/contracts';
+import { Appointment, Profile, Question, RecordDto, consultationAction, consultationActionLabel, rxCandidates, rxClosingSoon, rxHoursLeft } from '../lib/contracts';
 import { Avatar, Badge, State, Stat, appointmentStatus, demographics } from './Common';
 import { Icon } from './Icons';
 import { ClinicalAction, QueueState, date, dayKey, time } from './Queue';
@@ -48,6 +48,8 @@ export function Dashboard({ profile, queue, duty, go, action, openQuestions, sea
   const todays = rows.filter(a => dayKey(a.start_time) === today && !['CANCELLED', 'EXPIRED'].includes(a.status));
   const completedToday = todays.filter(a => a.status === 'COMPLETED').length;
   const live = queue.data.filter(a => a.queue_actionable === true);
+  // Completed without a decision: the server closes this 24 hours after the end.
+  const due = rxCandidates(rows, null, now);
   const upcoming = rows.filter(a => ['CONFIRMED', 'WAITING', 'IN_CONSULTATION'].includes(a.status) && (Date.parse(a.end_time) > now || a.status === 'IN_CONSULTATION'));
   const next = live.find(a => a.status === 'IN_CONSULTATION') ?? live[0] ?? upcoming.find(a => Date.parse(a.start_time) >= now);
   const loading = all.loading && !all.data;
@@ -101,6 +103,13 @@ export function Dashboard({ profile, queue, duty, go, action, openQuestions, sea
           </div>
         </section>
 
+        {due.length > 0 && <section className="am-card am-due">
+          <div className="am-card-head"><h2><Icon name="rx"/>Prescriptions to send</h2><Badge tone="amber">{due.length} due</Badge></div>
+          <div className="am-list">{due.slice(0, 3).map(a => <div key={a.id} className="am-list-row">
+            <div className="am-person am-grow"><Avatar name={a.patient_display_name} size="sm"/><div style={{ minWidth: 0 }}><strong>{a.patient_display_name}</strong><span>{rxClosingSoon(a) ? 'Less than an hour left' : `${rxHoursLeft(a)} hours left`}</span></div></div>
+            <button className="am-btn primary sm" onClick={() => action('rx', a)}>Send</button>
+          </div>)}</div>
+        </section>}
 
         <section className="am-card">
           <div className="am-card-head"><h2><Icon name="sparkle"/>Quick actions</h2></div>

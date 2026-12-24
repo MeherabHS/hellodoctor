@@ -8,7 +8,7 @@ import { useAgoraCall } from '../lib/useAgoraCall';
 import { shownDevice, type DeviceKind, type DeviceLists } from '../lib/media-devices';
 import { callStatusText, callStatusTone } from '../lib/call-status';
 import { joinGate, lockedMessage, formatCountdown, eatDateTime, type JoinInfo } from '../lib/join-window';
-import { Avatar, Badge, PageHeader, State, appointmentStatus, demographics } from './Common';
+import { Avatar, Badge, Confirm, PageHeader, State, appointmentStatus, demographics } from './Common';
 import { Icon } from './Icons';
 import { ChatThread } from './Chat';
 import { FileRow, consultationFiles } from './Clinical';
@@ -60,6 +60,8 @@ export function Telehealth({ appointment: a, appointments, select, profile, phot
   // another patient while this one is open (bug audit D10).
   const rooms = a && !appointments.some(row => row.id === a.id) ? [a, ...appointments] : appointments;
   const [devicesOpen, setDevicesOpen] = useState(false);
+  // Both end a live call, so both ask first.
+  const [ending, setEnding] = useState<'leave' | 'complete' | null>(null);
   // Lists are read when the panel opens and again once a call starts (names appear after permission).
   const refreshDevices = call.refreshDevices;
   useEffect(() => { if (devicesOpen) void refreshDevices(); }, [devicesOpen, callActive, refreshDevices]);
@@ -76,7 +78,7 @@ export function Telehealth({ appointment: a, appointments, select, profile, phot
     <PageHeader title="Consultation room" subtitle={<>{a.appointment_number} · {date(a.start_time)}, {time(a.start_time)} – {time(a.end_time)}</>}>
       {rooms.length > 1 && <label><span className="am-sr">Switch consultation</span><select className="am-select" style={{ minWidth: 240 }} value={a.id} disabled={callActive} onChange={e => { const next = rooms.find(row => row.id === e.target.value); if (next) select(next); }}>{rooms.map(row => <option key={row.id} value={row.id}>{time(row.start_time)} · {row.patient_display_name}</option>)}</select></label>}
       <button className="am-btn soft" disabled={!rxDispatchAllowed(a)} title={rxDispatchAllowed(a) ? undefined : 'Available once the consultation has started'} onClick={() => action('rx', a)}><Icon name="rx" size={16}/>Prescription</button>
-      <button className="am-btn primary" disabled={!['CONFIRMED', 'WAITING', 'IN_CONSULTATION'].includes(a.status)} onClick={() => { call.leave(); complete(); }}><Icon name="checkCircle" size={16}/>Complete</button>
+      <button className="am-btn primary" disabled={!['CONFIRMED', 'WAITING', 'IN_CONSULTATION'].includes(a.status)} onClick={() => { if (callActive) setEnding('complete'); else { call.leave(); complete(); } }}><Icon name="checkCircle" size={16}/>Complete</button>
     </PageHeader>
     <div className="am-call">
       <div ref={stage} className="am-stage">
@@ -115,13 +117,18 @@ export function Telehealth({ appointment: a, appointments, select, profile, phot
           {call.devices.unlabelled && <p className="am-device-note">Device names appear after you allow the microphone and camera.</p>}
           <button className="am-btn soft sm" onClick={() => setDevicesOpen(false)}>Done</button>
         </div>}
+        {/* Inside the stage, so it also shows in full screen. */}
+        {ending && callActive && <Confirm danger icon="phoneOff" title="End this call?" keep="Keep talking" act={ending === 'complete' ? 'End call and complete' : 'End call'}
+          message={ending === 'complete' ? 'The call ends for you. Next, you choose the outcome.' : 'The call ends for you. Next, press Complete to record the outcome.'}
+          onClose={() => setEnding(null)}
+          onConfirm={() => { const next = ending; setEnding(null); if (document.fullscreenElement) void document.exitFullscreen(); call.leave(); if (next === 'complete') complete(); }}/>}
         <div className="am-controls">
           <button className="am-ctrl" disabled={!callActive} aria-pressed={!call.state.micEnabled} aria-label={call.state.micEnabled ? 'Mute microphone' : 'Unmute microphone'} title={call.state.micEnabled ? 'Mute' : 'Unmute'} onClick={call.toggleMic}><Icon name={call.state.micEnabled ? 'mic' : 'micOff'} size={21}/></button>
           <button className="am-ctrl" disabled={!callActive} aria-pressed={!call.state.cameraEnabled} aria-label={call.state.cameraEnabled ? 'Turn camera off' : 'Turn camera on'} title={call.state.cameraEnabled ? 'Camera off' : 'Camera on'} onClick={call.toggleCamera}><Icon name={call.state.cameraEnabled ? 'video' : 'videoOff'} size={21}/></button>
           <button className="am-ctrl" disabled={!callActive} aria-pressed={call.state.screenSharing} aria-label={call.state.screenSharing ? 'Stop sharing screen' : 'Share screen'} title="Share screen" onClick={call.toggleScreenShare}><Icon name="screen" size={21}/></button>
           <button className="am-ctrl" aria-expanded={devicesOpen} aria-label="Choose microphone, camera and speaker" title="Devices" onClick={() => setDevicesOpen(open => !open)}><Icon name="settings" size={20}/></button>
           <button className="am-ctrl" aria-label="Full screen" title="Full screen" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); else void stage.current?.requestFullscreen?.(); }}><Icon name="fullscreen" size={20}/></button>
-          <button className="am-ctrl end" disabled={!callActive} onClick={() => call.leave()}><Icon name="phoneOff" size={19}/>Leave call</button>
+          <button className="am-ctrl end" disabled={!callActive} onClick={() => setEnding('leave')}><Icon name="phoneOff" size={19}/>Leave call</button>
         </div>
       </div>
 

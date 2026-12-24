@@ -3,7 +3,7 @@
 'use client';
 import { useMemo, useState } from 'react';
 import { api, errorText, useResource } from '../lib/client';
-import { Appointment, RecordDto } from '../lib/contracts';
+import { Appointment, RecordDto, rxHoursLeft, rxWindowOpen } from '../lib/contracts';
 import { Avatar, Badge, PageHeader, State, Stat, appointmentStatus, demographics, outcomeLabel } from './Common';
 import { Icon } from './Icons';
 import { FILES_ACCESS_ENDED, FileRow, consultationFiles } from './Clinical';
@@ -43,9 +43,9 @@ export function ConsultationHistory({ search, onDocument, action }: { search: st
       <Stat icon="stethoscope" label="Total consultations" value={shown(counts.all)} sub={partial ? 'Load more to count older ones' : 'In your history'}/>
       <Stat icon="checkCircle" tone="teal" label="Completed" value={shown(counts.completed)}/>
       <Stat icon="x" tone="amber" label="Cancelled" value={shown(counts.cancelled)}/>
-      <Stat icon="clock" tone="red" label="Expired or ended early" value={shown(counts.other)}/>
+      <Stat icon="clock" tone="red" label="Missed or ended early" value={shown(counts.other)}/>
     </div>
-    <div className={selected ? 'am-grid main-side' : 'am-stack'} style={{ alignItems: 'start' }}>
+    <div className={selected ? 'am-grid main-side align-start' : 'am-stack'}>
       <section className="am-card">
         <div className="am-card-head" style={{ alignItems: 'flex-end' }}>
           <div className="am-row" style={{ gap: 10 }}>
@@ -63,7 +63,7 @@ export function ConsultationHistory({ search, onDocument, action }: { search: st
             <td><div className="am-person"><Avatar name={a.patient_display_name} size="sm"/><div style={{ minWidth: 0 }}><strong>{a.patient_display_name}</strong><span>{[demographics(a), a.appointment_number].filter(Boolean).join(' · ')}</span></div></div></td>
             <td><ModalityBadge modality={a.modality}/></td>
             <td><Badge tone={status.tone} dot>{status.label}</Badge></td>
-            <td>{a.clinical_outcome === 'COMPLETED_WITH_RX' ? <Badge tone="red"><Icon name="rx" size={13}/>Rx issued</Badge> : <span className="am-muted">{outcomeLabel(a.clinical_outcome) ?? '—'}</span>}</td>
+            <td>{a.clinical_outcome === 'COMPLETED_WITH_RX' ? <Badge tone="green"><Icon name="rx" size={13}/>Rx issued</Badge> : rxWindowOpen(a) ? <button className="am-btn soft sm" onClick={e => { e.stopPropagation(); action('rx', a); }}><Icon name="rx" size={14}/>Send prescription · {rxHoursLeft(a)} h left</button> : <span className="am-muted">{outcomeLabel(a.clinical_outcome) ?? '—'}</span>}</td>
             <td><button className="am-btn ghost sm" aria-label={`Open consultation with ${a.patient_display_name}`} onClick={e => { e.stopPropagation(); setSelectedId(a.id); }}><Icon name="chevronRight" size={15}/></button></td>
           </tr>; })}</tbody>
         </table></div>}
