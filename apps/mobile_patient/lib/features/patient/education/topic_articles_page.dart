@@ -62,7 +62,7 @@ class _TopicArticlesPageState extends State<TopicArticlesPage> {
       title: topic.title(l),
       nav: widget.nav,
       appHeader: widget.appHeader,
-      child: KeepFresh(
+      builder: (context) => KeepFresh(
         refresh: () => _feed.refresh(_language!),
         child: RefreshIndicator(
             onRefresh: () => _feed.load(language: _language!),

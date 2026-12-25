@@ -240,7 +240,7 @@ class _RemindersPageState extends State<RemindersPage>
     return AfyaModuleScaffold(
       title: l.moduleReminders,
       nav: widget.nav,
-      child: BlocBuilder<RemindersCubit, RemindersState>(
+      builder: (context) => BlocBuilder<RemindersCubit, RemindersState>(
           bloc: _cubit,
           builder: (context, state) {
             final now = _cubit!.now;

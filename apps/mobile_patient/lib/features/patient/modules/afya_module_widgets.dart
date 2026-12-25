@@ -19,12 +19,16 @@ class AfyaModuleScaffold extends StatelessWidget {
       {super.key,
       required this.title,
       required this.nav,
-      required this.child,
+      required this.builder,
       this.selectedTab = 1,
       this.appHeader});
   final String title;
   final PatientShellNav nav;
-  final Widget child;
+
+  /// The page, built inside the frame. Its context knows how high the bottom
+  /// bar is; the context outside the frame does not, and pages that asked
+  /// there kept their last controls hidden under the bar (2026-12-25).
+  final WidgetBuilder builder;
   final int selectedTab;
 
   /// When set, the app's main header (logo, bell, avatar) sits above the
@@ -40,7 +44,7 @@ class AfyaModuleScaffold extends StatelessWidget {
             child: Column(children: [
               if (appHeader != null) AfyaBrandHeader(deps: appHeader!),
               AfyaBackHeader(title.replaceAll('\n', ' ')),
-              Expanded(child: child),
+              Expanded(child: Builder(builder: builder)),
             ])),
         bottomNavigationBar: SafeArea(
             top: false,
@@ -56,7 +60,8 @@ class AfyaModuleScaffold extends StatelessWidget {
 /// [base] plus the room the glass bottom bar takes. Module screens scroll
 /// under the bar (the scaffold's `extendBody` adds its height to the body's
 /// bottom padding); a list with its own fixed padding must add it too, or its
-/// last controls stay hidden under the bar (bug audit F1).
+/// last controls stay hidden under the bar (bug audit F1). [context] is the one
+/// [AfyaModuleScaffold.builder] gives.
 EdgeInsets clearBottomBar(BuildContext context, EdgeInsets base) =>
     base.copyWith(bottom: base.bottom + MediaQuery.paddingOf(context).bottom);
 

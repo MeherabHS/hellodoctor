@@ -168,7 +168,9 @@ class _DataRightsPageState extends State<DataRightsPage> {
     return Scaffold(
       appBar: AppBar(title: Text(l.dataRightsTitle)),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+// Clear of Android's own buttons.
+        padding: EdgeInsets.fromLTRB(
+            20, 20, 20, 20 + MediaQuery.paddingOf(context).bottom),
         children: [
           Text(l.dataRightsDocuments, style: heading),
           const SizedBox(height: 4),

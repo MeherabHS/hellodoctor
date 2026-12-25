@@ -235,7 +235,7 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage> {
       title: l.facilitiesTitle,
       nav: widget.nav,
       appHeader: widget.appHeader,
-      child: KeepFresh(
+      builder: (context) => KeepFresh(
           refresh: _refresh,
           child: RefreshIndicator(
             onRefresh: () => _reload(quiet: true),

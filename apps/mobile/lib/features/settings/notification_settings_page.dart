@@ -172,159 +172,175 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                   ]))
                 : prefs == null
                     ? const SizedBox.shrink()
-                    : ListView(padding: const EdgeInsets.all(16), children: [
-                        Appear(
-                            child: DoctorCard(
-                                child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                              Text(l10n.notificationLanguage,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700)),
-                              const SizedBox(height: 10),
-                              Row(children: [
-                                Expanded(
-                                    child: _LanguageChip(
-                                        label: 'English',
-                                        selected:
-                                            prefs.preferredLanguage == 'en',
-                                        onTap: _saving
-                                            ? null
-                                            : () => _save((now) => now.copyWith(
-                                                preferredLanguage: 'en')))),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                    child: _LanguageChip(
-                                        label: 'Kiswahili',
-                                        selected:
-                                            prefs.preferredLanguage == 'sw',
-                                        onTap: _saving
-                                            ? null
-                                            : () => _save((now) => now.copyWith(
-                                                preferredLanguage: 'sw')))),
-                              ]),
-                            ]))),
-                        const SizedBox(height: 10),
-                        Appear(
-                            index: 1,
-                            child: DoctorCard(
-                                child: _SettingSwitch(
-                                    title: l10n.settingsGreetings,
-                                    help: l10n.settingsGreetingsHelp,
-                                    value: prefs.greetingNotificationsEnabled,
-                                    onChanged: _saving
-                                        ? null
-                                        : (value) => _save((now) =>
-                                            now.copyWith(
-                                                greetingNotificationsEnabled:
-                                                    value))))),
-                        Appear(
-                            index: 2,
-                            child: _Reveal(
-                                open: prefs.greetingNotificationsEnabled,
-                                child: Padding(
-                                    padding: const EdgeInsets.only(top: 10),
-                                    child: DoctorCard(
-                                        child: _SettingSwitch(
-                                            title: l10n.settingsReligious,
-                                            help: l10n.settingsReligiousHelp,
-                                            value:
-                                                prefs.religiousGreetingsEnabled,
-                                            onChanged: _saving
+                    : ListView(
+// Clear of Android's own buttons.
+                        padding: EdgeInsets.fromLTRB(16, 16, 16,
+                            16 + MediaQuery.paddingOf(context).bottom),
+                        children: [
+                            Appear(
+                                child: DoctorCard(
+                                    child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                  Text(l10n.notificationLanguage,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700)),
+                                  const SizedBox(height: 10),
+                                  Row(children: [
+                                    Expanded(
+                                        child: _LanguageChip(
+                                            label: 'English',
+                                            selected: prefs.preferredLanguage ==
+                                                'en',
+                                            onTap: _saving
                                                 ? null
-                                                : (value) => _save((now) =>
+                                                : () => _save((now) =>
                                                     now.copyWith(
-                                                        religiousGreetingsEnabled:
-                                                            value))))))),
-                        const SizedBox(height: 10),
-                        Appear(
-                            index: 3,
-                            child: DoctorCard(
-                                child: _SettingSwitch(
-                                    title: l10n.settingsRoutine,
-                                    help: l10n.settingsRoutineHelp,
-                                    value: prefs.operationalEnabled,
-                                    onChanged: _saving
-                                        ? null
-                                        : (value) => _save((now) =>
-                                            now.copyWith(
-                                                operationalEnabled: value))))),
-                        const SizedBox(height: 10),
-                        Appear(
-                            index: 4,
-                            child: DoctorCard(
-                                child: _SettingSwitch(
-                                    title: l10n.settingsAnnouncements,
-                                    help: l10n.settingsAnnouncementsHelp,
-                                    value: prefs.engagementEnabled,
-                                    onChanged: _saving
-                                        ? null
-                                        : (value) => _save((now) =>
-                                            now.copyWith(
-                                                engagementEnabled: value))))),
-                        const SizedBox(height: 10),
-                        Appear(
-                            index: 5,
-                            child: DoctorCard(
-                                child: Column(children: [
-                              _SettingSwitch(
-                                  title: l10n.settingsQuietHours,
-                                  help: l10n.settingsQuietHoursHelp,
-                                  value: prefs.quietHoursEnabled,
-                                  onChanged: _saving
-                                      ? null
-                                      : (value) => _save((now) => now.copyWith(
-                                          quietHoursEnabled: value))),
-                              _Reveal(
-                                  open: prefs.quietHoursEnabled,
-                                  child: Padding(
-                                      padding: const EdgeInsets.only(top: 6),
-                                      child: Material(
-                                          color: context.glass.capsule,
-                                          shape: RoundedRectangleBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(12),
-                                              side: BorderSide(
-                                                  color: context
-                                                      .glass.capsuleLine)),
-                                          clipBehavior: Clip.antiAlias,
-                                          child: Column(children: [
-                                            ListTile(
-                                                title:
-                                                    Text(l10n.settingsStartsAt),
-                                                trailing: Text(
-                                                    _displayTime(prefs
-                                                        .quietHoursStartLocal),
-                                                    style: const TextStyle(
-                                                        fontWeight:
-                                                            FontWeight.w700)),
-                                                onTap: _saving
+                                                        preferredLanguage:
+                                                            'en')))),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                        child: _LanguageChip(
+                                            label: 'Kiswahili',
+                                            selected: prefs.preferredLanguage ==
+                                                'sw',
+                                            onTap: _saving
+                                                ? null
+                                                : () => _save((now) =>
+                                                    now.copyWith(
+                                                        preferredLanguage:
+                                                            'sw')))),
+                                  ]),
+                                ]))),
+                            const SizedBox(height: 10),
+                            Appear(
+                                index: 1,
+                                child: DoctorCard(
+                                    child: _SettingSwitch(
+                                        title: l10n.settingsGreetings,
+                                        help: l10n.settingsGreetingsHelp,
+                                        value:
+                                            prefs.greetingNotificationsEnabled,
+                                        onChanged: _saving
+                                            ? null
+                                            : (value) => _save((now) =>
+                                                now.copyWith(
+                                                    greetingNotificationsEnabled:
+                                                        value))))),
+                            Appear(
+                                index: 2,
+                                child: _Reveal(
+                                    open: prefs.greetingNotificationsEnabled,
+                                    child: Padding(
+                                        padding: const EdgeInsets.only(top: 10),
+                                        child: DoctorCard(
+                                            child: _SettingSwitch(
+                                                title: l10n.settingsReligious,
+                                                help:
+                                                    l10n.settingsReligiousHelp,
+                                                value: prefs
+                                                    .religiousGreetingsEnabled,
+                                                onChanged: _saving
                                                     ? null
-                                                    : () => _pickTime(
-                                                        isStart: true,
-                                                        current: prefs)),
-                                            Divider(
-                                                height: 1,
-                                                color:
-                                                    context.glass.capsuleLine),
-                                            ListTile(
-                                                title:
-                                                    Text(l10n.settingsEndsAt),
-                                                trailing: Text(
-                                                    _displayTime(prefs
-                                                        .quietHoursEndLocal),
-                                                    style: const TextStyle(
-                                                        fontWeight:
-                                                            FontWeight.w700)),
-                                                onTap: _saving
-                                                    ? null
-                                                    : () => _pickTime(
-                                                        isStart: false,
-                                                        current: prefs)),
-                                          ])))),
-                            ]))),
-                      ]));
+                                                    : (value) => _save((now) =>
+                                                        now.copyWith(
+                                                            religiousGreetingsEnabled:
+                                                                value))))))),
+                            const SizedBox(height: 10),
+                            Appear(
+                                index: 3,
+                                child: DoctorCard(
+                                    child: _SettingSwitch(
+                                        title: l10n.settingsRoutine,
+                                        help: l10n.settingsRoutineHelp,
+                                        value: prefs.operationalEnabled,
+                                        onChanged: _saving
+                                            ? null
+                                            : (value) => _save((now) =>
+                                                now.copyWith(
+                                                    operationalEnabled:
+                                                        value))))),
+                            const SizedBox(height: 10),
+                            Appear(
+                                index: 4,
+                                child: DoctorCard(
+                                    child: _SettingSwitch(
+                                        title: l10n.settingsAnnouncements,
+                                        help: l10n.settingsAnnouncementsHelp,
+                                        value: prefs.engagementEnabled,
+                                        onChanged: _saving
+                                            ? null
+                                            : (value) => _save((now) =>
+                                                now.copyWith(
+                                                    engagementEnabled:
+                                                        value))))),
+                            const SizedBox(height: 10),
+                            Appear(
+                                index: 5,
+                                child: DoctorCard(
+                                    child: Column(children: [
+                                  _SettingSwitch(
+                                      title: l10n.settingsQuietHours,
+                                      help: l10n.settingsQuietHoursHelp,
+                                      value: prefs.quietHoursEnabled,
+                                      onChanged: _saving
+                                          ? null
+                                          : (value) => _save((now) =>
+                                              now.copyWith(
+                                                  quietHoursEnabled: value))),
+                                  _Reveal(
+                                      open: prefs.quietHoursEnabled,
+                                      child: Padding(
+                                          padding:
+                                              const EdgeInsets.only(top: 6),
+                                          child: Material(
+                                              color: context.glass.capsule,
+                                              shape: RoundedRectangleBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                  side: BorderSide(
+                                                      color: context
+                                                          .glass.capsuleLine)),
+                                              clipBehavior: Clip.antiAlias,
+                                              child: Column(children: [
+                                                ListTile(
+                                                    title: Text(
+                                                        l10n.settingsStartsAt),
+                                                    trailing: Text(
+                                                        _displayTime(prefs
+                                                            .quietHoursStartLocal),
+                                                        style: const TextStyle(
+                                                            fontWeight:
+                                                                FontWeight
+                                                                    .w700)),
+                                                    onTap: _saving
+                                                        ? null
+                                                        : () => _pickTime(
+                                                            isStart: true,
+                                                            current: prefs)),
+                                                Divider(
+                                                    height: 1,
+                                                    color: context
+                                                        .glass.capsuleLine),
+                                                ListTile(
+                                                    title: Text(
+                                                        l10n.settingsEndsAt),
+                                                    trailing: Text(
+                                                        _displayTime(prefs
+                                                            .quietHoursEndLocal),
+                                                        style: const TextStyle(
+                                                            fontWeight:
+                                                                FontWeight
+                                                                    .w700)),
+                                                    onTap: _saving
+                                                        ? null
+                                                        : () => _pickTime(
+                                                            isStart: false,
+                                                            current: prefs)),
+                                              ])))),
+                                ]))),
+                          ]));
   }
 }
 

@@ -158,8 +158,14 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                                       title: l10n.notificationsEmpty,
                                       body: l10n.notificationsEmptyBody)
                                   : ListView(
-                                      padding: const EdgeInsets.fromLTRB(
-                                          0, 4, 0, 24),
+// Clear of Android's own buttons.
+                                      padding: EdgeInsets.fromLTRB(
+                                          0,
+                                          4,
+                                          0,
+                                          24 +
+                                              MediaQuery.paddingOf(context)
+                                                  .bottom),
                                       children: [
                                         if (s.error != null)
                                           InlineError(

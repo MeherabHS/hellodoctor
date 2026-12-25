@@ -161,138 +161,154 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                 ? ErrorPanel(l10n.notificationSettingsLoadError, onRetry: _load)
                 : prefs == null
                     ? const SizedBox.shrink()
-                    : ListView(padding: const EdgeInsets.all(18), children: [
-                        const _LanguageSection(),
-                        const SizedBox(height: 12),
-                        PatientCard(
-                            child: SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(
-                                    l10n.notificationSettingsRoutineTitle,
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: PatientTokens.text)),
-                                subtitle: Text(
-                                    l10n.notificationSettingsRoutineSubtitle,
-                                    style: const TextStyle(
-                                        fontSize: 12,
-                                        color: PatientTokens.textSub)),
-                                value: prefs.operationalEnabled,
-                                onChanged: _saving
-                                    ? null
-                                    : (value) => _save((now) => now.copyWith(
-                                        operationalEnabled: value)))),
-                        const SizedBox(height: 10),
-                        PatientCard(
-                            child: SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(
-                                    l10n.notificationSettingsAnnouncementsTitle,
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: PatientTokens.text)),
-                                subtitle: Text(
-                                    l10n
-                                        .notificationSettingsAnnouncementsSubtitle,
-                                    style: const TextStyle(
-                                        fontSize: 12,
-                                        color: PatientTokens.textSub)),
-                                value: prefs.engagementEnabled,
-                                onChanged: _saving
-                                    ? null
-                                    : (value) => _save((now) => now.copyWith(
-                                        engagementEnabled: value)))),
-                        const SizedBox(height: 10),
-                        PatientCard(
-                            child: SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(
-                                    l10n.notificationSettingsGreetingsTitle,
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: PatientTokens.text)),
-                                subtitle: Text(
-                                    l10n.notificationSettingsGreetingsSubtitle,
-                                    style: const TextStyle(
-                                        fontSize: 12,
-                                        color: PatientTokens.textSub)),
-                                value: prefs.greetingNotificationsEnabled,
-                                onChanged: _saving
-                                    ? null
-                                    : (value) => _save((now) => now.copyWith(
-                                        greetingNotificationsEnabled: value)))),
-                        if (prefs.greetingNotificationsEnabled) ...[
-                          const SizedBox(height: 10),
-                          PatientCard(
-                              child: SwitchListTile(
+                    : ListView(
+// Clear of Android's own buttons.
+                        padding: EdgeInsets.fromLTRB(18, 18, 18,
+                            18 + MediaQuery.paddingOf(context).bottom),
+                        children: [
+                            const _LanguageSection(),
+                            const SizedBox(height: 12),
+                            PatientCard(
+                                child: SwitchListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(
+                                        l10n.notificationSettingsRoutineTitle,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            color: PatientTokens.text)),
+                                    subtitle: Text(
+                                        l10n
+                                            .notificationSettingsRoutineSubtitle,
+                                        style: const TextStyle(
+                                            fontSize: 12,
+                                            color: PatientTokens.textSub)),
+                                    value: prefs.operationalEnabled,
+                                    onChanged: _saving
+                                        ? null
+                                        : (value) => _save((now) =>
+                                            now.copyWith(
+                                                operationalEnabled: value)))),
+                            const SizedBox(height: 10),
+                            PatientCard(
+                                child: SwitchListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(
+                                        l10n
+                                            .notificationSettingsAnnouncementsTitle,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            color: PatientTokens.text)),
+                                    subtitle: Text(
+                                        l10n
+                                            .notificationSettingsAnnouncementsSubtitle,
+                                        style: const TextStyle(
+                                            fontSize: 12,
+                                            color: PatientTokens.textSub)),
+                                    value: prefs.engagementEnabled,
+                                    onChanged: _saving
+                                        ? null
+                                        : (value) => _save((now) =>
+                                            now.copyWith(
+                                                engagementEnabled: value)))),
+                            const SizedBox(height: 10),
+                            PatientCard(
+                                child: SwitchListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(
+                                        l10n.notificationSettingsGreetingsTitle,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            color: PatientTokens.text)),
+                                    subtitle: Text(
+                                        l10n
+                                            .notificationSettingsGreetingsSubtitle,
+                                        style: const TextStyle(
+                                            fontSize: 12,
+                                            color: PatientTokens.textSub)),
+                                    value: prefs.greetingNotificationsEnabled,
+                                    onChanged: _saving
+                                        ? null
+                                        : (value) => _save((now) =>
+                                            now.copyWith(
+                                                greetingNotificationsEnabled:
+                                                    value)))),
+                            if (prefs.greetingNotificationsEnabled) ...[
+                              const SizedBox(height: 10),
+                              PatientCard(
+                                  child: SwitchListTile(
+                                      contentPadding: EdgeInsets.zero,
+                                      title: Text(
+                                          l10n
+                                              .notificationSettingsReligiousTitle,
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              color: PatientTokens.text)),
+                                      subtitle: Text(
+                                          l10n
+                                              .notificationSettingsReligiousSubtitle,
+                                          style: const TextStyle(
+                                              fontSize: 12,
+                                              color: PatientTokens.textSub)),
+                                      value: prefs.religiousGreetingsEnabled,
+                                      onChanged: _saving
+                                          ? null
+                                          : (value) => _save((now) =>
+                                              now.copyWith(
+                                                  religiousGreetingsEnabled:
+                                                      value)))),
+                            ],
+                            const SizedBox(height: 10),
+                            PatientCard(
+                                child: Column(children: [
+                              SwitchListTile(
                                   contentPadding: EdgeInsets.zero,
                                   title: Text(
-                                      l10n.notificationSettingsReligiousTitle,
+                                      l10n.notificationSettingsQuietHoursTitle,
                                       style: const TextStyle(
                                           fontWeight: FontWeight.w700,
                                           color: PatientTokens.text)),
                                   subtitle: Text(
                                       l10n
-                                          .notificationSettingsReligiousSubtitle,
+                                          .notificationSettingsQuietHoursSubtitle,
                                       style: const TextStyle(
                                           fontSize: 12,
                                           color: PatientTokens.textSub)),
-                                  value: prefs.religiousGreetingsEnabled,
+                                  value: prefs.quietHoursEnabled,
                                   onChanged: _saving
                                       ? null
                                       : (value) => _save((now) => now.copyWith(
-                                          religiousGreetingsEnabled: value)))),
-                        ],
-                        const SizedBox(height: 10),
-                        PatientCard(
-                            child: Column(children: [
-                          SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(
-                                  l10n.notificationSettingsQuietHoursTitle,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      color: PatientTokens.text)),
-                              subtitle: Text(
-                                  l10n.notificationSettingsQuietHoursSubtitle,
-                                  style: const TextStyle(
-                                      fontSize: 12,
-                                      color: PatientTokens.textSub)),
-                              value: prefs.quietHoursEnabled,
-                              onChanged: _saving
-                                  ? null
-                                  : (value) => _save((now) =>
-                                      now.copyWith(quietHoursEnabled: value))),
-                          if (prefs.quietHoursEnabled) ...[
-                            ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(
-                                    l10n.notificationSettingsQuietHoursStart),
-                                trailing: Text(
-                                    _displayTime(prefs.quietHoursStartLocal),
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: PatientTokens.text)),
-                                onTap: _saving
-                                    ? null
-                                    : () => _pickTime(
-                                        isStart: true, current: prefs)),
-                            ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(
-                                    l10n.notificationSettingsQuietHoursEnd),
-                                trailing: Text(
-                                    _displayTime(prefs.quietHoursEndLocal),
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: PatientTokens.text)),
-                                onTap: _saving
-                                    ? null
-                                    : () => _pickTime(
-                                        isStart: false, current: prefs)),
-                          ]
-                        ])),
-                      ]));
+                                          quietHoursEnabled: value))),
+                              if (prefs.quietHoursEnabled) ...[
+                                ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(l10n
+                                        .notificationSettingsQuietHoursStart),
+                                    trailing: Text(
+                                        _displayTime(
+                                            prefs.quietHoursStartLocal),
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            color: PatientTokens.text)),
+                                    onTap: _saving
+                                        ? null
+                                        : () => _pickTime(
+                                            isStart: true, current: prefs)),
+                                ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(
+                                        l10n.notificationSettingsQuietHoursEnd),
+                                    trailing: Text(
+                                        _displayTime(prefs.quietHoursEndLocal),
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            color: PatientTokens.text)),
+                                    onTap: _saving
+                                        ? null
+                                        : () => _pickTime(
+                                            isStart: false, current: prefs)),
+                              ]
+                            ])),
+                          ]));
   }
 }
 
