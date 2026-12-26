@@ -21,6 +21,7 @@ import 'package:hellodoctor_mobile/features/notifications/notification_repositor
 import 'package:hellodoctor_mobile/features/peer/peer_pages.dart';
 import 'package:hellodoctor_mobile/features/peer/peer_repository.dart';
 import 'package:hellodoctor_mobile/features/peer/peer_ui.dart';
+import 'birth_date_picker_test.dart' show birthDateField, chooseBirthDate;
 import 'hold.dart';
 
 class _MemoryStore implements TokenStore {
@@ -290,11 +291,16 @@ class _FakeRepo extends PeerRepository {
       {required String fullName,
       required String email,
       required String phone,
+      required String dateOfBirth,
       required String password,
       required String county,
       String? organization,
       required List<Map<String, dynamic>> acceptedDocuments}) async {
-    registrations.add({'county': county, 'organization': organization});
+    registrations.add({
+      'county': county,
+      'organization': organization,
+      'date_of_birth': dateOfBirth
+    });
   }
 
   @override
@@ -860,6 +866,49 @@ void main() {
     expect(repo.created.last.minute, 50);
   });
 
+  testWidgets('schedule: a closed time menu lays out only the chosen time',
+      (tester) async {
+    _phone(tester, height: 3400);
+    final now = DateTime.now();
+    await tester.pumpWidget(_host(Scaffold(
+        body: PeerScheduleTab(
+            repo: _FakeRepo(),
+            clock: () => DateTime(now.year, now.month, now.day, 6)))));
+    await tester.pumpAndSettle();
+    final start = find.byKey(const ValueKey('peer-start-time'));
+    final end = find.byKey(const ValueKey('peer-end-time'));
+    // Laid out for nothing, 144 + 97 times took most of the page's opening.
+    for (final (menu, time) in [(start, '8:00 AM'), (end, '10:00 AM')]) {
+      final texts = find.descendant(
+          of: menu,
+          matching: find.byType(Text, skipOffstage: false),
+          skipOffstage: false);
+      expect(texts, findsOneWidget);
+      expect(tester.widget<Text>(texts).data, time);
+      expect(tester.getCenter(texts).dy,
+          moreOrLessEquals(tester.getCenter(menu).dy, epsilon: 1));
+      expect(tester.getTopLeft(texts).dx, tester.getTopLeft(menu).dx);
+    }
+
+    // Open, the times around it are there to choose; the end moves along.
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(find.text('7:50 AM'), findsOneWidget);
+    await tester.tap(find.text('7:20 AM').last);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: start, matching: find.text('7:20 AM')),
+        findsOneWidget);
+    expect(find.descendant(of: end, matching: find.text('9:20 AM')),
+        findsOneWidget);
+    expect(find.text('Create 12 Slots'), findsOneWidget);
+
+    await tester.tap(end);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('9:00 AM').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Create 10 Slots'), findsOneWidget);
+  });
+
   testWidgets('schedule: an existing slot is skipped and Clear empties it',
       (tester) async {
     _phone(tester, height: 3400);
@@ -1235,9 +1284,16 @@ void main() {
         name: 'Neema K.',
         status: 'ACCEPTED')));
     await tester.pumpAndSettle();
+    // Opened for the first time, the thread glides in as one piece (product
+    // owner, 2026-12-26); its messages have no entrance of their own.
+    expect(
+        find.ancestor(of: find.byType(ListView), matching: find.byType(Appear)),
+        findsOneWidget);
+    final inThread = find.descendant(
+        of: find.byType(ListView), matching: find.byType(Appear));
+    expect(inThread, findsNothing);
     Finder entrance(String id) => find.ancestor(
-        of: find.byKey(ValueKey('peer-message-$id')),
-        matching: find.byType(Appear));
+        of: find.byKey(ValueKey('peer-message-$id')), matching: inThread);
     expect(entrance('m1'), findsNothing);
     expect(entrance('m2'), findsNothing);
     await tester.enterText(
@@ -1355,7 +1411,12 @@ void main() {
     await tester.tap(find.text('Register as Peer Navigator').last);
     await tester.pumpAndSettle();
     expect(repo.registrations, [
-      {'county': 'Siaya', 'organization': 'Siaya County Referral Hospital'}
+      {
+        'county': 'Siaya',
+        'organization': 'Siaya County Referral Hospital',
+        // 15 of this month, 2001: what chooseBirthDate chose.
+        'date_of_birth': '2001-${'${DateTime.now().month}'.padLeft(2, '0')}-15'
+      }
     ]);
   });
 
@@ -1383,6 +1444,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Step 1 of 2'), findsOneWidget);
     expect(find.text('Neema Kamau'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: birthDateField, matching: find.textContaining(' 2001')),
+        findsOneWidget);
   });
 }
 
@@ -1392,8 +1457,9 @@ Future<void> _toWork(WidgetTester tester) async {
   await tester.enterText(fields.at(0), 'Neema Kamau');
   await tester.enterText(fields.at(1), 'neema@example.test');
   await tester.enterText(fields.at(2), '0712345678');
-  await tester.enterText(fields.at(3), 'Abcdefg1!');
+  await chooseBirthDate(tester);
   await tester.enterText(fields.at(4), 'Abcdefg1!');
+  await tester.enterText(fields.at(5), 'Abcdefg1!');
   await tester.tap(find.text('Continue'));
   await tester.pumpAndSettle();
 }

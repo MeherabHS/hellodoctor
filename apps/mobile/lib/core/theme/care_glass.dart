@@ -27,6 +27,8 @@ class CareGlass extends ThemeExtension<CareGlass> {
     required this.actionText,
     required this.nav,
     required this.navLine,
+    required this.frost,
+    required this.frostLine,
     required this.iconFrom,
     required this.iconTo,
     required this.iconMark,
@@ -70,12 +72,19 @@ class CareGlass extends ThemeExtension<CareGlass> {
   final Color nav;
   final Color navLine;
 
+  /// The bottom bar where the blurred page shows through it: a breath of mint,
+  /// so that it keeps its shape on a white page, and its bright rim.
+  final Color frost, frostLine;
+
+  /// The chosen tab on that glass: [tint] on a denser pane, so that its name
+  /// reads whatever slides behind it.
+  Color pill(Color tint) => Color.alphaBlend(tint, page.withValues(alpha: .75));
+
   /// The logo's green and blue, which the chosen tab's icon flows between, and
   /// the detail drawn on them.
   final Color iconFrom, iconTo, iconMark;
 
-  /// The bottom bar over [page]: its glass made solid. Weak phones show it as
-  /// it is; others see the blurred page through it.
+  /// The bottom bar over [page], made solid, for phones without the blur.
   Color bar(Color page) => Color.alphaBlend(nav, page);
 
   /// Text on glass. Dark mode is slightly softer than plain surfaces.
@@ -86,7 +95,9 @@ class CareGlass extends ThemeExtension<CareGlass> {
 
   static const light = CareGlass(
     page: Color(0xFFE9F1ED),
-    ring: Color(0x1F05804F), // 12%
+    // Half as strong as before: it stays behind the page (product owner,
+    // 2026-12-26).
+    ring: Color(0x0F05804F), // 6%
     ringStrong: Color(0x3805804F), // 22%
     card: Color(0x61FFFFFF), // 38%
     cardHighlight: Color(0x8CFFFFFF), // 55%
@@ -103,18 +114,20 @@ class CareGlass extends ThemeExtension<CareGlass> {
     actionText: Color(0xFF015C3A),
     nav: Color(0x6BFFFFFF), // 42%
     navLine: Color(0x2405804F), // 14%
+    frost: Color(0x70D8F1E6), // 44%
+    frostLine: Color(0xCCFFFFFF), // 80%
     iconFrom: Color(0xFF0B8F67),
     iconTo: Color(0xFF1B6C90),
     iconMark: Color(0xFFFFFFFF),
     text: Color(0xFF0B1026),
-    body: Color(0xFF4C5161),
-    secondary: Color(0xFF48625A),
+    body: Color(0xFF3B4152),
+    secondary: Color(0xFF3A5149),
     shadow: Color(0x140F3D2E), // 8%
   );
 
   static const dark = CareGlass(
     page: Color(0xFF0D1411),
-    ring: Color(0x174FCB91), // 9%
+    ring: Color(0x0C4FCB91), // 5%
     ringStrong: Color(0x334FCB91), // 20%
     card: Color(0x164FCB91), // 8.5%
     cardHighlight: Color(0x0DFFFFFF), // 5%
@@ -131,12 +144,14 @@ class CareGlass extends ThemeExtension<CareGlass> {
     actionText: Color(0xFFA6E9C8),
     nav: Color(0x9E14201A), // 62%
     navLine: Color(0x1AA7E9C8), // 10%
+    frost: Color(0x8C203D31), // 55%
+    frostLine: Color(0x33A7E9C8), // 20%
     iconFrom: Color(0xFF4FCB91),
     iconTo: Color(0xFF62B4DC),
     iconMark: Color(0xFF0D1411),
     text: Color(0xFFDCE6E1),
     body: Color(0xFFB9C6C0),
-    secondary: Color(0xFF93A59E),
+    secondary: Color(0xFFAEBEB7),
     shadow: Color(0x00000000),
   );
 
@@ -166,6 +181,8 @@ class CareGlass extends ThemeExtension<CareGlass> {
       actionText: l(actionText, other.actionText),
       nav: l(nav, other.nav),
       navLine: l(navLine, other.navLine),
+      frost: l(frost, other.frost),
+      frostLine: l(frostLine, other.frostLine),
       iconFrom: l(iconFrom, other.iconFrom),
       iconTo: l(iconTo, other.iconTo),
       iconMark: l(iconMark, other.iconMark),

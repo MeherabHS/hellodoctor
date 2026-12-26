@@ -15,7 +15,8 @@ abstract final class DoctorTokens {
   static const primaryDark = Color(0xFF01764B);
   // Board headings ("Welcome, Doctor") and body copy.
   static const navy = Color(0xFF0B1026);
-  static const slate = Color(0xFF4C5161);
+  // Small text reads at 7:1 or better on the page (product owner, 2026-12-26).
+  static const slate = Color(0xFF3B4152);
   static const fieldText = Color(0xFF37394A);
   static const fieldBorder = Color(0xFFE1E6EB);
   static const noticeBg = Color(0xFFE1F1F5);

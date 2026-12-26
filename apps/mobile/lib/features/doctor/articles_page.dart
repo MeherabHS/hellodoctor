@@ -357,11 +357,12 @@ class _EditorState extends State<_ArticleEditor> {
       ]),
       body: Form(
           key: form,
-          child: ListView(
+          child: Appear(
+              child: ListView(
 // Clear of Android's own buttons.
-              padding: EdgeInsets.fromLTRB(
-                  18, 18, 18, 18 + MediaQuery.paddingOf(context).bottom),
-              children: [
+                  padding: EdgeInsets.fromLTRB(
+                      18, 18, 18, 18 + MediaQuery.paddingOf(context).bottom),
+                  children: [
                 Align(
                     alignment: Alignment.centerLeft,
                     child: StatusChip(
@@ -429,5 +430,5 @@ class _EditorState extends State<_ArticleEditor> {
                   TextButton(
                       onPressed: busy ? null : archive,
                       child: const Text('Archive')),
-              ])));
+              ]))));
 }

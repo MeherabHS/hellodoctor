@@ -8,9 +8,11 @@ import '../../core/network/api_client.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/validation/kenya_phone.dart';
 import '../../core/widgets/afya_auth_widgets.dart';
+import '../../core/widgets/birth_date_picker.dart';
 import 'auth_cubit.dart';
 import 'sign_up_steps.dart';
 import 'welcome_pages.dart' show kenyaCounties;
+import '../../core/widgets/motion.dart';
 
 /// The exact document_type values a Doctor registration applies to.
 /// GET /legal/documents is a single shared, role-agnostic registry (no
@@ -87,6 +89,7 @@ class _RegistrationState extends State<RegistrationPage> {
   final _name = TextEditingController(),
       _email = TextEditingController(),
       _phone = TextEditingController(),
+      _birthDateShown = TextEditingController(),
       _password = TextEditingController(),
       _confirm = TextEditingController(),
       _license = TextEditingController(),
@@ -96,6 +99,9 @@ class _RegistrationState extends State<RegistrationPage> {
       _address = TextEditingController(),
       _hospital = TextEditingController();
   String? _county, _error, _documentsError;
+
+  /// As the server wants it (2001-06-15); [_birthDateShown] is for reading.
+  String _birthDate = '';
   bool _hidePassword = true, _hideConfirm = true, _agreed = false;
   List<DoctorLegalDocument>? _documents;
 
@@ -124,6 +130,7 @@ class _RegistrationState extends State<RegistrationPage> {
       _name,
       _email,
       _phone,
+      _birthDateShown,
       _password,
       _confirm,
       _license,
@@ -217,6 +224,7 @@ class _RegistrationState extends State<RegistrationPage> {
       (normalizeKenyaPhone(_phone.text) == null
           ? 'Enter a Kenyan phone number with 9 digits after +254, e.g. 0712 345 678 or +254 712 345 678.'
           : null) ??
+      birthDateProblem(_birthDate) ??
       _required(_password, 'Password') ??
       _passwordError(_password.text) ??
       (_password.text != _confirm.text ? 'Passwords do not match.' : null);
@@ -259,6 +267,7 @@ class _RegistrationState extends State<RegistrationPage> {
       fullName: _name.text,
       licenseNumber: _license.text,
       phoneNumber: normalizeKenyaPhone(_phone.text)!,
+      dateOfBirth: _birthDate,
       email: _email.text,
       password: _password.text,
       specialty: _specialty.text,
@@ -271,6 +280,22 @@ class _RegistrationState extends State<RegistrationPage> {
         for (final d in _documents!) {'type': d.type, 'version': d.version}
       ],
     );
+  }
+
+  Future<void> _pickBirthDate() async {
+    // Or the keyboard of the field before comes back after the calendar.
+    FocusManager.instance.primaryFocus?.unfocus();
+    final picked = await pickBirthDate(context, chosen: _birthDate);
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (birthDateNotChosen(picked)) {
+        _error = birthDateMissing;
+      } else {
+        _error = null;
+        _birthDate = birthDateText(picked);
+        _birthDateShown.text = birthDateWords(picked);
+      }
+    });
   }
 
   void _continue() {
@@ -408,11 +433,12 @@ class _RegistrationState extends State<RegistrationPage> {
                     child: Center(
                         child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 460),
-                            child: ListView(
-                                controller: _scroll,
-                                padding:
-                                    const EdgeInsets.fromLTRB(20, 4, 20, 24),
-                                children: [
+                            child: Appear(
+                                child: ListView(
+                                    controller: _scroll,
+                                    padding: const EdgeInsets.fromLTRB(
+                                        20, 4, 20, 24),
+                                    children: [
                                   Row(children: [
                                     IconButton(
                                         onPressed: busy ? null : _back,
@@ -493,6 +519,14 @@ class _RegistrationState extends State<RegistrationPage> {
                                         keyboardType: TextInputType.phone,
                                         maxLength: 20,
                                         textInputAction: TextInputAction.next),
+                                    _gap(),
+                                    AfyaAuthField(
+                                        controller: _birthDateShown,
+                                        hint: 'Select your date of birth',
+                                        semanticLabel: 'Date of birth',
+                                        icon: Icons.calendar_today_outlined,
+                                        requiredMark: true,
+                                        onTap: _pickBirthDate),
                                     _gap(),
                                     AfyaAuthField(
                                         controller: _password,
@@ -607,7 +641,7 @@ class _RegistrationState extends State<RegistrationPage> {
                                                     color:
                                                         DoctorTokens.primary))),
                                       ]),
-                                ]))));
+                                ])))));
               })));
 }
 

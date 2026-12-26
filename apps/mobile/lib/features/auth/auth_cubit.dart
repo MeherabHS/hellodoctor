@@ -119,6 +119,7 @@ class AuthCubit extends Cubit<AuthState> {
     // first frame after app start already reflects "restoring" rather than
     // the default SignedOut() the cubit was seeded with.
     emit(const SessionRestoring());
+    Future<void>? renewing;
     try {
       final refreshBeforeRestore =
           await api.read('refresh_token').timeout(const Duration(seconds: 4));
@@ -129,6 +130,14 @@ class AuthCubit extends Cubit<AuthState> {
       }
       final accessBeforeRestore = await api.read('access_token');
       await cache?.initializeScope(accessBeforeRestore ?? refreshBeforeRestore);
+      final role = roleFromAccessToken(accessBeforeRestore);
+      if (role != null && await api.mayOpenStoredSession()) {
+        // Home does not wait for the server: on a slow network the splash
+        // stayed for as long as its answer took (measured 2026-12-26).
+        renewing = _renewOpen();
+        emit(SignedIn(role: role));
+        return;
+      }
       await api.refreshSession().timeout(const Duration(seconds: 8));
       final access =
           await api.read('access_token').timeout(const Duration(seconds: 4));
@@ -156,7 +165,29 @@ class AuthCubit extends Cubit<AuthState> {
       await _signOutLocally();
     } finally {
       _busy = false;
+      await renewing;
     }
+  }
+
+  /// Renews the stored session while the app is already open on it. Only an
+  /// answer that rejects the session ends it, and never one that came after
+  /// for another account.
+  Future<void> _renewOpen() async {
+    final session = api.sessionGeneration;
+    try {
+      await api.refreshSession().timeout(const Duration(seconds: 8));
+    } on ApiException catch (e) {
+      // A 401 or 403 has already ended it (ApiClient). A server error or too
+      // many requests say nothing about the session.
+      final status = e.status ?? 0;
+      if (status >= 400 &&
+          status < 500 &&
+          status != 408 &&
+          status != 429 &&
+          session == api.sessionGeneration) {
+        await api.expireSession();
+      }
+    } catch (_) {/* no answer yet, or not the API's: like being offline */}
   }
 
   Future<void> _keepStoredSession() async {
@@ -235,6 +266,7 @@ class AuthCubit extends Cubit<AuthState> {
     required String fullName,
     required String licenseNumber,
     required String phoneNumber,
+    required String dateOfBirth,
     required String email,
     required String password,
     required String specialty,
@@ -249,6 +281,7 @@ class AuthCubit extends Cubit<AuthState> {
       fullName,
       licenseNumber,
       phoneNumber,
+      dateOfBirth,
       email,
       password,
       specialty,
@@ -278,6 +311,7 @@ class AuthCubit extends Cubit<AuthState> {
             'full_name': fullName.trim(),
             'license_number': licenseNumber.trim(),
             'phone_number': phoneNumber.trim(),
+            'date_of_birth': dateOfBirth,
             'email': email.trim().toLowerCase(),
             'password': password,
             'primary_specialty': specialty.trim(),

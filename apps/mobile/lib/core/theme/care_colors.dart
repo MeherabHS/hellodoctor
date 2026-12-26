@@ -16,8 +16,8 @@ abstract final class CareDark {
   static const fieldBorder = Color(0xFF3A4B44);
   static const text = Color(0xFFE7EFEB);
   static const body = Color(0xFFC3CFCA);
-  static const secondary = Color(0xFF93A59E);
-  static const hint = Color(0xFF7D9089);
+  static const secondary = Color(0xFFAEBEB7);
+  static const hint = Color(0xFF93A59E);
   // Button fills keep the brand green; white text on it is 5.0:1.
   static const primary = Color(0xFF05804F);
   static const primaryText = Color(0xFF4FCB91);
@@ -311,9 +311,9 @@ class CareColors extends ThemeExtension<CareColors> {
     screen: Colors.transparent,
     primaryLight: DoctorTokens.primaryLight,
     text: DoctorTokens.text,
-    textSub: Color(0xFF48625A),
+    textSub: Color(0xFF3A5149),
     border: DoctorTokens.border,
-    muted: Color(0xFF48625A),
+    muted: Color(0xFF3A5149),
     warning: DoctorTokens.warning,
     warningLight: DoctorTokens.warningLight,
     info: Color(0xFF1D4ED8),
@@ -326,7 +326,7 @@ class CareColors extends ThemeExtension<CareColors> {
     mint: PeerTokens.mint,
     mintSoft: PeerTokens.mintSoft,
     mintLine: PeerTokens.mintLine,
-    grey: Color(0xFF48625A),
+    grey: Color(0xFF3A5149),
     line: PeerTokens.line,
     field: PeerTokens.field,
     amber: PeerTokens.amber,

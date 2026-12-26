@@ -46,15 +46,19 @@ class StubDoctorRepository extends DoctorRepository {
   @override
   Future<List<QnaDto>> questions({int limit = 25, int offset = 0}) async =>
       [const QnaDto(id: 'q1', question: 'Question', status: 'OPEN')];
+  Completer<void>? profileGate;
   @override
-  Future<ProfileDto> profile() async => ProfileDto(
-      name: 'Dr. Test Doctor',
-      license: '12345',
-      hospital: 'Test Hospital',
-      specialty: 'General',
-      verificationStatus: verificationStatus,
-      qualifications: [],
-      userId: 'u1');
+  Future<ProfileDto> profile() async {
+    await profileGate?.future;
+    return ProfileDto(
+        name: 'Dr. Test Doctor',
+        license: '12345',
+        hospital: 'Test Hospital',
+        specialty: 'General',
+        verificationStatus: verificationStatus,
+        qualifications: [],
+        userId: 'u1');
+  }
 
   @override
   Future<Json> duty() async => {'is_on_duty': dutyValue};
@@ -80,6 +84,63 @@ void main() {
       expect(repo.clinicalReads, 0);
       await cubit.close();
     }
+  });
+  test('an approved doctor\'s day is asked for together with the profile',
+      () async {
+    final repo = StubDoctorRepository();
+    final cubit = DoctorCubit(repo);
+    // Not known yet: the profile first.
+    repo.profileGate = Completer();
+    final first = cubit.loadAll();
+    await Future<void>.delayed(Duration.zero);
+    expect(repo.clinicalReads, 0);
+    repo.profileGate!.complete();
+    await first;
+    final reads = repo.clinicalReads;
+    expect(reads, greaterThan(0));
+    // Known: nothing waits for it.
+    repo.profileGate = Completer();
+    final again = cubit.loadAll();
+    await Future<void>.delayed(Duration.zero);
+    expect(repo.clinicalReads, greaterThan(reads));
+    repo.profileGate!.complete();
+    await again;
+    expect(cubit.state.queue, hasLength(1));
+    expect(cubit.state.error, isNull);
+    await cubit.close();
+  });
+  test('approval taken away meanwhile: nothing clinical stays on screen',
+      () async {
+    final repo = StubDoctorRepository();
+    final cubit = DoctorCubit(repo);
+    await cubit.loadAll();
+    expect(cubit.state.queue, isNotEmpty);
+    // The server refuses the early requests, before and after the profile.
+    for (final late in [false, true]) {
+      repo
+        ..verificationStatus = 'VERIFIED'
+        ..profileGate = null
+        ..queueResponse = null;
+      await cubit.loadAll();
+      repo
+        ..verificationStatus = 'REJECTED'
+        ..queueResponse = Completer()
+        ..profileGate = Completer();
+      final loading = cubit.loadAll();
+      await Future<void>.delayed(Duration.zero);
+      void refuse() => repo.queueResponse!
+          .completeError(const ApiException(403, 'Not approved'));
+      if (!late) refuse();
+      await Future<void>.delayed(Duration.zero);
+      repo.profileGate!.complete();
+      await loading;
+      if (late) refuse();
+      await Future<void>.delayed(Duration.zero);
+      expect(cubit.state.profile?.verificationStatus, 'REJECTED');
+      expect(cubit.state.queue, isEmpty);
+      expect(cubit.state.error, isNull);
+    }
+    await cubit.close();
   });
   test('logout disposes account state and discards a late queue response',
       () async {

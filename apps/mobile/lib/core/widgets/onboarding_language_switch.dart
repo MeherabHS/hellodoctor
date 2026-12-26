@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import '../../l10n/app_localizations.dart';
 import '../l10n/doctor_locale.dart';
 
-/// EN | SW pill shown beside Skip on the Doctor and Peer Navigator
-/// onboarding screens (product owner, 2026-11-21). Tapping a side switches
+/// EN | SW pill on the Doctor and Peer Navigator onboarding
+/// screens (product owner, 2026-11-21). Tapping a side switches
 /// the whole app at once, onboarding included, and keeps the choice (see
 /// [DoctorLocaleController.chooseLanguage]).
 class OnboardingLanguageSwitch extends StatelessWidget {
@@ -14,12 +14,16 @@ class OnboardingLanguageSwitch extends StatelessWidget {
     super.key,
     required this.fill,
     required this.active,
+    this.onActive = Colors.white,
     required this.text,
     this.fontSize = 14,
   });
 
   final Color fill;
   final Color active;
+
+  /// The chosen language's letters, on [active].
+  final Color onActive;
   final Color text;
   final double fontSize;
 
@@ -57,7 +61,7 @@ class OnboardingLanguageSwitch extends StatelessWidget {
                         fontWeight: FontWeight.w800,
                         fontVariations: const [FontVariation('wght', 800)],
                         letterSpacing: 0.4,
-                        color: selected ? Colors.white : text)),
+                        color: selected ? onActive : text)),
               ),
             ),
           ),

@@ -93,15 +93,6 @@ class AppLocalizationsSw extends AppLocalizations {
   String get retryButton => 'Jaribu tena';
 
   @override
-  String get appointmentTitle => 'Miadi';
-
-  @override
-  String get appointmentReference => 'Nambari ya miadi';
-
-  @override
-  String get refreshButton => 'Sasisha';
-
-  @override
   String get doctorLabel => 'Daktari';
 
   @override
@@ -116,33 +107,6 @@ class AppLocalizationsSw extends AppLocalizations {
   @override
   String get notificationSettingsError =>
       'Imeshindwa kuhifadhi mipangilio ya arifa.';
-
-  @override
-  String get appointmentStatusConfirmed => 'Imethibitishwa';
-
-  @override
-  String get appointmentStatusWaiting => 'Inasubiri';
-
-  @override
-  String get appointmentStatusInConsultation => 'Katika ushauri';
-
-  @override
-  String get appointmentStatusCompleted => 'Imekamilika';
-
-  @override
-  String get appointmentStatusCancelled => 'Imeghairiwa';
-
-  @override
-  String get appointmentStatusLapsed => 'Muda umepita';
-
-  @override
-  String get appointmentStatusExpired => 'Muda umeisha';
-
-  @override
-  String get appointmentStatusDisputed => 'Inakaguliwa';
-
-  @override
-  String get appointmentStatusPrematureTermination => 'Imekatizwa';
 
   @override
   String get cacheOffline => 'Nje ya mtandao — inaonyesha data iliyohifadhiwa';
@@ -239,168 +203,60 @@ class AppLocalizationsSw extends AppLocalizations {
   }
 
   @override
-  String get doctorOnboardingSkip => 'Ruka';
+  String get welcomeStart => 'Anza';
 
   @override
-  String get doctorOnboardingBack => 'Rudi';
+  String get doctorWelcomeTitle => 'Karibu, Daktari!';
 
   @override
-  String get doctorOnboardingNext => 'Endelea';
+  String get doctorWelcomeBody =>
+      'Huduma ya siri na rafiki kwa vijana. Wahudumie kwa video au gumzo.';
 
   @override
-  String get doctorOnboardingGetStarted => 'Anza';
+  String get doctorWelcomeTimes => 'Upatikanaji';
 
   @override
-  String get doctorOnboardingFinish => 'Nenda kwenye Dashibodi';
+  String get doctorWelcomeTimesText => 'Weka muda unaopatikana.';
 
   @override
-  String doctorOnboardingCounter(int current, int total) {
-    return '$current kati ya $total';
-  }
+  String get doctorWelcomeVisits => 'Miadi Yangu';
 
   @override
-  String get doctorOnboarding1Title => 'Karibu, Daktari!';
+  String get doctorWelcomeVisitsText => 'Ona anayefuata na ujiunge naye.';
 
   @override
-  String get doctorOnboarding1Body =>
-      'Jiunge na AfyaMkononi kutoa\nhuduma bora, ya siri na\nrafiki kwa vijana.';
+  String get doctorWelcomeQuestions => 'Maswali ya Wazi';
 
   @override
-  String get doctorOnboarding2Title => 'Toa Huduma Mtandaoni';
+  String get doctorWelcomeQuestionsText => 'Jibu maswali yasiyo na majina.';
 
   @override
-  String get doctorOnboarding2Body =>
-      'Hudumia wagonjwa kupitia\nvideo au gumzo salama, toa\nushauri, na usaidie\nufuatiliaji wa huduma.';
+  String get peerWelcomeTitle => 'Karibu, Mwelekezi Rika';
 
   @override
-  String get doctorOnboarding3Title => 'Simamia Miadi';
+  String get peerWelcomeBody =>
+      'Kuwa mpole, kuwa na heshima, na utunze siri za watu.';
 
   @override
-  String get doctorOnboarding3Body =>
-      'Ona na usimamie ratiba\nyako ya mashauriano kwa\nurahisi, ukipata arifa na\nvikumbusho kwa wakati.';
+  String get peerWelcomeTimes => 'Ratiba na Upatikanaji';
 
   @override
-  String get doctorOnboarding4Title => 'Uko Tayari!';
+  String get peerWelcomeTimesText => 'Weka muda unaopatikana.';
 
   @override
-  String get doctorOnboarding4Body =>
-      'Anza kutoa huduma\nya kuaminika, ya siri na\nrafiki kwa vijana\nkupitia AfyaMkononi.';
+  String get peerWelcomeRequests => 'Maombi ya Msaada';
+
+  @override
+  String get peerWelcomeRequestsText => 'Kubali au kataa kila ombi.';
+
+  @override
+  String get peerWelcomeChats => 'Mazungumzo';
+
+  @override
+  String get peerWelcomeChatsText => 'Zungumza na unaowasaidia.';
 
   @override
   String get brandTagline => 'Kinga · Pima · Tibu · Dumisha Afya';
-
-  @override
-  String get peerOnboardingSkip => 'Ruka';
-
-  @override
-  String get peerOnboardingNext => 'Endelea';
-
-  @override
-  String get peerOnboardingBack => 'Rudi';
-
-  @override
-  String get peerOnboardingGetStarted => 'Anza';
-
-  @override
-  String get peerOnboardingFinish => 'Nenda kwenye Dashibodi Yangu';
-
-  @override
-  String peerOnboardingCounter(int current, int total) {
-    return '$current kati ya $total';
-  }
-
-  @override
-  String get peerOnboarding1Bubble => 'Habari! 👋\nKaribu\nAfyaMkononi!';
-
-  @override
-  String get peerOnboarding1Title => 'Karibu, Mwelekezi Rika';
-
-  @override
-  String get peerOnboarding1Body =>
-      'Wewe ni rika anayeaminika kwa vijana katika jamii yako. Shiriki taarifa sahihi, toa msaada na uwasaidie kupata huduma kwa njia salama na ya kirafiki.';
-
-  @override
-  String get peerOnboarding1Tile1 => 'Saidia\nRika Wako';
-
-  @override
-  String get peerOnboarding1Tile2 => 'Shiriki Taarifa\nza Kuaminika';
-
-  @override
-  String get peerOnboarding1Tile3 => 'Himiza\nHuduma';
-
-  @override
-  String get peerOnboarding2Bubble =>
-      'Hauko peke yako.\nTuzungumze. Niko hapa\nkusikiliza na kusaidia! 💚';
-
-  @override
-  String get peerOnboarding2Title => 'Kuwa Rika Msaidizi';
-
-  @override
-  String get peerOnboarding2Body =>
-      'Zungumza na vijana, toa faraja na shiriki uzoefu chanya katika mazingira salama na ya heshima.';
-
-  @override
-  String get peerOnboarding3Bubble =>
-      'Haya ndiyo unayoweza\nkufanya kwenye dashibodi\nyako!';
-
-  @override
-  String get peerOnboarding3Title => 'Dashibodi Yako';
-
-  @override
-  String get peerOnboarding3Body =>
-      'Kila unachohitaji kusaidia wengine, mahali pamoja.';
-
-  @override
-  String get peerOnboarding3Row1Title => 'Maombi ya Msaada';
-
-  @override
-  String get peerOnboarding3Row1Body =>
-      'Kubali au kataa maombi ya msaada wako.';
-
-  @override
-  String get peerOnboarding3Row2Title => 'Mazungumzo';
-
-  @override
-  String get peerOnboarding3Row2Body =>
-      'Endelea na mazungumzo na unaowasaidia.';
-
-  @override
-  String get peerOnboarding3Row3Title => 'Ratiba na Upatikanaji';
-
-  @override
-  String get peerOnboarding3Row3Body =>
-      'Weka muda unaopatikana na uunde nafasi za msaada.';
-
-  @override
-  String get peerOnboarding4Bubble =>
-      'Uko tayari! 👋\nAsante kwa kutembea\nna vijana katika\nsafari yao ya afya.';
-
-  @override
-  String get peerOnboarding4Row1Title => 'Kuwa mpole';
-
-  @override
-  String get peerOnboarding4Row1Body =>
-      'Fanya kila mazungumzo yawe salama na ya kirafiki.';
-
-  @override
-  String get peerOnboarding4Row2Title => 'Kuwa na heshima';
-
-  @override
-  String get peerOnboarding4Row2Body => 'Heshimu chaguo na uzoefu wa kila mtu.';
-
-  @override
-  String get peerOnboarding4Row3Title => 'Tunza siri';
-
-  @override
-  String get peerOnboarding4Row3Body =>
-      'Weka siri yale ambayo watu wanashiriki.';
-
-  @override
-  String get peerOnboarding4Title => 'Uko tayari kuanza?';
-
-  @override
-  String get peerOnboarding4Body =>
-      'Weka upatikanaji wako ili vijana waweze kuomba msaada wako.';
 
   @override
   String get batteryPromptAllow => 'Ruhusu';

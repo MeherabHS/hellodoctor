@@ -2,6 +2,7 @@
 
 import '../../core/theme/care_colors.dart';
 import '../../core/theme/care_glass.dart';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/widgets/doctor_widgets.dart';
@@ -12,6 +13,7 @@ import '../doctor/doctor_cubit.dart';
 import '../doctor/doctor_models.dart';
 import '../doctor/doctor_pages.dart';
 import 'home_pages.dart';
+import '../../app.dart' show DoctorShell;
 
 /// Patient Details (panel 4) and Waiting Room (panel 5) of the Doctor
 /// reference board, redesigned on frosted glass (product owner, 2026-12-24).
@@ -347,7 +349,7 @@ class PatientDetailsPage extends StatefulWidget {
 
 class _PatientDetailsState extends State<PatientDetailsPage> {
   int tab = 0;
-  bool opening = false;
+  bool opening = false, _looking = false;
   Future<Json>? _summary;
   Future<List<Json>>? _history;
 
@@ -357,7 +359,29 @@ class _PatientDetailsState extends State<PatientDetailsPage> {
   @override
   void initState() {
     super.initState();
-    _summary = _repo.summary(widget.appointmentId);
+    // Shown once the booking is found; a failure before that waits for it.
+    _summary = _repo.summary(widget.appointmentId)..ignore();
+    // From a notification the booking can be newer than the list on the phone.
+    if (_find(context.read<DoctorCubit>().state, widget.appointmentId) ==
+        null) {
+      _looking = true;
+      unawaited(_look());
+    }
+  }
+
+  Future<void> _look() async {
+    if (!_looking) setState(() => _looking = true);
+    final cubit = context.read<DoctorCubit>();
+    // A load already under way may have asked before this booking was made.
+    if (cubit.state.loading || cubit.state.refreshing) {
+      await cubit.stream.firstWhere((s) => !s.loading && !s.refreshing,
+          orElse: () => cubit.state);
+    }
+    if (!mounted) return;
+    if (_find(cubit.state, widget.appointmentId) == null) {
+      await cubit.loadQueue();
+    }
+    if (mounted) setState(() => _looking = false);
   }
 
   Future<void> _open(AppointmentDto a) async {
@@ -383,7 +407,8 @@ class _PatientDetailsState extends State<PatientDetailsPage> {
 
   @override
   Widget build(BuildContext c) {
-    final a = _find(c.watch<DoctorCubit>().state, widget.appointmentId);
+    final s = c.watch<DoctorCubit>().state;
+    final a = _find(s, widget.appointmentId);
     return Scaffold(
         body: SafeArea(
             // The panel at the bottom keeps clear of the system bar itself.
@@ -392,9 +417,24 @@ class _PatientDetailsState extends State<PatientDetailsPage> {
               BoardTitleBar('Patient Details', onBack: () => Navigator.pop(c)),
               if (a == null)
                 Expanded(
-                    child: Center(
-                        child: Text('This appointment is no longer listed.',
-                            style: TextStyle(color: c.care.slate))))
+                    child: _looking || s.loading || s.refreshing
+                        ? const Skeleton(
+                            count: 3,
+                            padding: EdgeInsets.fromLTRB(18, 4, 18, 0))
+                        : s.error != null
+                            ? ErrorPanel(s.error!, onRetry: _look)
+                            : Center(
+                                child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                    const _Empty(Icons.event_busy_outlined,
+                                        'This appointment is no longer listed.'),
+                                    TextButton(
+                                        onPressed: () => DoctorShell.switchTab(
+                                            DoctorShell.appointments),
+                                        child:
+                                            const Text('See my appointments'))
+                                  ])))
               else ...[
                 Expanded(
                     child: SingleChildScrollView(

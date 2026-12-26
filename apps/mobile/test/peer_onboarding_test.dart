@@ -45,71 +45,12 @@ void main() {
     view.resetDevicePixelRatio();
   });
 
-  testWidgets('four slides naming the real peer features', (tester) async {
-    var done = 0;
-    await tester.pumpWidget(_app(PeerOnboardingPage(onDone: () => done++)));
+  // The gate gives the picture 0.3 s to be ready with the words.
+  Future<void> decided(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('1 of 4'), findsOneWidget);
-    expect(find.text('Welcome, Peer Navigator'), findsOneWidget);
-    expect(find.text('Get Started'), findsOneWidget);
-    expect(_key('peer-onboarding-back'), findsNothing);
-
-    await tester.tap(_key('peer-onboarding-next'));
-    await tester.pumpAndSettle();
-    expect(find.text('Be a Supportive Peer'), findsOneWidget);
-    await tester.tap(_key('peer-onboarding-back'));
-    await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('1 of 4'), findsOneWidget);
-
-    for (var i = 2; i <= 4; i++) {
-      await tester.tap(_key('peer-onboarding-next'));
-      await tester.pumpAndSettle();
-      expect(find.bySemanticsLabel('$i of 4'), findsOneWidget);
-      if (i == 3) {
-        // The peer app's own tabs, nothing it cannot do.
-        expect(find.text('Support Requests'), findsOneWidget);
-        expect(find.text('Chats'), findsOneWidget);
-        expect(find.text('Schedule & Availability'), findsOneWidget);
-        expect(find.textContaining('Activities'), findsNothing);
-      }
-    }
-    expect(find.text('Ready to begin?'), findsOneWidget);
-    expect(find.text('Go to My Dashboard'), findsOneWidget);
-    expect(done, 0);
-    await tester.tap(_key('peer-onboarding-finish'));
-    expect(done, 1);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('Skip leaves from any slide', (tester) async {
-    var done = 0;
-    await tester.pumpWidget(_app(PeerOnboardingPage(onDone: () => done++)));
-    await tester.pumpAndSettle();
-    await tester.tap(_key('peer-onboarding-next'));
-    await tester.pumpAndSettle();
-    await tester.tap(_key('peer-onboarding-skip'));
-    expect(done, 1);
-  });
-
-  testWidgets('Swahili copy and small screens without overflow',
-      (tester) async {
-    for (final size in const [Size(720, 1280), Size(1080, 2340)]) {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = size.width < 1000 ? 2 : 3;
-      await tester.pumpWidget(_app(
-          PeerOnboardingPage(key: UniqueKey(), onDone: () {}),
-          locale: const Locale('sw')));
-      await tester.pumpAndSettle();
-      expect(find.text('Ruka'), findsOneWidget);
-      expect(find.text('Karibu, Mwelekezi Rika'), findsOneWidget);
-      for (var i = 0; i < 3; i++) {
-        await tester.tap(_key('peer-onboarding-next'));
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull, reason: '$size slide ${i + 2}');
-      }
-      expect(find.text('Nenda kwenye Dashibodi Yangu'), findsOneWidget);
-    }
-  });
+  }
 
   testWidgets('gate: once per peer account', (tester) async {
     final store = _Store();
@@ -118,15 +59,15 @@ void main() {
         account: account,
         child: const Text('peer home', key: ValueKey('peer-home'))));
     await tester.pumpWidget(gate('peer-1'));
-    await tester.pumpAndSettle();
+    await decided(tester);
     expect(find.byType(PeerOnboardingPage), findsOneWidget);
-    await tester.tap(_key('peer-onboarding-skip'));
-    await tester.pumpAndSettle();
+    await tester.tap(_key('peer-onboarding-finish'));
+    await decided(tester);
     expect(_key('peer-home'), findsOneWidget);
     expect(store.values[onboardingSeenKey('peer', 'peer-1')], '1');
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(gate('peer-1'));
-    await tester.pumpAndSettle();
+    await decided(tester);
     expect(find.byType(PeerOnboardingPage), findsNothing);
   });
 
@@ -143,7 +84,7 @@ void main() {
     expect(await store.read(onboardingSeenKey('doctor', 'doc-1')), '1');
   });
 
-  testWidgets('EN | SW beside Skip switches onboarding and saves the choice',
+  testWidgets('EN | SW switches onboarding and saves the choice',
       (tester) async {
     final store = _Store();
     final locale = DoctorLocaleController(store);
@@ -158,12 +99,12 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('Skip'), findsOneWidget);
+    expect(find.text('Get Started'), findsOneWidget);
     expect(find.text('SW'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('onboarding-language-sw')));
     await tester.pumpAndSettle();
-    expect(find.text('Ruka'), findsOneWidget);
+    expect(find.text('Anza'), findsOneWidget);
     expect(find.textContaining('Karibu, Mwelekezi Rika'), findsOneWidget);
     expect(store.values['doctor_locale_v1'], 'sw');
     await locale.serverSync;

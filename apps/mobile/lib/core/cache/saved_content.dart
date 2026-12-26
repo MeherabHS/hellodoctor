@@ -38,7 +38,10 @@ class SavedContent {
     unawaited(_ready = getReady(store));
   }
 
-  static Future<void> _ready = Future<void>.value();
+  static Future<void>? _ready;
+
+  /// Done once the saved answers are in memory, for what opens with the app.
+  static Future<void> get ready async => _ready;
 
   /// Whether content stays on the phone (not in tests and previews).
   static bool get keeps => _store != null;

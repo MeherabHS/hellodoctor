@@ -159,31 +159,32 @@ class BoardTitleBar extends StatelessWidget {
 
 // ---------------------------------------------------------------- Home
 
-/// The Home header: menu (opens More), the AfyaMkononi logo and wordmark,
-/// the notification bell and the profile initials. Shared by Home and the
-/// Consultation Schedule so both carry the same original logo bar.
+/// The Home header: the AfyaMkononi logo and wordmark, the notification bell
+/// and the profile initials. Shared by Home and the Consultation Schedule so
+/// both carry the same original logo bar. More is on the bottom bar only
+/// (product owner, 2026-12-26).
 class DoctorTopBar extends StatelessWidget {
-  const DoctorTopBar({super.key, required this.onMenu, this.onBack});
-  final VoidCallback onMenu;
+  const DoctorTopBar({super.key, this.onBack});
 
-  /// A back arrow in place of the menu, on a page opened from another.
+  /// A back arrow, on a page opened from another.
   final VoidCallback? onBack;
   @override
   Widget build(BuildContext c) {
     final profile = c.watch<DoctorCubit>().state.profile;
     final unread = c.watch<NotificationCubit>().state.unreadCount;
     return Padding(
-        padding: const EdgeInsets.fromLTRB(6, 4, 12, 4),
+        padding: EdgeInsets.fromLTRB(onBack == null ? 18 : 6, 4, 12, 4),
         child: Row(children: [
-          IconButton(
-              onPressed: onBack ?? onMenu,
-              tooltip: onBack == null ? 'More' : 'Back',
-              icon: Icon(onBack == null ? Icons.menu : Icons.arrow_back,
-                  color: c.care.navy)),
+          if (onBack != null)
+            IconButton(
+                onPressed: onBack,
+                tooltip: 'Back',
+                icon: Icon(Icons.arrow_back, color: c.care.navy)),
           // Scales down rather than overflowing on narrow phones or at
           // large text sizes.
           Expanded(
-              child: Center(
+              child: Align(
+                  alignment: Alignment.centerLeft,
                   child: FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -210,12 +211,18 @@ class DoctorTopBar extends StatelessWidget {
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                           color: c.care.primary, shape: BoxShape.circle),
-                      child: Text(
-                          profile == null ? '' : personInitials(profile.name),
-                          style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white))))),
+                      padding: const EdgeInsets.all(4),
+                      // Whole at any text size.
+                      child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                              profile == null
+                                  ? ''
+                                  : personInitials(profile.name),
+                              style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white)))))),
         ]));
   }
 }
@@ -263,20 +270,19 @@ class HomePage extends StatelessWidget {
                     padding:
                         EdgeInsets.only(bottom: MediaQuery.paddingOf(c).bottom),
                     children: [
-                      DoctorTopBar(onMenu: () => onOpenTab(3)),
+                      const DoctorTopBar(),
                       CacheStatusBar(
                           offline: s.offline,
                           refreshing: s.refreshing,
-                          lastUpdated: null),
+                          showsTime: false),
                       // Always takes this place, so the cards below stay put.
                       s.error != null
                           ? InlineError(s.error!, onRetry: cubit.loadAll)
                           : const SizedBox.shrink(),
                       Padding(
-                          padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
+                          padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
                           child: GlassCard(
                               hero: true,
-                              radius: 24,
                               padding:
                                   const EdgeInsets.fromLTRB(19, 17, 19, 17),
                               child: Column(
@@ -296,7 +302,7 @@ class HomePage extends StatelessWidget {
                                                 ? 'You have 1 consultation today.'
                                                 : 'You have ${today.length} consultations today.',
                                         style: TextStyle(
-                                            fontSize: 16, color: c.care.slate)),
+                                            fontSize: 15, color: c.care.slate)),
                                   ]))),
                       Appear(
                           index: 1,
@@ -307,27 +313,37 @@ class HomePage extends StatelessWidget {
                                 Row(children: [
                                   Expanded(
                                       child: _CounterTile(
-                                          Icons.calendar_today_outlined,
+                                          'today',
                                           today.length,
-                                          'Today')),
-                                  const SizedBox(width: 11),
+                                          'Today',
+                                          const Color(0xFF05804F),
+                                          const Color(0xFF4FCB91))),
+                                  const SizedBox(width: 12),
                                   Expanded(
-                                      child: _CounterTile(Icons.schedule,
-                                          upcoming, 'Upcoming')),
+                                      child: _CounterTile(
+                                          'upcoming',
+                                          upcoming,
+                                          'Upcoming',
+                                          const Color(0xFFE09A12),
+                                          const Color(0xFFF2B544))),
                                 ]),
-                                const SizedBox(height: 11),
+                                const SizedBox(height: 12),
                                 Row(children: [
                                   Expanded(
                                       child: _CounterTile(
-                                          Icons.videocam_outlined,
+                                          'in_progress',
                                           inProgress,
-                                          'In Progress')),
-                                  const SizedBox(width: 11),
+                                          'In Progress',
+                                          const Color(0xFFEB5E45),
+                                          const Color(0xFFF58673))),
+                                  const SizedBox(width: 12),
                                   Expanded(
                                       child: _CounterTile(
-                                          Icons.check_circle_outline,
+                                          'completed',
                                           completed,
-                                          'Completed')),
+                                          'Completed',
+                                          const Color(0xFF0E8FA6),
+                                          const Color(0xFF5CC6D8))),
                                 ]),
                               ]))),
                       // Not on the board: the duty switch the app already has.
@@ -335,7 +351,7 @@ class HomePage extends StatelessWidget {
                       Appear(
                           index: 2,
                           child: Padding(
-                              padding: const EdgeInsets.fromLTRB(18, 15, 18, 0),
+                              padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
                               child: _BoardCard(
                                   child: Row(children: [
                                 PulseDot(
@@ -345,14 +361,23 @@ class HomePage extends StatelessWidget {
                                         : c.care.warning),
                                 const SizedBox(width: 10),
                                 Expanded(
-                                    child: Text(
-                                        s.duty
-                                            ? 'Online — available for consultations'
-                                            : 'On break — not taking consultations',
-                                        style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: c.care.navy))),
+                                    child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                      Text(s.duty ? 'Online' : 'On break',
+                                          style: TextStyle(
+                                              fontSize: 17,
+                                              fontWeight: FontWeight.w700,
+                                              color: c.care.navy)),
+                                      Text(
+                                          s.duty
+                                              ? 'Available for consultations'
+                                              : 'Not taking consultations',
+                                          style: TextStyle(
+                                              fontSize: 15,
+                                              color: c.care.slate)),
+                                    ])),
                                 Switch(
                                     value: s.duty,
                                     activeTrackColor: c.care.primary,
@@ -372,16 +397,18 @@ class HomePage extends StatelessWidget {
                           child: Column(children: [
                             BoardActionRow(
                                 index: 3,
-                                icon: Icons.event_available_outlined,
+                                art: 'appointments',
+                                accent: true,
                                 title: 'My Appointments',
                                 subtitle: 'View and manage consultations',
-                                onTap: () => onOpenTab(1)),
+                                onTap: () =>
+                                    onOpenTab(DoctorShell.appointments)),
                             // Added by product-owner instruction (2026-11-13);
                             // not on the reference board. Kept second so it is
                             // visible without scrolling.
                             BoardActionRow(
                                 index: 4,
-                                icon: Icons.question_answer_outlined,
+                                art: 'questions',
                                 title: 'Open questions',
                                 subtitle: openQuestions > 0
                                     ? '$openQuestions unanswered'
@@ -394,7 +421,7 @@ class HomePage extends StatelessWidget {
                               final count = unread?.total ?? 0;
                               return BoardActionRow(
                                   index: 5,
-                                  icon: Icons.chat_bubble_outline,
+                                  art: 'chats',
                                   title: 'Chat Consultations',
                                   subtitle: switch (count) {
                                     0 => 'Open patient chats and reply',
@@ -409,72 +436,137 @@ class HomePage extends StatelessWidget {
                                         Icon(Icons.chevron_right,
                                             color: c.care.navy, size: 24),
                                       ]),
-                                  onTap: () => _push(c, const ChatPage()));
+                                  onTap: () => onOpenTab(DoctorShell.chats));
                             }),
                             BoardActionRow(
                                 index: 6,
-                                icon: Icons.calendar_month_outlined,
+                                art: 'availability',
                                 title: 'Availability',
                                 subtitle: 'Set your consultation schedule',
                                 onTap: () => DoctorShell.openSchedule(c)),
                             BoardActionRow(
                                 index: 7,
-                                icon: Icons.history,
+                                art: 'history',
                                 title: 'Consultation History',
                                 subtitle:
                                     'Past consultations, notes and documents',
-                                onTap: () => onOpenTab(2)),
+                                onTap: () => onOpenTab(DoctorShell.history)),
                           ])),
                     ]))));
   }
 }
 
 class _BoardCard extends StatelessWidget {
-  const _BoardCard({required this.child, this.padding});
+  const _BoardCard({required this.child});
   final Widget child;
-  final EdgeInsets? padding;
   @override
   Widget build(BuildContext context) => GlassCard(
-      padding:
-          padding ?? const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
       child: child);
 }
 
+/// One of the app's own 3D pictures: `assets/tiles/<name>.webp`, drawn by
+/// docs/design/tile-icons. They all have the same visual size. Decorative.
+class CareTileArt extends StatelessWidget {
+  const CareTileArt(this.name, {super.key});
+  final String name;
+
+  /// The same everywhere on Home.
+  static const size = 54.0;
+  @override
+  Widget build(BuildContext context) => Image.asset('assets/tiles/$name.webp',
+      width: size,
+      height: size,
+      filterQuality: FilterQuality.medium,
+      excludeFromSemantics: true);
+}
+
+/// One of the four numbers of the day, each on its own soft colour so they
+/// are told apart at a glance (product owner, 2026-12-26).
 class _CounterTile extends StatelessWidget {
-  const _CounterTile(this.icon, this.value, this.label);
-  final IconData icon;
+  const _CounterTile(this.art, this.value, this.label, this.light, this.dark);
+  final String art;
   final int value;
   final String label;
+  final Color light, dark;
   @override
-  Widget build(BuildContext context) => _BoardCard(
-      padding: const EdgeInsets.symmetric(vertical: 15),
-      child: Column(children: [
-        Icon(icon, size: 25, color: context.care.primaryInk),
-        const SizedBox(height: 4),
-        RollingNumber(value,
-            style: TextStyle(
-                fontSize: 26,
-                height: 1.1,
-                fontWeight: FontWeight.w800,
-                color: context.care.navy)),
-        const SizedBox(height: 3),
-        Text(label,
-            style: TextStyle(fontSize: 15.5, color: context.care.slate)),
-      ]));
+  Widget build(BuildContext context) {
+    final care = context.care;
+    final colour = care.pick(light, dark);
+    final scaler = MediaQuery.textScalerOf(context);
+    final number = RollingNumber(value,
+        style: TextStyle(
+            fontSize: 30,
+            height: 1.1,
+            fontWeight: FontWeight.w800,
+            color: care.navy));
+    // The same height on all four, and one word stays whole.
+    final name = SizedBox(
+        height: scaler.scale(15) * 1.35,
+        child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(label,
+                maxLines: 1,
+                style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: care.pick(care.slate, CareDark.text)))));
+    return GlassCard(
+        tint: colour.withValues(alpha: care.isDark ? .09 : .13),
+        line: colour.withValues(alpha: .34),
+        padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
+        child: LayoutBuilder(
+            builder: (context, c) =>
+                // Room beside the picture for "In Progress" at full size;
+                // otherwise the name has the whole width under it.
+                c.maxWidth - CareTileArt.size - 6 >= scaler.scale(15) * 5.9
+                    ? Row(children: [
+                        Expanded(
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                              number,
+                              const SizedBox(height: 2),
+                              name,
+                            ])),
+                        const SizedBox(width: 6),
+                        CareTileArt(art),
+                      ])
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                            Row(children: [
+                              number,
+                              const Spacer(),
+                              CareTileArt(art),
+                            ]),
+                            name,
+                          ])));
+  }
 }
 
 /// Icon, title, subtitle and chevron (panel 2 quick actions, panel 10 rows).
 class BoardActionRow extends StatelessWidget {
   const BoardActionRow(
       {super.key,
-      required this.icon,
+      this.icon,
+      this.art,
       required this.title,
       required this.subtitle,
       required this.onTap,
       this.color,
       this.trailing,
-      this.index = 0});
-  final IconData icon;
+      this.accent = false,
+      this.index = 0})
+      : assert((icon == null) != (art == null));
+  final IconData? icon;
+
+  /// One of the app's own pictures instead of [icon] ([CareTileArt]).
+  final String? art;
+
+  /// The row that matters most: a green glass with a green outline.
+  final bool accent;
   final String title, subtitle;
   final VoidCallback? onTap;
 
@@ -490,31 +582,47 @@ class BoardActionRow extends StatelessWidget {
   Widget build(BuildContext context) => Appear(
       index: index,
       child: Padding(
-          padding: const EdgeInsets.only(bottom: 14),
+          padding: const EdgeInsets.only(bottom: 12),
           child: GlassCard(
               onTap: onTap,
-              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
-              child: Row(children: [
-                GlassIconTile(icon, color: color ?? context.care.primaryInk),
-                const SizedBox(width: 14),
-                Expanded(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      Text(title,
-                          style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                              color: context.care.navy)),
-                      const SizedBox(height: 2),
-                      Text(subtitle,
-                          style: TextStyle(
-                              fontSize: 15, color: context.care.slate)),
-                    ])),
-                trailing ??
-                    Icon(Icons.chevron_right,
-                        color: context.care.navy, size: 24)
-              ]))));
+              tint: accent ? context.glass.selected : null,
+              line: accent ? context.glass.selectedLine : null,
+              padding: art == null
+                  ? const EdgeInsets.symmetric(horizontal: 15, vertical: 14)
+                  : const EdgeInsets.fromLTRB(12, 10, 14, 10),
+              child: _content(context))));
+
+  Widget _content(BuildContext context) {
+    final care = context.care;
+    final picture = switch (art) {
+      final art? => CareTileArt(art),
+      null => GlassIconTile(icon!, color: color ?? care.primaryInk),
+    };
+    final end =
+        trailing ?? Icon(Icons.chevron_right, color: care.navy, size: 24);
+    final words =
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(title,
+          style: TextStyle(
+              fontSize: 17, fontWeight: FontWeight.w700, color: care.navy)),
+      const SizedBox(height: 2),
+      Text(subtitle, style: TextStyle(fontSize: 15, color: care.slate)),
+    ]);
+    // With very large system text the words need the whole width.
+    if (MediaQuery.textScalerOf(context).scale(10) > 13.5) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [picture, const Spacer(), end]),
+        const SizedBox(height: 6),
+        words,
+      ]);
+    }
+    return Row(children: [
+      picture,
+      const SizedBox(width: 14),
+      Expanded(child: words),
+      end,
+    ]);
+  }
 }
 
 // -------------------------------------------------------- Appointments
@@ -615,7 +723,7 @@ class _AppointmentsState extends State<AppointmentsPage> {
                         Icon(Icons.edit_calendar_outlined, color: c.care.navy)),
                 IconButton(
                     tooltip: 'Consultation chats',
-                    onPressed: () => _push(c, const ChatPage()),
+                    onPressed: () => DoctorShell.switchTab(DoctorShell.chats),
                     icon: Icon(Icons.chat_bubble_outline, color: c.care.navy))
               ]),
               Padding(
@@ -636,7 +744,7 @@ class _AppointmentsState extends State<AppointmentsPage> {
               CacheStatusBar(
                   offline: s.offline,
                   refreshing: s.refreshing,
-                  lastUpdated: null),
+                  showsTime: false),
               if (s.error != null && all.isNotEmpty)
                 InlineError(s.error!, onRetry: cubit.loadAll),
               Expanded(
@@ -959,7 +1067,7 @@ class MorePage extends StatelessWidget {
                         icon: Icons.chat_bubble_outline,
                         title: 'Consultation Chats',
                         subtitle: 'Patient messages and follow-ups',
-                        onTap: () => _push(c, const ChatPage())),
+                        onTap: () => DoctorShell.switchTab(DoctorShell.chats)),
                     BoardActionRow(
                         index: 3,
                         icon: Icons.receipt_long_outlined,
@@ -1040,9 +1148,10 @@ class MyProfilePage extends StatelessWidget {
             child: Column(children: [
       BoardTitleBar('My Profile', onBack: () => Navigator.pop(c)),
       Expanded(
-          child: ListView(
-              padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
-              children: [
+          child: Appear(
+              child: ListView(
+                  padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+                  children: [
             Padding(
                 padding: const EdgeInsets.only(bottom: 14),
                 child: GlassCard(
@@ -1123,7 +1232,7 @@ class MyProfilePage extends StatelessWidget {
                 title: 'Security',
                 subtitle: 'Session and sign-out',
                 onTap: () => _push(c, const SecuritySettingsPage())),
-          ]))
+          ])))
     ])));
   }
 }

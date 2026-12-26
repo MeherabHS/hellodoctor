@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/cache/saved_content.dart';
 import 'package:hellodoctor_mobile/core/cache/saved_photos.dart';
+import 'package:hellodoctor_mobile/core/widgets/entrances.dart';
 
 /// Directory-level test configuration (auto-discovered by `flutter test`,
 /// applied to every test file under this directory — see
@@ -79,6 +80,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   setUp(() async {
     await SavedPhotos.clear();
     await SavedContent.clear();
+    Entrances.forget();
   });
   await testMain();
 }

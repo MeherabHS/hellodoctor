@@ -54,7 +54,13 @@ void main() {
         // shows its label inside the capsule.
         expect(find.descendant(of: nav, matching: find.text('Home')),
             findsOneWidget);
-        for (final label in ['Home', 'Appointments', 'History', 'More']) {
+        for (final label in [
+          'Home',
+          'Appointments',
+          'Chats',
+          'History',
+          'More'
+        ]) {
           final item =
               find.descendant(of: nav, matching: find.byTooltip(label));
           expect(item, findsOneWidget);

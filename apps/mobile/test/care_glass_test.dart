@@ -53,6 +53,33 @@ void main() {
       }
       expect(_contrast(Colors.white, care.primary), greaterThanOrEqualTo(4.5));
     });
+
+    // The page shows through the bottom bar, so its icons and the chosen tab's
+    // name must read on the strongest colours that can slide behind it.
+    test('the bottom bar reads over anything ($name)', () {
+      final care = theme.extension<CareColors>()!;
+      final g = theme.extension<CareGlass>()!;
+      for (final behind in [
+        care.primary,
+        care.surface,
+        g.page,
+        const Color(0xFF6A2C91), // the artwork's purple
+        const Color(0xFF17110F), // and its black hair
+        const Color(0xFFE03131),
+      ]) {
+        final bar = Color.alphaBlend(g.frost, behind);
+        expect(_contrast(g.text, bar), greaterThanOrEqualTo(3),
+            reason: 'icon over $behind');
+        for (final (tint, ink) in [
+          (g.selected, g.selectedText),
+          (care.mint.withValues(alpha: .6), care.peerGreenInk),
+        ]) {
+          expect(_contrast(ink, Color.alphaBlend(g.pill(tint), bar)),
+              greaterThanOrEqualTo(3.8),
+              reason: 'name over $behind');
+        }
+      }
+    });
   }
 
   Future<void> open(WidgetTester tester, ThemeData theme) async {

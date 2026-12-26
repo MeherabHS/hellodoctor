@@ -92,15 +92,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get retryButton => 'Retry';
 
   @override
-  String get appointmentTitle => 'Appointment';
-
-  @override
-  String get appointmentReference => 'Booking reference';
-
-  @override
-  String get refreshButton => 'Refresh';
-
-  @override
   String get doctorLabel => 'Doctor';
 
   @override
@@ -115,33 +106,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get notificationSettingsError =>
       'Could not save notification settings.';
-
-  @override
-  String get appointmentStatusConfirmed => 'Confirmed';
-
-  @override
-  String get appointmentStatusWaiting => 'Waiting';
-
-  @override
-  String get appointmentStatusInConsultation => 'In consultation';
-
-  @override
-  String get appointmentStatusCompleted => 'Completed';
-
-  @override
-  String get appointmentStatusCancelled => 'Cancelled';
-
-  @override
-  String get appointmentStatusLapsed => 'Time passed';
-
-  @override
-  String get appointmentStatusExpired => 'Expired';
-
-  @override
-  String get appointmentStatusDisputed => 'Under review';
-
-  @override
-  String get appointmentStatusPrematureTermination => 'Interrupted';
 
   @override
   String get cacheOffline => 'Offline — showing saved data';
@@ -238,169 +202,60 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get doctorOnboardingSkip => 'Skip';
+  String get welcomeStart => 'Get Started';
 
   @override
-  String get doctorOnboardingBack => 'Back';
+  String get doctorWelcomeTitle => 'Welcome, Doctor!';
 
   @override
-  String get doctorOnboardingNext => 'Next';
+  String get doctorWelcomeBody =>
+      'Confidential, youth-friendly care. Meet your patients by video or chat.';
 
   @override
-  String get doctorOnboardingGetStarted => 'Get Started';
+  String get doctorWelcomeTimes => 'Availability';
 
   @override
-  String get doctorOnboardingFinish => 'Go to Dashboard';
+  String get doctorWelcomeTimesText => 'Set the times you are free.';
 
   @override
-  String doctorOnboardingCounter(int current, int total) {
-    return '$current of $total';
-  }
+  String get doctorWelcomeVisits => 'My Appointments';
 
   @override
-  String get doctorOnboarding1Title => 'Welcome, Doctor!';
+  String get doctorWelcomeVisitsText => 'See who is next and join them.';
 
   @override
-  String get doctorOnboarding1Body =>
-      'Join AfyaMkononi to provide\nquality, confidential and\nyouth-friendly care.';
+  String get doctorWelcomeQuestions => 'Open questions';
 
   @override
-  String get doctorOnboarding2Title => 'Provide Care Online';
+  String get doctorWelcomeQuestionsText => 'Answer anonymous questions.';
 
   @override
-  String get doctorOnboarding2Body =>
-      'Consult patients through\nsecure video or chat, give\nadvice, and support\nfollow-up care.';
+  String get peerWelcomeTitle => 'Welcome, Peer Navigator';
 
   @override
-  String get doctorOnboarding3Title => 'Manage Appointments';
+  String get peerWelcomeBody =>
+      'Be kind, be respectful, and keep what people tell you private.';
 
   @override
-  String get doctorOnboarding3Body =>
-      'View and manage your\nconsultation schedule easily,\nwith timely notifications\nand reminders.';
+  String get peerWelcomeTimes => 'Schedule & Availability';
 
   @override
-  String get doctorOnboarding4Title => 'You’re All Set!';
+  String get peerWelcomeTimesText => 'Set the times you are free.';
 
   @override
-  String get doctorOnboarding4Body =>
-      'Start providing trusted,\nconfidential and\nadolescent-friendly care\non AfyaMkononi.';
+  String get peerWelcomeRequests => 'Support Requests';
+
+  @override
+  String get peerWelcomeRequestsText => 'Accept or decline each request.';
+
+  @override
+  String get peerWelcomeChats => 'Chats';
+
+  @override
+  String get peerWelcomeChatsText => 'Talk with the people you support.';
 
   @override
   String get brandTagline => 'Prevent · Test · Treat · Stay Healthy';
-
-  @override
-  String get peerOnboardingSkip => 'Skip';
-
-  @override
-  String get peerOnboardingNext => 'Next';
-
-  @override
-  String get peerOnboardingBack => 'Back';
-
-  @override
-  String get peerOnboardingGetStarted => 'Get Started';
-
-  @override
-  String get peerOnboardingFinish => 'Go to My Dashboard';
-
-  @override
-  String peerOnboardingCounter(int current, int total) {
-    return '$current of $total';
-  }
-
-  @override
-  String get peerOnboarding1Bubble => 'Hi there! 👋\nWelcome to\nAfyaMkononi!';
-
-  @override
-  String get peerOnboarding1Title => 'Welcome, Peer Navigator';
-
-  @override
-  String get peerOnboarding1Body =>
-      'You are a trusted peer for young people in your community. Share accurate information, offer support and help them reach care in a safe and friendly way.';
-
-  @override
-  String get peerOnboarding1Tile1 => 'Support\nYour Peers';
-
-  @override
-  String get peerOnboarding1Tile2 => 'Share\nTrusted Info';
-
-  @override
-  String get peerOnboarding1Tile3 => 'Encourage\nCare';
-
-  @override
-  String get peerOnboarding2Bubble =>
-      'You’re not alone.\nLet’s talk. I’m here\nto listen and support! 💚';
-
-  @override
-  String get peerOnboarding2Title => 'Be a Supportive Peer';
-
-  @override
-  String get peerOnboarding2Body =>
-      'Chat with young people, offer encouragement and share positive experiences in a safe and respectful space.';
-
-  @override
-  String get peerOnboarding3Bubble =>
-      'Here’s what you can\ndo on your peer\ndashboard!';
-
-  @override
-  String get peerOnboarding3Title => 'Your Peer Dashboard';
-
-  @override
-  String get peerOnboarding3Body =>
-      'Everything you need to support others, in one place.';
-
-  @override
-  String get peerOnboarding3Row1Title => 'Support Requests';
-
-  @override
-  String get peerOnboarding3Row1Body =>
-      'Accept or decline requests for your support.';
-
-  @override
-  String get peerOnboarding3Row2Title => 'Chats';
-
-  @override
-  String get peerOnboarding3Row2Body =>
-      'Continue conversations with the people you support.';
-
-  @override
-  String get peerOnboarding3Row3Title => 'Schedule & Availability';
-
-  @override
-  String get peerOnboarding3Row3Body =>
-      'Set when you are available and create support slots.';
-
-  @override
-  String get peerOnboarding4Bubble =>
-      'You’re ready! 👋\nThank you for walking\nwith young people on\ntheir health journey.';
-
-  @override
-  String get peerOnboarding4Row1Title => 'Be kind';
-
-  @override
-  String get peerOnboarding4Row1Body =>
-      'Make every chat a safe and friendly space.';
-
-  @override
-  String get peerOnboarding4Row2Title => 'Be respectful';
-
-  @override
-  String get peerOnboarding4Row2Body =>
-      'Respect each person’s choices and experiences.';
-
-  @override
-  String get peerOnboarding4Row3Title => 'Stay confidential';
-
-  @override
-  String get peerOnboarding4Row3Body =>
-      'Keep what people share private and protected.';
-
-  @override
-  String get peerOnboarding4Title => 'Ready to begin?';
-
-  @override
-  String get peerOnboarding4Body =>
-      'Set your availability so young people can request your support.';
 
   @override
   String get batteryPromptAllow => 'Allow';

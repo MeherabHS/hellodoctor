@@ -289,7 +289,7 @@ void main() {
       .load());
 
   for (final (peer, tabs) in const [
-    (false, ['Home', 'Appointments', 'History', 'More']),
+    (false, ['Home', 'Appointments', 'Chats', 'History', 'More']),
     (true, ['Home', 'Requests', 'Schedule', 'Chats', 'Profile']),
   ]) {
     for (final (i, tab) in tabs.indexed) {
@@ -317,7 +317,6 @@ void main() {
 
   final pages = <String, (bool, Widget Function(ApiClient))>{
     'the schedule': (false, (_) => const SchedulePage()),
-    'Chats': (false, (_) => const ChatPage()),
     'Notifications': (false, (_) => const NotificationCenterPage()),
     'open questions': (false, (_) => const QnaPage()),
     'Prescriptions': (false, (_) => const ScannerPage()),
