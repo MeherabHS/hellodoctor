@@ -50,4 +50,26 @@ void main() {
       }
     }
   });
+
+  // The page shows through the bottom bar, so its icons and the chosen tab's
+  // name must read on the strongest colours that can slide behind it.
+  test('the bottom bar reads over anything', () {
+    const g = PatientGlass.light;
+    for (final behind in const [
+      Colors.white,
+      PatientTokens.primary,
+      Color(0xFF6A2C91), // the artwork's purple
+      Color(0xFF17110F), // and its black hair
+      Color(0xFFFFC62E),
+      Color(0xFFE03131),
+    ]) {
+      final bar = Color.alphaBlend(g.frost, behind);
+      expect(contrast(PatientTokens.text, bar), greaterThanOrEqualTo(3),
+          reason: 'icon over $behind');
+      expect(
+          contrast(g.selectedText, Color.alphaBlend(g.pill(g.selected), bar)),
+          greaterThanOrEqualTo(3.8),
+          reason: 'name over $behind');
+    }
+  });
 }

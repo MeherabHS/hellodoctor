@@ -7,6 +7,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../../core/validation/kenya_phone.dart';
+import '../../../core/widgets/birth_date_picker.dart';
 import 'profile_cubit.dart';
 import 'profile_models.dart';
 
@@ -72,19 +73,16 @@ class _ProfileEditSheetState extends State<_ProfileEditSheet> {
   }
 
   Future<void> _pickDate() async {
-    final initial = DateTime.tryParse(_dobController.text) ??
-        DateTime.now().subtract(const Duration(days: 365 * 25));
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initial,
-      firstDate: DateTime(1900),
-      lastDate: DateTime.now(),
-    );
-    if (picked != null) {
-      _dobController.text =
-          '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
-      setState(() {});
-    }
+    final picked = await pickBirthDate(context, chosen: _dobController.text);
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (birthDateNotChosen(picked)) {
+        _error = AppLocalizations.of(context).authSelectDateOfBirth;
+      } else {
+        _error = null;
+        _dobController.text = birthDateText(picked);
+      }
+    });
   }
 
   /// The optional fields that had a value and are now empty, so the server

@@ -24,6 +24,7 @@ import '../profile/family_profiles_cubit.dart';
 import 'directory_models.dart';
 import 'directory_repository.dart';
 import 'doctor_photo_avatar.dart';
+import '../../../core/widgets/appear.dart';
 
 /// `docs/design/prototype/index.html` view-9 — Doctor Profile. The "Availability" tab
 /// deliberately does NOT reproduce the prototype's static
@@ -262,7 +263,8 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                     children: const [SkeletonBlock(height: 220)],
                   );
                 }
-                return ListView(
+                return Appear(
+                    child: ListView(
                   padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
                   children: [
                     DoctorProfileSummary(doctor: doctor, repo: _repo),
@@ -316,7 +318,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                               textAlign: TextAlign.center)),
                     ],
                   ],
-                );
+                ));
               },
             ),
           ),

@@ -18,12 +18,14 @@ import '../home/home_models.dart';
 import '../profile/family_profiles_cubit.dart';
 import '../booking/waiting_room_page.dart';
 import 'chat_repository.dart';
+import 'consultation_chat_page.dart';
 import 'patient_chat_page.dart';
+import '../../../core/widgets/appear.dart';
 
 /// "Consultation Confirmed" / consultation status. Everything shown is read
 /// from the server's appointment state. Confirmed consultations continue
-/// into the modality-aware waiting room (video or chat), completed ones into
-/// the outcome screen, and ended ones show their real state.
+/// into the video waiting room or the chat, completed ones into the outcome
+/// screen, and ended ones show their real state.
 class ConsultationStatusPage extends StatefulWidget {
   const ConsultationStatusPage(
       {super.key,
@@ -126,14 +128,20 @@ class _ConsultationStatusPageState extends State<ConsultationStatusPage> {
     }
   }
 
-  Future<void> _openWaitingRoom() => Navigator.push(
+  Future<void> _openConsultation() => Navigator.push(
       context,
       MaterialPageRoute(
-          builder: (_) => WaitingRoomPage(
-              appointment: widget.appointment,
-              repo: widget.repo,
-              familyProfilesCubit: widget.familyProfilesCubit,
-              myUserId: widget.myUserId)));
+          builder: (_) => widget.appointment.modality == 'CHAT'
+              ? ConsultationChatPage(
+                  appointment: widget.appointment,
+                  repo: widget.repo,
+                  familyProfilesCubit: widget.familyProfilesCubit,
+                  myUserId: widget.myUserId)
+              : WaitingRoomPage(
+                  appointment: widget.appointment,
+                  repo: widget.repo,
+                  familyProfilesCubit: widget.familyProfilesCubit,
+                  myUserId: widget.myUserId)));
 
   Future<void> _openOutcome() => Navigator.push(
       context,
@@ -243,7 +251,8 @@ class _ConsultationStatusPageState extends State<ConsultationStatusPage> {
               subtitle: active
                   ? (video ? l.consultConfirmedVideo : l.consultConfirmedChat)
                   : null),
-          Padding(
+          Appear(
+              child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -278,10 +287,10 @@ class _ConsultationStatusPageState extends State<ConsultationStatusPage> {
                   if (error != null) InlineError(error!, onRetry: refresh),
                   if (active)
                     FilledButton(
-                        onPressed: error == null ? _openWaitingRoom : null,
+                        onPressed: error == null ? _openConsultation : null,
                         child: Text(video
                             ? l.consultOpenVideoWaitingRoom
-                            : l.consultOpenChatWaitingRoom))
+                            : l.waitingRoomOpenChat))
                   else if (completed)
                     FilledButton(
                         onPressed: _openOutcome,
@@ -315,7 +324,7 @@ class _ConsultationStatusPageState extends State<ConsultationStatusPage> {
                   Text(l.consultReference(a.appointmentNumber),
                       style: const TextStyle(color: PatientTokens.textSub)),
                 ]),
-          ),
+          )),
         ])));
   }
 }

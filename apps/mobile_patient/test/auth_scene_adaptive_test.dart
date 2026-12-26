@@ -8,6 +8,8 @@ import 'package:hellodoctor_mobile_patient/features/auth/auth_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/auth_entry_page.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/forgot_password_page.dart';
 
+import 'birth_date_picker_test.dart' show chooseBirthDate;
+
 /// The illustrated auth screens must work on any screen: small and large
 /// phones, a tablet, landscape, enlarged text and with the keyboard open.
 /// "Work" here means no layout overflow, and the primary action can be
@@ -61,8 +63,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(field('Date of birth'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('OK'));
-    await tester.pumpAndSettle();
+    await chooseBirthDate(tester);
     await tester.ensureVisible(field('Address'));
     await tester.enterText(field('Address'), 'Kilimani, Nairobi');
     FocusManager.instance.primaryFocus?.unfocus();

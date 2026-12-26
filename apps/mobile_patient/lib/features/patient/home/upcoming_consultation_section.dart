@@ -9,7 +9,7 @@ import '../../../core/utils/time_format.dart';
 import '../../../core/widgets/patient_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import '../booking/booking_repository.dart';
-import '../booking/waiting_room_page.dart';
+import '../consultation/appointment_destination.dart';
 import '../directory/directory_repository.dart';
 import '../directory/doctor_photo_avatar.dart';
 import '../profile/family_profiles_cubit.dart';
@@ -17,7 +17,7 @@ import '../profile/profile_cubit.dart';
 import 'home_cubit.dart';
 import 'home_models.dart';
 
-/// Opens the Waiting Room for an upcoming appointment, then refreshes
+/// Opens an upcoming appointment (its waiting room or chat), then refreshes
 /// `HomeCubit` in case its status changed while the patient was there.
 /// `context` must be able to read `HomeCubit`, `FamilyProfilesCubit` and
 /// `ProfileCubit`.
@@ -25,7 +25,7 @@ Future<void> openWaitingRoomFor(
     BuildContext context, AppointmentSummaryDto appointment) async {
   final home = context.read<HomeCubit>();
   await Navigator.of(context).push(MaterialPageRoute(
-    builder: (_) => WaitingRoomPage(
+    builder: (_) => appointmentDestinationPage(
       appointment: appointment,
       repo: BookingRepository(home.repo.api,
           connectivity: home.repo.connectivity),

@@ -155,6 +155,17 @@ class HomeCubit extends Cubit<HomeState> {
   /// jumped (2026-12-24).
   (String?,)? _live;
 
+  /// The profile the server has answered for, or failed to, since it was
+  /// chosen.
+  (String?,)? _asked;
+  bool _tipPutAway = false;
+
+  /// The first answer is still on its way, and with it a card for almost
+  /// everyone. Home keeps its place meanwhile: coming in late, the card pushed
+  /// the whole page down just as someone went to tap it.
+  bool get awaitingStep =>
+      tips != null && !_tipPutAway && _asked != (_activeProfileId,);
+
   /// Re-queries this Home card for a different profile (§5b — the Family
   /// Profiles switcher). A no-op if the id hasn't actually changed, so a
   /// rebuild that just re-reads the same active profile doesn't trigger a
@@ -164,6 +175,7 @@ class HomeCubit extends Cubit<HomeState> {
     _activeProfileId = profileId;
     // Nothing of the other profile stays, also while a load still runs.
     _live = null;
+    _asked = null;
     emit(state.copyWith(everBooked: null, upcoming: const [], fromCache: true));
     load();
   }
@@ -187,12 +199,16 @@ class HomeCubit extends Cubit<HomeState> {
 
   /// The card reached the screen: the next visit gets the other one.
   void tipShown() {
+    if (awaitingStep) return; // only its place is there yet
     final turn = state.tipTurn, user = _reminderUser;
     if (turn != null && user != null) unawaited(tips?.shown(user, turn));
   }
 
   /// Opened or put away: gone until the next visit.
-  void tipDone() => emit(state.copyWith(tipTurn: null));
+  void tipDone() {
+    _tipPutAway = true;
+    emit(state.copyWith(tipTurn: null));
+  }
 
   /// Finds the reminder that rings next later today (device time).
   Future<void> loadReminders() async {
@@ -276,7 +292,7 @@ class HomeCubit extends Cubit<HomeState> {
         }
         if (isClosed || stale()) return;
       }
-      _live = (profile,);
+      _live = _asked = (profile,);
       emit(state.copyWith(
         loading: false,
         refreshing: false,
@@ -292,6 +308,7 @@ class HomeCubit extends Cubit<HomeState> {
       // Not known to be current any more: back to the saved copy, which the
       // Home card never shows.
       _live = null;
+      _asked = (profile,);
       emit(state.copyWith(
         loading: false,
         refreshing: false,

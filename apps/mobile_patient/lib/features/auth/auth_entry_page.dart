@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/legal/legal_links.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/widgets/birth_date_picker.dart';
 import '../../core/widgets/onboarding_language_switch.dart';
 import '../../core/widgets/patient_widgets.dart';
 import 'auth_cubit.dart';
@@ -188,15 +189,16 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
   }
 
   Future<void> pickDate() async {
-    final picked = await showDatePicker(
-        context: context,
-        firstDate: DateTime(1900),
-        lastDate: DateTime.now(),
-        initialDate: DateTime(DateTime.now().year - 30));
-    if (picked != null) {
-      setState(
-          () => dateOfBirth.text = picked.toIso8601String().substring(0, 10));
-    }
+    final picked = await pickBirthDate(context, chosen: dateOfBirth.text);
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (birthDateNotChosen(picked)) {
+        formError = authL10n(context).authSelectDateOfBirth;
+      } else {
+        formError = null;
+        dateOfBirth.text = birthDateText(picked);
+      }
+    });
   }
 
   @override

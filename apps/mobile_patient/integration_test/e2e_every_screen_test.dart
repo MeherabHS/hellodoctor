@@ -212,7 +212,7 @@ void main() {
 
     // Learn
     await area(tester, 'education', () async {
-      await openModule(tester, 'HIV Prevention & Sexual Health');
+      await openModule(tester, 'HIV Prevention & Sexual Health Education');
       await shot(tester, '200_hiv_prevention');
       await tapText(tester, 'HIV Basics');
       await shot(tester, '201_topic_articles');

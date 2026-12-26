@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_models.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_repository.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/booking/join_eligibility.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/waiting_room_cubit.dart';
 
 /// Stubs only the methods each test needs, per this project's established
@@ -13,6 +14,13 @@ class FakeBookingRepository extends BookingRepository {
 
   AppointmentDetailDto? pollResult;
   Object? pollError;
+  var joinAsked = 0;
+
+  @override
+  Future<JoinEligibility> joinEligibility(String appointmentId) async {
+    joinAsked++;
+    return JoinEligibility.tryParse(_join('NOT_YET_OPEN'))!;
+  }
 
   @override
   Future<AppointmentDetailDto> appointment(String appointmentId) async {
@@ -21,6 +29,14 @@ class FakeBookingRepository extends BookingRepository {
         const AppointmentDetailDto(id: 'apt-1', status: 'CONFIRMED');
   }
 }
+
+Map<String, Object> _join(String reason) => {
+      'eligible': reason == 'OK',
+      'reason': reason,
+      'join_open_at': '2026-12-26T09:00:00Z',
+      'join_close_at': '2026-12-26T09:20:00Z',
+      'server_time': '2026-12-26T09:05:00Z',
+    };
 
 class _NoopStore implements TokenStore {
   @override
@@ -64,6 +80,24 @@ void main() {
   });
 
   group('poll', () {
+    test('joining comes with the appointment, without a second request',
+        () async {
+      final cubit = WaitingRoomCubit(repo,
+          appointmentId: 'apt-1', initialStatus: 'CONFIRMED', trackJoin: true);
+      repo.pollResult = AppointmentDetailDto.fromJson(
+          {'id': 'apt-1', 'status': 'CONFIRMED', 'join': _join('OK')});
+      await cubit.poll();
+      expect(cubit.state.join?.eligible, isTrue);
+      expect(repo.joinAsked, 0);
+      // An older server does not send it: asked for as before.
+      repo.pollResult =
+          AppointmentDetailDto.fromJson({'id': 'apt-1', 'status': 'CONFIRMED'});
+      await cubit.poll();
+      expect(cubit.state.join?.reason, 'NOT_YET_OPEN');
+      expect(repo.joinAsked, 1);
+      cubit.close();
+    });
+
     test('updates status and terminal from the server response', () async {
       final cubit = WaitingRoomCubit(repo,
           appointmentId: 'apt-1', initialStatus: 'CONFIRMED');

@@ -7,6 +7,7 @@ import '../../core/widgets/patient_widgets.dart';
 import 'auth_cubit.dart';
 import 'auth_messages.dart';
 import 'password_reset_success_page.dart';
+import '../../core/widgets/appear.dart';
 
 /// Phase 2 — step 3. The only screen that actually changes the password.
 /// On success the backend has already revoked every existing session for
@@ -49,7 +50,8 @@ class _CreateNewPasswordPageState extends State<CreateNewPasswordPage> {
       backgroundColor: PatientTokens.bg,
       appBar: AppBar(title: Text(l.newPasswordScreenTitle)),
       body: SafeArea(
-        child: BlocConsumer<AuthCubit, AuthState>(
+        child: Appear(
+            child: BlocConsumer<AuthCubit, AuthState>(
           bloc: widget.auth,
           listenWhen: (_, s) => s is PasswordResetCompleted,
           listener: (context, state) {
@@ -108,7 +110,7 @@ class _CreateNewPasswordPageState extends State<CreateNewPasswordPage> {
               ),
             );
           },
-        ),
+        )),
       ),
     );
   }

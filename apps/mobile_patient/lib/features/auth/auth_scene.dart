@@ -1,6 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import 'package:flutter/material.dart';
+import '../../core/widgets/appear.dart';
 
 /// Size-independent frame for the illustrated auth screens.
 ///
@@ -84,7 +85,7 @@ class AuthScene extends StatelessWidget {
                     Padding(
                       padding: EdgeInsets.fromLTRB(sideMargin,
                           inset + headerHeight - overlap, sideMargin, 24),
-                      child: child,
+                      child: Appear(child: child),
                     ),
                   ]),
                 ),

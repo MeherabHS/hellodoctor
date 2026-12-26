@@ -260,12 +260,12 @@ void main() {
     await _withShadows(() async {
       await _open(tester, const Size(1080, 2400), 411, top: 28, bottom: 16);
       await _shot(tester, 'patient-01-home');
-      // Order of the nine modules on Home (patient_modules.dart).
+      // The order of the tiles on Home.
       for (final (index, name) in const [
         (0, 'patient-02-education'),
         (1, 'patient-03-support-chat'),
-        (3, 'patient-04-peer-navigator'),
-        (2, 'patient-05-video-consultation'),
+        (2, 'patient-04-peer-navigator'),
+        (3, 'patient-05-video-consultation'),
       ]) {
         await tester.tap(find.byType(AfyaServiceTile).at(index));
         await _shot(tester, name);

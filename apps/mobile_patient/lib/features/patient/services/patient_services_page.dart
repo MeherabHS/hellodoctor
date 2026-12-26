@@ -56,10 +56,8 @@ class PatientServicesPage extends StatelessWidget {
                   ),
                 ),
               for (final m in modules.where((m) => m.group == group))
-                AfyaModuleRow(
-                    icon: m.icon,
-                    color: m.color,
-                    background: m.background,
+                AfyaModuleRow.art(
+                    art: m.id,
                     title: m.label,
                     subtitle: m.description,
                     onTap: () => m.open(context)),

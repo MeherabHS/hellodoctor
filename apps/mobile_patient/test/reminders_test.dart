@@ -407,8 +407,29 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Create Testing Reminder'), findsOneWidget);
         expect(find.text('My HIV test'), findsOneWidget);
+        // The present date and time (product owner, 2026-12-26); it was the
+        // next 8 in the morning.
+        expect(find.text('Fri, 13 Nov 2026'), findsOneWidget);
+        expect(find.text('10:00\u202fAM'), findsOneWidget);
 
+        // A reminder that rings once cannot ring now: a time must be chosen.
         final save = find.widgetWithText(FilledButton, 'Save Reminder');
+        await tester.ensureVisible(save);
+        await tester.pumpAndSettle();
+        await tester.tap(save);
+        await tester.pumpAndSettle();
+        expect(
+            find.text('Choose a date and time in the future.'), findsOneWidget);
+        expect(store.data['user-a'] ?? const [], isEmpty);
+        await tester.ensureVisible(find.byIcon(Icons.schedule_rounded));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.schedule_rounded));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('PM'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+        expect(find.text('10:00\u202fPM'), findsOneWidget);
         await tester.ensureVisible(save);
         await tester.pumpAndSettle();
         await tester.tap(save);
@@ -418,6 +439,7 @@ void main() {
         final saved = store.data['user-a']!.single;
         expect(saved.category, ReminderCategory.testing);
         expect(saved.title, 'My HIV test');
+        expect(saved.at, DateTime(2026, 11, 13, 22));
         expect(scheduler.scheduled, [saved.id]);
       });
     }

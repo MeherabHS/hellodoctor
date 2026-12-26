@@ -418,6 +418,7 @@ class AuthCubit extends Cubit<AuthState> {
     // first frame after app start already reflects "restoring" rather than
     // the default SignedOut() the cubit was seeded with.
     emit(const SessionRestoring());
+    Future<void>? renewing;
     try {
       final String? refreshBeforeRestore;
       try {
@@ -439,6 +440,13 @@ class AuthCubit extends Cubit<AuthState> {
       }
       final accessBeforeRestore = await api.read('access_token');
       await cache?.initializeScope(accessBeforeRestore ?? refreshBeforeRestore);
+      if (await api.mayOpenStoredSession()) {
+        // Home does not wait for the server: on a slow network the splash
+        // stayed for as long as its answer took (measured 2026-12-26).
+        renewing = _renewOpen();
+        emit(const SignedIn());
+        return;
+      }
       await api.refreshSession().timeout(const Duration(seconds: 8));
       final access =
           await api.read('access_token').timeout(const Duration(seconds: 4));
@@ -474,6 +482,25 @@ class AuthCubit extends Cubit<AuthState> {
       emit(const SignedOut());
     } finally {
       _busy = false;
+      await renewing;
+    }
+  }
+
+  /// Renews the stored session while the app is already open on it. Only an
+  /// answer that rejects the session ends it, and never one that came after
+  /// for another account.
+  Future<void> _renewOpen() async {
+    final session = api.sessionGeneration;
+    try {
+      await api.refreshSession().timeout(const Duration(seconds: 8));
+    } on ApiException catch (e) {
+      // A 401 or 403 has already ended it (ApiClient).
+      if (_rejectsSession(e.status) && session == api.sessionGeneration) {
+        await api.expireSession(reason: 'start-up refresh rejected');
+      }
+    } catch (_) {
+      // No answer yet, or not the API's: like being offline.
+      authDiag('restore.kept', {'status': 'no answer'});
     }
   }
 

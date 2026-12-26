@@ -2,8 +2,11 @@
 
 import 'package:flutter/material.dart';
 
-/// Glides its child up into place when it first appears (product owner,
-/// 2026-12-24), the same motion as the Care app. It is on screen from the
+import 'entrances.dart';
+
+/// Glides its child up into place (product owner, 2026-12-24), the same motion
+/// as the Care app, the first time its screen is opened since the app started;
+/// later it is simply there (see [Entrances]). It is on screen from the
 /// first frame and never fades: a fade showed a blank page first, then cards
 /// popping in one by one ("opening every section provides a short glitch").
 /// [index] settles the items of a list or grid one after another. Items a
@@ -34,12 +37,19 @@ class _AppearState extends State<Appear> with SingleTickerProviderStateMixin {
     final scrolling =
         Scrollable.maybeOf(context)?.position.isScrollingNotifier.value ??
             false;
-    if (still || (_c.isDismissed && scrolling)) {
+    if (still) {
       _c.value = 1;
     } else if (_c.isDismissed) {
-      _c.forward();
+      !scrolling && _unseen() ? _c.forward() : _c.value = 1;
     }
   }
+
+  bool _unseen() => Entrances.take(context, (
+        widget.key,
+        widget.index,
+        widget.child.runtimeType,
+        widget.child.key,
+      ));
 
   @override
   void didUpdateWidget(Appear old) {
@@ -47,7 +57,7 @@ class _AppearState extends State<Appear> with SingleTickerProviderStateMixin {
     // Something else in the same place (a list where a spinner was) arrives
     // too; the same content with new data stays put.
     final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (!still && !Widget.canUpdate(old.child, widget.child)) {
+    if (!still && !Widget.canUpdate(old.child, widget.child) && _unseen()) {
       _c.forward(from: 0);
     }
   }

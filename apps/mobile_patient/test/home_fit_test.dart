@@ -23,9 +23,10 @@ import 'package:hellodoctor_mobile_patient/features/patient/profile/profile_cubi
 import 'package:hellodoctor_mobile_patient/features/patient/profile/profile_repository.dart';
 import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
 
-/// Home without a search field (removed 2026-11-17): on ordinary phones all
-/// nine modules fit on screen with no scrolling; a phone too small for
-/// legible cards falls back to scrolling. Set SNAPSHOT_DIR to save renders.
+/// Home without a search field (removed 2026-11-17). The nine modules stand on
+/// four rows since Design 2 (product owner, 2026-12-26, told that it scrolls a
+/// little more than the three rows before): they fit on a tall phone, and the
+/// others scroll with the pictures at their own size. Set SNAPSHOT_DIR to save renders.
 /// Every request, whatever the method, is answered here, never on a network.
 class _HomeApi extends ApiClient {
   _HomeApi() : super(dio: _offlineDio());
@@ -90,11 +91,14 @@ void main() {
     // The product owner's phone, measured from their 2026-11-17 screenshot:
     // 1080 x 2352 px at 2.625x (411 x 896 dp), three-button navigation. The
     // old Home cut off its third row of modules.
-    _Phone('owner-phone-en', Size(411, 896), 1.0, 28, 48, fits: true),
+    _Phone('owner-phone-en', Size(411, 896), 1.0, 28, 48, fits: false),
     _Phone('owner-phone-sw', Size(411, 896), 1.0, 28, 48,
-        locale: Locale('sw'), fits: true),
-    _Phone('owner-phone-text-1.1', Size(411, 896), 1.1, 28, 48, fits: true),
-    _Phone('pixel-7', Size(412, 915), 1.0, 28, 24, fits: true),
+        locale: Locale('sw'), fits: false),
+    _Phone('owner-phone-text-1.1', Size(411, 896), 1.1, 28, 48, fits: false),
+    _Phone('pixel-7', Size(412, 915), 1.0, 28, 24, fits: false),
+    _Phone('tall-phone', Size(412, 1000), 1.0, 28, 24, fits: true),
+    _Phone('huge-text-sw', Size(360, 800), 2.0, 28, 48,
+        locale: Locale('sw'), fits: false),
     // Too short for legible cards (small phone, or large system text):
     // Home scrolls instead of shrinking or clipping anything.
     _Phone('small-phone-large-text', Size(360, 784), 1.15, 26, 48, fits: false),
@@ -160,6 +164,15 @@ void main() {
         for (final asset in const [
           'assets/illustrations/home_hero_girl.webp',
           'assets/brand/afya_logo.webp',
+          'assets/tiles/prevention.webp',
+          'assets/tiles/support_chat.webp',
+          'assets/tiles/peer.webp',
+          'assets/tiles/book.webp',
+          'assets/tiles/reminders.webp',
+          'assets/tiles/records.webp',
+          'assets/tiles/facilities.webp',
+          'assets/tiles/videos.webp',
+          'assets/tiles/more.webp',
         ]) {
           await precacheImage(AssetImage(asset), ctx);
         }
@@ -170,6 +183,16 @@ void main() {
       expect(find.textContaining('Search'), findsNothing);
       expect(find.textContaining('Tafuta'), findsNothing);
       final tiles = find.byType(AfyaServiceTile);
+      if (tiles.evaluate().isEmpty) {
+        // Below the fold with very large text.
+        final page = tester
+            .state<ScrollableState>(find.descendant(
+                of: find.byType(PatientHomePage),
+                matching: find.byType(Scrollable)))
+            .position;
+        page.jumpTo(page.maxScrollExtent);
+        await tester.pumpAndSettle();
+      }
       expect(tiles, findsNWidgets(9));
       for (final p
           in tester.renderObjectList<RenderParagraph>(find.byType(RichText))) {
@@ -195,7 +218,9 @@ void main() {
         // up while Home scrolls (product owner, 2026-12-24).
         const art = AssetImage('assets/illustrations/home_hero_girl.webp');
         final woman = find.image(art);
-        final line = find.text('Stay in care.');
+        scroll.position.jumpTo(0);
+        await tester.pump();
+        final line = find.text(AppLocalizations.of(ctx).homeHeroLine3);
         double gap() =>
             tester.getRect(woman).bottom - tester.getRect(line).bottom;
         final before = gap();

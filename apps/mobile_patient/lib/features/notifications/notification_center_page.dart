@@ -11,6 +11,7 @@ import '../../core/widgets/patient_widgets.dart';
 import '../../l10n/app_localizations.dart';
 import 'notification_cubit.dart';
 import 'notification_models.dart';
+import '../../core/widgets/appear.dart';
 
 const _monthNames = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
@@ -146,61 +147,65 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                     refreshing: s.refreshing,
                     lastUpdated: s.lastUpdatedAt),
                 Expanded(
-                  child: s.loading && items.isEmpty
-                      ? const Center(child: CircularProgressIndicator())
-                      : s.error != null && items.isEmpty
-                          ? ErrorPanel(l10n.notificationsLoadError,
-                              onRetry: widget.cubit.load)
-                          : RefreshIndicator(
-                              onRefresh: widget.cubit.refresh,
-                              child: items.isEmpty && s.error == null
-                                  ? _EmptyNotifications(
-                                      title: l10n.notificationsEmpty,
-                                      body: l10n.notificationsEmptyBody)
-                                  : ListView(
+                  child: Appear(
+                      child: s.loading && items.isEmpty
+                          ? const Center(child: CircularProgressIndicator())
+                          : s.error != null && items.isEmpty
+                              ? ErrorPanel(l10n.notificationsLoadError,
+                                  onRetry: widget.cubit.load)
+                              : RefreshIndicator(
+                                  onRefresh: widget.cubit.refresh,
+                                  child: items.isEmpty && s.error == null
+                                      ? _EmptyNotifications(
+                                          title: l10n.notificationsEmpty,
+                                          body: l10n.notificationsEmptyBody)
+                                      : ListView(
 // Clear of Android's own buttons.
-                                      padding: EdgeInsets.fromLTRB(
-                                          0,
-                                          4,
-                                          0,
-                                          24 +
-                                              MediaQuery.paddingOf(context)
-                                                  .bottom),
-                                      children: [
-                                        if (s.error != null)
-                                          InlineError(
-                                              l10n.notificationsRefreshError,
-                                              onRetry: widget.cubit.refresh),
-                                        for (final g in groups.entries) ...[
-                                          _GroupHeader(
-                                              label: g.key,
-                                              count: g.value.length),
-                                          for (final n in g.value)
-                                            Padding(
-                                              padding:
-                                                  const EdgeInsets.fromLTRB(
-                                                      14, 0, 14, 12),
-                                              child: _NotificationTile(
-                                                  key: ValueKey(n.id),
-                                                  notification: n,
-                                                  time: _ago(
-                                                      context, n.createdAt),
-                                                  onTap: () => _handleTap(n)),
-                                            ),
-                                        ],
-                                        if (s.hasOlder)
-                                          TextButton(
-                                              onPressed: s.loadingOlder
-                                                  ? null
-                                                  : widget.cubit.loadOlder,
-                                              child: Text(s.loadingOlder
-                                                  ? l10n
-                                                      .notificationsLoadingOlder
-                                                  : l10n
-                                                      .notificationsLoadOlder)),
-                                      ],
-                                    ),
-                            ),
+                                          padding: EdgeInsets.fromLTRB(
+                                              0,
+                                              4,
+                                              0,
+                                              24 +
+                                                  MediaQuery.paddingOf(context)
+                                                      .bottom),
+                                          children: [
+                                            if (s.error != null)
+                                              InlineError(
+                                                  l10n
+                                                      .notificationsRefreshError,
+                                                  onRetry:
+                                                      widget.cubit.refresh),
+                                            for (final g in groups.entries) ...[
+                                              _GroupHeader(
+                                                  label: g.key,
+                                                  count: g.value.length),
+                                              for (final n in g.value)
+                                                Padding(
+                                                  padding:
+                                                      const EdgeInsets.fromLTRB(
+                                                          14, 0, 14, 12),
+                                                  child: _NotificationTile(
+                                                      key: ValueKey(n.id),
+                                                      notification: n,
+                                                      time: _ago(
+                                                          context, n.createdAt),
+                                                      onTap: () =>
+                                                          _handleTap(n)),
+                                                ),
+                                            ],
+                                            if (s.hasOlder)
+                                              TextButton(
+                                                  onPressed: s.loadingOlder
+                                                      ? null
+                                                      : widget.cubit.loadOlder,
+                                                  child: Text(s.loadingOlder
+                                                      ? l10n
+                                                          .notificationsLoadingOlder
+                                                      : l10n
+                                                          .notificationsLoadOlder)),
+                                          ],
+                                        ),
+                                )),
                 ),
               ]),
             ),

@@ -11,6 +11,8 @@ import 'package:hellodoctor_mobile_patient/features/auth/auth_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/auth_entry_page.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/email_otp_verify_page.dart';
 
+import 'birth_date_picker_test.dart' show chooseBirthDate;
+
 const profile = {
   'id': 'patient-y-profile',
   'user_id': 'patient-y',
@@ -138,8 +140,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(field('Date of birth'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('OK'));
-          await tester.pumpAndSettle();
+          await chooseBirthDate(tester);
           await tester.ensureVisible(field('Address'));
           await tester.enterText(field('Address'), 'Kilimani, Nairobi');
           FocusManager.instance.primaryFocus?.unfocus();

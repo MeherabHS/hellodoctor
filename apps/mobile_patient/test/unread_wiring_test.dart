@@ -13,6 +13,7 @@ import 'package:hellodoctor_mobile_patient/features/auth/auth_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/auth_entry_page.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/chat/chat_repository.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/chat/patient_chat_list_page.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/modules/afya_module_widgets.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/peer/peer_repository.dart';
 
@@ -202,6 +203,30 @@ void main() {
     await tester.pump(const Duration(seconds: 61));
     await pass(tester);
     expect(onBar(tester), [10]);
+  });
+
+  testWidgets('the number is on the bar of the pages inside Services too',
+      (tester) async {
+    await signedIn(tester);
+    Future<void> tab(String name) async {
+      await tester.tap(find.descendant(
+          of: find.byType(PatientBottomNav), matching: find.byTooltip(name)));
+      await pass(tester);
+    }
+
+    await tab('Services');
+    await tester.tap(find.text('Reminders').last);
+    await pass(tester);
+    expect(find.byType(AfyaModuleScaffold), findsOneWidget);
+    expect(onBar(tester), [7]);
+
+    // It follows what is read meanwhile, and its Messages opens the chats.
+    UnreadChats.current!.read('conv-chat');
+    await pass(tester);
+    expect(onBar(tester), [5]);
+    await tab('Messages');
+    expect(find.byType(AfyaModuleScaffold), findsNothing);
+    expect(find.byType(PatientChatListPage), findsOneWidget);
   });
 
   testWidgets(

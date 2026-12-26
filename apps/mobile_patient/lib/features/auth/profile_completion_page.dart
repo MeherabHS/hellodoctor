@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/theme/tokens.dart';
+import '../../core/widgets/birth_date_picker.dart';
 import '../../l10n/app_localizations.dart';
 import '../patient/profile/profile_cubit.dart';
 import '../patient/profile/profile_photo_avatar.dart';
+import '../../core/widgets/appear.dart';
 
 /// Shown once, right after first sign-in, while the patient's
 /// `patient_profiles` row still matches the exact OTP-login placeholder
@@ -37,17 +39,16 @@ class _ProfileCompletionPageState extends State<ProfileCompletionPage> {
   }
 
   Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime.now().subtract(const Duration(days: 365 * 25)),
-      firstDate: DateTime(1900),
-      lastDate: DateTime.now(),
-    );
-    if (picked != null) {
-      _dobController.text =
-          '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
-      setState(() {});
-    }
+    final picked = await pickBirthDate(context, chosen: _dobController.text);
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (birthDateNotChosen(picked)) {
+        _error = AppLocalizations.of(context).authSelectDateOfBirth;
+      } else {
+        _error = null;
+        _dobController.text = birthDateText(picked);
+      }
+    });
   }
 
   Future<void> _submit() async {
@@ -81,7 +82,8 @@ class _ProfileCompletionPageState extends State<ProfileCompletionPage> {
     return Scaffold(
       backgroundColor: PatientTokens.bg,
       body: SafeArea(
-        child: SingleChildScrollView(
+        child: Appear(
+            child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -164,7 +166,7 @@ class _ProfileCompletionPageState extends State<ProfileCompletionPage> {
               ),
             ],
           ),
-        ),
+        )),
       ),
     );
   }

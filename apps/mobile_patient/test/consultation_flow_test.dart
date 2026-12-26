@@ -56,7 +56,7 @@ void main() {
   });
   for (final width in [320.0, 360.0, 390.0, 412.0]) {
     testWidgets(
-        'payment-free CHAT: booking, chat waiting room and real repository chat at ${width}dp',
+        'payment-free CHAT: from booking straight to the real repository chat at ${width}dp',
         (tester) async {
       tester.view.physicalSize = Size(width, 1000);
       tester.view.devicePixelRatio = 1;
@@ -180,19 +180,12 @@ void main() {
       expect(find.text('Consultation confirmed'), findsWidgets);
       expectNoPaymentText();
       await capture(tester, 'chat_confirmed_${width.toInt()}');
-      await tester.scrollUntilVisible(find.text('Open chat waiting room'), 200,
-          scrollable: find.byType(Scrollable).first);
-      await tester.tap(find.text('Open chat waiting room'));
-      await tester.pumpAndSettle();
-      // Chat waiting room: no camera, microphone or video join.
-      expect(find.text('Join Video Call'), findsNothing);
-      expect(find.text('Camera'), findsNothing);
-      await capture(tester, 'chat_waiting_room_${width.toInt()}');
       final openChat = find.widgetWithText(FilledButton, 'Open Chat');
       await tester.scrollUntilVisible(openChat, 200,
           scrollable: find.byType(Scrollable).first);
       await tester.tap(openChat);
       await tester.pumpAndSettle();
+      expect(find.text('Join Video Call'), findsNothing);
       await tester.enterText(find.byType(TextField), 'Hello doctor');
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pumpAndSettle();

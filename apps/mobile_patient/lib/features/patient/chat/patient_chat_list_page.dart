@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/widgets/afya_widgets.dart';
+import '../../../core/widgets/consultation_chat_day.dart';
 import '../../../core/widgets/patient_widgets.dart';
 import '../../../core/widgets/person_photo.dart';
 import '../../../l10n/app_localizations.dart';
@@ -21,6 +22,7 @@ import '../peer/peer_repository.dart';
 import '../profile/family_profiles_cubit.dart';
 import '../profile/profile_cubit.dart';
 import 'chat_repository.dart';
+import 'consultation_chat_page.dart';
 import 'consultation_status_page.dart';
 import '../../../core/widgets/empty_art.dart';
 import '../../../core/widgets/unread_badge.dart';
@@ -322,7 +324,16 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
         _ => status.replaceAll('_', ' ').toLowerCase(),
       };
 
+  /// One tap opens the chat itself. A booking that was cancelled, or whose
+  /// time passed unstarted, opens the page that says so.
+  bool _hasChat(AppointmentSummaryDto a) =>
+      !a.lapsed &&
+      const ['CONFIRMED', 'WAITING', 'IN_CONSULTATION', 'COMPLETED']
+          .contains(a.status);
+
   Future<void> _open(AppointmentSummaryDto a) async {
+    final repo = BookingRepository(widget.repo.api,
+        connectivity: widget.repo.connectivity);
     final answered = _answered;
     final current = error == null &&
         answered != null &&
@@ -330,13 +341,19 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
     await Navigator.push(
         context,
         MaterialPageRoute(
-            builder: (_) => ConsultationStatusPage(
-                appointment: a,
-                statusIsCurrent: current,
-                repo: BookingRepository(widget.repo.api,
-                    connectivity: widget.repo.connectivity),
-                familyProfilesCubit: widget.familyProfilesCubit,
-                myUserId: widget.myUserId)));
+            builder: (_) => _hasChat(a)
+                ? ConsultationChatPage(
+                    appointment: a,
+                    isCurrent: current,
+                    repo: repo,
+                    familyProfilesCubit: widget.familyProfilesCubit,
+                    myUserId: widget.myUserId)
+                : ConsultationStatusPage(
+                    appointment: a,
+                    statusIsCurrent: current,
+                    repo: repo,
+                    familyProfilesCubit: widget.familyProfilesCubit,
+                    myUserId: widget.myUserId)));
     if (mounted) refresh();
   }
 
@@ -460,6 +477,13 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
                                           style: const TextStyle(
                                               fontSize: 12.5,
                                               color: PatientTokens.ink)),
+                                      const SizedBox(height: 2),
+                                      Text(consultationChatTime(l, a.startTime),
+                                          style: const TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              color:
+                                                  PatientTokens.primaryDark)),
                                       const SizedBox(height: 6),
                                       Wrap(
                                           spacing: 8,
@@ -480,7 +504,11 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
                                                 : StatusChip(_statusLabel(
                                                     l, a.status,
                                                     lapsed: a.lapsed)),
-                                            Text(l.messagesChatConsultation,
+                                            Text(
+                                                a.modality == 'CHAT'
+                                                    ? l.messagesChatConsultation
+                                                    : l
+                                                        .messagesVideoConsultation,
                                                 style: const TextStyle(
                                                     fontSize: 11.5,
                                                     color:
@@ -504,7 +532,7 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
                       const SizedBox(height: 8),
                       AfyaPillButton(
                           label: l.messagesBookChat,
-                          icon: Icons.add_comment_rounded,
+                          picture: 'bookchat',
                           onPressed: () => widget.onBook(context)),
                     ])))));
   }

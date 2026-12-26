@@ -1,17 +1,37 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../theme/tokens.dart';
 import 'afya_widgets.dart';
 import 'kenyan_ring.dart';
+import 'ready_artwork.dart';
 
 /// Shown while a saved session is restored at start-up: the Kenyan ring
 /// framing the logo, the name, and a frosted capsule with the progress
 /// indicator (same design as the Care app's splash).
-class PatientSplash extends StatelessWidget {
+class PatientSplash extends StatefulWidget {
   const PatientSplash({super.key});
+  @override
+  State<PatientSplash> createState() => _PatientSplashState();
+}
+
+class _PatientSplashState extends State<PatientSplash> {
+  bool _asked = false;
+
+  /// Home comes next: its tiles have their pictures in its first frame.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_asked) return;
+    _asked = true;
+    unawaited(
+        readyArtwork(context, folders: const ['assets/tiles/'], dark: false));
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
       backgroundColor: PatientTokens.frostPage,

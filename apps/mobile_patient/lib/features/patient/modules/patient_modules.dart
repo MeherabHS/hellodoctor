@@ -24,6 +24,7 @@ import '../qna/qna_repository.dart';
 import '../reminders/reminders_page.dart';
 import '../vault/vault_repository.dart';
 import 'module_screens.dart';
+import '../../../core/widgets/appear.dart';
 
 /// Callbacks into `PatientShell` for destinations that are tabs rather than
 /// pushed routes.
@@ -43,17 +44,20 @@ class PatientShellNav {
 /// (v2.1 brief section 15.1).
 class PatientModule {
   const PatientModule(
-      {required this.icon,
-      required this.color,
-      required this.background,
+      {required this.id,
+      required this.tint,
       required this.label,
       required this.description,
       required this.open,
       this.availableOffline = false,
-      this.id,
       this.group});
-  final IconData icon;
-  final Color color, background;
+
+  /// Its name for [openModule], and of its picture ([AfyaTileArt]).
+  final String id;
+
+  /// The soft colour of its tile on Home; the full colour of the two that are
+  /// set in colour there (HIV Prevention and Book Consultation).
+  final Color tint;
   final String label, description;
   final void Function(BuildContext context) open;
 
@@ -61,15 +65,28 @@ class PatientModule {
   /// Health Records has an offline cache.
   final bool availableOffline;
 
-  /// Set on modules other screens open directly ([openModule]).
-  final String? id;
-
   /// Its heading on the Services tab; `null` for More, listed last.
   final ServiceGroup? group;
 }
 
 /// Headings on the Services tab (premium layer S2, 2026-12-22), in order.
 enum ServiceGroup { care, learn, support }
+
+/// How the nine modules lie on Home (Design 2, product owner, 2026-12-26):
+/// HIV Prevention first and in full colour, as Book Consultation is. The tour
+/// after sign-in shows the same cards in the same places.
+const homeTileRows = [
+  ['prevention', 'support_chat'],
+  ['peer', 'book'],
+  ['reminders', 'records', 'facilities'],
+  ['videos', 'more'],
+];
+
+AfyaTileLook homeTileLook(String id) => switch (id) {
+      'prevention' || 'book' => AfyaTileLook.feature,
+      'videos' => AfyaTileLook.wide,
+      _ => AfyaTileLook.small,
+    };
 
 /// Opens a module by its [PatientModule.id] from a tab context, exactly as
 /// its tile does (the Home "next step" card).
@@ -88,17 +105,15 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
       Navigator.of(c).push(MaterialPageRoute(builder: (_) => page));
   return [
     PatientModule(
-        icon: Icons.health_and_safety_outlined,
-        color: PatientTokens.tileGreen,
-        background: PatientTokens.tileGreenBg,
+        id: 'prevention',
+        tint: const Color(0xFF0A6E53),
         label: l.moduleHivPrevention,
         group: ServiceGroup.learn,
         description: l.moduleHivPreventionDesc,
         open: (c) => openEducation(c, nav)),
     PatientModule(
-        icon: Icons.sms_rounded,
-        color: PatientTokens.tileBlue,
-        background: PatientTokens.tileBlueBg,
+        id: 'support_chat',
+        tint: const Color(0xFFFFB4A4),
         label: l.moduleSupportChat,
         group: ServiceGroup.support,
         description: l.moduleSupportChatDesc,
@@ -109,13 +124,11 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
                 repo: QnaRepository(c.read<HomeCubit>().repo.api),
                 familyProfilesCubit: c.read<FamilyProfilesCubit>()))),
     PatientModule(
-        icon: Icons.event_note_rounded,
-        color: PatientTokens.tileRed,
-        background: PatientTokens.tileRedBg,
+        id: 'book',
+        tint: const Color(0xFF0C6478),
         label: l.moduleBookConsultation,
         group: ServiceGroup.care,
         description: l.moduleBookConsultationDesc,
-        id: 'book',
         open: (c) {
           final homeRepo = c.read<HomeCubit>().repo;
           final family = c.read<FamilyProfilesCubit>();
@@ -153,9 +166,8 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
                                   ?.userId)))));
         }),
     PatientModule(
-        icon: Icons.people_alt_rounded,
-        color: PatientTokens.tileGreen,
-        background: PatientTokens.tileGreenBg,
+        id: 'peer',
+        tint: const Color(0xFFFFCDA0),
         label: l.modulePeerNavigator,
         group: ServiceGroup.support,
         description: l.modulePeerNavigatorDesc,
@@ -173,14 +185,12 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
                   familyProfilesCubit: c.read<FamilyProfilesCubit>()));
         }),
     PatientModule(
-        icon: Icons.notifications_rounded,
-        color: PatientTokens.tileAmber,
-        background: PatientTokens.tileAmberBg,
+        id: 'reminders',
+        tint: const Color(0xFFFFDF94),
         label: l.moduleReminders,
         group: ServiceGroup.care,
         description: l.moduleRemindersDesc,
         availableOffline: true,
-        id: 'reminders',
         open: (c) async {
           // Reminders are stored per account, so the account id is required.
           final userId = await profileUserId(c);
@@ -189,9 +199,8 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
           }
         }),
     PatientModule(
-        icon: Icons.description_rounded,
-        color: PatientTokens.tilePurple,
-        background: PatientTokens.tilePurpleBg,
+        id: 'records',
+        tint: const Color(0xFF7FDDBB),
         label: l.moduleHealthRecords,
         group: ServiceGroup.care,
         description: l.moduleHealthRecordsDesc,
@@ -208,17 +217,15 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
                   familyProfilesCubit: c.read<FamilyProfilesCubit>()));
         }),
     PatientModule(
-        icon: Icons.play_circle_fill_rounded,
-        color: PatientTokens.tilePurple,
-        background: PatientTokens.tilePurpleBg,
+        id: 'videos',
+        tint: const Color(0xFFCDB6F7),
         label: l.moduleVideosQuizzes,
         group: ServiceGroup.learn,
         description: l.moduleVideosQuizzesDesc,
         open: (c) => openEducation(c, nav, initialTab: 1)),
     PatientModule(
-        icon: Icons.location_on_rounded,
-        color: PatientTokens.tileGreen,
-        background: PatientTokens.tileGreenBg,
+        id: 'facilities',
+        tint: const Color(0xFF9ADCE8),
         label: l.moduleFacilities,
         group: ServiceGroup.care,
         description: l.moduleFacilitiesDesc,
@@ -229,9 +236,8 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
                 nav: nav,
                 appHeader: AppHeaderDeps.of(c, nav)))),
     PatientModule(
-        icon: Icons.more_horiz_rounded,
-        color: PatientTokens.tileSlateBlue,
-        background: PatientTokens.tileSlateBlueBg,
+        id: 'more',
+        tint: const Color(0xFFBFE6D5),
         label: l.moduleMore,
         description: l.moduleMoreDesc,
         open: (c) => push(c, MorePage(nav: nav))),
@@ -274,7 +280,8 @@ class ModuleUnavailablePage extends StatelessWidget {
         child: Column(children: [
           AfyaBackHeader(flat),
           Expanded(
-            child: Center(
+            child: Appear(
+                child: Center(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(28),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -303,7 +310,7 @@ class ModuleUnavailablePage extends StatelessWidget {
                       child: Text(l.moduleUnavailableBack)),
                 ]),
               ),
-            ),
+            )),
           ),
         ]),
       ),
@@ -324,7 +331,8 @@ class MorePage extends StatelessWidget {
         child: Column(children: [
           AfyaBackHeader(l.moduleMore),
           Expanded(
-            child: ListView(
+            child: Appear(
+                child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
               children: [
                 AfyaModuleRow(
@@ -355,7 +363,7 @@ class MorePage extends StatelessWidget {
                     onTap: () => Navigator.of(context).push(MaterialPageRoute(
                         builder: (_) => PrivacySecurityPage(nav: nav)))),
               ],
-            ),
+            )),
           ),
         ]),
       ),
@@ -367,14 +375,27 @@ class MorePage extends StatelessWidget {
 class AfyaModuleRow extends StatelessWidget {
   const AfyaModuleRow(
       {super.key,
-      required this.icon,
-      required this.color,
-      required this.background,
+      required IconData this.icon,
+      required Color this.color,
+      required Color this.background,
       required this.title,
       required this.onTap,
-      this.subtitle});
-  final IconData icon;
-  final Color color, background;
+      this.subtitle})
+      : art = null;
+
+  /// With one of the app's own pictures ([AfyaTileArt]).
+  const AfyaModuleRow.art(
+      {super.key,
+      required String this.art,
+      required this.title,
+      required this.onTap,
+      this.subtitle})
+      : icon = null,
+        color = null,
+        background = null;
+  final String? art;
+  final IconData? icon;
+  final Color? color, background;
   final String title;
   final String? subtitle;
   final VoidCallback onTap;
@@ -382,16 +403,18 @@ class AfyaModuleRow extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: GlassCard(
-          radius: 18,
           padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
           onTap: onTap,
           child: Row(children: [
-            AfyaIconTile(
-                icon: icon,
-                color: color,
-                background: background,
-                size: 44,
-                square: true),
+            if (art case final art?)
+              AfyaTileArt(art, size: 54)
+            else
+              AfyaIconTile(
+                  icon: icon!,
+                  color: color!,
+                  background: background!,
+                  size: 44,
+                  square: true),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -399,14 +422,14 @@ class AfyaModuleRow extends StatelessWidget {
                   children: [
                     Text(title.replaceAll('\n', ' '),
                         style: const TextStyle(
-                            fontSize: 14,
+                            fontSize: 15,
                             fontWeight: FontWeight.w700,
                             color: PatientTokens.text)),
                     if (subtitle != null) ...[
                       const SizedBox(height: 2),
                       Text(subtitle!,
                           style: const TextStyle(
-                              fontSize: 12,
+                              fontSize: 13,
                               height: 1.35,
                               color: PatientTokens.textSub)),
                     ],

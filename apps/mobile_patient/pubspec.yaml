@@ -59,6 +59,7 @@ flutter:
   assets:
     - assets/brand/
     - assets/illustrations/
+    - assets/tiles/
     - assets/auth/
     - assets/education/
     - assets/facilities/

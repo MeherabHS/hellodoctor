@@ -33,6 +33,20 @@ class TypedBytes {
   final String? contentType;
 }
 
+/// What an access token says; null when it cannot be read. Only the server
+/// decides whether it is valid.
+Map<String, dynamic>? tokenClaims(String? token) {
+  final parts = token?.split('.') ?? const <String>[];
+  if (parts.length != 3) return null;
+  try {
+    final claims = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))));
+    return claims is Map<String, dynamic> ? claims : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 abstract class TokenStore {
   Future<String?> read(String key);
   Future<void> write(String key, String value);
@@ -419,6 +433,7 @@ class ApiClient {
             () => _sessionGeneration,
           );
           if (!options.path.startsWith('/auth/')) {
+            await _waitForRenewal();
             final token = await read('access_token');
             if (options.extra['session_generation'] != _sessionGeneration) {
               return handler.reject(
@@ -658,6 +673,21 @@ class ApiClient {
     try {
       onUnexpectedError?.call(error.error!, error.stackTrace);
     } catch (_) {}
+  }
+
+  /// A request made while the session is being renewed waits for the new token
+  /// if its own has run out: the server would refuse it.
+  Future<void> _waitForRenewal() async {
+    final renewal = _refresh;
+    if (renewal == null) return;
+    final ends = tokenClaims(await read('access_token'))?['exp'];
+    if (ends is num &&
+        ends * 1000 > DateTime.now().millisecondsSinceEpoch + 30000) {
+      return;
+    }
+    try {
+      await renewal.timeout(const Duration(seconds: 8));
+    } catch (_) {/* the request finds out for itself */}
   }
 
   Future<void> refreshSession() async {
@@ -914,6 +944,29 @@ class ApiClient {
             : Duration(seconds: retrySeconds));
   }
 
+  /// When the person signed in. The server ends a session a week after that,
+  /// however often it is renewed (`REFRESH_TOKEN_TTL_DAYS`).
+  static const signedInAtKey = 'signed_in_at';
+  static const _sessionLife = Duration(days: 7);
+
+  /// Changes with every sign-in and sign-out.
+  int get sessionGeneration => _sessionGeneration;
+
+  /// Whether the app may open on the stored session while that is renewed. One
+  /// that is over by now, or of unknown age, is asked about first, or its pages
+  /// would show for a moment before the sign-in screen.
+  Future<bool> mayOpenStoredSession() async {
+    try {
+      if (tokenClaims(await read('access_token')) == null) return false;
+      final since = DateTime.tryParse(await _storage.read(signedInAtKey) ?? '');
+      if (since == null) return false;
+      final age = DateTime.now().difference(since);
+      return !age.isNegative && age < _sessionLife;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> saveTokens(String access, String refresh) async {
     final generation = ++_sessionGeneration;
     authDiag('session.save', {'gen': generation});
@@ -921,6 +974,8 @@ class ApiClient {
       if (generation != _sessionGeneration) return;
       await _storage.write('access_token', access);
       await _storage.write('refresh_token', refresh);
+      await _storage.write(
+          signedInAtKey, DateTime.now().toUtc().toIso8601String());
       if (_proofSigner.enabled) await _storage.write('device_bound', 'true');
     });
   }

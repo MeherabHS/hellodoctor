@@ -109,10 +109,12 @@ void main() {
   });
 
   group('appointment destinations follow the latest server state', () {
-    test('active opens the waiting room, completed the outcome, others status',
-        () {
+    test(
+        'active opens the waiting room or the chat, completed the outcome, '
+        'others status', () {
       for (final s in ['CONFIRMED', 'WAITING', 'IN_CONSULTATION']) {
         expect(destinationFor(s), AppointmentDestinationKind.waitingRoom);
+        expect(destinationFor(s, chat: true), AppointmentDestinationKind.chat);
       }
       expect(destinationFor('COMPLETED'), AppointmentDestinationKind.outcome);
       for (final s in ['CANCELLED', 'EXPIRED']) {

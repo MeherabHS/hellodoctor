@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/notifications/unread_chats.dart';
 import '../../../core/theme/patient_glass.dart';
 import '../../../core/widgets/empty_art.dart';
 import '../../../core/widgets/glass.dart';
@@ -48,12 +49,14 @@ class AfyaModuleScaffold extends StatelessWidget {
             ])),
         bottomNavigationBar: SafeArea(
             top: false,
-            child: PatientBottomNav(
-                selected: selectedTab,
-                onSelected: (i) {
-                  Navigator.of(context).popUntil((r) => r.isFirst);
-                  nav.select(i);
-                })),
+            child: UnreadChatsBuilder(
+                builder: (_, unread) => PatientBottomNav(
+                    selected: selectedTab,
+                    unread: unread?.total ?? 0,
+                    onSelected: (i) {
+                      Navigator.of(context).popUntil((r) => r.isFirst);
+                      nav.select(i);
+                    }))),
       );
 }
 
@@ -219,7 +222,6 @@ class AfyaCard extends StatelessWidget {
         // tinted glass.
         tint:
             color == PatientTokens.surface ? null : color.withValues(alpha: .7),
-        radius: 16,
         padding: padding,
         onTap: onTap,
         child: child,
@@ -243,7 +245,6 @@ class AfyaInfoCard extends StatelessWidget {
         // Tinted glass, the icon on a small badge (the lock on privacy
         // notes).
         tint: background.withValues(alpha: .72),
-        radius: 16,
         padding: const EdgeInsets.fromLTRB(14, 14, 16, 16),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Container(
@@ -280,11 +281,16 @@ class AfyaPillButton extends StatelessWidget {
   const AfyaPillButton(
       {super.key,
       required this.label,
-      required this.icon,
+      this.icon,
+      this.picture,
       required this.onPressed,
-      this.color = PatientTokens.primary});
+      this.color = PatientTokens.primary})
+      : assert((icon == null) != (picture == null));
   final String label;
-  final IconData icon;
+  final IconData? icon;
+
+  /// One of the app's own 3D pictures ([AfyaTileArt]) in place of [icon].
+  final String? picture;
   final VoidCallback? onPressed;
   final Color color;
   @override
@@ -294,7 +300,9 @@ class AfyaPillButton extends StatelessWidget {
         width: double.infinity,
         child: FilledButton.icon(
           onPressed: onPressed,
-          icon: Icon(icon, size: 20),
+          icon: picture == null
+              ? Icon(icon, size: 20)
+              : AfyaTileArt(picture!, size: 34),
           label: Text(label, textAlign: TextAlign.center),
           style: FilledButton.styleFrom(
               backgroundColor: color,
@@ -447,10 +455,9 @@ class AfyaCharacterCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => GlassCard(
         tint: background.withValues(alpha: .72),
-        radius: 18,
         padding: EdgeInsets.zero,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(PatientTokens.cardRadius),
           child: SizedBox(
             height: height,
             child: Stack(alignment: Alignment.bottomCenter, children: [

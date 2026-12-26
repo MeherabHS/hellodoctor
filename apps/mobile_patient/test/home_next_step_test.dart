@@ -113,8 +113,10 @@ Future<void> _settle() async {
 
 /// Every request is answered here; past consultations as configured.
 class _HomeApi extends ApiClient {
-  _HomeApi({required bool bookedBefore, String? upcoming})
-      : super(dio: _dio(bookedBefore, upcoming), tokenStore: _NoopStore());
+  _HomeApi({required bool bookedBefore, String? upcoming, Future<void>? answer})
+      : super(
+            dio: _dio(bookedBefore, upcoming, answer),
+            tokenStore: _NoopStore());
   static const _self = {
     'id': 'p1',
     'user_id': 'u1',
@@ -122,9 +124,19 @@ class _HomeApi extends ApiClient {
     'date_of_birth': '2000-01-01',
     'gender': 'FEMALE',
   };
-  static Dio _dio(bool bookedBefore, String? upcoming) =>
+  static Dio _dio(bool bookedBefore, String? upcoming, Future<void>? answer) =>
       Dio(BaseOptions(baseUrl: 'https://example.test'))
-        ..interceptors.add(InterceptorsWrapper(onRequest: (o, handler) {
+        ..interceptors.add(InterceptorsWrapper(onRequest: (o, handler) async {
+          if (answer != null && o.uri.path.endsWith('/appointments')) {
+            try {
+              await answer;
+            } catch (_) {
+              handler.reject(DioException(
+                  requestOptions: o,
+                  response: Response(requestOptions: o, statusCode: 503)));
+              return;
+            }
+          }
           if (o.uri.path.endsWith('/photo')) {
             handler.reject(DioException(
                 requestOptions: o,
@@ -177,11 +189,13 @@ Future<void> _pumpHome(WidgetTester tester,
     ReminderStore? reminders,
     bool offline = false,
     TokenStore? store,
-    String? upcoming}) async {
+    String? upcoming,
+    Future<void>? answer}) async {
   tester.view.physicalSize = const Size(1080, 2400);
   tester.view.devicePixelRatio = 2.625;
   addTearDown(tester.view.reset);
-  final api = _HomeApi(bookedBefore: bookedBefore, upcoming: upcoming);
+  final api =
+      _HomeApi(bookedBefore: bookedBefore, upcoming: upcoming, answer: answer);
   addTearDown(api.dispose);
   final connectivity = offline ? ConnectivityService(_NoConnection()) : null;
   final home = HomeCubit(HomeRepository(api, connectivity: connectivity),
@@ -364,6 +378,70 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Something on your mind?'), findsOneWidget);
       expect(store.values.values, ['1']);
+    });
+
+    // 2026-12-26: the card came in with the server's answer and pushed the
+    // whole page down under the finger.
+    testWidgets('its place is kept while the answer is on its way',
+        (tester) async {
+      final store = _MemoryStore(), answer = Completer<void>();
+      await _pumpHome(tester,
+          bookedBefore: true, store: store, answer: answer.future);
+      double tiles() => tester.getTopLeft(find.text('Reminders')).dy;
+      final before = tiles();
+      // Nothing to read, tap or hear yet, and no turn used up.
+      expect(find.text('Something on your mind?').hitTestable(), findsNothing);
+      expect(find.bySemanticsLabel('Something on your mind?'), findsNothing);
+      expect(find.byTooltip('Not now'), findsNothing);
+      expect(store.values, isEmpty);
+
+      answer.complete();
+      await tester.pumpAndSettle();
+      expect(
+          find.text('Something on your mind?').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Not now'), findsOneWidget);
+      expect(store.values.values, ['1']);
+      expect(tiles(), before);
+    });
+
+    test('a kept place never uses up a turn', () async {
+      final store = _MemoryStore(), repo = _Repo();
+      final cubit = HomeCubit(repo, tips: HomeTipTurns(store));
+      addTearDown(cubit.close);
+      cubit.setReminderUser('u1');
+      await _settle();
+      expect(cubit.awaitingStep, isTrue);
+      cubit.tipShown();
+      await _settle();
+      expect(store.values, isEmpty);
+
+      await cubit.load();
+      expect(cubit.awaitingStep, isFalse);
+      cubit.tipShown();
+      await _settle();
+      expect(store.values, {'home_tip_turn_v1:u1': '1'});
+
+      // The other profile's answer is not in yet: its place is kept too.
+      cubit.setActiveProfile('p2');
+      expect(cubit.awaitingStep, isTrue);
+      await _settle();
+      expect(cubit.awaitingStep, isFalse);
+      cubit.tipDone();
+      cubit.setActiveProfile(null);
+      expect(cubit.awaitingStep, isFalse); // put away for this visit
+      await _settle();
+    });
+
+    testWidgets('no answer: the kept place closes again', (tester) async {
+      final store = _MemoryStore(), answer = Completer<void>();
+      await _pumpHome(tester,
+          bookedBefore: true, store: store, answer: answer.future);
+      double tiles() => tester.getTopLeft(find.text('Reminders')).dy;
+      final before = tiles();
+      answer.completeError(StateError('down'));
+      await tester.pumpAndSettle();
+      expect(tiles(), lessThan(before - 150));
+      expect(store.values, isEmpty);
     });
 
     testWidgets('Not now puts it away for this visit', (tester) async {

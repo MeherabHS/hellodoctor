@@ -485,7 +485,7 @@ class _CreateReminderPageState extends State<CreateReminderPage> {
   // An existing reminder made on an earlier day opens on its next alert,
   // not on the day it was created (2026-11-23).
   late DateTime _at =
-      widget.existing?.formStart(widget.cubit.now) ?? _defaultTime();
+      widget.existing?.formStart(widget.cubit.now) ?? _thisMinute();
 
   /// Chosen ring days for "Selected days" (1 = Monday). Starts from the
   /// saved days, or the start date's weekday.
@@ -503,10 +503,11 @@ class _CreateReminderPageState extends State<CreateReminderPage> {
   bool _saving = false;
   String? _error;
 
-  DateTime _defaultTime() {
+  /// A new reminder opens on the present date and time (product owner,
+  /// 2026-12-26). It was the next 8 in the morning, which looked random.
+  DateTime _thisMinute() {
     final now = widget.cubit.now;
-    final next = DateTime(now.year, now.month, now.day, 8);
-    return next.isAfter(now) ? next : next.add(const Duration(days: 1));
+    return DateTime(now.year, now.month, now.day, now.hour, now.minute);
   }
 
   ReminderRepeat _defaultRepeat(ReminderCategory c) => switch (c) {
@@ -657,9 +658,10 @@ class _CreateReminderPageState extends State<CreateReminderPage> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520),
-              child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-                  children: [
+              child: Appear(
+                  child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                      children: [
                     Row(children: [
                       IconButton(
                           onPressed: () => Navigator.maybePop(context),
@@ -806,7 +808,7 @@ class _CreateReminderPageState extends State<CreateReminderPage> {
                                 onPressed: _saving ? null : _save),
                           ]),
                     ),
-                  ]),
+                  ])),
             ),
           ),
         ),

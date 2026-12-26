@@ -40,7 +40,7 @@ class TopicBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return ClipRRect(
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(PatientTokens.cardRadius),
       child: Container(
         decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -128,7 +128,7 @@ class EduEmptyCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         decoration: BoxDecoration(
           color: color,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(PatientTokens.cardRadius),
         ),
         clipBehavior: Clip.antiAlias,
         padding: const EdgeInsets.only(bottom: 26),

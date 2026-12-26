@@ -1,6 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import '../../../core/l10n/kenya_time.dart';
+import 'join_eligibility.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -68,7 +69,12 @@ class AppointmentDetailDto {
     this.completedAt,
     this.serverTime,
     this.lapsed = false,
+    this.join,
   });
+
+  /// Whether the call can be joined now, which comes with the appointment;
+  /// null from a server that does not send it.
+  final JoinEligibility? join;
 
   /// See `AppointmentSummaryDto.lapsed`.
   final bool lapsed;
@@ -89,6 +95,7 @@ class AppointmentDetailDto {
         clinicalOutcome: j['clinical_outcome']?.toString(),
         completedAt: j['completed_at']?.toString(),
         lapsed: j['lapsed'] == true,
+        join: JoinEligibility.tryParse(j['join']),
       );
 }
 

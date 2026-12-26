@@ -204,7 +204,8 @@ class _FacilityDetailsPageState extends State<FacilityDetailsPage> {
                       Container(
                         decoration: BoxDecoration(
                             color: Colors.white,
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius:
+                                BorderRadius.circular(PatientTokens.cardRadius),
                             border: Border.all(color: FacColors.divider)),
                         child: Column(children: [
                           if (f.phone.isNotEmpty)
@@ -277,7 +278,7 @@ class _Section extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
         decoration: BoxDecoration(
             color: tinted ? FacColors.card : Colors.white,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(PatientTokens.cardRadius),
             border: Border.all(color: FacColors.divider)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(title,
@@ -305,7 +306,7 @@ class _ActionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(PatientTokens.cardRadius),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
           child: Row(children: [

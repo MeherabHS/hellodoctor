@@ -568,8 +568,8 @@ class PeerRequestSentPage extends StatelessWidget {
     return AfyaModuleScaffold(
       title: l.peerSentTitle,
       nav: nav,
-      builder: (context) =>
-          ListView(padding: clearBottomBar(context, _pad), children: [
+      builder: (context) => Appear(
+          child: ListView(padding: clearBottomBar(context, _pad), children: [
         const SizedBox(height: 8),
         Center(
           child: Container(
@@ -696,7 +696,7 @@ class PeerRequestSentPage extends StatelessWidget {
                 style: const TextStyle(fontWeight: FontWeight.w700)),
           ),
         ),
-      ]),
+      ])),
     );
   }
 }
@@ -1354,52 +1354,57 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                 child: InlineError(l.peerChatLoadError, onRetry: _load)),
           Expanded(
-            child: _error != null && messages == null
-                ? Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: InlineError(l.peerChatLoadError, onRetry: _load))
-                : messages == null
-                    ? const Center(child: CircularProgressIndicator())
-                    : messages.isEmpty
-                        ? Center(
-                            child: Text(l.peerChatEmpty,
-                                style: const TextStyle(
-                                    color: PatientTokens.textSub)))
-                        : ListView.builder(
-                            controller: _scroll,
-                            padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
-                            itemCount: messages.length,
-                            itemBuilder: (_, i) {
-                              final m = messages[i];
-                              final day = _chatDayLabel(l, m.sentAt);
-                              final newDay = i == 0 ||
-                                  _chatDayLabel(l, messages[i - 1].sentAt) !=
-                                      day;
-                              return Column(children: [
-                                if (newDay) _DateChip(day),
-                                if (m.referral != null)
-                                  PatientReferralCard(
-                                      referral: m.referral!,
-                                      peerName: widget.peerName,
-                                      sentAt: m.sentAt,
-                                      api: widget.repo.api,
-                                      onBook: widget.familyProfilesCubit == null
-                                          ? null
-                                          : () => _bookReferral(m.referral!))
-                                else
-                                  _PeerBubble(
-                                      message: m,
-                                      mine: m.senderId == widget.myUserId,
-                                      peerName: widget.peerName,
-                                      api: widget.repo.api,
-                                      photoPath:
-                                          peerRequestCounterpartPhotoPath(
-                                              widget.requestId),
-                                      onView: m.hasImage
-                                          ? () => _viewPhoto(m)
-                                          : null),
-                              ]);
-                            }),
+            child: Appear(
+                child: _error != null && messages == null
+                    ? Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: InlineError(l.peerChatLoadError, onRetry: _load))
+                    : messages == null
+                        ? const Center(child: CircularProgressIndicator())
+                        : messages.isEmpty
+                            ? Center(
+                                child: Text(l.peerChatEmpty,
+                                    style: const TextStyle(
+                                        color: PatientTokens.textSub)))
+                            : ListView.builder(
+                                controller: _scroll,
+                                padding:
+                                    const EdgeInsets.fromLTRB(14, 6, 14, 8),
+                                itemCount: messages.length,
+                                itemBuilder: (_, i) {
+                                  final m = messages[i];
+                                  final day = _chatDayLabel(l, m.sentAt);
+                                  final newDay = i == 0 ||
+                                      _chatDayLabel(
+                                              l, messages[i - 1].sentAt) !=
+                                          day;
+                                  return Column(children: [
+                                    if (newDay) _DateChip(day),
+                                    if (m.referral != null)
+                                      PatientReferralCard(
+                                          referral: m.referral!,
+                                          peerName: widget.peerName,
+                                          sentAt: m.sentAt,
+                                          api: widget.repo.api,
+                                          onBook: widget.familyProfilesCubit ==
+                                                  null
+                                              ? null
+                                              : () =>
+                                                  _bookReferral(m.referral!))
+                                    else
+                                      _PeerBubble(
+                                          message: m,
+                                          mine: m.senderId == widget.myUserId,
+                                          peerName: widget.peerName,
+                                          api: widget.repo.api,
+                                          photoPath:
+                                              peerRequestCounterpartPhotoPath(
+                                                  widget.requestId),
+                                          onView: m.hasImage
+                                              ? () => _viewPhoto(m)
+                                              : null),
+                                  ]);
+                                })),
           ),
           _composer(l),
         ]),

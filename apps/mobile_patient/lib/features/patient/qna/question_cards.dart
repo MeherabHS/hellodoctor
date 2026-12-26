@@ -11,6 +11,7 @@ import '../../../l10n/app_localizations.dart';
 import '../modules/afya_module_widgets.dart';
 import 'qna_cubit.dart';
 import 'qna_models.dart';
+import '../../../core/widgets/appear.dart';
 
 /// The topic's name in the app's language; the stored value stays English.
 String qnaTopicLabel(AppLocalizations l, String topic) => switch (topic) {
@@ -98,7 +99,10 @@ class _OpenQuestionsPageState extends State<OpenQuestionsPage> {
                                           'question-${questions[i - 1].id}'),
                                       padding:
                                           const EdgeInsets.only(bottom: 12),
-                                      child: QuestionCard(questions[i - 1])));
+                                      child: Appear(
+                                          index: i - 1,
+                                          child:
+                                              QuestionCard(questions[i - 1]))));
                         })))));
   }
 
@@ -254,6 +258,6 @@ class _FullAnswerPage extends StatelessWidget {
         body: SafeArea(
             child: SingleChildScrollView(
                 padding: const EdgeInsets.all(18),
-                child: QuestionCard(question, expanded: true))));
+                child: Appear(child: QuestionCard(question, expanded: true)))));
   }
 }
