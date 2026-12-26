@@ -1,65 +1,60 @@
-# Doctor onboarding (4 screens)
+# Doctor and Peer Navigator onboarding (one screen each)
 
-Reference: "AfyaMkononi Doctor Onboarding Screens" board, supplied by the
-product owner on 2026-11-20 (four phone screens in a 2 x 2 grid).
+Product owner, 2026-12-26: "straightforward, not like the patient app". It
+replaces the four picture slides of 2026-11-20 in both roles.
+
+## What they see
+
+One screen and one button, in the look of the Patient app's onboarding: the sun
+comes up over the savanna and a colleague comes up from behind the green hill.
+Below, a welcome, one sentence, and three things the app does with the pictures
+and names they have in the app:
+
+| Doctor | Peer Navigator |
+| --- | --- |
+| Availability | Schedule & Availability |
+| My Appointments | Support Requests |
+| Open questions | Chats |
+
+**Get Started** opens Home. EN | SW is in the sky. There is no Skip: the button
+does the same. The words are there from the first frame, and after a second
+nothing moves any more. With Android's "remove animations", and on weak phones,
+nothing moves at all.
 
 ## When it shows
 
-The onboarding shows once per approved doctor account on a phone, inside
-`DoctorShell`, after the verification gate. That means the doctor's first
-login, or their first launch after the account is approved (product-owner
-decision, 2026-11-20). It never shows to Peer Navigators or to doctors
-awaiting verification.
+Once per approved account on a phone, after the verification gate: at the first
+login, or the first launch after the account is approved (product owner,
+2026-11-20). Doctors awaiting verification do not see it.
 
-- The flag is `doctor_onboarding_seen_v1:<user id>`, or the licence number
-  when the profile has no user id. A second doctor on the same phone still
-  sees it.
-- `SecureTokenStore.clear` keeps every key with that prefix, so signing out
-  does not show it again.
-- Until the profile and flag are known, the dashboard shows, so a returning
-  doctor never sees a blank screen. A storage error counts as "seen".
-- Skip, or the last button, finishes it.
-
-## Board text changed for signed-in doctors
-
-The board's last screen invites a doctor to "Create your account now…" with
-a **Create Doctor Account** button. Because the onboarding shows after login,
-that screen reads instead:
-
-- "Start providing trusted, confidential and adolescent-friendly care on
-  AfyaMkononi."
-- A **Go to Dashboard** button, which finishes onboarding.
-
-Every other word is the board's own. Swahili strings are in the Care app ARB
-files (`doctorOnboarding*`, `brandTagline`).
+- The flag is `onboarding_seen_v1:doctor:<account>` or `onboarding_seen_v1:peer:<account>`
+  (`onboardingSeenKey`). A second person on the same phone still sees it, and
+  signing out does not show it again. Whoever saw the slides has the flag
+  already and does not see this screen.
+- Until it is known whether it is due, the app's opening screen stays; a
+  returning user gets Home straight away. A storage error counts as "seen".
+- The battery and notification questions wait until it is closed.
 
 ## How it is built
 
-- **Artwork:** the illustrations and the bottom wave are the board's own
-  pixels, cropped inside each phone frame and stored losslessly in
-  `apps/mobile/assets/onboarding/`. Each screen keeps its own size (about
-  405 x 941), so nothing was resampled.
-- **Logo:** the board's logo is reference only (product-owner instruction,
-  2026-11-20). The app's own AfyaMkononi logo (`assets/brand/afya_logo.webp`,
-  the same file in every app) is drawn in the board's logo box.
-- **Native parts:** the wordmark, tagline, Skip, titles, body text, page dots
-  and buttons are Flutter widgets. They are placed at positions, sizes and
-  colours measured from the board.
-- **Fit:**
-  - The whole slide always shows, centred on a white page.
-  - A full-width copy of the slide's bottom wave spans phones wider than the
-    board.
-  - With a tall navigation bar, the slide is lifted so the buttons stay
-    clear of it.
-- **Accuracy:** compared at board size, every text line, Skip and the header
-  land within 1–3 px of the board.
+In `apps/mobile/lib/features/onboarding/`:
 
-## Known differences
+| File | What it holds |
+| --- | --- |
+| `account_onboarding_gate.dart` | When it shows |
+| `role_welcome_page.dart` | The screen, for both roles |
+| `savanna.dart` | Sky, sun, land, acacias and the green hill, drawn in code |
+| `doctor_onboarding_page.dart`, `peer_onboarding_page.dart` | Words and picture of each role |
 
-- **Typeface:** the board's lettering is not a bundled font. Plus Jakarta
-  Sans is used, sized and weighted to the board's line widths.
-- **Resolution:** the artwork is as sharp as the board (about 405 px wide).
-  On a 1080 px phone it is enlarged about 2.4x, so it is softer than the
-  native text. It was not upscaled.
-- **Slide 1 dot:** the board draws slide 1's current dot in pale green
-  (#83CCB1), unlike slides 2–4 (#027C4B). This is kept as drawn.
+`savanna.dart` is a smaller copy of the Patient app's scene; the two apps share
+no package. The two people are the Patient app's `doctor_consult_hero` and
+`peer_navigator_hero`, with the faint specks around them removed. The words are
+`doctorWelcome*`, `peerWelcome*` and `welcomeStart` in the ARB files.
+
+The slides' pictures are in the git history; the peer ones are also in
+`docs/design/onboarding-guide/source`, from which the Patient guide is made.
+
+## Not checked yet
+
+- A real phone.
+- The Swahili sentences, by a fluent speaker.

@@ -57,6 +57,10 @@ rejects anything over `max_len` *characters* (not bytes). This is a resource-abu
 measure, not an XSS mitigation — neither the Flutter app nor the admin-web/React UI renders raw
 HTML anywhere, so there is no stored-XSS rendering vector to close here.
 
+**Date of birth at sign-up** (Patient, Doctor, Peer Navigator): 18 to 120 years old by Kenya's date, the birthday
+counted by month and day. For Doctors and Peer Navigators (2026-12-26) the database refuses anything else too, and
+the server still accepts a sign-up without it from earlier app versions.
+
 **Canonical length limits applied across every free-text field found in a full sweep of the
 handler layer** (matching the client-side limits already applied this session):
 - Short labels (categories, admin notes/actions, simulate custom notes, provider references):

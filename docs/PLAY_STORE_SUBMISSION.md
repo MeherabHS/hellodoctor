@@ -98,7 +98,7 @@ user-initiated transfer, so it is not "shared" either.
 | Email address | Yes | No | Yes | Account management, App functionality (sign-in codes) |
 | Phone number | Yes | No | Yes | Account management |
 | Address (residential address; county) | Yes | No | Yes | App functionality |
-| Other info: date of birth, gender (Patient); KMPDC number, specialty, qualifications (Care) | Yes | No | Yes | App functionality, Account management, Fraud prevention (doctor verification) |
+| Other info: date of birth, gender (Patient); date of birth, KMPDC number, specialty, qualifications (Care) | Yes | No | Yes | App functionality, Account management, Fraud prevention (doctor verification) |
 | Health info (consultation details, clinical notes, prescriptions, reminders) | Yes | No | Yes | App functionality |
 | Messages: in-app messages (consultation and peer chat) | Yes | No | Yes | App functionality |
 | Photos (profile photo; images attached to a consultation; prescription photos) | Yes | No | Optional (Patient), Yes for prescriptions (Care) | App functionality |

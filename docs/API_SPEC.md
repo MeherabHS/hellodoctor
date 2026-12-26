@@ -160,6 +160,7 @@ All authenticated endpoints employ Attribute-Based Access Control (ABAC) in addi
 
 ### `POST /api/v1/auth/refresh`
 - **Purpose:** Exchanges a valid opaque refresh token for a new access/refresh token pair. Employs token rotation and reuse detection.
+- **How long a session lasts:** set at the sign-in and never moved by a refresh: 6 hours for an Admin and for a doctor who signs in with `X-Client-Type: DOCTOR_WEB`, 7 days for the phone apps. After that both tokens answer `401`.
 - **Auth:** Public.
 - **Request Body:**
   ```json
@@ -532,7 +533,7 @@ Admins use the same protected flow as patients and doctors (`POST /api/v1/auth/p
 `GET /api/v1/admin/activity?limit=&before=&area=&search=&actor_id=&mine=` (Admin, `ViewLogs`). Newest first from `audit_events`; `limit` 1–100 (default 50); `before` is the cursor (`next_before` in the response). `area` = `content`, `people`, `operations`, `campaigns`, `finance`, `security` or `team`. `search` matches the action name (letters, digits, spaces, `_`). `mine=true` limits to the caller. Each item: `id, at, actor_role, actor_email` (Admins only; patients and doctors by role), `is_you, action, resource_type, resource_id, result`. Before/after data, reasons, IP hashes and request ids are never returned. Admin sign-ins are recorded as `ADMIN_SIGNED_IN`. Admin Web shows it as **Admin Team → Activity Log**, refreshed every 10 s.
 
 ### `GET /api/v1/admin/doctors/{id}/dossier`
-- **Purpose:** Comprehensive physician dossier including verified phone and residential address.
+- **Purpose:** Comprehensive physician dossier including verified phone, residential address and date of birth.
 - **Auth:** `PLATFORM_ADMIN` or `COMPLIANCE`.
 - **Response:** `200 OK`
   ```json
@@ -630,6 +631,18 @@ Migration `20261224000002_peer_open_questions` (reversible while no Peer Navigat
 | `POST /api/v1/peer/qna/questions/{id}/answers` `{answer_text}` | Publishes the one answer (1-4000 characters). 409 when it is already answered or not a PEER question |
 
 Admins review and hide Peer Navigators' answers exactly like doctors' (section 8).
+
+### Date of birth of Doctors and Peer Navigators (2026-12-26)
+Migration `20261226000001_staff_date_of_birth` (reversible while no date is stored).
+
+`POST /api/v1/auth/doctor/register` and `POST /api/v1/auth/peer/register` accept `date_of_birth` (`YYYY-MM-DD`). It is optional on the server, because earlier apps do not send it; the Care app and Doctor Web require it. Under 18 (by Kenya's date), over 120 or in the future is refused with 422, field `date_of_birth`, issue `INVALID_DATE_OF_BIRTH`, and no account is made.
+
+Only an Admin who opens one record gets it back, as `date_of_birth` (null when never given), and both views are audited: `GET /api/v1/admin/doctors/{id}/dossier` and `GET /api/v1/admin/peers/{peer_id}/history`. No list, public profile or other role receives it.
+
+### Directory downloads in Admin Web (2026-12-26)
+`POST /api/v1/admin/audit/exports` `{directory, rows, current_password}` with `directory` one of `PATIENTS`, `DOCTORS`, `PEER_NAVIGATORS` and `rows` 1-100000. Admin Web calls it before it makes each PDF and makes none unless it succeeds. The password is needed every time; the two-minute step-up does not replace it. A wrong one is 403 and audited (`ADMIN_REAUTH_FAILED`), and after 5 in 15 minutes the answer is 429. Success writes `PATIENT_DIRECTORY_EXPORTED`, `DOCTOR_DIRECTORY_EXPORTED` or `PEER_DIRECTORY_EXPORTED` with the number of people.
+
+`POST /api/v1/admin/audit/record-exports` `{resource_type, resource_id, current_password}` with `resource_type` `PATIENT` or `DOCTOR_PROFILE` does the same for "Export data (JSON)" on one person's record: the password every time, 403 when wrong, 429 after 5 (one count for all password checks), 404 when the record is gone. Success writes `PATIENT_RECORD_EXPORTED` or `DOCTOR_RECORD_EXPORTED` with the record's id.
 
 ### Consultation client correction (2026-10-14)
 

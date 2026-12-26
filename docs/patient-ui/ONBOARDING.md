@@ -1,59 +1,73 @@
-# Patient onboarding (4 screens)
+# Patient onboarding: "In your hands"
 
-Reference: "AfyaMkononi Youth Health Onboarding" board, supplied by the product
-owner on 2026-11-20 (four phone screens, 1774 x 887 px in all). It replaces the
-earlier six-slide onboarding.
+Design 1 of four, chosen by the product owner on 2026-12-26. It replaces the
+four picture slides of 2026-11-20. "Afya Mkononi" means "health in your hands",
+so the guide holds each card of the Home screen on her palm and explains it.
+
+## What the patient sees
+
+1. **Welcome.** The sun rises over the savanna, she comes up from behind the
+   hill, says "Karibu!" and has a card in her hand. Button: "Show me around".
+2. **The tour.** The nine Home cards, in Home's own order and colours. The
+   first is explained straight away. Tapping any card sends it into her hand
+   and she explains it; "Next: ..." goes to the next card she has not explained.
+   Explained cards get a red tick. After the ninth the button says "Finish".
+3. **Ready.** Thumb up, "You're ready. Twende!", and "Get Started" opens Home.
+
+EN | SW and Skip are on every screen. Android Back goes one screen back, and
+leaves the app from the first.
+
+It is shown once per patient account on the phone, right after signing in or
+creating the account. The flag (`onboarding_seen_v1:<account>`) stays when the
+patient signs out. Patients who saw the old slides have the flag already and
+do not see the tour.
 
 ## How it is built
 
-- **Artwork is the board's own pixels.** Each screen is cropped inside the phone
-  frame (430 x 882 px) and stored as lossless WebP in
-  `apps/mobile_patient/assets/onboarding/onboarding_1..4.webp`. Everything in
-  the artwork keeps its exact colours: the characters, the Kenyan/African
-  pattern bands, plants and icon circles. The waving hand on screen 1
-  is a separate transparent sprite (`onboarding_wave.webp`) so it can follow
-  the title in either language.
-- **Logo:** the board's logo is reference only (product-owner instruction,
-  2026-11-20). It is erased from the artwork and the app's own AfyaMkononi
-  logo (`assets/brand/afya_logo.webp`, the same file in every app) is drawn
-  in the board's logo box.
-- **Native parts:** the title, body, Skip, page dots and button are Flutter
-  widgets, as is the wordmark and tagline on screen 1. They sit at the
-  positions, sizes and colours measured from the board. Their baked-in
-  originals were blanked from the artwork. The button is drawn over the
-  board's button, at the same rectangle.
-- **Layout:** the code works in the board's 430 x 882 coordinates and scales
-  them to the screen. If the screen is taller than the board, the artwork
-  grows until at most 3% is cropped from each side; any height left over goes
-  above it, in the artwork's top colour. A tablet shows the whole artwork,
-  centred. Skip keeps the board's margin from the screen's right edge. Text
-  never runs past the visible artwork.
-- **Copy:** English and Swahili strings live in the patient ARB files
-  (`onboarding1Title` … `onboarding4Body`, `onboardingNext`,
-  `onboardingGetStarted`, `onboardingSkip`). The English line breaks follow
-  the board. A longer translation shrinks to fit its box instead of
-  overflowing.
+In `apps/mobile_patient/lib/features/onboarding/`:
 
-## Verified against the board
+| File | What it holds |
+| --- | --- |
+| `onboarding_page.dart` | The "seen" gate, the three screens, all movement |
+| `onboarding_plan.dart` | Where everything goes on a phone of any size |
+| `onboarding_scene.dart` | Sky, sun, land, acacias and the green hill, drawn in code |
+| `onboarding_guide.dart` | Her two poses and how she nods, blinks and talks |
+| `onboarding_parts.dart` | Bubble, cards, buttons, type |
 
-The board-shaped render (430 x 882 at 2x) was compared with the board pixel by
-pixel. Every text line lands within 1–4 px of the board. The dots and Skip
-pill match, and the button label sits within 2 px.
+The cards come from `homeTileRows` and `patientModules`, the same lists Home
+uses, so a card that moves or changes its name there does so here too. A new
+card also needs a sentence in `_explanation`.
 
-## Known differences
+**Her pictures** are made by `docs/design/onboarding-guide/make_guide.py` from
+the Care app's first peer onboarding pictures (its `source` folder). `guide_palm` and `guide_thumb` are
+the two poses; the `_face` files hold her lowered eyelids and the three other
+shapes of her mouth. The places of those parts are in both the script and
+`GuidePose`; a test compares the files with the app's numbers.
 
-- **Typeface:** the board's lettering is not a font this app bundles. Native
-  text uses Plus Jakarta Sans at sizes and weights matched to the board's line
-  widths. Screen 1's title on the board is a rounded display face; the app
-  uses Plus Jakarta Sans ExtraBold.
-- **Resolution:** the artwork is only as sharp as the board (430 px wide per
-  screen). On a 1080 px phone it is shown about 2.5x enlarged, so it is softer
-  than the native text. It was not upscaled or redrawn. A sharper copy would
-  need a higher-resolution source from the designer.
+**Movement.** Each picture is laid over a net of points, and moving the points
+turns her head or hand. Her lips follow the letters of the words as they
+appear. Between two blinks nothing is drawn, to spare the battery. With
+Android's "remove animations", and on weak phones, everything is still and all
+words are there at once.
 
-## Behaviour
+**Kept light for weak phones** (2026-12-26). Drawing a picture for the first
+time is slow, and that used to happen while she was coming up. So she, her card
+and her bubble are drawn once beforehand, hidden behind the gold button, and she
+only starts moving after three finished frames. Her pictures are unpacked at the
+size the phone needs, the thumb pose only after she has arrived. Below the hill
+nothing is painted: the page itself has the hill's colour there. The scenery is
+cut off at that line, or the rising sun would shine through the hill.
 
-Onboarding shows once per install, before sign-in. Skip, or the last button
-("Get Started" / "Anza"), finishes it. The device flag `onboarding_seen_v1` is
-kept when sign-out clears the session (`SecureTokenStore.clear`), so signing
-out does not show onboarding again.
+Until the phone has said whether the onboarding is due, the app's opening
+picture stays, never a white page.
+
+**Small phones and large text.** The page scrolls when it does not fit, and the
+gold button stays in place. Tapping a card scrolls back up to her.
+
+**TalkBack** reads the name and explanation of a card as soon as it is chosen,
+whole, not word by word. She and the scenery are left out.
+
+## Not checked yet
+
+- A real phone.
+- The Swahili sentences, by a fluent speaker (`onboarding*` in `app_sw.arb`).
