@@ -6,7 +6,7 @@ import {useEffect,useMemo,useState} from 'react';
 import {CheckCircle2,Gavel,Hourglass,MessageSquareWarning,RotateCcw,Scale,X} from 'lucide-react';
 import type {GrievanceItem} from '../../data/adminStore';
 import {decideAppeal,listAppeals,recordAppeal,type GrievanceAppeal} from '../../lib/reviewApi';
-import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,eatDate,type ChipTone} from '../ui/afya';
+import {Card,Chip,EmptyState,LoadFailed,PageHead,Pagination,SearchField,StatTile,Tabs,eatDate,type ChipTone} from '../ui/afya';
 
 /**
  * Operations & Safety → Consultation Grievances (Operations board, panel 4):
@@ -26,7 +26,7 @@ const ACTION_LABEL:Record<string,string>={get WARNING(){return tr('ui2.doctorWar
 const pending=(g:GrievanceItem)=>g.status==='PENDING_REVIEW'||g.status==='UNDER_INVESTIGATION';
 const appealable=(g:GrievanceItem)=>g.status==='WARNED'||g.status==='DISMISSED';
 
-export function GrievancesPage({grievances,onOpen,onChanged}:{grievances:GrievanceItem[];onOpen:(id:string)=>void;onChanged:()=>Promise<void>|void}){
+export function GrievancesPage({grievances,onOpen,onChanged,failed=false,onRetry}:{failed?:boolean;onRetry?:()=>void;grievances:GrievanceItem[];onOpen:(id:string)=>void;onChanged:()=>Promise<void>|void}){
   const [tab,setTab]=useState<TabId>('all');const [search,setSearch]=useState('');const [target,setTarget]=useState('ALL');const [offset,setOffset]=useState(0);
   const [appeals,setAppeals]=useState<GrievanceAppeal[]|null>(null);const [appealError,setAppealError]=useState(false);const [revision,setRevision]=useState(0);
   const [recordFor,setRecordFor]=useState<GrievanceItem|null>(null);const [decideFor,setDecideFor]=useState<{appeal:GrievanceAppeal;decision:'UPHOLD'|'OVERTURN'}|null>(null);
@@ -40,6 +40,8 @@ export function GrievancesPage({grievances,onOpen,onChanged}:{grievances:Grievan
     const q=search.trim().toLowerCase();
     return !q||`${g.id} ${g.patient.name} ${g.doctor.name} ${g.doctor.registrationNumber} ${g.category} ${g.claimSummary}`.toLowerCase().includes(q);
   });
+  // The last row of a page can leave the list while that page is open.
+  const start=offset<rows.length?offset:0;
   const queue=grievances.filter(pending).length;const resolved=grievances.length-queue;
   const openAppeals=(appeals??[]).filter(a=>a.status==='OPEN').length;
   async function after(){setRecordFor(null);setDecideFor(null);setRevision(v=>v+1);await onChanged();}
@@ -75,9 +77,10 @@ export function GrievancesPage({grievances,onOpen,onChanged}:{grievances:Grievan
           <SearchField label={tr('ui.searchComplaints')} placeholder={tr('ui.searchByComplaintIdPatientDoctor')} maxLength={150} value={search} onChange={v=>{setSearch(v);setOffset(0);}}/>
           <select className="afya-select" aria-label={tr('ui.target')} value={target} onChange={e=>{setTarget(e.target.value);setOffset(0);}}><option value="ALL">{tr('ui.allTargets')}</option><option value="DOCTOR">{tr('ui.againstADoctor')}</option><option value="SYSTEM">{tr('ui.againstTheSystem')}</option></select>
         </div>
+        {failed&&<LoadFailed onRetry={onRetry}>{tr('ui.complaintsCouldNotBeLoaded')}</LoadFailed>}
         <div className="afya-table-wrap"><table className="admin-table">
           <thead><tr><th>ID</th><th>{tr('ui.patient')}</th><th>{tr('ui.complaint')}</th><th>{tr('ui.doctor')}</th><th>{tr('ui.target')}</th><th>{tr('ui.status')}</th><th style={{textAlign:'right'}}>{tr('ui.actions')}</th></tr></thead>
-          <tbody>{rows.slice(offset,offset+PAGE).map(g=>{const s=STATUS[g.status]??{tone:'neutral' as ChipTone,label:g.status};return <tr key={g.id} className="admin-clickable-row" onClick={()=>onOpen(g.id)}>
+          <tbody>{rows.slice(start,start+PAGE).map(g=>{const s=STATUS[g.status]??{tone:'neutral' as ChipTone,label:g.status};return <tr key={g.id} className="admin-clickable-row" onClick={()=>onOpen(g.id)}>
             <td><div style={{fontWeight:700}}>{g.id}</div><div className="afya-stat-note">{g.relativeTime}</div></td>
             <td style={{fontWeight:650}}>{g.patient.name}</td>
             <td style={{maxWidth:320}}><div style={{fontWeight:650}}>{g.category}</div><div className="afya-stat-note" style={{whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{g.claimSummary}</div></td>
@@ -89,8 +92,8 @@ export function GrievancesPage({grievances,onOpen,onChanged}:{grievances:Grievan
               <button type="button" className={pending(g)?'afya-btn-primary':'afya-btn-secondary'} style={{marginLeft:8}} onClick={e=>{e.stopPropagation();onOpen(g.id);}}>{pending(g)?<><Gavel size={15} aria-hidden/>{tr('ui.adjudicate')}</>:tr('ui2.view')}</button>
             </td>
           </tr>;})}</tbody>
-        </table>{!rows.length&&<EmptyState title={grievances.length?tr('ui2.noComplaintsMatchTheseFilters'):tr('ui2.noComplaintsFiled')}>{grievances.length?tr('ui2.tryAnotherTabTargetOrSearch'):tr('ui2.complaintsPatientsFileAboutAConsultation')}</EmptyState>}</div>
-        <Pagination offset={offset} pageSize={PAGE} total={rows.length} onChange={setOffset}/>
+        </table>{!rows.length&&!(failed&&!grievances.length)&&<EmptyState title={grievances.length?tr('ui2.noComplaintsMatchTheseFilters'):tr('ui2.noComplaintsFiled')}>{grievances.length?tr('ui2.tryAnotherTabTargetOrSearch'):tr('ui2.complaintsPatientsFileAboutAConsultation')}</EmptyState>}</div>
+        <Pagination offset={start} pageSize={PAGE} total={rows.length} onChange={setOffset}/>
       </>}
     </Card>
     {recordFor&&<TextDialog title={tr('tpl.recordAppeal', { id: recordFor.id })} sub={tr('tpl.againstDecision', { decision: STATUS[recordFor.status]?.label ?? '' })} label={tr('ui.patientSReasonForAppealing')} confirm={tr('ui4.recordAppeal')}

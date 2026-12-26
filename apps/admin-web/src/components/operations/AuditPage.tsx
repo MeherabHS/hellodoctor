@@ -30,7 +30,7 @@ export function AuditPage({alerts}:{alerts:ComplianceAlert[]}){
   useEffect(()=>{let active=true;const timer=setTimeout(()=>{
     setLoading(true);setError('');
     listQnaAnswers(new URLSearchParams({status,limit:String(PAGE),offset:String(offset),...(search.trim()?{search:search.trim()}:{})}))
-      .then(p=>{if(active)setPage(p);}).catch(()=>{if(active)setError(tr('ui.qAAnswersCouldNotBe'));}).finally(()=>{if(active)setLoading(false);});
+      .then(p=>{if(!active)return;setPage(p);if(!p.items.length&&offset)setOffset(Math.max(0,offset-PAGE));}).catch(()=>{if(active)setError(tr('ui.qAAnswersCouldNotBe'));}).finally(()=>{if(active)setLoading(false);});
   },200);return()=>{active=false;clearTimeout(timer);};},[status,search,offset,revision]);
   const counts=page?.counts;
 

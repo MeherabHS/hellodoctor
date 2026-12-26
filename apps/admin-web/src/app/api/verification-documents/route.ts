@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
   }
   let res: Response;
   try {
-    res = await withAdminSession(async token => fetch(`${backendUrl()}/api/v1/admin/doctors/${doctorId}/verification-documents/${documentId}`, {
+    res = await withAdminSession(req, async token => fetch(`${backendUrl()}/api/v1/admin/doctors/${doctorId}/verification-documents/${documentId}`, {
       headers: { ...(await backendHeaders()), Authorization: `Bearer ${token}`, 'X-Request-Id': crypto.randomUUID(), 'X-Client-Type': 'ADMIN_WEB' },
       cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(30000),
     }));

@@ -3,6 +3,7 @@
 import { tr } from './i18n/core.ts';
 import { createSoftReads } from './inflight.mjs';
 import { adminFetch } from './adminQueue.mjs';
+import { signedFetch } from './session-key.ts';
 import { clearStepUpExpiry, confirmStepUp, isReauthRequired } from './stepUp.mjs';
 // API client connecting HelloDoctor Admin Portal to the Axum Rust Backend.
 //
@@ -47,7 +48,7 @@ export interface AdminDoctor {
   qualifications: string[];
   is_on_duty: boolean;
   is_verified: boolean; // derived compatibility only
-  professional_verification_status: "PENDING" | "VERIFIED" | "REJECTED";
+  professional_verification_status: "PENDING" | "VERIFIED" | "REJECTED" | "REVOKED";
   license_country: string;
   consultations_count: number;
 }
@@ -66,7 +67,7 @@ export interface DoctorDossier {
   qualifications: string[];
   is_on_duty: boolean;
   is_verified: boolean; // derived compatibility only
-  professional_verification_status: "PENDING" | "VERIFIED" | "REJECTED";
+  professional_verification_status: "PENDING" | "VERIFIED" | "REJECTED" | "REVOKED";
   encounters: Array<{
     appointment_id: string;
     appointment_number: string;
@@ -77,6 +78,8 @@ export interface DoctorDossier {
     clinical_outcome: string | null;
   }>;
   disciplinary_warnings: string[];
+  /** "YYYY-MM-DD"; null when never given. An older server leaves it out. Never in a list. */
+  date_of_birth?: string | null;
 }
 
 export interface CommandTelemetry {
@@ -210,7 +213,7 @@ export interface PendingDoctorVerification {
   current_hospital: string;
   verified_phone: string;
   is_verified: boolean; // derived compatibility only
-  professional_verification_status: "PENDING" | "VERIFIED" | "REJECTED";
+  professional_verification_status: "PENDING" | "VERIFIED" | "REJECTED" | "REVOKED";
   license_country: string;
   created_at: string;
 }
@@ -226,19 +229,6 @@ export interface ComplianceAlert {
   flag_reason: string;
   created_at: string;
   status: string;
-}
-
-export interface AdminLog {
-  id: string;
-  actor_id: string | null;
-  actor_role: string;
-  action: string;
-  resource_type: string;
-  resource_id: string | null;
-  request_id: string | null;
-  result: string;
-  reason: string | null;
-  created_at: string;
 }
 
 export interface AdminGrievance {
@@ -306,7 +296,7 @@ async function performRequest<T>(path: string, options?: RequestInit, steppedUp 
   const url = `${API_BASE}${path}`;
   // Admin routes share the backend's two-request admission lane: queue them
   // (and retry reads it turned away) rather than racing into 503s.
-  const send = path.startsWith("/admin") ? adminFetch : (input: string, init: RequestInit) => fetch(input, init);
+  const send = path.startsWith("/admin") ? adminFetch : signedFetch;
   const res = await send(url, {
     ...options,
     headers: {
@@ -520,10 +510,6 @@ export async function rejectDoctorProfessionalRegistration(id: string, note?: st
 
 export async function getComplianceAlerts(): Promise<ComplianceAlert[]> {
   return request<ComplianceAlert[]>("/admin/compliance/alerts");
-}
-
-export async function getAdminLogs(): Promise<AdminLog[]> {
-  return request<AdminLog[]>("/admin/logs");
 }
 
 // System Error Service — the dedicated `system_error_logs` admin surface
@@ -781,6 +767,8 @@ export interface AdminPeerSession {
 export interface AdminPeerHistory {
   sessions: AdminPeerSession[];
   status_history: {event: string; at: string; by: string | null}[];
+  /** "YYYY-MM-DD"; null when never given. An older server leaves it out. Never in a list. */
+  date_of_birth?: string | null;
 }
 /** A patient's Peer Navigator sessions for their Admin record. */
 export interface AdminPatientPeerSession {
@@ -814,3 +802,18 @@ export async function decideAdminPeer(id: string, action: PeerDecision, note?: s
     body: JSON.stringify(note && note.trim() ? {note: note.trim()} : {}),
   });
 }
+/**
+ * Records a download of people's details with the Admin's password, asked for
+ * every single file: `steppedUp` keeps the 2-minute unlock and its dialog out
+ * of it. No file may be made unless this resolves.
+ */
+async function recordExport(path: string, details: object, currentPassword: string): Promise<void> {
+  const answer = await performRequest<{recorded?: boolean} | null>(path, {method: 'POST', body: JSON.stringify({...details, current_password: currentPassword})}, true);
+  if (answer?.recorded !== true) throw new Error('The download was not recorded.');
+  clearSoftReads(); // a write: the record that goes into the file is loaded after it
+}
+export const recordDirectoryExport = (directory: 'PATIENTS' | 'DOCTORS' | 'PEER_NAVIGATORS', rows: number, currentPassword: string) =>
+  recordExport('/admin/audit/exports', {directory, rows}, currentPassword);
+/** The same for one person's full record. */
+export const recordPersonExport = (resourceType: 'PATIENT' | 'DOCTOR_PROFILE', resourceId: string, currentPassword: string) =>
+  recordExport('/admin/audit/record-exports', {resource_type: resourceType, resource_id: resourceId}, currentPassword);

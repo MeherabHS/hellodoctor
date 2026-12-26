@@ -24,7 +24,7 @@ async function forward(req:NextRequest,id:string){
   const target=`${backendUrl()}/api/v1/admin/articles/${id}/cover${upload?`?version=${version}`:''}`;
   const send=async(access:string)=>fetch(target,{method:req.method,headers:{...(await backendHeaders()),Authorization:`Bearer ${access}`,'X-Client-Type':'ADMIN_WEB','X-Request-Id':crypto.randomUUID(),...(upload?{'Content-Type':mime}:{})},body:body as BodyInit|undefined,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
   try{
-    const response=await withAdminSession(send);
+    const response=await withAdminSession(req,send);
     return new NextResponse(await response.arrayBuffer(),{status:response.status,headers:{'Content-Type':safeType(response.headers.get('Content-Type')),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
   }catch{return NextResponse.json({error:'Article media service unavailable.'},{status:502});}
 }

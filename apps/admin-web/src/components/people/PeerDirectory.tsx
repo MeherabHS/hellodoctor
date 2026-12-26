@@ -8,6 +8,9 @@ import {getAdminPeerDirectory,getAdminPeerHistory,type AdminPeerDirectoryRow,typ
 import {buildSearchIndex,searchIndex} from '../../lib/searchIndex';
 import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,dateLocale,eatDate,type ChipTone} from '../ui/afya';
 import {initialsOf} from './PatientsDirectory';
+import {birthDateText} from './birthDate';
+import {DirectoryPdfButton} from './DirectoryPdfButton';
+import {peersReport} from '../../lib/directoryPdf';
 
 /**
  * People & Care → Peer Directory (2026-11-15): every Peer Navigator with
@@ -47,7 +50,7 @@ export function supportedPatients(sessions:AdminPeerSession[]):Supported[]{
   return [...by.values()].sort((a,b)=>b.last.localeCompare(a.last));
 }
 
-export function PeerDirectory({onOpenPatient}:{onOpenPatient?:(patientId:string)=>void}){
+export function PeerDirectory({onOpenPatient,madeBy}:{onOpenPatient?:(patientId:string)=>void;madeBy?:string|null}){
   const [peers,setPeers]=useState<AdminPeerDirectoryRow[]|null>(null);const [loadError,setLoadError]=useState(false);const [revision,setRevision]=useState(0);
   const [search,setSearch]=useState('');const [status,setStatus]=useState<''|PeerApprovalStatus>('');const [offset,setOffset]=useState(0);
   const [openId,setOpenId]=useState<string|null>(null);
@@ -56,12 +59,18 @@ export function PeerDirectory({onOpenPatient}:{onOpenPatient?:(patientId:string)
   const index=useMemo(()=>buildSearchIndex(peers??[],p=>[p.full_name,p.county,p.organization,p.email,p.phone_number]),[peers]);
   const rows=useMemo(()=>searchIndex(index,search).filter(p=>!status||p.approval_status===status).sort((a,b)=>(b.last_session_at??'').localeCompare(a.last_session_at??'')||a.full_name.localeCompare(b.full_name)),[index,search,status]);
   const open=(peers??[]).find(p=>p.id===openId)??null;
+  // The last row of a page can leave the list while that page is open.
+  const start=offset<rows.length?offset:0;
   if(open)return <PeerRecord peer={open} onBack={()=>setOpenId(null)} onOpenPatient={onOpenPatient}/>;
 
   const all=peers??[];const sum=(k:keyof AdminPeerDirectoryRow)=>all.reduce((n,p)=>n+Number(p[k]??0),0);
   const value=(n:number)=>peers?n:'—';
+  // Every listed peer, not only this page of 20.
+  const report=()=>peersReport(rows.map(p=>({name:p.full_name,county:p.county,organisation:p.organization??'',phone:p.phone_number,email:p.email??'',
+    patients:p.patients_supported??0,completed:p.sessions_completed??0,chat:p.chat_sessions??0,call:p.call_sessions??0,lastSession:eatDate(p.last_session_at),
+    approved:p.approval_status==='APPROVED',status:PEER_STATUS[p.approval_status]})),[[tr('common.search'),search],[tr('ui.status'),status&&PEER_STATUS[status].label]]);
   return <div className="afya-stack">
-    <PageHead title={tr('ui.peerDirectory')} subtitle={tr('ui4.everyPeerNavigatorWhoTheyHave')}/>
+    <PageHead title={tr('ui.peerDirectory')} subtitle={tr('ui4.everyPeerNavigatorWhoTheyHave')} actions={<DirectoryPdfButton count={rows.length} madeBy={madeBy} report={report}/>}/>
     <div className="afya-stat-grid">
       <StatTile icon={Users} tone="blue" value={value(all.length)} label={tr('ui.peerNavigators')}/>
       <StatTile icon={UserCheck} tone="green" value={value(all.filter(p=>p.approval_status==='APPROVED').length)} label={tr('ui.approvedAndActive')}/>
@@ -77,7 +86,7 @@ export function PeerDirectory({onOpenPatient}:{onOpenPatient?:(patientId:string)
       <div className="afya-table-wrap">
         <table className="admin-table">
           <thead><tr><th>{tr('ui.peerNavigator')}</th><th>{tr('ui.county2')}</th><th>{tr('ui.patientsSupported')}</th><th>{tr('ui.sessions')}</th><th>{tr('ui.lastSession')}</th><th>{tr('ui.status')}</th><th style={{textAlign:'right'}}>{tr('ui.actions')}</th></tr></thead>
-          <tbody>{rows.slice(offset,offset+PAGE).map(p=><tr key={p.id} className="admin-clickable-row" onClick={()=>setOpenId(p.id)}>
+          <tbody>{rows.slice(start,start+PAGE).map(p=><tr key={p.id} className="admin-clickable-row" onClick={()=>setOpenId(p.id)}>
             <td><div style={{display:'flex',alignItems:'center',gap:10}}><span className="afya-avatar" aria-hidden>{initialsOf(p.full_name)}</span><div><div style={{fontWeight:700}}>{p.full_name}</div>{p.organization&&<div className="afya-stat-note">{p.organization}</div>}</div></div></td>
             <td>{p.county}</td>
             <td>{p.patients_supported??0}</td>
@@ -90,7 +99,7 @@ export function PeerDirectory({onOpenPatient}:{onOpenPatient?:(patientId:string)
         {peers&&!rows.length&&<EmptyState title={all.length?tr('ui2.noPeerNavigatorsMatchTheseFilters'):tr('ui2.noPeerNavigatorsYet')}>{all.length?tr('ui2.tryAnotherSearchOrStatus'):tr('ui2.peerNavigatorsAppearHereOnceThey')}</EmptyState>}
         {!peers&&!loadError&&<EmptyState title={tr('ui.loading')}/>}
       </div>
-      <Pagination offset={offset} pageSize={PAGE} total={rows.length} onChange={setOffset}/>
+      <Pagination offset={start} pageSize={PAGE} total={rows.length} onChange={setOffset}/>
     </section>
   </div>;
 }
@@ -114,18 +123,21 @@ export function requestOutcomes(sessions:AdminPeerSession[]){
 type Tab='sessions'|'patients'|'timeline';
 
 export function PeerRecord({peer,onBack,onOpenPatient,load=getAdminPeerHistory}:{peer:AdminPeerDirectoryRow;onBack:()=>void;onOpenPatient?:(patientId:string)=>void;load?:(id:string)=>Promise<AdminPeerHistory>}){
-  const [history,setHistory]=useState<AdminPeerHistory|null>(null);const [error,setError]=useState(false);const [revision,setRevision]=useState(0);
+  // Kept with the peer's id, so one peer's record never shows under another.
+  const [loaded,setLoaded]=useState<{id:string;history:AdminPeerHistory}|null>(null);const [error,setError]=useState(false);const [revision,setRevision]=useState(0);
+  const history=loaded?.id===peer.id?loaded.history:null;
   const [tab,setTab]=useState<Tab>('sessions');
-  useEffect(()=>{let active=true;load(peer.id).then(h=>{if(active){setHistory(h);setError(false);}}).catch(()=>{if(active)setError(true);});return()=>{active=false;};},[peer.id,load,revision]);
+  useEffect(()=>{let active=true;load(peer.id).then(h=>{if(active){setLoaded({id:peer.id,history:h});setError(false);}}).catch(()=>{if(active)setError(true);});return()=>{active=false;};},[peer.id,load,revision]);
   const sessions=useMemo(()=>history?.sessions??[],[history]);
   const patients=useMemo(()=>supportedPatients(sessions),[sessions]);
   const outcomes=useMemo(()=>requestOutcomes(sessions),[sessions]);
   const summary:[string,ReactNode][]=[
-    ['County',peer.county],['Organisation',peer.organization||'—'],['Email',peer.email||'—'],['Phone',peer.phone_number],
-    ['Signed up',eatDate(peer.created_at)],['Last reviewed',peer.reviewed_at?eatDate(peer.reviewed_at):tr('ui2.notYetReviewed')],
-    ['Patients supported',String(peer.patients_supported??0)],
-    ['Sessions',tr('tpl.sessionsBreakdown', { done: peer.sessions_completed??0, upcoming: peer.sessions_upcoming??0 })],
-    ['Messages exchanged',String(peer.messages??0)],
+    [tr('ui.county2'),peer.county],[tr('ui.organisation'),peer.organization||'—'],[tr('common.email'),peer.email||'—'],[tr('common.phone'),peer.phone_number],
+    [tr('ui.dateOfBirth'),birthDateText(history?history.date_of_birth??null:undefined)],
+    [tr('ui.signedUp'),eatDate(peer.created_at)],[tr('ui.lastReviewed'),peer.reviewed_at?eatDate(peer.reviewed_at):tr('ui2.notYetReviewed')],
+    [tr('ui.patientsSupported'),String(peer.patients_supported??0)],
+    [tr('ui.sessions'),tr('tpl.sessionsBreakdown', { done: peer.sessions_completed??0, upcoming: peer.sessions_upcoming??0 })],
+    [tr('ui.messagesExchanged'),String(peer.messages??0)],
   ];
   const patientCell=(id:string,name:string)=>onOpenPatient
     ?<button type="button" className="afya-link-btn" onClick={()=>onOpenPatient(id)}>{name}</button>

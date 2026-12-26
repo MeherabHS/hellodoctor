@@ -7,8 +7,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { investigationEvents } from '@/lib/investigation';
 import { getGrievanceInvestigation, GrievanceInvestigation as Investigation, rescheduleAppointment, getBookableDoctorSlots, BookableDoctorSlot } from '@/lib/api';
 
+/** Moments are shown in Kenya's time, like everywhere else in Admin. The raw
+ *  evidence under "Complete event details" keeps the recorded UTC values. */
+const MOMENT = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/;
+export function kenyaTime(data: string): string {
+  return MOMENT.test(data) ? `${new Date(data).toLocaleString('en-KE', { timeZone: 'Africa/Nairobi', dateStyle: 'medium', timeStyle: 'medium' })} EAT` : data;
+}
+
 function value(data: unknown): string {
   if (data === null || data === undefined) return tr('ui2.notRecorded');
+  if (typeof data === 'string') return kenyaTime(data);
   return typeof data === 'object' ? JSON.stringify(data) : String(data);
 }
 
@@ -85,7 +93,7 @@ function InvestigationEvidence({ grievanceId }: { grievanceId: string }) {
       <p>{tr('mix.eventsLoaded', { count: events.length, total: data.event_page?.total ?? events.length })}</p>
       <ol style={{ paddingLeft: 20 }}>{events.map(e => <li key={`${e.source}:${e.id}`} style={{ margin: '12px 0', padding: 12, borderBottom: '1px solid #E2E8F0', overflowWrap: 'anywhere' }}>
         <strong>{e.event_type || e.action}</strong> · {e.result || tr('ui2.recorded')}
-        <div><time>{e.event_time_server || e.created_at}</time> · {e.source}</div>
+        <div><time>{kenyaTime(e.event_time_server || e.created_at || '')}</time> · {e.source}</div>
         <div>{tr('mix.accountRole', { account: e.actor_user_id || tr('ui2.system'), role: e.actor_role || tr('ui2.notRecorded') })}</div>
         <div>{tr('mix.sessionLabel')}{e.auth_session_id || tr('ui2.notRecorded')}</div>
         <div>{tr('mix.requestLabel')}{e.request_id || tr('ui2.notRecorded')} · Trace: {e.trace_id || tr('ui2.notRecorded')}</div>
@@ -93,7 +101,7 @@ function InvestigationEvidence({ grievanceId }: { grievanceId: string }) {
         {e.reason_code && <div>{tr('mix.reasonLabel')}{e.reason_code}</div>}
         {(e.client_type || e.client_build) && <div>{tr('mix.clientBuild', { client: e.client_type || tr('ui2.unreported'), build: e.client_build || tr('ui2.unreported') })}</div>}
         {e.safe_metadata && <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(e.safe_metadata, null, 2)}</pre>}
-        {e.expires_at && <div>{tr('mix.traceExpiry', { at: e.expires_at })}</div>}
+        {e.expires_at && <div>{tr('mix.traceExpiry', { at: kenyaTime(e.expires_at) })}</div>}
         <div>{tr('mix.eventId', { id: e.id })}</div>
         <details><summary>{tr('ui.completeEventDetails')}</summary><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{JSON.stringify(e, null, 2)}</pre></details>
       </li>)}</ol>

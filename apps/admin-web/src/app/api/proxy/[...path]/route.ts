@@ -21,7 +21,7 @@ async function forward(req: NextRequest, path: string[]): Promise<NextResponse> 
   let body: Promise<string> | undefined;
   let backendRes: Response;
   try {
-    backendRes = await withAdminSession(async token => fetch(targetUrl, {
+    backendRes = await withAdminSession(req, async token => fetch(targetUrl, {
       method: req.method,
       headers: { ...(await backendHeaders()), Authorization: `Bearer ${token}`,
         'X-Request-Id': req.headers.get('X-Request-Id') || crypto.randomUUID(),

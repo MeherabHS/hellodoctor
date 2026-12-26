@@ -1,0 +1,221 @@
+// A copied session cookie must be useless elsewhere, and a session must end
+// with the browser and after 6 hours (docs/AUTH_SECURITY.md 2.2).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {registerHooks} from 'node:module';
+import {openPageUntil,pageIsOpen} from '../src/lib/open-page';
+import {forgetSessionKey,keepSessionKey,keepSessionOpen,newSessionKey,sessionProof,signedAddress,signedFetch} from '../src/lib/session-key';
+import {openToken,readProof,sealToken} from '../src/lib/session-seal';
+
+type Cookie={value:string;options:Record<string,unknown>};
+const jar=new Map<string,Cookie>();
+const g=globalThis as Record<string,unknown>;
+g.testCookies={get:(name:string)=>jar.get(name),set(name:string,value:string,options:Record<string,unknown>){if(options.maxAge===0)jar.delete(name);else jar.set(name,{value,options});}};
+registerHooks({resolve(spec,context,next){
+  if(spec!=='next/headers')return next(spec,context);
+  return next(new URL('./next-headers.ts',import.meta.url).href,context);
+}});
+process.env.ENVIRONMENT='test';process.env.BACKEND_URL='http://backend.test';delete process.env.REDIS_URL;
+const ORIGIN='https://admin.example.test';g.window={location:{origin:ORIGIN}};
+const HOUR=3_600_000;
+
+/** The backend: issues tokens, and remembers what it was asked. */
+function backend(){
+  const calls:{path:string;bearer:string;body:Record<string,string>}[]=[];let issued=1;
+  g.fetch=async(url:string,init:RequestInit={})=>{
+    const path=new URL(url).pathname.replace('/api/v1/','');
+    calls.push({path,bearer:new Headers(init.headers).get('Authorization')??'',body:init.body?JSON.parse(String(init.body)):{}});
+    if(path==='auth/refresh'){issued++;return Response.json({success:true,data:{access_token:`access-${issued}`,refresh_token:`refresh-${issued}`}});}
+    return Response.json({success:true,data:{}});
+  };
+  return calls;
+}
+async function request(path:string,method='GET',proof?:string|null){
+  const signed=proof===undefined?await sessionProof(method,path):proof;
+  return new Request(ORIGIN+path,{method,headers:signed?{'X-Session-Proof':signed}:{}});
+}
+async function signIn(){
+  jar.clear();const calls=backend();
+  const {browserKeyOf,startSession}=await import('../src/lib/session');
+  await keepSessionKey(await newSessionKey());
+  const key=browserKeyOf(await request('/api/login/verify','POST'));assert.equal(typeof key,'string');
+  await startSession(key as string,'access-1','refresh-1');
+  return calls;
+}
+/** What an Admin page does: one read through the session. */
+async function read(req:Request){
+  const {backendUrl,withAdminSession}=await import('../src/lib/session');
+  return withAdminSession(req,access=>fetch(`${backendUrl()}/api/v1/admin/overview`,{headers:{Authorization:`Bearer ${access}`}}));
+}
+
+test('the cookies hold no usable token and are dropped when the browser closes',async()=>{
+  await signIn();
+  assert.deepEqual([...jar.keys()].sort(),['hd_admin_access','hd_admin_refresh','hd_admin_session']);
+  for(const [name,{value,options}] of jar){
+    assert.ok(!value.includes('access-1')&&!value.includes('refresh-1'),name);
+    assert.equal(options.maxAge,undefined,`${name} has no lifetime of its own`);assert.equal(options.expires,undefined);
+    assert.equal(options.httpOnly,true);
+  }
+});
+
+test('the browser that signed in works; the same cookies anywhere else do not',async()=>{
+  const calls=await signIn();
+  assert.equal((await read(await request('/api/proxy/admin/overview'))).status,200);
+  assert.equal(calls.at(-1)!.bearer,'Bearer access-1','the backend gets the real token');
+  const before=calls.length,cookies=new Map(jar);
+
+  assert.equal((await read(await request('/api/proxy/admin/overview','GET',null))).status,428,'cookies alone');
+  const thief=await newSessionKey();
+  assert.equal((await read(await request('/api/proxy/admin/overview','GET',await sessionProof('GET','/api/proxy/admin/overview',thief)))).status,428,'cookies with the thief\'s own key');
+  assert.equal(calls.length,before,'nothing reached the backend');
+  assert.deepEqual(jar,cookies,'and the Admin stays signed in');
+  assert.equal((await read(await request('/api/proxy/admin/overview'))).status,200);
+});
+
+test('a copied request opens nothing: one use, one address, one method, one minute',async t=>{
+  await signIn();const path='/api/proxy/admin/overview?page=1';
+  const proof=await sessionProof('GET',path);
+  assert.equal((await read(await request(path,'GET',proof))).status,200);
+  assert.equal((await read(await request(path,'GET',proof))).status,428,'used twice');
+  assert.equal((await read(await request('/api/proxy/admin/patients','GET',await sessionProof('GET',path)))).status,428,'another address');
+  assert.equal((await read(await request(path,'DELETE',await sessionProof('GET',path)))).status,428,'another method');
+  const write=await sessionProof('POST',path);
+  assert.equal((await read(await request(path,'POST',write))).status,200);
+  assert.equal((await read(await request(path,'POST',write))).status,409,'a write is never asked for again');
+  const old=await sessionProof('GET',path);const photo=await sessionProof('POST',path);const late=await sessionProof('POST',path);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()+61_000});
+  assert.equal((await read(await request(path,'GET',old))).status,428,'a minute later');
+  t.mock.timers.tick(3*60_000);
+  assert.equal((await read(await request(path,'POST',photo))).status,200,'a photo that took four minutes to arrive');
+  t.mock.timers.tick(30_000);
+  assert.equal((await read(await request(path,'POST',photo))).status,409,'and it still counts only once');
+  t.mock.timers.tick(31_000);
+  assert.equal((await read(await request(path,'POST',late))).status,428,'five minutes later');
+});
+
+test('renewing keeps the end; after 6 hours the session is over here and on the server',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  const calls=await signIn();const path='/api/proxy/admin/overview';
+  const end=()=>openToken('hd_admin_refresh',jar.get('hd_admin_refresh')?.value)!.ends;const first=end();
+  t.mock.timers.tick(20*60_000);
+  assert.equal((await read(await request(path))).status,200);
+  assert.deepEqual(calls.slice(-2).map(c=>c.path),['auth/refresh','admin/overview']);
+  assert.equal(calls.at(-1)!.bearer,'Bearer access-2');assert.equal(end(),first,'renewed, not extended');
+  t.mock.timers.tick(6*HOUR-21*60_000);
+  assert.equal((await read(await request(path))).status,200,'still in the last minute');
+  t.mock.timers.tick(61_000);
+  assert.equal((await read(await request(path))).status,401);
+  assert.equal(jar.size,0);
+});
+
+test('an open page keeps the session, and hears when it ends',async()=>{
+  const calls=await signIn();const {keepPageOpen}=await import('../src/lib/session');const before=calls.length;
+  const answer=await (await keepPageOpen(await request('/api/alive','POST'),false)).json();
+  assert.ok(Math.abs(answer.data.ends_at-answer.data.now-6*HOUR)<5000);
+  assert.equal(calls.length,before,'asks the backend nothing');
+  assert.equal((await keepPageOpen(await request('/api/alive','POST',null),false)).status,428,'a copied cookie cannot keep it open');
+  const now=Date.now();
+  assert.equal(pageIsOpen(openPageUntil(false,now),now+44_000),true);assert.equal(pageIsOpen(openPageUntil(false,now),now+46_000),false);
+  assert.equal(pageIsOpen(openPageUntil(true,now),now+74_000),true,'a hidden tab runs its timers once a minute');
+  for(const wrong of [undefined,'','1','9999999999999x'])assert.equal(pageIsOpen(wrong),false,String(wrong));
+});
+
+test('a visit after the browser was closed ends the session on the server too',async()=>{
+  const calls=await signIn();const {endSession}=await import('../src/lib/session');
+  assert.equal(await endSession(),true);
+  assert.deepEqual(calls.at(-1),{path:'auth/logout',bearer:'',body:{refresh_token:'refresh-1'}});assert.equal(jar.size,0);
+  const middleware=readFileSync(new URL('../src/middleware.ts',import.meta.url),'utf8');
+  assert.ok(middleware.includes('if (!pageIsOpen(req.cookies.get(SESSION_MARKER)?.value)'));
+  // Cookies from before this rule hold the plain token: revoked, never used.
+  jar.set('hd_admin_refresh',{value:'plain-old-token',options:{}});
+  assert.equal((await read(await request('/api/proxy/admin/overview'))).status,401);
+  assert.deepEqual(calls.at(-1)!.body,{refresh_token:'plain-old-token'});assert.equal(jar.size,0);
+});
+
+test('signing out offline leaves nothing usable in the browser',async()=>{
+  await signIn();await forgetSessionKey();
+  assert.equal(await sessionProof('GET','/api/proxy/admin/overview'),null);
+  assert.equal((await read(await request('/api/proxy/admin/overview'))).status,428);
+});
+
+test('a link on another website cannot end a session in use',async()=>{
+  const {NextRequest}=await import('next/server');const {GET}=await import('../src/app/api/session/route');
+  const open=async(marker:string)=>(await GET(new NextRequest(ORIGIN+'/api/session',{headers:{cookie:`hd_admin_session=${marker}`}}))).headers.get('Location');
+  const calls=await signIn();const before=calls.length;
+  assert.equal(await open(openPageUntil(false)),ORIGIN+'/');assert.ok(jar.size>=3);assert.equal(calls.length,before);
+  assert.equal(await open(String(Date.now()-1)),ORIGIN+'/login');assert.equal(jar.size,0);assert.equal(calls.at(-1)!.path,'auth/logout');
+});
+
+test('signing out in one tab ends the others, also offline',async()=>{
+  const heard:string[]=[];class Channel{static all:Channel[]=[];onmessage:null|(()=>void)=null;constructor(){Channel.all.push(this);}
+    postMessage(m:string){heard.push(m);for(const c of Channel.all)if(c!==this)c.onmessage?.();}close(){Channel.all=Channel.all.filter(c=>c!==this);}}
+  const before=g.BroadcastChannel;const doc=g.document;g.BroadcastChannel=Channel;g.document={hidden:false,addEventListener(){},removeEventListener(){}};
+  Object.assign(g.window as object,{addEventListener(){},removeEventListener(){}});
+  const sent:(string|null)[]=[];g.fetch=async(_:string,init:RequestInit)=>{sent.push(new Headers(init.headers).get('X-Session-Proof'));return Response.json({},{status:sent.at(-1)?503:428});};
+  const settle=()=>new Promise(r=>setTimeout(r,20));let ended=0;
+  try{
+    await keepSessionKey(await newSessionKey());const stop=keepSessionOpen('/api/alive',()=>{},()=>{ended++;});await settle();
+    assert.ok(sent[0],'this tab signs');assert.equal(ended,0);
+    new Channel().postMessage('signed-out');await settle(); // the other tab signed out
+    assert.equal(sent.at(-1),null,'the key is gone here too');assert.equal(ended,1);
+    await forgetSessionKey();await settle();assert.deepEqual(heard,['signed-out','signed-out']);assert.equal(ended,1,'a tab does not hear itself');
+    stop();
+  }finally{g.BroadcastChannel=before;g.document=doc;}
+});
+
+test('a browser that refuses to store the key does not hang the sign-in',async()=>{
+  const database={close(){},transaction:()=>({objectStore:()=>({put(){throw new Error('DataCloneError');}})})};
+  g.indexedDB={open(){const o:Record<string,unknown>={result:database};setTimeout(()=>(o.onsuccess as ()=>void)());return o;}};
+  try{assert.equal(await Promise.race([keepSessionKey(await newSessionKey()).then(()=>'done'),new Promise(r=>setTimeout(()=>r('hangs'),500))]),'done');}
+  finally{delete g.indexedDB;}
+  assert.ok(await sessionProof('GET','/api/x'),'it works until the page is closed');
+});
+
+test('a query is signed the way Next hands it to a route',async()=>{
+  await keepSessionKey(await newSessionKey());
+  const proof=await sessionProof('GET','/api/x?b=2:3,4&a=two%20words&b=1');
+  const ask=(url:string)=>readProof({method:'GET',url:ORIGIN+url,headers:new Headers({'X-Session-Proof':proof!})}).ok;
+  assert.equal(ask('/api/x?b=2%3A3%2C4&b=9&a=two+words'),false,'another value');
+  assert.equal(ask('/api/x?b=2%3A3%2C4&b=1&a=two+words'),true);
+});
+
+test('a sealed cookie cannot be changed, renamed or moved to another key',()=>{
+  const now=Date.now(),value={token:'secret',until:now+1000,ends:now+2000};const cookie=sealToken('one','key-a',value);
+  assert.equal(openToken('one',cookie)?.token,'secret');
+  assert.equal(openToken('two',cookie),null);
+  assert.equal(openToken('one',cookie.replace('key-a','key-b')),null);
+  const last=cookie.at(-2)==='A'?'B':'A';
+  assert.equal(openToken('one',cookie.slice(0,-2)+last+cookie.at(-1)),null);
+  assert.equal(openToken('one',cookie,now+1000),null,'its time is over');
+  for(const wrong of [undefined,'','s1.','s1.key-a.','plain-token',`${cookie}.x`])assert.equal(openToken('one',wrong),null,String(wrong));
+});
+
+test('a wrong computer clock or a newer sign-in in another tab is put right once',async()=>{
+  await keepSessionKey(await newSessionKey());const sent:string[]=[];
+  g.fetch=async(_:string,init:RequestInit)=>{sent.push(new Headers(init.headers).get('X-Session-Proof')??'');
+    return sent.length===1?new Response('{}',{status:428,headers:{Date:new Date(Date.now()+10*60_000).toUTCString()}}):new Response('{}');};
+  // This page only knows its key from memory here, so signing again keeps it.
+  const key=await newSessionKey();
+  assert.equal((await signedFetch('/api/x',{method:'POST',body:'{}'},key)).status,200);
+  const minutes=(Number(sent[1].split('.')[1])-Number(sent[0].split('.')[1]))/60_000;
+  assert.ok(minutes>9.9&&minutes<10.1,`signed with the server's time: ${minutes}`);
+  g.fetch=async(_:string,init:RequestInit)=>{sent.push(String(new Headers(init.headers).get('X-Session-Proof')));return new Response('{}',{status:428,headers:{Date:new Date().toUTCString()}});};
+  const count=sent.length;assert.equal((await signedFetch('/api/x',{},key)).status,401,'then it counts as signed out');assert.equal(sent.length,count+2,'never a loop');
+});
+
+test('a document opens in its own tab with an address that is good once',async()=>{
+  await keepSessionKey(await newSessionKey());
+  const address=await signedAddress('/api/verification-documents?doctor_id=a&document_id=b');const url=ORIGIN+address;
+  assert.equal(readProof({method:'GET',url,headers:new Headers()}).ok,true);
+  assert.equal(readProof({method:'GET',url,headers:new Headers()}).ok,false,'opened twice');
+  const other=await signedAddress('/api/verification-documents?doctor_id=a&document_id=b');
+  assert.equal(readProof({method:'GET',url:ORIGIN+other.replace('document_id=b','document_id=c'),headers:new Headers()}).ok,false,'another document');
+});
+
+test('every request of the website is signed, and both websites share these files',()=>{
+  const source=(name:string)=>readFileSync(new URL(name,import.meta.url),'utf8').replaceAll('\r\n','\n');
+  for(const file of ['session-seal.ts','session-key.ts','open-page.ts'])assert.equal(source(`../src/lib/${file}`),source(`../../doctor-web/src/lib/${file}`),file);
+  // A plain <img> or link cannot carry the signature.
+  for(const file of ['blogs/ArticlePreview.tsx','blogs/CoverPicker.tsx','facilities/FacilityEditor.tsx','people/DoctorVerification.tsx'])assert.doesNotMatch(source(`../src/components/${file}`),/<img src=\{(saved|facilityImageUrl)|href=\{`\/api\//,file);
+});

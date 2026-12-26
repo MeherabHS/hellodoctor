@@ -17,9 +17,14 @@ const HEADER: Cell[] = [
   'Doctor retention %',
 ];
 
+/** The day in Kenya (UTC+3 all year) of a moment the server sent in UTC. */
+export const kenyaDay = (at: string | Date): string => new Date(new Date(at).getTime() + 3 * 3600_000).toISOString().slice(0, 10);
+/** A period ends at midnight, before the first moment of the next day. */
+const lastDay = (end: string): string => kenyaDay(new Date(new Date(end).getTime() - 1));
+
 type Peer = Omit<ProgrammeKpis['peer'], 'referrals_by_peer'>;
 const row = (label: string, from: string, to: string, p: Peer, d: ProgrammeKpis['doctor']): Cell[] => [
-  label, from.slice(0, 10), to.slice(0, 10),
+  label, kenyaDay(from), lastDay(to),
   p.contacts, p.sessions_held, p.missed, p.attendance_percent,
   p.patients_reached, p.referrals, p.referrals_booked, p.referrals_held, p.referrals_held_percent,
   p.retention_percent, d.booked, d.attended, d.missed,
@@ -62,4 +67,4 @@ export function programmeJson(current: ProgrammeKpis, periodLabel: string, histo
 }
 
 export const programmeFileName = (ext: string, now = new Date()) =>
-  `ghi-programme-${now.toISOString().slice(0, 10)}.${ext}`;
+  `ghi-programme-${kenyaDay(now)}.${ext}`;

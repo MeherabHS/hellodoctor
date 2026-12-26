@@ -6,7 +6,9 @@ import {useMemo,useState} from 'react';
 import {Activity,Eye,MessageSquare,Users,Video} from 'lucide-react';
 import type {PatientRecordItem} from '../../data/adminStore';
 import {buildSearchIndex,searchIndex} from '../../lib/searchIndex';
-import {Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,eatDate,type ChipTone} from '../ui/afya';
+import {patientsReport} from '../../lib/directoryPdf';
+import {Chip,EmptyState,LoadFailed,PageHead,Pagination,SearchField,StatTile,eatDate,type ChipTone} from '../ui/afya';
+import {DirectoryPdfButton} from './DirectoryPdfButton';
 
 /**
  * People & Care → Patients Directory (docs/design/admin, People & Care board,
@@ -44,7 +46,7 @@ export function initialsOf(name:string){return name.split(/\s+/).filter(Boolean)
 
 /** `topSearch` is the header's search box; it narrows the list together with
  *  the page's own search (bug audit AW-11: it used to do nothing here). */
-export function PatientsDirectory({patients,onOpen,topSearch=''}:{patients:PatientRecordItem[];onOpen:(key:string)=>void;topSearch?:string}){
+export function PatientsDirectory({patients,onOpen,topSearch='',madeBy,failed=false,onRetry}:{patients:PatientRecordItem[];onOpen:(key:string)=>void;topSearch?:string;madeBy?:string|null;failed?:boolean;onRetry?:()=>void}){
   const [search,setSearch]=useState('');const [gender,setGender]=useState('');const [ageGroup,setAgeGroup]=useState('');const [activity,setActivity]=useState<''|Activity>('');const [offset,setOffset]=useState(0);
   // Activity is judged against the time the directory was opened.
   const [now]=useState(()=>Date.now());
@@ -64,9 +66,13 @@ export function PatientsDirectory({patients,onOpen,topSearch=''}:{patients:Patie
   const active=patients.filter(p=>activityOf(p,now)==='active').length;
   const video=patients.reduce((s,p)=>s+(p.videoVisits??0),0);const chat=patients.reduce((s,p)=>s+(p.chatSessions??0),0);
   const reset=(f:()=>void)=>{f();setOffset(0);};
+  // Every listed patient, not only this page of 20; the age, never the date of birth.
+  const report=()=>patientsReport(rows.map(p=>{const state=activityOf(p,now);return {name:p.name,id:p.id,age:ageFrom(p.dateOfBirth,now),gender:genderLabel(p.gender),
+    consultations:p.consultationsCount??0,video:p.videoVisits??0,chat:p.chatSessions??0,lastVisit:eatDate(p.lastConsultAt),active:state==='active',status:ACTIVITY_CHIP[state]};}),
+    [[tr('directoryPdf.topSearch'),topSearch],[tr('common.search'),search],[tr('ui.gender'),gender&&genderLabel(gender)],[tr('ui.ageGroup'),AGE_GROUPS.find(a=>a.id===ageGroup)?.label],[tr('ui.status'),activity&&ACTIVITY_CHIP[activity].label]],ACTIVE_WINDOW_DAYS);
 
   return <div className="afya-stack">
-    <PageHead title={tr('ui.patientsDirectory')} subtitle={tr('ui4.findPatientsAndReviewTheirVisit')}/>
+    <PageHead title={tr('ui.patientsDirectory')} subtitle={tr('ui4.findPatientsAndReviewTheirVisit')} actions={<DirectoryPdfButton count={rows.length} madeBy={madeBy} report={report}/>}/>
     <div className="afya-stat-grid">
       <StatTile icon={Users} tone="green" value={patients.length} label={tr('ui.totalPatients')}/>
       <StatTile icon={Activity} tone="green" value={active} label={tr('tpl.activeLastDays', { days: ACTIVE_WINDOW_DAYS })}/>
@@ -80,6 +86,7 @@ export function PatientsDirectory({patients,onOpen,topSearch=''}:{patients:Patie
         <select className="afya-select" aria-label={tr('ui.ageGroup')} value={ageGroup} onChange={e=>reset(()=>setAgeGroup(e.target.value))}><option value="">{tr('ui.allAgeGroups')}</option>{AGE_GROUPS.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</select>
         <select className="afya-select" aria-label={tr('ui.activity')} value={activity} onChange={e=>reset(()=>setActivity(e.target.value as ''|Activity))}><option value="">{tr('ui.allStatuses')}</option>{(Object.keys(ACTIVITY_CHIP) as Activity[]).map(a=><option key={a} value={a}>{ACTIVITY_CHIP[a].label}</option>)}</select>
       </div>
+      {failed&&<LoadFailed onRetry={onRetry}>{tr('ui.patientsCouldNotBeLoaded')}</LoadFailed>}
       <div className="afya-table-wrap">
         <table className="admin-table">
           <thead><tr><th>{tr('ui.patient')}</th><th>{tr('ui.patientId')}</th><th>{tr('ui.ageGender')}</th><th>{tr('ui.consultations')}</th><th>{tr('ui.lastVisit')}</th><th>{tr('ui.status')}</th><th style={{textAlign:'right'}}>{tr('ui.actions')}</th></tr></thead>
@@ -93,7 +100,7 @@ export function PatientsDirectory({patients,onOpen,topSearch=''}:{patients:Patie
             <td style={{textAlign:'right'}}><button type="button" className="afya-icon-btn" aria-label={tr('tpl.viewRecordOf', { name: p.name })} onClick={e=>{e.stopPropagation();onOpen(p.key);}}><Eye size={17}/></button></td>
           </tr>;})}</tbody>
         </table>
-        {!page.length&&<EmptyState title={patients.length?tr('ui2.noPatientsMatchTheseFilters'):tr('ui2.noPatientsYet')}>{patients.length?tr('ui2.tryAnotherSearchOrFilter'):tr('ui2.patientsAppearHereOnceTheyRegister')}</EmptyState>}
+        {!page.length&&!(failed&&!patients.length)&&<EmptyState title={patients.length?tr('ui2.noPatientsMatchTheseFilters'):tr('ui2.noPatientsYet')}>{patients.length?tr('ui2.tryAnotherSearchOrFilter'):tr('ui2.patientsAppearHereOnceTheyRegister')}</EmptyState>}
       </div>
       <Pagination offset={start} pageSize={PAGE} total={rows.length} onChange={setOffset}/>
     </section>

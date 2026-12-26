@@ -185,7 +185,10 @@ export class AgoraCallSession {
       const diagnostic = callFailureDiagnostic(stage, error);
       // Sanitized: stage + short code only. Visible in the console and the UI.
       console.warn('[doctor-web:call]', diagnostic);
-      if (stage === 'client_join' && this.client) { try { await this.client.leave(); } catch { /* best-effort */ } }
+      // Also when joining itself worked and the microphone or publishing failed:
+      // the doctor would stay in the patient's channel until the next try.
+      if (this.client) { try { await this.client.leave(); } catch { /* best-effort */ } }
+      if (this.remoteUser) { this.remoteUser = null; this.handlers.onRemoteUserChange(false); }
       this.handlers.onPhaseChange('failed');
       this.handlers.onError(describeCallFailure(stage, error, this.opensAt));
       this.handlers.onDiagnostic?.(diagnostic);

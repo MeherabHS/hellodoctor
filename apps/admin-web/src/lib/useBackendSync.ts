@@ -127,6 +127,10 @@ export interface ModalitySplit {
 
 // ─── Main Hook ──────────────────────────────────────────────────────────────
 
+/** The lists whose pages say so when they could not be loaded. */
+export type SyncedList = 'doctors' | 'patients' | 'grievances' | 'verification';
+export type LoadState = 'loading' | 'ready' | 'failed';
+
 interface BackendSyncCallbacks {
   onDoctorsUpdate: (merge: Record<string, DoctorHistoryItem>) => void;
   onPatientsUpdate: (merge: Record<string, PatientRecordItem>) => void;
@@ -138,9 +142,12 @@ interface BackendSyncCallbacks {
   onVerificationQueueUpdate: (doctors: PendingDoctorVerification[]) => void;
   onModalitySplitUpdate: (split: ModalitySplit) => void;
   onComplianceAlertsUpdate: (alerts: ComplianceAlert[]) => void;
+  onListState: (list: SyncedList, failed: boolean) => void;
+  /** The full record of the opened doctor or patient. */
+  onRecordState: (record: 'doctor' | 'patient', state: LoadState) => void;
 }
 
-export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctors',selectedDoctor:string|null=null,selectedPatient:string|null=null) {
+export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctors',selectedDoctor:string|null=null,selectedPatient:string|null=null,recordAttempt=0) {
  const cbRef=useRef(callbacks);
  useEffect(()=>{cbRef.current=callbacks;},[callbacks]);
  const epoch=useRef(0),pending=useRef<Promise<boolean>|null>(null),roundFailed=useRef(false);
@@ -157,18 +164,22 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
   const apply=(job:()=>Promise<void>)=>job().catch(()=>{ failed=true; roundFailed.current=true; /* Keep the last successful snapshot; protected actions still reauthorize. */ });
   const current=()=>version===epoch.current;
   const jobs:Array<()=>Promise<void>>=[];
+  const list=(name:SyncedList,job:()=>Promise<void>)=>jobs.push(async()=>{
+   try{await job();if(current())cbRef.current.onListState(name,false);}
+   catch(e){if(current())cbRef.current.onListState(name,true);throw e;}
+  });
   if(['doctors','command'].includes(activePage))jobs.push(async()=>{
    const overview=await getAdminOverview();if(!current())return;
    cbRef.current.onOverviewUpdate(overview);
    if(overview.modality_split)cbRef.current.onModalitySplitUpdate({videoCount:overview.modality_split.videoCount,chatCount:overview.modality_split.chatCount});
   });
-  if(activePage==='doctors')jobs.push(async()=>{
+  if(activePage==='doctors')list('doctors',async()=>{
    const rows=await getAdminDoctors();if(!current())return;
    rawDoctors.current=Object.fromEntries(rows.map(row=>[row.id,row]));
-   doctors.current=Object.fromEntries(rows.map((row,index)=>{const mapped=backendDocToStoreItem(rawDoctors.current[row.id],index);return [row.id,{...mapped,encounters:doctors.current[row.id]?.encounters??mapped.encounters}];}));
+   doctors.current=Object.fromEntries(rows.map((row,index)=>{const mapped=backendDocToStoreItem(rawDoctors.current[row.id],index);const previous=doctors.current[row.id];return [row.id,{...mapped,encounters:previous?.encounters??mapped.encounters,dateOfBirth:previous?.dateOfBirth}];}));
    cbRef.current.onDoctorsUpdate(doctors.current);
   });
-  if(activePage==='patients')jobs.push(async()=>{
+  if(activePage==='patients')list('patients',async()=>{
    const rows=await getAdminPatients();if(!current())return;
    rawPatients.current=Object.fromEntries(rows.map(row=>[row.id,row]));
    patients.current=Object.fromEntries(rows.map((row,index)=>{const mapped=backendPatientToStoreItem(row,index);const previous=patients.current[row.id];return [row.id,{...mapped,encounters:previous?.encounters??mapped.encounters,visits:previous?.visits?.length?previous.visits:mapped.visits,vaultRecords:previous?.vaultRecords??mapped.vaultRecords}];}));
@@ -186,13 +197,13 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
   // Unconditional, same reasoning: the sidebar's grievance and Operations
   // badges are on every page (bug audit AW-8: they stayed empty until the
   // Grievances page was opened).
-  jobs.push(async()=>{const rows=await getAdminGrievances();if(current())cbRef.current.onGrievancesUpdate(rows.map(backendGrievanceToStoreItem));});
+  list('grievances',async()=>{const rows=await getAdminGrievances();if(current())cbRef.current.onGrievancesUpdate(rows.map(backendGrievanceToStoreItem));});
   if(activePage==='command')jobs.push(async()=>{const result=await getCommandTelemetry();if(current())cbRef.current.onCommandTelemetryUpdate(result);});
   // Unconditional, same reasoning as the system-errors job above: the
   // sidebar nav badge and the header notification bell both need the real
   // pending-verification count on every page, not only while the admin has
   // the Verification tab itself open.
-  jobs.push(async()=>{const result=await getPendingDoctorVerifications();if(current())cbRef.current.onVerificationQueueUpdate(result);});
+  list('verification',async()=>{const result=await getPendingDoctorVerifications();if(current())cbRef.current.onVerificationQueueUpdate(result);});
   if(activePage==='compliance')jobs.push(async()=>{const result=await getComplianceAlerts();if(current())cbRef.current.onComplianceAlertsUpdate(result);});
   const work=Promise.all(jobs.map(apply)).then(()=>!failed).finally(()=>{if(pending.current===work)pending.current=null;});
   pending.current=work;return work;
@@ -207,15 +218,21 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
   return()=>{activeEpoch.current++;stop();};
  },[fetchPage]);
  useEffect(()=>{
-  if(!selectedDoctor)return;let active=true;
-  getDoctorDossier(selectedDoctor).then(dossier=>{if(!active)return;const mapped=backendDocToStoreItem({...rawDoctors.current[selectedDoctor],...dossier},0);doctors.current={...doctors.current,[selectedDoctor]:mapped};cbRef.current.onDoctorsUpdate(doctors.current);}).catch(()=>{});
-  return()=>{active=false;};
- },[selectedDoctor]);
+  if(!selectedDoctor)return;let active=true;cbRef.current.onRecordState('doctor','loading');
+  getDoctorDossier(selectedDoctor).then(dossier=>{if(!active)return;const mapped=backendDocToStoreItem({...rawDoctors.current[selectedDoctor],...dossier,date_of_birth:dossier.date_of_birth??null},0);doctors.current={...doctors.current,[selectedDoctor]:mapped};cbRef.current.onDoctorsUpdate(doctors.current);cbRef.current.onRecordState('doctor','ready');}).catch(()=>{if(active)cbRef.current.onRecordState('doctor','failed');});
+  return()=>{
+   active=false;
+   // The date of birth is kept only while the record is open (it may since have been erased).
+   const closed=doctors.current[selectedDoctor];
+   if(closed?.dateOfBirth===undefined)return;
+   doctors.current={...doctors.current,[selectedDoctor]:{...closed,dateOfBirth:undefined}};cbRef.current.onDoctorsUpdate(doctors.current);
+  };
+ },[selectedDoctor,recordAttempt]);
  useEffect(()=>{
-  if(!selectedPatient)return;let active=true;
-  getPatientDossier(selectedPatient).then(dossier=>{if(!active)return;const mapped=backendPatientToStoreItem({...rawPatients.current[selectedPatient],...(dossier.patient||{}),encounters:dossier.encounters||[],vault_records:dossier.vault_records||[]},0);patients.current={...patients.current,[selectedPatient]:mapped};cbRef.current.onPatientsUpdate(patients.current);}).catch(()=>{});
+  if(!selectedPatient)return;let active=true;cbRef.current.onRecordState('patient','loading');
+  getPatientDossier(selectedPatient).then(dossier=>{if(!active)return;const mapped=backendPatientToStoreItem({...rawPatients.current[selectedPatient],...(dossier.patient||{}),encounters:dossier.encounters||[],vault_records:dossier.vault_records||[]},0);patients.current={...patients.current,[selectedPatient]:mapped};cbRef.current.onPatientsUpdate(patients.current);cbRef.current.onRecordState('patient','ready');}).catch(()=>{if(active)cbRef.current.onRecordState('patient','failed');});
   return()=>{active=false;};
- },[selectedPatient]);
+ },[selectedPatient,recordAttempt]);
  // Actions and the Refresh buttons use this: never a round that started earlier.
  return useCallback(()=>refreshAfterInFlight(pending.current,fetchPage),[fetchPage]);
 }

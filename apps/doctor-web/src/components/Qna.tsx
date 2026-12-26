@@ -4,6 +4,7 @@
 import { useRef, useState } from 'react';
 import { api, errorText, post, useResource } from '../lib/client';
 import { Profile, Question } from '../lib/contracts';
+import { hasMoreRows, withNextPage } from '../lib/paging';
 import { Avatar, Badge, Confirm, PageHeader, State, Stat } from './Common';
 import { Icon } from './Icons';
 import { date, time } from './Queue';
@@ -22,18 +23,18 @@ function withPreset(answer: string, preset: string) {
 
 export function Qna({ profile, onChanged }: { profile: Profile; onChanged: () => void }) {
   const questions = useResource<Question[]>('doctor/qna/questions?status=ALL&limit=100&offset=0');
-  const [filter, setFilter] = useState<Filter>('open'); const [search, setSearch] = useState(''); const [paging, setPaging] = useState(false); const [pageError, setPageError] = useState(''); const [hasMore, setHasMore] = useState(true);
+  const [filter, setFilter] = useState<Filter>('open'); const [search, setSearch] = useState(''); const [paging, setPaging] = useState(false); const [pageError, setPageError] = useState(''); const [end, setEnd] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Kept per question: opening another one used to throw the typing away.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const all = questions.data ?? [], open = all.filter(q => q.status === 'OPEN'), answered = all.filter(q => q.status === 'ANSWERED');
   const term = search.trim().toLowerCase();
   const filtered = all.filter(q => (filter === 'all' || q.status === (filter === 'open' ? 'OPEN' : 'ANSWERED')) && (!term || `${q.question_text} ${q.category ?? ''} ${q.answer_text ?? ''}`.toLowerCase().includes(term)));
-  async function more() { if (paging) return; setPaging(true); try { const page = await api<Question[]>(`doctor/qna/questions?status=ALL&limit=100&offset=${all.length}`); questions.setData([...all, ...page]); setHasMore(page.length === 100); } catch (e) { setPageError(errorText(e)); } finally { setPaging(false); } }
+  async function more() { if (paging) return; setPaging(true); try { const page = await api<Question[]>(`doctor/qna/questions?status=ALL&limit=100&offset=${all.length}`); const rows = withNextPage(all, page); questions.setData(rows); setEnd(page.length < 100 ? rows.length : null); } catch (e) { setPageError(errorText(e)); } finally { setPaging(false); } }
   const selected = all.find(q => q.id === selectedId) ?? null;
-  const partial = hasMore && all.length >= 100;
+  const partial = hasMoreRows(all.length, end);
   const n = (value: number) => questions.data ? `${value}${partial ? '+' : ''}` : '—';
-  const refresh = () => { void questions.refresh(); onChanged(); };
+  const refresh = () => { setEnd(null); void questions.refresh(); onChanged(); };
   return <>
     <PageHeader title="Free health Q&A" subtitle="Answer anonymous questions from the community. Answers are published publicly under your name.">
       <Badge tone="green"><Icon name="shield" size={13}/>KMPDC {profile.license_number.replace(/^KMPDC\s*/i, '')}</Badge>
@@ -50,7 +51,7 @@ export function Qna({ profile, onChanged }: { profile: Profile; onChanged: () =>
           <div className="am-tabs" aria-label="Question filter">{([['open', 'Awaiting answer', open.length], ['answered', 'Answered', answered.length], ['all', 'All', all.length]] as [Filter, string, number][]).map(([value, label, count]) => <button key={value} className="am-tab" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}<span className="am-tab-count">{count}</span></button>)}</div>
           <label className="am-search" style={{ width: 300, maxWidth: '100%' }}><Icon name="search" size={16}/><span className="am-sr">Search questions</span><input value={search} placeholder="Search, e.g. fever, PrEP, pregnancy" onChange={e => setSearch(e.target.value)}/></label>
         </div>
-        <State loading={questions.loading && !questions.data} error={questions.error || pageError} retry={() => void questions.refresh()} empty={questions.data && !filtered.length ? (filter === 'open' && !term ? 'No open questions right now' : 'No matching questions') : undefined} icon="help" hint={filter === 'open' && !term ? 'Thank you. Every question has been answered.' : undefined}/>
+        <State loading={questions.loading && !questions.data} error={questions.error || pageError} retry={() => { setPageError(''); refresh(); }} empty={questions.data && !filtered.length ? (filter === 'open' && !term ? 'No open questions right now' : 'No matching questions') : undefined} icon="help" hint={filter === 'open' && !term ? 'Thank you. Every question has been answered.' : undefined}/>
         <div>{filtered.map(q => <article key={q.id} className="am-question" data-question-id={q.id} style={{ cursor: 'pointer', background: selectedId === q.id ? 'var(--am-green-mist)' : undefined }} onClick={() => setSelectedId(q.id)}>
           <div className="am-row between"><div className="am-row" style={{ gap: 8 }}><Badge tone="teal">{q.category ?? 'General health'}</Badge>{q.status === 'ANSWERED' ? <Badge tone="green" dot>Answered</Badge> : <Badge tone="amber" dot>Awaiting answer</Badge>}</div><span className="am-faint">Anonymous · {date(q.created_at)}</span></div>
           <h3>{q.question_text}</h3>

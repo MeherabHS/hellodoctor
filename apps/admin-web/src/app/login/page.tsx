@@ -5,6 +5,7 @@
 import { tr, LanguageSwitch, useT } from '@/lib/i18n';
 import { authErrorMessage } from '@/lib/i18n/apiErrors';
 import { clearAdminRuntime } from '@/lib/api';
+import { keepSessionKey, newSessionKey, signedFetch } from '@/lib/session-key';
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { BotChallenge } from '@/components/BotChallenge';
@@ -64,17 +65,20 @@ export default function AdminLoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      const res = await fetch('/api/login/verify', {
+      // This session will only work with this browser's new key.
+      const key = await newSessionKey();
+      const res = await signedFetch('/api/login/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ session_token: sessionToken, otp_code: otpCode }),
-      });
+      }, key);
       const json = await res.json();
       if (!res.ok || !json.success) {
         setError(authErrorMessage(res.status, json.error, tr('ui2.invalidOrExpiredVerificationCode')));
         setSubmitting(false);
         return;
       }
+      await keepSessionKey(key);
       clearAdminRuntime();
       router.push('/');
       router.refresh();

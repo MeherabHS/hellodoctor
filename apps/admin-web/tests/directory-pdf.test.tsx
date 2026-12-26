@@ -1,0 +1,275 @@
+import {tabInside} from '../src/lib/tabInside';
+import React from 'react';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {act,create,type ReactTestRenderer} from 'react-test-renderer';
+import {DirectoryPdfButton} from '../src/components/people/DirectoryPdfButton';
+import {PatientsDirectory} from '../src/components/people/PatientsDirectory';
+import {PeerDirectory} from '../src/components/people/PeerDirectory';
+import {ActivityLogPage} from '../src/components/team/ActivityLogPage';
+import type {PatientRecordItem} from '../src/data/adminStore';
+import {backendDocToStoreItem} from '../src/lib/adminProjection';
+import {clearSoftReads} from '../src/lib/api';
+import {buildDirectoryPdf,directoryFileName,doctorsReport,patientsReport,peersReport,type PeerReportRow} from '../src/lib/directoryPdf';
+import {setCurrentLocale} from '../src/lib/i18n/core';
+import {registerStepUpPrompt,setStepUpExpiry,clearStepUpExpiry} from '../src/lib/stepUp.mjs';
+import {allText,readPdf,type ReadPdf} from './pdf-reader';
+
+const PASSWORD='Correct horse 9!';
+type Node=string|{children:Node[]};
+const words=(n:Node):string=>typeof n==='string'?n:n.children.map(words).join('');
+const text=(v:ReactTestRenderer)=>words(v.root as unknown as Node);
+const buttons=(v:ReactTestRenderer,label:string)=>v.root.findAllByType('button').filter(b=>words(b as unknown as Node).trim()===label);
+const field=(v:ReactTestRenderer)=>v.root.findAllByProps({type:'password'}).filter(n=>n.type==='input')[0];
+const answer=(status:number,body:unknown)=>new Response(JSON.stringify(body),{status});
+const recorded=()=>answer(200,{success:true,data:{recorded:true}});
+
+/** A stand-in browser: keeps what would be saved, and every request. */
+function browser(reply:()=>Response|Promise<Response>,reads:(url:string)=>unknown=()=>[]){
+  const saved:{name:string;blob:Blob}[]=[];const posts:{url:string;body:Record<string,unknown>}[]=[];
+  const before={fetch:globalThis.fetch,document:(globalThis as Record<string,unknown>).document,make:URL.createObjectURL,drop:URL.revokeObjectURL};
+  let blob:Blob|null=null;
+  URL.createObjectURL=b=>{blob=b as Blob;return 'blob:test';};URL.revokeObjectURL=()=>{};
+  (globalThis as Record<string,unknown>).document={visibilityState:'visible',createElement:()=>({href:'',download:'',click(){saved.push({name:this.download,blob:blob!});},remove(){}}),body:{appendChild(){}}};
+  globalThis.fetch=async(url,init)=>{
+    if(init?.method!=='POST')return answer(200,{success:true,data:reads(String(url))});
+    posts.push({url:String(url),body:JSON.parse(String(init.body))});return reply();
+  };
+  return {saved,posts,pdf:async(i=0):Promise<ReadPdf>=>readPdf(new Uint8Array(await saved[i].blob.arrayBuffer())),
+    restore(){globalThis.fetch=before.fetch;URL.createObjectURL=before.make;URL.revokeObjectURL=before.drop;if(before.document===undefined)delete (globalThis as Record<string,unknown>).document;else (globalThis as Record<string,unknown>).document=before.document;}};
+}
+async function render(node:React.ReactElement){let v:ReactTestRenderer|undefined;await act(async()=>{v=create(node);});return v!;}
+const openDialog=(v:ReactTestRenderer)=>act(async()=>{buttons(v,'Download PDF')[0].props.onClick();});
+const type=(v:ReactTestRenderer,value:string)=>act(async()=>{field(v).props.onChange({target:{value}});});
+const send=(v:ReactTestRenderer)=>act(async()=>{await v.root.findByType('form').props.onSubmit({preventDefault(){}});});
+async function download(v:ReactTestRenderer,password=PASSWORD){await openDialog(v);await type(v,password);await send(v);}
+
+const DAY=86_400_000;
+const patient=(n:number,extra:Record<string,unknown>={})=>({key:`k${n}`,backendId:`0b1c2d3e-0000-4000-8000-0000000000${String(n).padStart(2,'0')}`,id:`#PT-000${String(n).padStart(2,'0')}`,name:`Person ${String(n).padStart(2,'0')}`,
+  chatActive:false,avatar:'',bgColor:'',meta:'1999-03-14 • FEMALE • +254711999888',cohort:'Blood O-SECRET',labs:'7 documents in vault',category:'SECRET category',dateOfBirth:'1999-03-14',gender:n%2?'FEMALE':'MALE',consultationsCount:n+2,videoVisits:n,chatSessions:2,
+  registeredAt:'2026-11-01T08:00:00Z',lastConsultAt:new Date(Date.now()-n*DAY).toISOString(),condition:'SECRET hypertension',reason:'SECRET reason',notes:'SECRET note',
+  visits:[{appointmentId:'a',appointmentNumber:'AP-SECRET',doctor:'Dr SECRET',modality:'VIDEO',status:'COMPLETED',outcome:'COMPLETED_WITH_RX',createdAt:null}],vaultRecords:[{id:'v'}],encounters:[{diag:'SECRET diagnosis'}],...extra}) as unknown as PatientRecordItem;
+const patients=Array.from({length:60},(_,i)=>patient(i+1));
+const FORBIDDEN=/SECRET|1999|03-14|Mar 14|254711999888|COMPLETED_WITH_RX|hypertension|vault/i;
+
+test('patients: every matching person in the page\'s order, with the filters, and nothing clinical',async()=>{
+  const b=browser(recorded);const shuffled=[...patients].reverse();const v=await render(<PatientsDirectory patients={shuffled} onOpen={()=>{}} topSearch="person"/>);
+  try{
+    await act(async()=>{v.root.findByProps({'aria-label':'Gender'}).props.onChange({target:{value:'FEMALE'}});});
+    await openDialog(v);
+    assert.ok(text(v).includes('Patients Directory, 30 people')&&text(v).includes('Search (top bar): person; Gender: Female'));
+    assert.equal(b.posts.length,0,'nothing is sent before the password');
+    await type(v,PASSWORD);await send(v);
+    assert.deepEqual(b.posts,[{url:'/api/proxy/admin/audit/exports',body:{directory:'PATIENTS',rows:30,current_password:PASSWORD}}]);
+    assert.match(b.saved[0].name,/^afyamkononi-patients-directory-\d{4}-\d\d-\d\d\.pdf$/);assert.equal(b.saved[0].blob.type,'application/pdf');
+    const pdf=await b.pdf();const all=allText(pdf);
+    // Newest visit first, as on the page: persons 1, 3, 5 ... 59.
+    assert.deepEqual(all.match(/Person \d\d/g),Array.from({length:30},(_,i)=>`Person ${String(i*2+1).padStart(2,'0')}`));
+    assert.ok(all.includes('Search (top bar): person; Gender: Female')&&!all.includes('All patients'));
+    // The totals describe the 30 listed people, not all 60.
+    const first=pdf.pages[0].map(t=>t.text);
+    assert.equal(first[first.indexOf('Total patients')-1],'30');assert.equal(first[first.indexOf('Video consultations')-1],'900');assert.equal(first[first.indexOf('Chat consultations')-1],'60');
+    assert.equal(first[first.indexOf('Active (last 30 days)')-1],'15');
+    for(const shown of ['#PT-00001','Female','No recent visit'])assert.ok(all.includes(shown),shown);
+    assert.ok(!FORBIDDEN.test(all),FORBIDDEN.exec(all)?.[0]);assert.ok(!pdf.raw.includes(PASSWORD));
+    assert.ok(!v.root.findAllByProps({role:'dialog'}).length,'the dialog closes');
+  }finally{await act(async()=>v.unmount());b.restore();}
+});
+
+test('peers: the listed Peer Navigators with their search and status, and no notes, topics or birth dates',async()=>{
+  clearSoftReads();
+  const peer=(n:number)=>({id:`p${n}`,full_name:`Peer ${String(n).padStart(2,'0')}`,email:`peer${n}@example.test`,phone_number:'+254700000001',county:n%2?'Kisumu':'Nairobi',organization:n===1?null:'Youth Centre',approval_status:n%4===1?'APPROVED':'SUSPENDED',approval_note:'SECRET note',
+    reviewed_at:null,created_at:'2026-11-01T08:00:00Z',date_of_birth:'1999-03-14',topic:'SECRET topic',patients_supported:2,sessions_completed:3,chat_sessions:2,call_sessions:1,messages:9,last_session_at:`2026-11-${String(30-Math.floor(n/4)).padStart(2,'0')}T07:00:00Z`});
+  const b=browser(recorded,url=>url.includes('peer-directory')?Array.from({length:99},(_,i)=>peer(i+1)):[]);const v=await render(<PeerDirectory/>);
+  try{
+    await act(async()=>{v.root.findByProps({'aria-label':'Status'}).props.onChange({target:{value:'APPROVED'}});});
+    await act(async()=>{v.root.findByProps({type:'search'}).props.onChange({target:{value:'Kisumu'}});});
+    await download(v);
+    assert.deepEqual(b.posts.map(p=>p.body),[{directory:'PEER_NAVIGATORS',rows:25,current_password:PASSWORD}]);
+    assert.match(b.saved[0].name,/^afyamkononi-peer-navigators-directory-/);
+    const all=allText(await b.pdf());
+    assert.ok(all.includes('Search: Kisumu; Status: Approved'));
+    assert.deepEqual(all.match(/Peer \d\d/g),Array.from({length:25},(_,i)=>`Peer ${String(i*4+1).padStart(2,'0')}`));
+    assert.ok(all.includes('peer97@example.test')||all.includes('peer97@'));assert.ok(!all.includes('Suspended')&&!all.includes('Nairobi '));
+    assert.ok(!FORBIDDEN.test(all),FORBIDDEN.exec(all)?.[0]);
+  }finally{await act(async()=>v.unmount());b.restore();}
+});
+
+test('doctors: the listed facts from the server\'s own row, never the home address, birth date or outcomes',async()=>{
+  const row=(n:number)=>({id:`d${n}`,full_name:`Dr. ${n===1?"Ng'ang'a (Jr) \\ José":`Doctor ${n}`}`,license_number:`KMPDC/${1000+n}`,license_authority:'KMPDC',primary_specialty:'Internal Medicine',experience_years:n,current_hospital:'Coast General Hospital',residential_address:'SECRET home, Plot 7',
+    verified_phone:'+254722000111',email:'doctor@example.test',qualifications:['SECRET degree'],is_on_duty:n%2===1,professional_verification_status:['VERIFIED','PENDING','REJECTED'][n%3],video_count:4,chat_count:5,date_of_birth:'1999-03-14',
+    encounters:[{created_at:'2026-01-01T00:00:00Z',patient_name:'SECRET patient',modality:'VIDEO',clinical_outcome:'SECRET outcome'}]});
+  const doctors=Array.from({length:45},(_,i)=>backendDocToStoreItem(row(i+1),i));
+  const b=browser(recorded);const v=await render(<DirectoryPdfButton count={doctors.length} madeBy="admin@example.test" report={()=>doctorsReport(doctors,[['Search','']])}/>);
+  try{
+    await download(v);
+    assert.deepEqual(b.posts.map(p=>p.body),[{directory:'DOCTORS',rows:45,current_password:PASSWORD}]);
+    const pdf=await b.pdf();const all=allText(pdf);
+    for(const shown of ['Doctors Directory','All doctors','Made by admin@example.test',"Dr. Ng'ang'a (Jr) \\ José",'KMPDC/1001','Internal Medicine','Coast General Hospital','1 year','45 years','+254722000111','Verified','Pending review','Rejected','Yes','No'])assert.ok(all.includes(shown),shown);
+    assert.equal(all.match(/KMPDC\/\d{4}/g)!.length,45);
+    assert.ok(!FORBIDDEN.test(all)&&!all.includes('Plot'),FORBIDDEN.exec(all)?.[0]);
+  }finally{await act(async()=>v.unmount());b.restore();}
+});
+
+const peerRow=(n:number,name=`Peer ${n}`):PeerReportRow=>({name,county:'Kisumu',organisation:'Lakeside Peer Support Network of Western Kenya',phone:'+254700000001',email:'someone.with.a.long.name@example.test',patients:1,completed:3,chat:2,call:1,lastSession:'Dec 26, 2026',approved:true,status:{label:'Approved',tone:'success'}});
+const at=new Date('2026-12-26T21:30:00Z');
+
+test('several pages: the header row and "Page x of y" on each, and no row is split or leaves the page',()=>{
+  const rows=Array.from({length:60},(_,i)=>peerRow(i+1,i===20?'A very long name '.repeat(12).trim():`Peer ${i+1}`));
+  const pdf=readPdf(buildDirectoryPdf(peersReport(rows,[]),{at}));
+  assert.ok(pdf.count>=5);let listed=0;
+  pdf.pages.forEach((page,i)=>{
+    const has=(t:string)=>page.some(p=>p.text===t);
+    for(const head of ['Peer Navigator','County','Organisation','Email','Status'])assert.equal(page.filter(p=>p.text===head&&p.font==='bold'&&p.size===8).length,1,`${head} on page ${i+1}`);
+    assert.ok(has(`Page ${i+1} of ${pdf.count}`)&&has('Confidential. Contains personal information.'),`footer on page ${i+1}`);
+    assert.ok(page.every(p=>p.x>=29.9&&p.x<812&&p.y>15&&p.y<580),'inside the page');
+    const table=page.filter(p=>p.size===9&&p.y<540);
+    assert.ok(table.every(p=>p.y>42),'the rows end above the footer');
+    // One county and one status per row, side by side: a split row would leave them on different pages.
+    const counties=page.filter(p=>p.text==='Kisumu'),states=page.filter(p=>p.text==='Approved');
+    assert.deepEqual(counties.map(p=>p.y),states.map(p=>p.y));listed+=counties.length;
+  });
+  assert.equal(listed,60);
+  assert.equal(allText(pdf).match(/A very/g)!.length,12,'a long name is wrapped, not cut');
+  assert.ok(allText(pdf).includes('27 December 2026')&&allText(pdf).includes('00:30'),'Kenya time');
+  assert.equal(directoryFileName('PEER_NAVIGATORS',at),'afyamkononi-peer-navigators-directory-2026-12-27.pdf','Kenya date');
+  assert.equal(directoryFileName('DOCTORS',new Date('2026-12-26T11:00:00Z')),'afyamkononi-doctors-directory-2026-12-26.pdf');
+});
+
+test('an empty list cannot be downloaded',async()=>{
+  const b=browser(recorded);const v=await render(<PatientsDirectory patients={patients} onOpen={()=>{}} topSearch="nobody has this name"/>);
+  try{
+    const button=buttons(v,'Download PDF')[0];assert.equal(button.props.disabled,true);
+    await act(async()=>{button.props.onClick();});
+    assert.equal(v.root.findAllByProps({role:'dialog'}).length,0);assert.equal(b.posts.length,0);
+  }finally{await act(async()=>v.unmount());b.restore();}
+});
+
+const button=(count=1)=><DirectoryPdfButton count={count} report={()=>peersReport([peerRow(1)],[])}/>;
+
+test('no file on a wrong password, 429, a server error, an unconfirmed answer or no network',async()=>{
+  let reply:()=>Response|Promise<Response>=recorded;const b=browser(()=>reply());const v=await render(button());
+  const cases:[()=>Response|Promise<Response>,string][]=[
+    [()=>answer(403,{success:false,error:{code:'FORBIDDEN',message:'Wrong password.'}}),'That password is not correct.'],
+    [()=>answer(429,{success:false,error:{code:'RATE_LIMIT_EXCEEDED',message:'x'}}),'Too many wrong passwords. Try again in 15 minutes.'],
+    [()=>answer(500,{success:false,error:{code:'INTERNAL_SERVER_ERROR',message:'x'}}),'The download could not be recorded, so no file was made. Try again.'],
+    [()=>answer(200,{success:true,data:{recorded:false}}),'The download could not be recorded, so no file was made. Try again.'],
+    [()=>{throw new TypeError('Failed to fetch');},'The download could not be recorded, so no file was made. Try again.'],
+  ];
+  try{
+    await openDialog(v);
+    for(const [next,message] of cases){
+      reply=next;await type(v,'wrong one');await send(v);
+      assert.equal(b.saved.length,0,message);
+      assert.equal(words(v.root.findByProps({role:'alert'}) as unknown as Node),message);
+      assert.equal(field(v).props.value,'','the field is cleared and the dialog stays');
+    }
+    assert.equal(b.posts.length,cases.length,'never repeated on its own');
+    reply=recorded;await type(v,PASSWORD);await send(v);
+    assert.equal(b.saved.length,1,'the right password then works');
+  }finally{await act(async()=>v.unmount());b.restore();}
+});
+
+test('Cancel and Escape send nothing and forget the password',async()=>{
+  const b=browser(recorded);const v=await render(button());
+  try{
+    await openDialog(v);await type(v,PASSWORD);await act(async()=>{buttons(v,'Cancel')[0].props.onClick();});
+    assert.equal(v.root.findAllByProps({role:'dialog'}).length,0);
+    await openDialog(v);assert.equal(field(v).props.value,'');await type(v,PASSWORD);
+    await act(async()=>{v.root.findByProps({className:'admin-modal-backdrop'}).props.onKeyDown({key:'Escape'});});
+    assert.equal(v.root.findAllByProps({role:'dialog'}).length,0);
+    await openDialog(v);await send(v);
+    assert.equal(b.posts.length,0,'nothing is sent without a password');assert.equal(b.saved.length,0);
+  }finally{await act(async()=>v.unmount());b.restore();}
+});
+
+test('every download asks for the password again, whatever was unlocked before',async()=>{
+  let prompts=0;const stop=registerStepUpPrompt(()=>{prompts++;return Promise.resolve(true);});setStepUpExpiry(120);
+  let reply=recorded;const b=browser(()=>reply());const v=await render(button());
+  try{
+    await download(v);
+    await openDialog(v);
+    assert.equal(field(v).props.value,'','asked again, empty');assert.equal(field(v).props.autoComplete,'current-password');assert.equal(field(v).props.maxLength,128);
+    await type(v,'Second typing 2!');await send(v);
+    assert.deepEqual(b.posts.map(p=>p.body.current_password),[PASSWORD,'Second typing 2!']);
+    assert.ok(b.posts.every(p=>!p.url.includes('?')&&!p.url.includes('Correct')));
+    assert.equal(b.saved.length,2);
+    // With a window the shared request helper would open its own dialog on this answer.
+    reply=()=>answer(403,{success:false,error:{code:'REAUTH_REQUIRED',message:'x'}});
+    (globalThis as Record<string,unknown>).window={};
+    try{await download(v);}finally{delete (globalThis as Record<string,unknown>).window;}
+    assert.equal(b.saved.length,2);assert.equal(prompts,0,'the 2-minute dialog is never used here');
+  }finally{await act(async()=>v.unmount());b.restore();stop();clearStepUpExpiry();}
+});
+
+test('a double press sends one request and makes one file; the window is busy meanwhile',async()=>{
+  // Every waiting request is answered, even when the test fails: one left open would block the later tests.
+  const waiting:((r:Response)=>void)[]=[];const b=browser(()=>new Promise<Response>(r=>{waiting.push(r);}));const answerNow=()=>waiting.splice(0).forEach(r=>r(recorded()));
+  const v=await render(button());
+  try{
+    await openDialog(v);await type(v,PASSWORD);
+    const submit=v.root.findByType('form').props.onSubmit;
+    let sent:Promise<unknown>=Promise.resolve();
+    await act(async()=>{sent=Promise.all([submit({preventDefault(){}}),submit({preventDefault(){}})]);await new Promise(r=>setTimeout(r,20));});
+    assert.equal(b.posts.length,1);assert.equal(b.saved.length,0,'no file before the server has answered');
+    assert.equal(buttons(v,'Preparing PDF…').length,1);assert.ok(buttons(v,'Preparing PDF…')[0].props.disabled&&buttons(v,'Cancel')[0].props.disabled);
+    await act(async()=>{v.root.findByProps({className:'admin-modal-backdrop'}).props.onKeyDown({key:'Escape'});buttons(v,'Download PDF')[0].props.onClick();});
+    assert.equal(v.root.findAllByProps({role:'dialog'}).length,1,'it neither closes nor opens twice');
+    await act(async()=>{answerNow();await sent;});
+    assert.equal(b.posts.length,1);assert.equal(b.saved.length,1);
+  }finally{answerNow();await act(async()=>v.unmount());b.restore();}
+});
+
+test('the file holds the people from when the dialog was opened',async()=>{
+  const b=browser(recorded);const v=await render(<PatientsDirectory patients={[patient(1),patient(2)]} onOpen={()=>{}}/>);
+  try{
+    await openDialog(v);
+    await act(async()=>{v.update(<PatientsDirectory patients={[patient(8)]} onOpen={()=>{}}/>);});
+    assert.ok(text(v).includes('Patients Directory, 2 people'));
+    await type(v,PASSWORD);await send(v);
+    assert.equal(b.posts[0].body.rows,2);assert.deepEqual(allText(await b.pdf()).match(/Person \d\d/g),['Person 01','Person 02']);
+  }finally{await act(async()=>v.unmount());b.restore();}
+});
+
+test('in Kiswahili the file and the dialog are in Kiswahili',async()=>{
+  setCurrentLocale('sw');const b=browser(recorded);const v=await render(<PatientsDirectory patients={[patient(1)]} onOpen={()=>{}}/>);
+  try{
+    await act(async()=>{buttons(v,'Pakua PDF')[0].props.onClick();});
+    assert.ok(text(v).includes('Orodha ya Wagonjwa, mtu 1')&&text(v).includes('Wagonjwa wote'));
+    await type(v,PASSWORD);await send(v);
+    const all=allText(await b.pdf());
+    for(const shown of ['Orodha ya Wagonjwa','Wagonjwa wote','Umri','Mwanamke','Ukurasa 1 kati ya 1','Siri. Ina taarifa binafsi.'])assert.ok(all.includes(shown),shown);
+    for(const english of ['Patients','Female','Page','Confidential','Status','Made'])assert.ok(!all.includes(english),english);
+  }finally{await act(async()=>v.unmount());b.restore();setCurrentLocale('en');}
+});
+
+test('the Activity Log names each download in both languages',async()=>{
+  const items=['PATIENT_DIRECTORY','DOCTOR_DIRECTORY','PEER_DIRECTORY','PATIENT_RECORD','DOCTOR_RECORD'].map((k,i)=>({id:`${i}`,at:'2026-12-26T08:00:00Z',actor_role:'ADMIN',actor_email:'a@example.test',is_you:true,action:`${k}_EXPORTED`,resource_type:'PATIENT',resource_id:null,result:'SUCCESS'}));
+  const b=browser(recorded,()=>({items,next_before:null,server_time:'2026-12-26T08:00:00Z'}));
+  try{
+    for(const [locale,names] of [['en',['Downloaded the patients directory','Downloaded the doctors directory','Downloaded the Peer Navigators directory',"Downloaded a patient's full record","Downloaded a doctor's full record"]],['sw',['Alipakua orodha ya wagonjwa','Alipakua orodha ya madaktari','Alipakua orodha ya Waelekezi Rika','Alipakua rekodi kamili ya mgonjwa','Alipakua rekodi kamili ya daktari']]] as const){
+      setCurrentLocale(locale);const v=await render(<ActivityLogPage/>);let shown='';try{shown=text(v);}finally{await act(async()=>v.unmount());}
+      for(const name of names)assert.ok(shown.includes(name),name);
+    }
+  }finally{b.restore();setCurrentLocale('en');}
+});
+
+test('5,000 people are laid out quickly',()=>{
+  const rows=Array.from({length:5000},(_,i)=>({name:`Person number ${i}`,id:'#PT-00001',age:30,gender:'Female',consultations:3,video:1,chat:2,lastVisit:'Dec 26, 2026',active:true,status:{label:'Active',tone:'success' as const}}));
+  const start=performance.now();const file=buildDirectoryPdf(patientsReport(rows,[],30),{at});const took=performance.now()-start;
+  assert.ok(took<5000,`${Math.round(took)} ms`);
+  assert.equal(allText(readPdf(file)).match(/Person number/g)!.length,5000);
+});
+
+test('Tab goes round inside the password window and never reaches the page behind it',()=>{
+  const g=globalThis as Record<string,unknown>;const before=g.document;
+  const stop=(name:string)=>({name,focus(){page.activeElement=this;}});const stops=[stop('password'),stop('cancel'),stop('confirm')];
+  const page:{activeElement:unknown}={activeElement:stops[0]};g.document=page;
+  let kept=0;const press=(shiftKey=false)=>{tabInside({key:'Tab',shiftKey,currentTarget:{querySelectorAll:()=>stops},preventDefault(){kept++;}} as never);return (page.activeElement as {name:string}).name;};
+  try{
+    press(true);assert.equal((page.activeElement as {name:string}).name,'confirm','back from the first is the last');
+    assert.equal(press(),'password','on from the last is the first');
+    page.activeElement=stops[1];kept=0;press();assert.equal(kept,0,'in between the browser moves by itself');
+    page.activeElement={name:'the window itself'};assert.equal(press(),'password');page.activeElement={name:'the window itself'};assert.equal(press(true),'confirm');
+  }finally{g.document=before;}
+});

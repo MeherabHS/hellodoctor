@@ -7,20 +7,21 @@
 //
 // Doctor Web gates delivery on an in-memory `scope !== null` flag set during
 // its own session-restore flow. Admin-web has no equivalent SPA-style restore
-// step — protected pages only render once middleware has already seen the
-// `hd_admin_session` marker cookie (see src/middleware.ts) — so that same
-// non-HttpOnly marker is the direct equivalent "believe we're logged in"
-// signal here, and we check for it the same way the middleware's own comment
-// describes it: "gates only the shell", never a credential.
+// step: src/middleware.ts serves its pages only to a signed-in browser, except
+// the ones below. The session cookies are HttpOnly, so the page tells the two
+// apart by its own address. The server still decides whether a report counts.
 import { createIncidentReporter, IncidentContext } from './client-incidents';
+import { signedFetch } from './session-key';
 
-function hasSessionMarker(): boolean {
-  if (typeof document === 'undefined') return false;
-  return document.cookie.split('; ').some((c) => c.startsWith('hd_admin_session='));
+const SIGNED_OUT_PAGES = ['/login', '/invite', '/forgot-password'];
+function onSignedInPage(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname;
+  return !SIGNED_OUT_PAGES.some((page) => path === page || path.startsWith(`${page}/`));
 }
 
-const reportIncident = createIncidentReporter(hasSessionMarker, async (body) => {
-  const response = await fetch('/api/diagnostics', {
+const reportIncident = createIncidentReporter(onSignedInPage, async (body) => {
+  const response = await signedFetch('/api/diagnostics', {
     method: 'POST', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     signal: AbortSignal.timeout(3000), keepalive: true,

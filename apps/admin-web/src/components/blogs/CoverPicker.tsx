@@ -6,6 +6,7 @@ import { tr } from '@/lib/i18n';
 import {useEffect,useRef,useState} from 'react';
 import {ImagePlus,Trash2} from 'lucide-react';
 import {MAX_ADMIN_IMAGE_UPLOAD} from '../../lib/imageLimits';
+import {QueuedImage} from '../ui/afya';
 
 /** Cover image for an article, video or quiz: shows the saved cover, or the
  *  newly chosen file before it is saved. */
@@ -17,10 +18,11 @@ export function CoverPicker({savedSrc,file,onFile,onError,note,label=tr('ui2.cov
     return()=>{active=false;reader.abort();};
   },[file]);
   const src=file?local:savedSrc;
+  const empty=<div className="cms-cover-thumb cms-cover-empty"><ImagePlus size={26} aria-hidden/></div>;
   return <div>
     <span className="afya-field-label" style={{marginTop:0}}>{label}</span>
     <div className="cms-cover-picker">
-      {src?<img src={src} alt={tr('ui.cover')} className="cms-cover-thumb"/>:<div className="cms-cover-thumb cms-cover-empty"><ImagePlus size={26} aria-hidden/></div>}
+      {file&&local?<img src={local} alt={tr('ui.cover')} className="cms-cover-thumb"/>:!file&&savedSrc?<QueuedImage src={savedSrc} alt={tr('ui.cover')} className="cms-cover-thumb" fallback={empty}/>:empty}
       <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
         <button type="button" className="afya-btn-secondary" onClick={()=>input.current?.click()}>{src?tr('ui2.changeImage'):tr('ui2.uploadImage')}</button>
         {file&&<button type="button" className="afya-icon-btn" aria-label={tr('ui.removeSelectedImage')} onClick={()=>onFile(null)}><Trash2 size={16} color="var(--afya-danger-fg)"/></button>}

@@ -8,17 +8,17 @@ import {backendHeaders,backendUrl,withAdminSession} from '@/lib/session';
 // origin). Admins with a session the backend accepts only; the id is the only input and is strictly
 // validated, so this cannot be used to fetch anything else.
 const MAX_BYTES=2*1024*1024;
-export async function GET(_req:NextRequest,{params}:{params:Promise<{id:string}>}){
+export async function GET(req:NextRequest,{params}:{params:Promise<{id:string}>}){
   const {id}=await params;
   if(!/^[A-Za-z0-9_-]{11}$/.test(id))return NextResponse.json({error:'Invalid video id.'},{status:400});
   // The backend confirms the session belongs to an active Admin before
   // anything is fetched (bug audit AW-19: any cookie value used to pass).
-  const check=await withAdminSession(async access=>fetch(`${backendUrl()}/api/v1/admin/me`,{
+  const check=await withAdminSession(req,async access=>fetch(`${backendUrl()}/api/v1/admin/me`,{
     headers:{...(await backendHeaders()),Authorization:`Bearer ${access}`,'X-Client-Type':'ADMIN_WEB'},
     cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000),
   }));
   if(!check.ok){
-    const status=[401,403,503].includes(check.status)?check.status:502;
+    const status=[401,403,428,503].includes(check.status)?check.status:502;
     return NextResponse.json({error:status===401||status===403?'Sign in required.':'Could not confirm the session. Try again.'},{status,headers:{'Cache-Control':'private, no-store'}});
   }
   for(const size of ['maxresdefault','hqdefault']){

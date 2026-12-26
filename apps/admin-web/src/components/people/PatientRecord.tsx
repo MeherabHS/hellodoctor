@@ -7,7 +7,8 @@ import {ArrowLeft,Download,FileText,HeartHandshake,ShieldAlert} from 'lucide-rea
 import type {PatientRecordItem} from '../../data/adminStore';
 import {getAdminPatientPeerSessions,type AdminPatientPeerSession} from '../../lib/api';
 import {SESSION_STATUS} from './PeerDirectory';
-import {Card,Chip,EmptyState,Tabs,eatDate,type ChipTone} from '../ui/afya';
+import type {LoadState} from '../../lib/useBackendSync';
+import {Card,Chip,EmptyState,LoadFailed,Tabs,eatDate,type ChipTone} from '../ui/afya';
 import {ACTIVITY_CHIP,activityOf,ageFrom,genderLabel,initialsOf} from './PatientsDirectory';
 
 /**
@@ -30,7 +31,7 @@ const STATUS_TONE:Record<string,ChipTone>={COMPLETED:'success',CANCELLED:'neutra
 const title=(s:string)=>s?s.charAt(0)+s.slice(1).toLowerCase().replaceAll('_',' '):'—';
 const modality=(m:string)=>m==='VIDEO'?tr('ui2.videoConsultation'):m==='CHAT'?'24h chat consultation':title(m);
 
-export function PatientRecord({patient,onBack,onExport,onErase,busy,loadPeerSessions=getAdminPatientPeerSessions}:{patient:PatientRecordItem;onBack:()=>void;onExport:()=>void;onErase:()=>void;busy:boolean;loadPeerSessions?:(patientId:string)=>Promise<AdminPatientPeerSession[]>}){
+export function PatientRecord({patient,onBack,onExport,onErase,busy,load='ready',onRetry,loadPeerSessions=getAdminPatientPeerSessions}:{patient:PatientRecordItem;onBack:()=>void;onExport:()=>void;onErase:()=>void;busy:boolean;load?:LoadState;onRetry?:()=>void;loadPeerSessions?:(patientId:string)=>Promise<AdminPatientPeerSession[]>}){
   const [tab,setTab]=useState<Tab>('timeline');
   const patientId=patient.backendId??patient.key;
   const [peerSessions,setPeerSessions]=useState<AdminPatientPeerSession[]>([]);
@@ -44,12 +45,14 @@ export function PatientRecord({patient,onBack,onExport,onErase,busy,loadPeerSess
   ].sort((a,b)=>b.at.localeCompare(a.at)),[visits,peerSessions]);
   const peerDone=peerSessions.filter(p=>p.status==='COMPLETED').length;
   const docs=patient.vaultRecords??[];
+  // "Nothing yet" is only said once the record has really been loaded.
+  const known=load==='ready';
   const [now]=useState(()=>Date.now());
   const age=ageFrom(patient.dateOfBirth,now);const activity=ACTIVITY_CHIP[activityOf(patient,now)];
   const summary:[string,ReactNode][]=[
-    ['Patient ID',patient.id],['Gender',genderLabel(patient.gender)],['Date of birth',patient.dateOfBirth?`${eatDate(patient.dateOfBirth)}${age!==null?tr('tpl.ageYears', { age }):''}`:'—'],
-    ['Registered',eatDate(patient.registeredAt)],['Last visit',eatDate(patient.lastConsultAt)],
-    ['Consultations',tr('tpl.consultationsBreakdown', { total: patient.consultationsCount??0, video: patient.videoVisits??0, chat: patient.chatSessions??0 })],['Peer sessions',tr('tpl.peerBreakdown', { total: peerSessions.length, done: peerDone })],['Documents',String(docs.length)],
+    [tr('ui.patientId'),patient.id],[tr('ui.gender'),genderLabel(patient.gender)],[tr('ui.dateOfBirth'),patient.dateOfBirth?`${eatDate(patient.dateOfBirth)}${age!==null?tr('tpl.ageYears', { age }):''}`:'—'],
+    [tr('ui.registered'),eatDate(patient.registeredAt)],[tr('ui.lastVisit'),eatDate(patient.lastConsultAt)],
+    [tr('ui.consultations'),tr('tpl.consultationsBreakdown', { total: patient.consultationsCount??0, video: patient.videoVisits??0, chat: patient.chatSessions??0 })],[tr('ui.peerSessions'),tr('tpl.peerBreakdown', { total: peerSessions.length, done: peerDone })],[tr('ui.documents'),String(docs.length)],
   ];
 
   return <div className="afya-stack">
@@ -72,17 +75,19 @@ export function PatientRecord({patient,onBack,onExport,onErase,busy,loadPeerSess
       </Card>
       <section className="admin-card">
         <Tabs label={tr('ui.patientRecord')} value={tab} onChange={setTab} items={[{id:'timeline',label:tr('ui.visitsTimeline')},{id:'consultations',label:tr('ui.consultations'),count:visits.length+peerSessions.length},{id:'attachments',label:tr('ui.attachments'),count:docs.length}]}/>
+        {load==='failed'&&<LoadFailed onRetry={onRetry}>{tr('ui.recordCouldNotBeLoaded')}</LoadFailed>}
+        {load==='loading'&&!visits.length&&<EmptyState title={tr('ui.loading')}/>}
         {tab==='timeline'&&(timeline.length?<ol className="afya-timeline">{timeline.map(item=>{if(item.kind==='peer'){const p=item.p;const st=SESSION_STATUS[p.status];return <li key={`peer-${p.request_id}`}>
           <div className="afya-timeline-head"><strong style={{display:'inline-flex',alignItems:'center',gap:6}}><HeartHandshake size={15} aria-hidden/>{eatDate(p.start_time)} · Peer support {p.support_type==='CALL'?'call':'chat'}</strong><Chip tone={st.tone}>{st.label}</Chip></div>
           <div className="afya-stat-note">{tr('mix.withPeer', { name: p.peer_name })}{p.messages?tr('mix.messagesCount', { count: p.messages }):''}</div>
         </li>;}const v=item.v;const out=v.outcome?OUTCOME[v.outcome]:null;return <li key={v.appointmentId}>
           <div className="afya-timeline-head"><strong>{eatDate(v.createdAt)} · {modality(v.modality)}</strong>{out?<Chip tone={out.tone}>{out.label}</Chip>:<Chip tone={STATUS_TONE[v.status]??'neutral'}>{title(v.status)}</Chip>}</div>
           <div className="afya-stat-note">{tr('mix.withName', { name: v.doctor })}{v.appointmentNumber?` · ${v.appointmentNumber}`:''}</div>
-        </li>;})}</ol>:<EmptyState title={tr('ui.noVisitsYet')}>{tr('ui.consultationsAndPeerSupportSessionsAppea')}</EmptyState>)}
+        </li>;})}</ol>:known&&<EmptyState title={tr('ui.noVisitsYet')}>{tr('ui.consultationsAndPeerSupportSessionsAppea')}</EmptyState>)}
         {tab==='consultations'&&<div className="afya-table-wrap"><table className="admin-table">
           <thead><tr><th>{tr('ui.date')}</th><th>{tr('ui.reference')}</th><th>{tr('ui.doctor')}</th><th>{tr('ui.type')}</th><th>{tr('ui.status')}</th><th>{tr('ui.outcome')}</th></tr></thead>
           <tbody>{visits.map(v=><tr key={v.appointmentId}><td style={{whiteSpace:'nowrap'}}>{eatDate(v.createdAt)}</td><td>{v.appointmentNumber||'—'}</td><td>{v.doctor}</td><td>{v.modality==='VIDEO'?tr('ui2.video'):v.modality==='CHAT'?tr('ui2.chat'):title(v.modality)}</td><td><Chip tone={STATUS_TONE[v.status]??'neutral'}>{title(v.status)}</Chip></td><td>{v.outcome?OUTCOME[v.outcome]?.label??title(v.outcome):'—'}</td></tr>)}</tbody>
-        </table>{!visits.length&&<EmptyState title={tr('ui.noConsultationsYet')}/>}
+        </table>{!visits.length&&known&&<EmptyState title={tr('ui.noConsultationsYet')}/>}
         <h3 className="afya-subhead" style={{margin:'20px 0 8px',fontSize:15,fontWeight:800}}>{tr('ui.peerSupportSessions')}</h3>
         {peerError&&<div className="afya-login-error" role="alert">{tr('ui.peerSessionsCouldNotBeLoaded')}</div>}
         <table className="admin-table">
@@ -95,7 +100,7 @@ export function PatientRecord({patient,onBack,onExport,onErase,busy,loadPeerSess
             <div className="afya-stat-note">{tr('mix.uploadedOn', { date: eatDate(d.createdAt) })}</div></div>
           {/* Admin sees that a document exists, never its contents (product owner, 2026-11-24). */}
           {d.securityStatus==='CLEAN'?<Chip tone="neutral">{tr('mix.uploadedNotViewable')}</Chip>:<Chip tone="danger">{tr('ui.notClearedForViewing')}</Chip>}
-        </div>)}</div>:<EmptyState title={tr('ui.noDocuments')}>{tr('ui.prescriptionOrLabPhotosThePatient')}</EmptyState>)}
+        </div>)}</div>:known&&<EmptyState title={tr('ui.noDocuments')}>{tr('ui.prescriptionOrLabPhotosThePatient')}</EmptyState>)}
       </section>
     </div>
     <p className="afya-stat-note" style={{margin:0}}>{tr('ui.confidentialRecordAccessIsAudited')}</p>

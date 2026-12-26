@@ -5,6 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {act,create,type ReactTestRenderer} from 'react-test-renderer';
 import {SafeMarkdown} from '../src/components/blogs/SafeMarkdown';
 import {ArticlePreview} from '../src/components/blogs/ArticlePreview';
+import {QueuedImage} from '../src/components/ui/afya';
 import {ArticleEditor as Editor} from '../src/components/blogs/ArticleEditor';
 import {NavigationGuard} from '../src/components/navigation/NavigationGuard';
 import {blankArticle,type AdminArticle} from '../src/lib/blogContent';
@@ -90,8 +91,13 @@ test('live preview renders unsaved bilingual content without transport or public
   try{const html=renderToStaticMarkup(<ArticlePreview content={{...content,title_sw:'Mwongozo',body_sw:'## Afya'}} category={category} language="sw" setLanguage={()=>{}} article={null} localCover=""/>);assert.ok(html.includes('Mwongozo'));assert.ok(html.includes('never publishes'));assert.ok(html.includes('AfyaMkononi Editorial'));assert.ok(!html.includes('Publish now'));assert.equal(calls,0);}finally{globalThis.fetch=previous;}
 });
 test('preview cover is same-origin authenticated media and shows clear fallback',()=>{
-  const html=renderToStaticMarkup(<ArticlePreview content={content} category={category} language="sw" setLanguage={()=>{}} article={{...article,cover_image_id:'cover'}} localCover=""/>);
-  assert.ok(html.includes(`/api/article-media/${article.id}`));assert.ok(html.includes('English fallback'));assert.ok(html.includes('Draft'));
+  const preview=<ArticlePreview content={content} category={category} language="sw" setLanguage={()=>{}} article={{...article,cover_image_id:'cover'}} localCover=""/>;
+  const html=renderToStaticMarkup(preview);
+  // Loaded by a signed request (session-key.ts), never by a plain <img> address.
+  assert.ok(!html.includes('/api/article-media/'));
+  const fetchBefore=globalThis.fetch;globalThis.fetch=(()=>new Promise(()=>{})) as typeof fetch;let view!:ReactTestRenderer;
+  try{act(()=>{view=create(preview);});assert.ok(view.root.findByType(QueuedImage).props.src.startsWith(`/api/article-media/${article.id}`));}finally{act(()=>view.unmount());globalThis.fetch=fetchBefore;}
+  assert.ok(html.includes('English fallback'));assert.ok(html.includes('Draft'));
 });
 test('editor typing and language switching remain local; draft save and publishing are explicit',async()=>{
   const fetchBefore=globalThis.fetch;const windowBefore=globalThis.window;

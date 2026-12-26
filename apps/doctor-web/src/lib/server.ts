@@ -1,5 +1,8 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import { refreshOutcome } from './refresh-outcome';
+import { openPageUntil, pageIsOpen } from './open-page';
+import { PROOF_REFUSED, SESSION_LIMIT_MS, openToken, readProof, sealToken } from './session-seal';
 import { cookies, headers } from 'next/headers';
 import { exposureHeaders, developmentOtpAllowed } from './exposure';
 import { NextRequest, NextResponse } from 'next/server';
@@ -21,8 +24,12 @@ const ACCESS = 'hd_doctor_access';
 const REFRESH = 'hd_doctor_refresh';
 const CHALLENGE = 'hd_doctor_challenge';
 const SCOPE = 'hd_doctor_scope';
+/** Says that a page is open right now; holds no secret (open-page.ts). */
+const OPEN = 'hd_doctor_open';
 /** Password reset authorization (2026-11-14): server-held, never sent to the browser. */
 const RESET = 'hd_doctor_reset';
+// No expiry: the browser drops them when it closes. The time limits are sealed
+// inside, where nobody can stretch them (session-seal.ts, docs/AUTH_SECURITY.md 2.2).
 const cookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict' as const, path: '/api' };
 const rotations = new Map<string, Promise<{ access_token: string; refresh_token: string } | null>>();
 const revoked = new Map<string, number>();
@@ -45,10 +52,22 @@ function isRevoked(scope: string) {
   for (const [key, until] of revoked) if (until < Date.now()) revoked.delete(key);
   return revoked.has(scope);
 }
-export async function clearSession() { for (const name of [ACCESS, REFRESH, CHALLENGE, SCOPE]) (await cookies()).delete({ name, path: '/api' }); }
-async function setTokens(data: { access_token: string; refresh_token: string }) {
-  (await cookies()).set(ACCESS, data.access_token, { ...cookieOptions, maxAge: 900 });
-  (await cookies()).set(REFRESH, data.refresh_token, { ...cookieOptions, maxAge: 604800 });
+export async function clearSession() { for (const name of [ACCESS, REFRESH, CHALLENGE, SCOPE, OPEN]) (await cookies()).delete({ name, path: '/api' }); }
+/** Seals one value for the browser key that signed the request. */
+async function setSealed(name: string, key: string, token: string, until: number, ends = until) {
+  (await cookies()).set(name, sealToken(name, key, { token, until, ends }), cookieOptions);
+}
+async function sealed(name: string) { return openToken(name, (await cookies()).get(name)?.value); }
+async function setTokens(key: string, data: { access_token: string; refresh_token: string }, ends: number) {
+  // Just under the 15 minutes of an access token, so it is renewed before it is refused.
+  await setSealed(ACCESS, key, data.access_token, Date.now() + 885_000, ends);
+  await setSealed(REFRESH, key, data.refresh_token, ends);
+}
+async function markPageOpen(hidden: boolean) { (await cookies()).set(OPEN, openPageUntil(hidden), cookieOptions); }
+/** What revoking needs: the refresh token, also from a cookie of before 2026-12-27. */
+async function refreshToRevoke() {
+  const cookie = (await cookies()).get(REFRESH)?.value;
+  return cookie && !cookie.startsWith('s1.') ? cookie : (await sealed(REFRESH))?.token;
 }
 function backend() {
   const configured = process.env.BACKEND_URL;
@@ -93,8 +112,11 @@ export async function handleDiagnostics(req: NextRequest) {
     // No refresh/login/session mutation from best-effort error delivery.
     const jar = await cookies();
     const scope = jar.get(SCOPE)?.value;
-    const token = jar.get(ACCESS)?.value;
-    if (!scope || isRevoked(scope) || !token) return failure(401, 'SESSION_EXPIRED', 'Doctor session required.');
+    const session = await sealed(ACCESS);
+    if (!scope || isRevoked(scope) || !session) return failure(401, 'SESSION_EXPIRED', 'Doctor session required.');
+    const key = browserKeyOf(req);
+    if (typeof key !== 'string') return key;
+    if (key !== session.key) return failure(PROOF_REFUSED, 'SESSION_PROOF_REQUIRED', 'This browser has to confirm the request.');
     const data = JSON.parse(await readBody(req, 16384));
     const allowed = ['client','error_type','message','stack_trace','screen','operation','platform','occurred_at','backend_reference','route'];
     if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).some(k=>!allowed.includes(k))) return failure(422,'VALIDATION_FAILED','Unsupported incident fields.');
@@ -103,7 +125,7 @@ export async function handleDiagnostics(req: NextRequest) {
     const payload = {...safe, stack_trace:sanitizedStack(data.stack_trace),
       app_version:packageInfo.version, build_number:webBuildNumber()};
     const res = await fetch(`${backend()}/api/v1/client-errors`, {method:'POST',cache:'no-store',redirect:'error',
-      signal:AbortSignal.timeout(2500),headers:{...(await forwardingHeaders()),'Content-Type':'application/json',Authorization:`Bearer ${token}`},body:JSON.stringify(payload)});
+      signal:AbortSignal.timeout(2500),headers:{...(await forwardingHeaders()),'Content-Type':'application/json',Authorization:`Bearer ${session.token}`},body:JSON.stringify(payload)});
     if (isRevoked(scope)) return failure(401,'SESSION_EXPIRED','Doctor session required.');
     return responseFor(res);
   } catch (error) {
@@ -143,31 +165,72 @@ async function responseFor(res: Response, rtcMint = false) {
   const readUpTo = res.headers.get('X-Chat-Read-Up-To');
   return NextResponse.json(rtcMint ? sanitizeRtcTokenResponse(data) : sanitize(data), { status: res.status, headers: { 'Cache-Control': 'private, no-store', 'X-Request-Id':res.headers.get('X-Request-Id')||'', ...(readUpTo ? { 'X-Chat-Read-Up-To': readUpTo } : {}) } });
 }
-async function access() {
+/** The browser key that signed this request, or the answer that refuses it. */
+function browserKeyOf(req: NextRequest): string | NextResponse {
+  const proof = readProof(req);
+  if (proof.ok) return proof.key;
+  return proof.retry ? failure(PROOF_REFUSED, 'SESSION_PROOF_REQUIRED', 'This browser has to confirm the request.')
+    : failure(409, 'SESSION_PROOF_USED', 'This request was already received. Refresh to see its result.');
+}
+/** The signed-in session, or the answer that refuses the request: a session
+ * cookie only counts together with the browser key it was sealed for. */
+async function currentSession(req: NextRequest): Promise<{ key: string; scope: string; ends: number } | NextResponse> {
   const scope = (await cookies()).get(SCOPE)?.value;
-  if (!scope || isRevoked(scope)) return null;
-  const token = (await cookies()).get(ACCESS)?.value;
-  if (token) return { token, scope };
-  const refreshed = await rotate(scope);
-  return refreshed ? { token: refreshed.access_token, scope } : null;
+  if (!scope || isRevoked(scope)) return failure(401, 'SESSION_EXPIRED', 'Please sign in again.');
+  const refresh = await sealed(REFRESH);
+  // Over its 6 hours, not made here, or from before this rule. Or no page was
+  // open any more when this one was loaded: the browser was closed or the
+  // computer was off, and the browser brought its last session back.
+  if (!refresh || (req.headers.get('X-Page-Opened') === '1' && !pageIsOpen((await cookies()).get(OPEN)?.value))) {
+    await endSession();
+    return failure(401, 'SESSION_EXPIRED', 'Please sign in again.');
+  }
+  const key = browserKeyOf(req);
+  if (typeof key !== 'string') return key;
+  if (key !== refresh.key) return failure(PROOF_REFUSED, 'SESSION_PROOF_REQUIRED', 'This browser has to confirm the request.');
+  return { key, scope, ends: refresh.ends };
+}
+async function access(req: NextRequest): Promise<{ token: string; scope: string } | NextResponse> {
+  const session = await currentSession(req);
+  if (session instanceof NextResponse) return session;
+  const current = await sealed(ACCESS);
+  if (current?.key === session.key) return { token: current.token, scope: session.scope };
+  const refreshed = await rotate(session.scope);
+  return refreshed ? { token: refreshed.access_token, scope: session.scope } : failure(401, 'SESSION_EXPIRED', 'Please sign in again.');
+}
+/** Ends the session here and on the server. Needs no signature: it only takes
+ * access away. False when the server could not confirm it. */
+async function endSession(): Promise<boolean> {
+  const refresh = await refreshToRevoke();
+  await invalidateCurrentScope();
+  await clearSession();
+  if (!refresh) return true;
+  try { return (await upstream('auth/logout', 'POST', JSON.stringify({ refresh_token: refresh }))).ok; }
+  catch { return false; }
 }
 async function rotate(scope: string) {
-  const refresh = (await cookies()).get(REFRESH)?.value;
-  if (!refresh || isRevoked(scope)) return null;
+  const session = await sealed(REFRESH);
+  if (!session || isRevoked(scope)) return null;
+  const refresh = session.token;
   let pending = rotations.get(refresh);
   if (!pending) {
     pending = (async () => {
       const res = await upstream('auth/refresh', 'POST', JSON.stringify({ refresh_token: refresh }));
-      if (!res.ok) return null;
+      const outcome = refreshOutcome(res.status);
+      // Thrown, not "signed out": the callers answer 503 and the cookies stay.
+      if (outcome === 'unavailable') throw new Error('Session refresh is unavailable.');
+      if (outcome === 'ended') return null;
       const data = (await res.json()).data;
       return { access_token: data.access_token as string, refresh_token: data.refresh_token as string };
     })();
     rotations.set(refresh, pending);
+    // Only an answer is shared; after a failure the next request asks again.
+    pending.catch(() => rotations.delete(refresh));
   }
   try {
     const data = await pending;
     if (!data || isRevoked(scope)) { await clearSession(); return null; }
-    await setTokens(data);
+    await setTokens(session.key, data, session.ends);
     return data;
   } finally {
     // Keep a short result grace period for concurrent requests with the old cookie.
@@ -176,21 +239,28 @@ async function rotate(scope: string) {
 }
 async function invalidateCurrentScope() {
   const scope = (await cookies()).get(SCOPE)?.value;
-  if (scope) revoked.set(scope, Date.now() + 604800000);
+  if (scope) revoked.set(scope, Date.now() + SESSION_LIMIT_MS);
 }
 export async function handleAuth(req: NextRequest, action: string) {
   if (!sameOrigin(req)) return failure(403, 'CSRF_REJECTED', 'Request origin is not permitted.');
   try {
     if (action === 'logout') {
-      const refresh = (await cookies()).get(REFRESH)?.value;
-      await invalidateCurrentScope();
-      await clearSession();
-      if (refresh) {
-        try { const res = await upstream('auth/logout', 'POST', JSON.stringify({ refresh_token: refresh })); if (!res.ok) return failure(503, 'LOGOUT_REVOCATION_UNCONFIRMED', 'Signed out locally. Server revocation could not be confirmed.'); }
-        catch { return failure(503, 'LOGOUT_REVOCATION_UNCONFIRMED', 'Signed out locally. Server revocation could not be confirmed.'); }
-      }
+      if (!await endSession()) return failure(503, 'LOGOUT_REVOCATION_UNCONFIRMED', 'Signed out locally. Server revocation could not be confirmed.');
       return NextResponse.json({ success: true, data: { logged_out: true } });
     }
+    // An open page says so every few seconds, and hears when the session ends.
+    if (action === 'alive') {
+      const session = await currentSession(req);
+      if (session instanceof NextResponse) return session;
+      const beat = JSON.parse(await readBody(req, 100));
+      await markPageOpen(beat?.hidden === true);
+      return NextResponse.json({ success: true, data: { ends_at: session.ends, now: Date.now() } }, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
+    // Signing in and choosing a new password only work with the browser that
+    // started them. Checked first: the browser may have to sign again, and the
+    // bot challenge and the emailed code can be used only once.
+    const key = ['login', 'verify', 'reset-verify', 'reset-complete'].includes(action) ? browserKeyOf(req) : '';
+    if (typeof key !== 'string') return key;
     const body = await readAuthBody(req);
     if (!body || typeof body !== 'object' || Array.isArray(body)) return failure(422, 'VALIDATION_FAILED', 'A valid form is required.');
     if (action === 'login' || action === 'register') {
@@ -233,20 +303,22 @@ export async function handleAuth(req: NextRequest, action: string) {
       const data = (await res.json()).data;
       if (typeof data?.reset_authorization !== 'string') return failure(502, 'RESPONSE_INVALID', 'The service returned an unexpected response.');
       const maxAge = Math.min(900, Math.max(60, Number(data.expires_in) || 600));
-      (await cookies()).set(RESET, data.reset_authorization, { ...cookieOptions, maxAge });
+      await setSealed(RESET, key, data.reset_authorization, Date.now() + maxAge * 1000);
       return NextResponse.json({ success: true, data: { verified: true } });
     }
     if (action === 'reset-complete') {
-      const authorization = (await cookies()).get(RESET)?.value;
-      if (!authorization) return failure(401, 'RESET_EXPIRED', 'Your reset session expired. Request a new code.');
+      const reset = await sealed(RESET);
+      if (!reset) return failure(401, 'RESET_EXPIRED', 'Your reset session expired. Request a new code.');
+      if (key !== reset.key) return failure(PROOF_REFUSED, 'SESSION_PROOF_REQUIRED', 'This browser has to confirm the request.');
       if (typeof body.new_password !== 'string' || body.new_password.length < 12 || body.new_password.length > 128) return failure(422, 'VALIDATION_FAILED', 'Use a password of 12 to 128 characters.');
-      const res = await upstream('auth/password-reset/complete', 'POST', JSON.stringify({ reset_authorization: authorization, new_password: body.new_password }));
+      const res = await upstream('auth/password-reset/complete', 'POST', JSON.stringify({ reset_authorization: reset.token, new_password: body.new_password }));
       if (res.ok) (await cookies()).delete({ name: RESET, path: '/api' });
       return responseFor(res);
     }
     if (action === 'register') {
-      const allowed = ['full_name','license_number','phone_number','email','password','primary_specialty','experience_years','current_hospital','qualifications','residential_address','accepted_documents'];
+      const allowed = ['full_name','license_number','phone_number','email','date_of_birth','password','primary_specialty','experience_years','current_hospital','qualifications','residential_address','accepted_documents'];
       if (Object.keys(body).some(key => !allowed.includes(key))) return failure(422, 'VALIDATION_FAILED', 'Registration contains unsupported fields.');
+      if (body.date_of_birth !== undefined && (typeof body.date_of_birth !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.date_of_birth))) return failure(422, 'VALIDATION_FAILED', 'Enter a valid date of birth.');
       if (!validateAcceptedDocumentsShape(body.accepted_documents)) {
         return failure(422, 'VALIDATION_FAILED', 'Every current required legal document must be accepted.');
       }
@@ -254,30 +326,26 @@ export async function handleAuth(req: NextRequest, action: string) {
     }
     if (action === 'login') {
       // Revoke the previous account before starting a new interactive identity boundary.
-      const previous = (await cookies()).get(REFRESH)?.value;
-      await invalidateCurrentScope();
-      await clearSession();
-      if (previous) {
-        const previousLogout = await upstream('auth/logout', 'POST', JSON.stringify({ refresh_token: previous }));
-        if (!previousLogout.ok) return failure(503, 'LOGOUT_REVOCATION_UNCONFIRMED', 'Signed out locally. Previous session revocation could not be confirmed.');
-      }
+      if (!await endSession()) return failure(503, 'LOGOUT_REVOCATION_UNCONFIRMED', 'Signed out locally. Previous session revocation could not be confirmed.');
       const res = await upstream('auth/doctor/login', 'POST', JSON.stringify({ email: String(body.email ?? '').trim().toLowerCase(), password: body.password }));
       if (!res.ok) return responseFor(res);
       const data = (await res.json()).data;
-      (await cookies()).set(CHALLENGE, data.session_token, { ...cookieOptions, maxAge: 300 });
+      await setSealed(CHALLENGE, key, data.session_token, Date.now() + 300_000);
       // MFA always visible; never silently bypass it. Development code is transient and labelled.
       return NextResponse.json({ success: true, data: { requires_otp: true, development_otp: developmentOtpAllowed({ environment: process.env.ENVIRONMENT, devOtp: process.env.DEV_AUTH_OTP_ENABLED }) ? data.debug_otp_code ?? null : null } });
     }
     if (action === 'verify') {
-      const challenge = (await cookies()).get(CHALLENGE)?.value;
+      const challenge = await sealed(CHALLENGE);
       if (!challenge) return failure(401, 'MFA_EXPIRED', 'Sign in again to request a verification code.');
-      const res = await upstream('auth/doctor/verify-otp', 'POST', JSON.stringify({ session_token: challenge, otp_code: body.otp_code }));
+      if (key !== challenge.key) return failure(PROOF_REFUSED, 'SESSION_PROOF_REQUIRED', 'This browser has to confirm the request.');
+      const res = await upstream('auth/doctor/verify-otp', 'POST', JSON.stringify({ session_token: challenge.token, otp_code: body.otp_code }));
       if (!res.ok) return responseFor(res);
       const data = (await res.json()).data;
-      await setTokens(data);
+      await setTokens(key, data, Date.now() + SESSION_LIMIT_MS);
+      await markPageOpen(true);
       (await cookies()).delete({ name: CHALLENGE, path: '/api' });
       const scope = crypto.randomUUID();
-      (await cookies()).set(SCOPE, scope, { ...cookieOptions, maxAge: 604800 });
+      (await cookies()).set(SCOPE, scope, cookieOptions);
       return NextResponse.json({ success: true, data: { signed_in: true, scope } });
     }
     return failure(404, 'NOT_FOUND', 'Action not found.');
@@ -288,8 +356,8 @@ export async function handleProxy(req: NextRequest, segments: string[]) {
   if (!safeBackendPath(path, req.method)) return failure(404, 'NOT_FOUND', 'Endpoint not available.');
   if (req.method !== 'GET' && !sameOrigin(req)) return failure(403, 'CSRF_REJECTED', 'Request origin is not permitted.');
   try {
-    let session = await access();
-    if (!session) return failure(401, 'SESSION_EXPIRED', 'Please sign in again.');
+    let session = await access(req);
+    if (session instanceof NextResponse) return session;
     if (!allowedProxyQuery(path,req.nextUrl.searchParams)) return failure(422, 'VALIDATION_FAILED', 'Unsupported query field.');
     const query = req.nextUrl.search;
     const body = req.method === 'GET' || req.method === 'DELETE' ? undefined : await readBody(req, 10 * 1024 * 1024);
@@ -313,8 +381,8 @@ export async function handleProxy(req: NextRequest, segments: string[]) {
 export async function handleDocument(req: NextRequest, appointment: string, document: string) {
   if (!/^[0-9a-f-]{36}$/i.test(appointment) || !/^[0-9a-f-]{36}$/i.test(document)) return failure(404, 'NOT_FOUND', 'Document not found.');
   try {
-    let session = await access();
-    if (!session) return failure(401, 'SESSION_EXPIRED', 'Please sign in again.');
+    let session = await access(req);
+    if (session instanceof NextResponse) return session;
     const current = req.nextUrl.searchParams.get('current_appointment_id') ?? appointment;
     if (!/^[0-9a-f-]{36}$/i.test(current)) return failure(422, 'VALIDATION_FAILED', 'Invalid appointment context.');
     let grant = await upstream(`appointments/${appointment}/documents/${document}?current_appointment_id=${current}`, 'GET', undefined, session.token);
@@ -338,10 +406,10 @@ export async function handleDocument(req: NextRequest, appointment: string, docu
 /** Binary images the JSON proxy cannot carry (Doctor Web redesign 2026-11-14): the
  * Doctor's own profile photo and article covers. Mirrors handleDocument's session,
  * refresh and revocation checks; images are never cached. */
-async function handleImage(path: string) {
+async function handleImage(req: NextRequest, path: string) {
   try {
-    let session = await access();
-    if (!session) return failure(401, 'SESSION_EXPIRED', 'Please sign in again.');
+    let session = await access(req);
+    if (session instanceof NextResponse) return session;
     let res = await upstream(path, 'GET', undefined, session.token);
     if (res.status === 401) {
       const refreshed = await rotate(session.scope);
@@ -356,8 +424,8 @@ async function handleImage(path: string) {
     return new NextResponse(await res.arrayBuffer(), { headers: { 'Content-Type': mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'X-Doctor-Scope': session.scope } });
   } catch { return failure(503, 'IMAGE_UNAVAILABLE', 'Image service is temporarily unavailable.'); }
 }
-export async function handlePhoto() { return handleImage('doctor/profile/photo'); }
-export async function handleArticleCover(id: string) {
+export async function handlePhoto(req: NextRequest) { return handleImage(req, 'doctor/profile/photo'); }
+export async function handleArticleCover(req: NextRequest, id: string) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return failure(404, 'NOT_FOUND', 'Cover not found.');
-  return handleImage(`articles/${id}/cover`);
+  return handleImage(req, `articles/${id}/cover`);
 }

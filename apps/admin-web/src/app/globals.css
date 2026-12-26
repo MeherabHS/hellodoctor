@@ -506,7 +506,8 @@ button, input, select, textarea { font-family: inherit; }
 }
 .afya-search:focus-within { border-color: var(--afya-green); box-shadow: 0 0 0 3px rgba(10, 138, 74, 0.12); }
 .afya-search input { border: 0; outline: none; background: transparent; width: 100%; font-size: 13px; color: var(--afya-ink); }
-.afya-search input::placeholder { color: var(--afya-faint); }
+.afya-search input::placeholder { color: var(--afya-muted); }
+.admin-modal-backdrop:focus { outline: none; }
 .afya-select {
   appearance: none;
   background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235e6e7e' stroke-width='2.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center;
@@ -810,6 +811,15 @@ button, input, select, textarea { font-family: inherit; }
 /* Step-up countdown: time left on the last password confirmation. */
 .afya-step-up-timer { position: fixed; right: 20px; bottom: 20px; z-index: 9000; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; background: var(--afya-green); color: #fff; font-size: 13px; font-weight: 700; box-shadow: 0 6px 18px rgba(10, 138, 74, 0.28); font-variant-numeric: tabular-nums; }
 .afya-step-up-dot { width: 8px; height: 8px; border-radius: 999px; background: #fff; opacity: 0.85; }
+
+/* The 6 hours of this session are nearly over. Above open windows; the page gets room to scroll past it. */
+.afya-session-ends { position: fixed; left: 16px; right: 16px; bottom: 20px; width: fit-content; max-width: 600px; margin: 0 auto; z-index: 1000000; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 16px; border-radius: 12px; background: var(--afya-warn-bg); color: #8a4f08; font-size: 13px; font-weight: 700; line-height: 1.45; box-shadow: 0 8px 24px rgba(16, 60, 45, 0.18); }
+.afya-session-ends button { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
+.afya-session-ends button:hover { background: rgba(138, 79, 8, 0.12); }
+.afya-session-ends button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+body:has(.afya-step-up-timer) .afya-session-ends { bottom: 68px; }
+body:has(.afya-session-ends) .admin-content-area { padding-bottom: 150px; }
+.afya-session-ends svg { flex-shrink: 0; }
 
 /* ── My profile (top-bar account pill opens the profile page) ── */
 button.admin-user-pill { cursor: pointer; font: inherit; text-align: left; transition: background 0.15s ease, border-color 0.15s ease; }

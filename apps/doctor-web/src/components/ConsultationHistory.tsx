@@ -4,6 +4,7 @@
 import { useMemo, useState } from 'react';
 import { api, errorText, useResource } from '../lib/client';
 import { Appointment, RecordDto, rxHoursLeft, rxWindowOpen } from '../lib/contracts';
+import { hasMoreRows, withNextPage } from '../lib/paging';
 import { Avatar, Badge, PageHeader, State, Stat, appointmentStatus, demographics, outcomeLabel } from './Common';
 import { Icon } from './Icons';
 import { FILES_ACCESS_ENDED, FileRow, consultationFiles } from './Clinical';
@@ -21,15 +22,16 @@ function duration(start?: unknown, end?: unknown) {
 
 export function ConsultationHistory({ search, onDocument, action }: { search: string; onDocument: (appointmentId: string, document: RecordDto, current?: string) => void; action: ClinicalAction }) {
   const history = useResource<Appointment[]>('doctor/appointments?view=history&limit=100&offset=0');
-  const [more, setMore] = useState(true); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const [end, setEnd] = useState<number | null>(null); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const [filter, setFilter] = useState<Filter>('all'); const [query, setQuery] = useState(search); const [from, setFrom] = useState(''); const [to, setTo] = useState('');
   // Typing in the top-bar search updates this page's search too (bug audit D11).
   const [seenSearch, setSeenSearch] = useState(search);
   if (search !== seenSearch) { setSeenSearch(search); setQuery(search); }
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  async function loadMore() { if (busy || !history.data) return; setBusy(true); try { const next = await api<Appointment[]>(`doctor/appointments?view=history&limit=100&offset=${history.data.length}`); history.setData(old => [...(old ?? []), ...next]); setMore(next.length === 100); } catch (e) { setError(errorText(e)); } finally { setBusy(false); } }
+  async function loadMore() { if (busy || !history.data) return; setBusy(true); try { const next = await api<Appointment[]>(`doctor/appointments?view=history&limit=100&offset=${history.data.length}`); history.setData(old => withNextPage(old ?? [], next)); setEnd(next.length < 100 ? withNextPage(history.data, next).length : null); } catch (e) { setError(errorText(e)); } finally { setBusy(false); } }
   const all = useMemo(() => history.data ?? [], [history.data]);
-  const partial = more && all.length >= 100;
+  const partial = hasMoreRows(all.length, end);
+  const refresh = () => { setEnd(null); setError(''); void history.refresh(); };
   const term = query.trim().toLowerCase();
   const rows = all.filter(a => (filter === 'all' || bucket(a) === filter) && (!term || `${a.patient_display_name} ${a.appointment_number}`.toLowerCase().includes(term)) && (!from || dayKey(a.start_time) >= from) && (!to || dayKey(a.start_time) <= to));
   const counts = { all: all.length, completed: all.filter(a => bucket(a) === 'completed').length, cancelled: all.filter(a => bucket(a) === 'cancelled').length, other: all.filter(a => bucket(a) === 'other').length };
@@ -37,7 +39,7 @@ export function ConsultationHistory({ search, onDocument, action }: { search: st
   const selected = all.find(a => a.id === selectedId) ?? null;
   return <>
     <PageHeader title="Consultation history" subtitle="Your past consultations, outcomes, patient uploads and prescriptions.">
-      <button className="am-btn ghost" onClick={() => void history.refresh()}><Icon name="refresh" size={16}/>Refresh</button>
+      <button className="am-btn ghost" onClick={refresh}><Icon name="refresh" size={16}/>Refresh</button>
     </PageHeader>
     <div className="am-grid stats">
       <Stat icon="stethoscope" label="Total consultations" value={shown(counts.all)} sub={partial ? 'Load more to count older ones' : 'In your history'}/>

@@ -4,11 +4,12 @@
 import { tr, type MessageKey } from '@/lib/i18n';
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {ArrowLeft,BadgeCheck,Ban,Clock,Eye,MapPin,RotateCcw,UserCheck,Users,XCircle} from 'lucide-react';
-import {decideAdminPeer,getAdminPeers,recordAdminView,type AdminPeer,type PeerApprovalStatus,type PeerDecision} from '../../lib/api';
+import {decideAdminPeer,getAdminPeerHistory,getAdminPeers,recordAdminView,type AdminPeer,type PeerApprovalStatus,type PeerDecision} from '../../lib/api';
 import {blogErrorMessage} from '../../lib/blogErrors';
 import {buildSearchIndex,searchIndex} from '../../lib/searchIndex';
 import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,eatDate,type ChipTone} from '../ui/afya';
 import {initialsOf} from './PatientsDirectory';
+import {birthDateText,useBirthDate} from './birthDate';
 
 /**
  * People & Care → Peer Navigators (docs/peer-navigator/PEER_NAVIGATOR_PLAN.md,
@@ -41,6 +42,8 @@ export function PeerNavigators({onChanged}:{onChanged?:(pending:number)=>void}){
   const index=useMemo(()=>buildSearchIndex(rows,r=>[r.full_name,r.county,r.organization,r.email,r.phone_number]),[rows]);
   const filtered=searchIndex(index,search).filter(r=>tab==='ALL'||r.approval_status===tab);
   const open=rows.find(r=>r.id===openId)??null;
+  // The last row of a page can leave the list while that page is open.
+  const start=offset<filtered.length?offset:0;
 
   if(open)return <PeerDetail peer={open} onBack={()=>setOpenId(null)} onDecided={()=>{setOpenId(null);setRevision(v=>v+1);}}/>;
 
@@ -63,7 +66,7 @@ export function PeerNavigators({onChanged}:{onChanged?:(pending:number)=>void}){
       <div className="afya-table-wrap">
         <table className="admin-table">
           <thead><tr><th>{tr('ui.applicant')}</th><th>{tr('ui.county2')}</th><th>{tr('ui.organisation')}</th><th>{tr('ui.applied')}</th><th>{tr('ui.status')}</th><th style={{textAlign:'right'}}>{tr('ui.actions')}</th></tr></thead>
-          <tbody>{filtered.slice(offset,offset+PAGE).map(r=><tr key={r.id} className="admin-clickable-row" onClick={()=>{setOpenId(r.id);void recordAdminView('PEER_NAVIGATOR',r.id);}}>
+          <tbody>{filtered.slice(start,start+PAGE).map(r=><tr key={r.id} className="admin-clickable-row" onClick={()=>{setOpenId(r.id);void recordAdminView('PEER_NAVIGATOR',r.id);}}>
             <td><div style={{display:'flex',alignItems:'center',gap:10}}><span className="afya-avatar" aria-hidden>{initialsOf(r.full_name)}</span><span style={{fontWeight:700}}>{r.full_name}</span></div></td>
             <td>{r.county}</td><td>{r.organization||'—'}</td>
             <td style={{whiteSpace:'nowrap'}}>{eatDate(r.created_at)}</td>
@@ -74,7 +77,7 @@ export function PeerNavigators({onChanged}:{onChanged?:(pending:number)=>void}){
         {peers&&!filtered.length&&<EmptyState title={tab==='PENDING'?tr('ui2.noApplicationsAwaitingReview'):tr('ui2.noPeerNavigatorsHere')}>{tab==='PENDING'?tr('ui2.newPeerNavigatorSignUpsFrom'):tr('ui2.tryAnotherTabOrSearch')}</EmptyState>}
         {!peers&&!loadError&&<EmptyState title={tr('ui.loading')}/>}
       </div>
-      <Pagination offset={offset} pageSize={PAGE} total={filtered.length} onChange={setOffset}/>
+      <Pagination offset={start} pageSize={PAGE} total={filtered.length} onChange={setOffset}/>
     </section>
   </div>;
 }
@@ -82,6 +85,7 @@ export function PeerNavigators({onChanged}:{onChanged?:(pending:number)=>void}){
 export function PeerDetail({peer,onBack,onDecided}:{peer:AdminPeer;onBack:()=>void;onDecided:()=>void}){
   const [note,setNote]=useState('');const [busy,setBusy]=useState(false);const [error,setError]=useState<string|null>(null);
   const actions=PEER_ACTIONS[peer.approval_status];
+  const dob=useBirthDate(peer.id,getAdminPeerHistory);
   async function decide(action:PeerDecision){
     if(peerDecisionNeedsNote(action)&&!note.trim()){setError(tr(`tpl.peerNote.${action}` as MessageKey));return;}
     setBusy(true);setError(null);
@@ -99,9 +103,10 @@ export function PeerDetail({peer,onBack,onDecided}:{peer:AdminPeer;onBack:()=>vo
         <div className="afya-profile-meta"><span>{tr('ui.peerNavigator')}</span><span><MapPin size={14} aria-hidden/>{peer.county}</span></div>
       </div>
     </section>
-    <div className="afya-two-col" style={{gridTemplateColumns:'1fr 1fr'}}>
+    <div className="afya-two-col" style={{gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,300px),1fr))'}}>
       <Card title={tr('ui.application')}><dl className="afya-dl">
         <Field label={tr('ui.fullName')}>{peer.full_name}</Field>
+        <Field label={tr('ui.dateOfBirth')}>{birthDateText(dob)}</Field>
         <Field label={tr('ui.county2')}>{peer.county}</Field>
         <Field label={tr('ui.organisation')}>{peer.organization}</Field>
         <Field label={tr('ui.applied')}>{eatDate(peer.created_at)}</Field>

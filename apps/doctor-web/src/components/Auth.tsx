@@ -3,11 +3,12 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { errorText, request } from '../lib/client';
+import { keepSessionKey, newSessionKey } from '../lib/session-key';
 import { State } from './Common';
 import { Icon, type IconName } from './Icons';
 import { BotChallenge } from './BotChallenge';
 import { filterDoctorApplicableDocuments } from '../lib/legalConsent';
-import { KENYA_COUNTIES, REGISTRATION_FIELDS, STRONG_PASSWORD, documentLabel, legalWebPagesFor, readableList, registrationBody, registrationProblem } from '../lib/doctorRegistration';
+import { EARLIEST_DATE_OF_BIRTH, KENYA_COUNTIES, REGISTRATION_FIELDS, STRONG_PASSWORD, dateOfBirthProblem, documentLabel, latestDateOfBirth, legalWebPagesFor, readableList, registrationBody, registrationProblem } from '../lib/doctorRegistration';
 
 /** Doctor sign-up fields, all required, in the Care app's order
  *  (src/lib/doctorRegistration.ts). */
@@ -24,6 +25,14 @@ function Art() {
     <div><h1>Care for your patients, wherever they are.</h1><p>Your consultations, schedule and patient conversations in one calm, secure workspace.</p></div>
     <div className="am-auth-points">{points.map(([icon, text]) => <div key={text} className="am-auth-point"><span><Icon name={icon} size={19}/></span>{text}</div>)}</div>
   </aside>;
+}
+
+/** Starts empty. The browser shows its message at the field, as for the other
+ *  fields, but in our words; a half-typed date has no value yet (badInput). */
+function BirthDateInput({ name }: { name: string }) {
+  return <input className="am-input" id={name} name={name} type="date" autoComplete="bday" required aria-required="true" min={EARLIEST_DATE_OF_BIRTH} max={latestDateOfBirth()}
+    onInvalid={({ currentTarget: input }) => input.setCustomValidity(dateOfBirthProblem(input.validity.badInput ? 'half-typed' : input.value) ?? '')}
+    onInput={event => event.currentTarget.setCustomValidity('')}/>;
 }
 
 export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSignedIn: () => void; onBoundary: () => void; sessionError?: string; onRetry?: () => void }) {
@@ -67,6 +76,8 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
         setDevelopmentCode(null); onBoundary(); onSignedIn();
       } else {
         onBoundary();
+        // This session will only work with this browser's new key.
+        await keepSessionKey(await newSessionKey());
         const data = await request<{ development_otp: string | null }>('/api/auth/login', { method: 'POST', body: JSON.stringify(values) });
         setDevelopmentCode(data.development_otp); setMode('mfa');
       }
@@ -114,6 +125,7 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
             <div className="am-form-grid">{REGISTRATION_FIELDS.map(({ name, label, type, hint }) => <label key={name} className="am-field" htmlFor={name}><span>{label} <span className="am-required" aria-hidden>*</span></span>
               {type === 'county'
                 ? <select className="am-input" id={name} name={name} required aria-required="true" defaultValue=""><option value="" disabled>Select your county</option>{KENYA_COUNTIES.map(county => <option key={county} value={county}>{county}</option>)}</select>
+                : type === 'date' ? <BirthDateInput name={name}/>
                 : <input className="am-input" id={name} name={name} type={type} placeholder={hint} required aria-required="true" min={type === 'number' ? 0 : undefined} max={type === 'number' ? 100 : undefined} step={type === 'number' ? 1 : undefined} minLength={name === 'license_number' ? 3 : type === 'password' ? 8 : undefined} pattern={name === 'password' ? STRONG_PASSWORD : undefined} title={name === 'password' ? 'At least 8 characters with an uppercase letter, a lowercase letter, a number and a symbol.' : undefined} maxLength={MAX_LENGTH[name]} autoComplete={type === 'password' ? 'new-password' : undefined}/>}
             </label>)}</div>
             <div className="am-stack" style={{ gap: 8 }}>
@@ -177,7 +189,7 @@ function ForgotPassword({ onDone }: { onDone: () => void }) {
       <BotChallenge action="doctor_password_reset" reset={challengeReset} onToken={setChallengeToken}/>
       <button className="am-btn primary lg block" disabled={busy || challengeToken === null || !email.trim()}>{busy ? 'Sending…' : 'Send reset code'}<Icon name="arrowRight" size={17}/></button>
     </form>}
-    {step === 'code' && <form className="am-form" style={{ marginTop: 18 }} onSubmit={e => { e.preventDefault(); const code = String(new FormData(e.currentTarget).get('otp_code') ?? ''); void run(async () => { await request('/api/auth/reset-verify', { method: 'POST', body: JSON.stringify({ email, otp_code: code }) }); setStep('password'); }); }}>
+    {step === 'code' && <form className="am-form" style={{ marginTop: 18 }} onSubmit={e => { e.preventDefault(); const code = String(new FormData(e.currentTarget).get('otp_code') ?? ''); void run(async () => { await keepSessionKey(await newSessionKey()); await request('/api/auth/reset-verify', { method: 'POST', body: JSON.stringify({ email, otp_code: code }) }); setStep('password'); }); }}>
       {developmentCode && <div className="am-callout amber" role="status"><Icon name="info"/><span>Development code: <strong>{developmentCode}</strong></span></div>}
       <label className="am-field" htmlFor="resetCode"><span>Verification code</span><input className="am-input" id="resetCode" name="otp_code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required autoFocus style={{ fontSize: 22, letterSpacing: '0.4em', textAlign: 'center' }}/></label>
       <button className="am-btn primary lg block" disabled={busy}>{busy ? 'Checking…' : 'Verify code'}</button>

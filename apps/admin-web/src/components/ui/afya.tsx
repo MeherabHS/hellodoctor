@@ -120,6 +120,15 @@ export function EmptyState({title, children}: {title: string; children?: ReactNo
   );
 }
 
+/** A list or record that did not load must not look like an empty one. */
+export function LoadFailed({children, onRetry}: {children: ReactNode; onRetry?: () => void}) {
+  return (
+    <div className="afya-login-error" role="alert" style={{marginBottom: 12}}>
+      {children} {onRetry && <button type="button" className="afya-btn-secondary" onClick={onRetry}>{tr('ui.retry')}</button>}
+    </div>
+  );
+}
+
 export function Notice({tone = 'warn', title, children}: {tone?: 'warn' | 'info'; title: string; children?: ReactNode}) {
   return (
     <div className={`afya-notice ${tone === 'info' ? 'info' : ''}`} role="status">
@@ -134,7 +143,7 @@ export function Notice({tone = 'warn', title, children}: {tone?: 'warn' | 'info'
  * backend's two-request admin lane. Shown as a data URL (the CSP allows data:,
  * not blob:). Renders `fallback` while loading and when it fails.
  */
-export function QueuedImage({src, alt, style, fallback}: {src: string; alt: string; style: CSSProperties; fallback: ReactNode}) {
+export function QueuedImage({src, alt, style, className, fallback}: {src: string; alt: string; style?: CSSProperties; className?: string; fallback: ReactNode}) {
   // Result is keyed by the source it belongs to, so a new src shows the
   // fallback until its own image arrives.
   const [result, setResult] = useState<{for: string; data: string | null; failed: boolean}>({for: '', data: null, failed: false});
@@ -161,7 +170,7 @@ export function QueuedImage({src, alt, style, fallback}: {src: string; alt: stri
     return () => { active = false; };
   }, [src]);
   // eslint-disable-next-line @next/next/no-img-element -- data URL of an authenticated same-origin image
-  return data && !failed ? <img src={data} alt={alt} style={style} /> : <>{fallback}</>;
+  return data && !failed ? <img src={data} alt={alt} style={style} className={className} /> : <>{fallback}</>;
 }
 
 /** EAT date for tables, e.g. "Nov 13, 2026". */

@@ -12,7 +12,7 @@ import {useAdminNavigation,useUnsavedChanges} from '../navigation/NavigationGuar
 import {MAX_ADMIN_IMAGE_UPLOAD} from '../../lib/imageLimits';
 import {blogErrorMessage} from '../../lib/blogErrors';
 import {HoursEditor} from './HoursEditor';
-import {Card,Chip} from '../ui/afya';
+import {Card,Chip,QueuedImage} from '../ui/afya';
 import {FACILITY_CHIP} from './facilityStatus';
 
 export function FacilityEditor({initial,services,counties,onSaved,onClose}:{initial:AdminFacility|null;services:ServiceCategory[];counties:string[];onSaved:()=>void;onClose:()=>void}){
@@ -58,7 +58,8 @@ export function FacilityEditor({initial,services,counties,onSaved,onClose}:{init
     try{adopt(await removeFacilityImage(facility.id,facility.version));onSaved();}catch(e){setError(blogErrorMessage(e));}finally{setBusy(false);}
   }
   async function reload(){if(!facility)return;setBusy(true);try{adopt(await getFacility(facility.id));setPhoto(null);setError('');}catch(e){setError(blogErrorMessage(e));}finally{setBusy(false);}}
-  const preview=localPhoto&&photo?localPhoto:facility?.has_image?facilityImageUrl(facility.id,facility.image_version):'';
+  const noPhoto=<div className="afya-tone-green" style={{display:'grid',placeItems:'center',height:'100%'}}><Building2 size={36} aria-hidden/></div>;
+  const photoText=tr('tpl.photoOf', { name: content.name||tr('tpl.theFacility') });
   const locked=busy||archived;
   const status=facility?.publication_status??'DRAFT';
 
@@ -104,7 +105,7 @@ export function FacilityEditor({initial,services,counties,onSaved,onClose}:{init
         <Card title={tr('ui.coverImage')}>
           <fieldset disabled={locked} style={{border:0,padding:0,margin:0}}>
             <div className="fac-photo">
-              {preview?<img src={preview} alt={tr('tpl.photoOf', { name: content.name||tr('tpl.theFacility') })}/>:<div className="afya-tone-green" style={{display:'grid',placeItems:'center',height:'100%'}}><Building2 size={36} aria-hidden/></div>}
+              {localPhoto&&photo?<img src={localPhoto} alt={photoText}/>:facility?.has_image?<QueuedImage src={facilityImageUrl(facility.id,facility.image_version)} alt={photoText} fallback={noPhoto}/>:noPhoto}
             </div>
             <div style={{display:'flex',gap:8,marginTop:10,flexWrap:'wrap'}}>
               <button type="button" className="afya-btn-secondary" onClick={()=>fileRef.current?.click()}>{hasPhoto?tr('ui2.replacePhoto'):tr('ui2.uploadPhoto')}</button>
