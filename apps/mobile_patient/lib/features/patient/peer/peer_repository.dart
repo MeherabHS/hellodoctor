@@ -8,6 +8,7 @@ import '../../../core/cache/saved_photos.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/client_error_reporter.dart';
 import '../../../core/network/connectivity_service.dart';
+import '../../../core/notifications/unread_chats.dart';
 import '../booking/booking_models.dart';
 import '../booking/join_eligibility.dart';
 
@@ -322,6 +323,7 @@ class PatientPeerRepository {
 
   Future<void> markRead(String chatId) async {
     await api.post('/peer-chats/$chatId/read');
+    UnreadChats.current?.read(chatId);
   }
 
   /// When the call room opens, from `GET /peer-requests/:id/call` (the same

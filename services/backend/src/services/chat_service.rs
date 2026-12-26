@@ -2,7 +2,10 @@
 
 use crate::{
     auth_context::AuthContext,
-    domain::{ids::UserId, models::*},
+    domain::{
+        ids::{PatientProfileId, UserId},
+        models::*,
+    },
     error::AppError,
     repository::{appointment_repo, chat_repo, notification_repo, AppState},
     services::consultation_trace::{self, Event},
@@ -279,6 +282,34 @@ impl ChatService {
         consultation_trace::admin_read(&mut tx, ctx, "ADMIN_CHAT_VIEWED", "CHAT", conv.id).await?;
         tx.commit().await?;
         Ok((messages, counterpart_read_up_to))
+    }
+
+    /// How many messages wait for the caller, per conversation: (conversation,
+    /// appointment, number). Doctors get their own consultations; patients
+    /// those of the profile they act for (their own, or a dependant's they are
+    /// the guardian of). No message text, and nothing is marked read.
+    pub async fn unread(
+        state: &AppState,
+        ctx: &AuthContext,
+        profile: Option<PatientProfileId>,
+    ) -> Result<Vec<(Uuid, Uuid, i64)>, AppError> {
+        let owner = match ctx.role {
+            UserRole::Doctor => {
+                chat_repo::ChatOwner::Doctor(ctx.verified_doctor_profile_id(state).await?)
+            }
+            UserRole::Patient => {
+                chat_repo::ChatOwner::Patient(ctx.acting_patient_profile_id(state, profile).await?)
+            }
+            _ => {
+                return Err(AppError::Forbidden(
+                    "Only consultation participants have unread messages.".into(),
+                ))
+            }
+        };
+        let mut tx = state.begin_authed(ctx).await?;
+        let unread = chat_repo::unread_by_conversation(&mut *tx, ctx.user_id, owner).await?;
+        tx.commit().await?;
+        Ok(unread)
     }
 
     /// Records that the caller has read the conversation up to (and

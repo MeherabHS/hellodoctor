@@ -3384,5 +3384,9 @@
   "homeTipKnowBody": "Read what PrEP and PEP do, and when each one helps.",
   "homeTipFactTitle": "Fact or myth?",
   "homeTipFactBody": "You may have heard many stories about HIV. Get the facts here.",
-  "homeTipReadButton": "Start reading"
+  "homeTipReadButton": "Start reading",
+  "unreadMessages": "{count, plural, =1{1 unread message} other{{count} unread messages}}",
+  "@unreadMessages": {
+    "placeholders": {"count": {"type": "int"}}
+  }
 }

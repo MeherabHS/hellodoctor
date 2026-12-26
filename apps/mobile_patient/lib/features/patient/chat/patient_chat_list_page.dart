@@ -23,6 +23,8 @@ import '../profile/profile_cubit.dart';
 import 'chat_repository.dart';
 import 'consultation_status_page.dart';
 import '../../../core/widgets/empty_art.dart';
+import '../../../core/widgets/unread_badge.dart';
+import '../../../core/notifications/unread_chats.dart';
 
 /// The Messages tab body. `context` must sit under `_SignedInRoot`'s
 /// providers (it is called from `PatientShell.build`).
@@ -113,8 +115,10 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
     // New messages update the list (unread state, order) at once.
     _live = LiveChatHook(
         wants: (nudge) => nudge.isResync || nudge.kind == 'CHAT',
-        onNudge: () =>
-            unawaited(_screenRefresh.run().catchError((Object _) {})));
+        onNudge: () {
+          unawaited(_screenRefresh.run().catchError((Object _) {}));
+          unawaited(UnreadChats.current?.refresh());
+        });
     String? profileId = widget.familyProfilesCubit.state.activeProfileId;
     profileSubscription = widget.familyProfilesCubit.stream.listen((s) {
       if (s.activeProfileId != profileId) {
@@ -240,6 +244,11 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
     if (mounted) refresh();
   }
 
+  /// The red number beside a chat, also said to screen readers.
+  Widget _unreadBadge(AppLocalizations l, int count) => Semantics(
+      label: count > 0 ? l.unreadMessages(count) : null,
+      child: UnreadBadge(count));
+
   Widget _peerCard(AppLocalizations l, PeerChatSummaryDto c) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: AfyaCard(
@@ -286,18 +295,7 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
                         ]),
                   ]),
             ),
-            if (c.unread > 0)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                    color: PatientTokens.primaryDark,
-                    borderRadius: BorderRadius.circular(10)),
-                child: Text('${c.unread}',
-                    style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700)),
-              ),
+            _unreadBadge(l, c.unread),
             const Icon(Icons.chevron_right_rounded, color: PatientTokens.navy),
           ]),
         ),
@@ -346,15 +344,29 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
   /// is derived from the reference's design language (title block, pill
   /// tabs, soft cards, pill call-to-action) and needs visual review.
   ///
-  /// A card shows what the consultations endpoint returns: doctor, specialty
-  /// and status. It has no message preview, time or unread badge because the
-  /// API does not provide them.
+  /// A card shows what the consultations endpoint returns (doctor, specialty
+  /// and status) and how many of the doctor's messages wait to be read. It has
+  /// no message preview or time because the API does not provide them.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      UnreadChatsBuilder(builder: (context, unread) => _page(context, unread));
+
+  /// Video consultations with messages to read, listed although they are not
+  /// chat consultations: the number on the bar must lead somewhere. They stay
+  /// while this page is alive, so that one does not vanish once it was read.
+  final _withMessages = <String>{};
+
+  Widget _page(BuildContext context, UnreadChats? unread) {
     final l = AppLocalizations.of(context);
-    final visible = appointments
-        .where((a) => a.modality == 'CHAT' && isPast(a) == past)
-        .toList();
+    int waiting(AppointmentSummaryDto a) => unread?.ofAppointment(a.id) ?? 0;
+    for (final a in appointments) {
+      if (a.modality != 'CHAT' && waiting(a) > 0) _withMessages.add(a.id);
+    }
+    final chats = appointments
+        .where((a) => a.modality == 'CHAT' || _withMessages.contains(a.id));
+    final visible = chats.where((a) => isPast(a) == past).toList();
+    final waitingInPast =
+        chats.where(isPast).fold<int>(0, (n, a) => n + waiting(a));
     return Scaffold(
         backgroundColor: PatientTokens.bg,
         body: SafeArea(
@@ -379,7 +391,12 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
                       const SizedBox(height: 16),
                       AfyaSegmentedTabs(
                           expand: true,
-                          labels: [l.messagesTabActive, l.messagesTabPast],
+                          labels: [
+                            l.messagesTabActive,
+                            waitingInPast > 0
+                                ? '${l.messagesTabPast} ($waitingInPast)'
+                                : l.messagesTabPast,
+                          ],
                           selected: past ? 1 : 0,
                           onSelected: (i) {
                             setState(() => past = i == 1);
@@ -471,6 +488,7 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
                                           ]),
                                     ]),
                               ),
+                              _unreadBadge(l, waiting(a)),
                               const Icon(Icons.chevron_right_rounded,
                                   color: PatientTokens.navy),
                             ]),

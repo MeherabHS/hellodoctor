@@ -29,7 +29,10 @@ class _ChatListState extends State<ChatListPage> {
     // New messages update the list at once.
     _live = LiveChatHook(
         wants: (nudge) => nudge.isResync || nudge.kind == 'CHAT',
-        onNudge: () => unawaited(_refresh.run().catchError((Object _) {})));
+        onNudge: () {
+          unawaited(_refresh.run().catchError((Object _) {}));
+          unawaited(UnreadChats.current?.refresh());
+        });
     unawaited(context.read<DoctorCubit>().refreshChats());
   }
 
@@ -371,16 +374,26 @@ class _ConvCard extends StatelessWidget {
             Text(last == null ? '' : peerListTime(last, now: now),
                 style: TextStyle(fontSize: 13, color: c.care.grey)),
             const SizedBox(height: 8),
-            Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                    color: active ? c.care.mint : c.care.field,
-                    borderRadius: BorderRadius.circular(14)),
-                child: Text(active ? 'Active' : 'Expired',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: active ? c.care.peerGreenInk : c.care.grey))),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              UnreadChatsBuilder(builder: (context, unread) {
+                final count = unread?.of(chat.id) ?? 0;
+                return Semantics(
+                    label: count > 0 ? '$count unread' : null,
+                    child: UnreadBadge(count));
+              }),
+              const SizedBox(width: 6),
+              Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                      color: active ? c.care.mint : c.care.field,
+                      borderRadius: BorderRadius.circular(14)),
+                  child: Text(active ? 'Active' : 'Expired',
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: active ? c.care.peerGreenInk : c.care.grey))),
+            ]),
           ]),
         ]));
   }

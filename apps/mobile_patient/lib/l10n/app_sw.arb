@@ -1299,5 +1299,6 @@
   "homeTipKnowBody": "Soma PrEP na PEP hufanya nini, na kila moja husaidia wakati gani.",
   "homeTipFactTitle": "Ukweli au uvumi?",
   "homeTipFactBody": "Huenda umesikia mengi kuhusu VVU. Pata ukweli hapa.",
-  "homeTipReadButton": "Anza kusoma"
+  "homeTipReadButton": "Anza kusoma",
+  "unreadMessages": "{count, plural, =1{Ujumbe 1 haujasomwa} other{Jumbe {count} hazijasomwa}}"
 }

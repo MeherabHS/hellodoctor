@@ -28,6 +28,8 @@ import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/widgets/kenyan_ring.dart';
 import '../../core/widgets/motion.dart';
 import '../../core/widgets/person_photo.dart';
+import '../../core/widgets/unread_badge.dart';
+import '../../core/notifications/unread_chats.dart';
 import '../auth/auth_cubit.dart';
 import 'profile_photo_avatar.dart';
 import '../notifications/notification_center_page.dart';

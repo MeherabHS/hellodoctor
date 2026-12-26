@@ -9,6 +9,7 @@ import '../device/device_settings.dart';
 import '../theme/patient_glass.dart';
 import '../theme/tokens.dart';
 import 'nav_icons.dart';
+import 'unread_badge.dart';
 
 /// Bottom navigation as a floating frosted-glass pill: Home, Services,
 /// Messages, Profile (product owner, 2026-12-04). The shell extends its body
@@ -18,8 +19,14 @@ import 'nav_icons.dart';
 /// keeps its name as the tooltip, which screen readers announce.
 class PatientBottomNav extends StatelessWidget {
   const PatientBottomNav(
-      {super.key, required this.selected, required this.onSelected});
+      {super.key,
+      required this.selected,
+      required this.onSelected,
+      this.unread = 0});
   final int selected;
+
+  /// Messages waiting to be read, on the Messages tab.
+  final int unread;
   final ValueChanged<int> onSelected;
   @override
   Widget build(BuildContext context) {
@@ -43,6 +50,7 @@ class PatientBottomNav extends StatelessWidget {
                   icon: icon,
                   label: labels[i],
                   selected: selected == i,
+                  unread: icon == NavIcon.messages ? unread : 0,
                   onTap: () => onSelected(i)),
           ]),
         ),
@@ -89,10 +97,12 @@ class _PillTab extends StatelessWidget {
       {required this.icon,
       required this.label,
       required this.selected,
+      required this.unread,
       required this.onTap});
   final NavIcon icon;
   final String label;
   final bool selected;
+  final int unread;
   final VoidCallback onTap;
 
   @override
@@ -123,6 +133,9 @@ class _PillTab extends StatelessWidget {
                   selected: selected,
                   excludeSemantics: true,
                   label: label,
+                  value: unread > 0
+                      ? AppLocalizations.of(context).unreadMessages(unread)
+                      : null,
                   child: Material(
                     color: Colors.transparent,
                     child: InkWell(
@@ -144,11 +157,19 @@ class _PillTab extends StatelessWidget {
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            AfyaNavIcon(icon,
-                                selected: selected,
-                                color: g.navText,
-                                from: g.iconFrom,
-                                to: g.iconTo),
+                            Stack(clipBehavior: Clip.none, children: [
+                              AfyaNavIcon(icon,
+                                  selected: selected,
+                                  color: g.navText,
+                                  from: g.iconFrom,
+                                  to: g.iconTo),
+                              // Clear of the name beside a chosen icon.
+                              Positioned(
+                                  top: -6,
+                                  right: -8 + 5 * open,
+                                  child:
+                                      UnreadBadge(unread, edge: g.bar(g.page))),
+                            ]),
                             // Only the chosen tab shows its name.
                             if (selected)
                               ClipRect(
