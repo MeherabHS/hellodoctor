@@ -416,7 +416,7 @@ void main() {
       expect(DeviceSettings.weakPhone.value, isFalse);
     });
 
-    testWidgets('has no live blur in the bottom bar; nor has any other',
+    testWidgets('has no live blur; others have one, the frost of the bar',
         (tester) async {
       _phone(tester);
       for (final weak in [false, true]) {
@@ -426,7 +426,8 @@ void main() {
             bottomNavigationBar:
                 PatientBottomNav(selected: 0, onSelected: (_) {}))));
         expect(find.byType(PatientBottomNav), findsOneWidget);
-        expect(find.byType(BackdropFilter), findsNothing);
+        expect(
+            find.byType(BackdropFilter), weak ? findsNothing : findsOneWidget);
       }
     });
   });

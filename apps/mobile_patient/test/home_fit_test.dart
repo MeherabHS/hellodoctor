@@ -144,6 +144,8 @@ void main() {
             supportedLocales: AppLocalizations.supportedLocales,
             home: Scaffold(
               backgroundColor: PatientTokens.bg,
+              // As the real shell: Home slides behind the bar.
+              extendBody: true,
               body: PatientHomePage(nav: nav),
               bottomNavigationBar: SafeArea(
                   top: false,

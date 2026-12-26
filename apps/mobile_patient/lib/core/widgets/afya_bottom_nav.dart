@@ -1,15 +1,18 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
+import '../device/device_settings.dart';
 import '../theme/patient_glass.dart';
 import '../theme/tokens.dart';
+import 'nav_icons.dart';
 
 /// Bottom navigation as a floating frosted-glass pill: Home, Services,
 /// Messages, Profile (product owner, 2026-12-04). The shell extends its body
-/// under the bar. The glass is solid and has no live blur: a blur under
-/// the bar was worked out again for every frame. It moves like the doctors' bar
+/// under the bar, and the page shows through its frost. It moves like the doctors' bar
 /// in the Care app (product owner, 2026-12-25): the other tabs are icons only,
 /// and the chosen one widens into the glass capsule with its name. Every tab
 /// keeps its name as the tooltip, which screen readers announce.
@@ -18,12 +21,6 @@ class PatientBottomNav extends StatelessWidget {
       {super.key, required this.selected, required this.onSelected});
   final int selected;
   final ValueChanged<int> onSelected;
-  static const items = <(IconData, IconData)>[
-    (Icons.home_outlined, Icons.home_rounded),
-    (Icons.medical_services_outlined, Icons.medical_services_rounded),
-    (Icons.forum_outlined, Icons.forum_rounded),
-    (Icons.account_circle_outlined, Icons.account_circle_rounded),
-  ];
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -37,20 +34,13 @@ class PatientBottomNav extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
       child: RepaintBoundary(
-        child: Container(
-          height: PatientTokens.navHeight,
-          // 5 (not 6) keeps every tab >=48 dp tall inside the 1 dp border.
-          padding: const EdgeInsets.all(5),
-          decoration: BoxDecoration(
-              borderRadius: const BorderRadius.all(
-                  Radius.circular(PatientTokens.navHeight / 2)),
-              color: g.bar(g.page),
-              border: Border.all(color: g.navLine)),
+        child: _Frost(
+          solid: g.bar(g.page),
+          line: g.navLine,
           child: Row(children: [
-            for (var i = 0; i < items.length; i++)
+            for (final (i, icon) in NavIcon.values.indexed)
               _PillTab(
-                  icon: items[i].$1,
-                  activeIcon: items[i].$2,
+                  icon: icon,
                   label: labels[i],
                   selected: selected == i,
                   onTap: () => onSelected(i)),
@@ -61,16 +51,46 @@ class PatientBottomNav extends StatelessWidget {
   }
 }
 
+/// The frost behind the bottom bar: the page slides behind it and shows
+/// through softly (product owner, 2026-12-26). The one live blur in the app.
+/// It costs a little on every frame of a scroll, so weak phones get [solid]
+/// glass instead.
+class _Frost extends StatelessWidget {
+  const _Frost({required this.solid, required this.line, required this.child});
+  final Color solid, line;
+  final Widget child;
+  static const _radius =
+      BorderRadius.all(Radius.circular(PatientTokens.navHeight / 2));
+  static final _blur = ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14);
+
+  @override
+  Widget build(BuildContext context) {
+    final weak = DeviceSettings.weakPhone.value;
+    final glass = Container(
+        height: PatientTokens.navHeight,
+        // 5 (not 6) keeps every tab >=48 dp tall inside the 1 dp border.
+        padding: const EdgeInsets.all(5),
+        decoration: BoxDecoration(
+            borderRadius: _radius,
+            color: weak ? solid : solid.withValues(alpha: .7),
+            border: Border.all(color: line)),
+        child: child);
+    if (weak) return glass;
+    return ClipRRect(
+        borderRadius: _radius,
+        child: BackdropFilter(filter: _blur, child: glass));
+  }
+}
+
 /// A tab that widens while its name slides out beside the icon. The letters
 /// keep their size on the way, so nothing is drawn twice.
 class _PillTab extends StatelessWidget {
   const _PillTab(
       {required this.icon,
-      required this.activeIcon,
       required this.label,
       required this.selected,
       required this.onTap});
-  final IconData icon, activeIcon;
+  final NavIcon icon;
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -124,9 +144,11 @@ class _PillTab extends StatelessWidget {
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            Icon(selected ? activeIcon : icon,
-                                size: selected ? 24 : 25,
-                                color: selected ? g.selectedText : g.navText),
+                            AfyaNavIcon(icon,
+                                selected: selected,
+                                color: g.navText,
+                                from: g.iconFrom,
+                                to: g.iconTo),
                             // Only the chosen tab shows its name.
                             if (selected)
                               ClipRect(

@@ -22,6 +22,8 @@ class PatientGlass extends ThemeExtension<PatientGlass> {
     required this.nav,
     required this.navLine,
     required this.navText,
+    required this.iconFrom,
+    required this.iconTo,
     required this.shadow,
   });
 
@@ -43,11 +45,14 @@ class PatientGlass extends ThemeExtension<PatientGlass> {
   /// The bottom bar's glass, its line and its inactive icons and labels.
   final Color nav, navLine, navText;
 
+  /// The logo's green and blue, which the chosen tab's icon flows between.
+  final Color iconFrom, iconTo;
+
   /// The soft lift under glass (outside the card only).
   final Color shadow;
 
-  /// The bottom bar over [page]: its glass made solid, so words scrolling
-  /// under it never mix with the names of the tabs.
+  /// The bottom bar over [page]: its glass made solid. Weak phones show it as
+  /// it is; others see the blurred page through it.
   Color bar(Color page) => Color.alphaBlend(nav, page);
 
   static const light = PatientGlass(
@@ -63,6 +68,8 @@ class PatientGlass extends ThemeExtension<PatientGlass> {
     nav: Color(0x8CFFFFFF),
     navLine: Color(0x26009A73),
     navText: Color(0xFF3C505F),
+    iconFrom: Color(0xFF0B8F67),
+    iconTo: Color(0xFF1B6C90),
     shadow: Color(0x170F3D2E),
   );
 
@@ -80,6 +87,8 @@ class PatientGlass extends ThemeExtension<PatientGlass> {
     Color? nav,
     Color? navLine,
     Color? navText,
+    Color? iconFrom,
+    Color? iconTo,
     Color? shadow,
   }) =>
       PatientGlass(
@@ -95,6 +104,8 @@ class PatientGlass extends ThemeExtension<PatientGlass> {
         nav: nav ?? this.nav,
         navLine: navLine ?? this.navLine,
         navText: navText ?? this.navText,
+        iconFrom: iconFrom ?? this.iconFrom,
+        iconTo: iconTo ?? this.iconTo,
         shadow: shadow ?? this.shadow,
       );
 
@@ -115,6 +126,8 @@ class PatientGlass extends ThemeExtension<PatientGlass> {
       nav: c(nav, other.nav),
       navLine: c(navLine, other.navLine),
       navText: c(navText, other.navText),
+      iconFrom: c(iconFrom, other.iconFrom),
+      iconTo: c(iconTo, other.iconTo),
       shadow: c(shadow, other.shadow),
     );
   }

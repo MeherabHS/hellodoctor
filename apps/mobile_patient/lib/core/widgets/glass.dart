@@ -12,7 +12,7 @@ import '../theme/patient_glass.dart';
 
 /// Frosted glass from the approved premium layer (2026-12-22): tinted glass
 /// the beadwork ring shows through, a bright sheen at the top, a hairline
-/// and a soft lift. No live blur anywhere: a blur is worked out again for
+/// and a soft lift. No live blur (only the bottom bar has one): a blur is worked out again for
 /// every frame of a scroll or an animation (product owner, 2026-12-24:
 /// "super heavy optimization").
 class GlassCard extends StatelessWidget {

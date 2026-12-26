@@ -33,6 +33,7 @@ import 'core/notifications/background_sync_worker.dart';
 import 'core/notifications/battery_optimization.dart';
 import 'core/notifications/local_notification_service.dart';
 import 'core/theme/tokens.dart';
+import 'core/widgets/nav_icons.dart';
 import 'core/widgets/pill_bottom_nav.dart';
 import 'core/widgets/afya_auth_widgets.dart';
 import 'core/widgets/startup_error_page.dart';
@@ -789,12 +790,10 @@ class DoctorBottomNav extends StatelessWidget {
   final int selected;
   final ValueChanged<int> onSelected;
   static const items = <PillNavItem>[
-    PillNavItem(Icons.home_outlined, Icons.home_rounded, 'Home'),
-    PillNavItem(
-        Icons.event_note_outlined, Icons.event_note_rounded, 'Appointments'),
-    PillNavItem(
-        Icons.receipt_long_outlined, Icons.receipt_long_rounded, 'History'),
-    PillNavItem(Icons.grid_view_outlined, Icons.grid_view_rounded, 'More'),
+    PillNavItem(NavIcon.home, 'Home'),
+    PillNavItem(NavIcon.appointments, 'Appointments'),
+    PillNavItem(NavIcon.history, 'History'),
+    PillNavItem(NavIcon.more, 'More'),
   ];
   @override
   Widget build(BuildContext context) => PillBottomNav(

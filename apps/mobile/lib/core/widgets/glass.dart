@@ -9,7 +9,7 @@ import '../theme/care_glass.dart';
 import 'motion.dart';
 
 /// Frosted glass from the approved frost design (product owner, 2026-12-22).
-/// Tinted glass everywhere and no live blur: a blur is worked out again for
+/// Tinted glass and no live blur (only the bottom bar has one): a blur is worked out again for
 /// every frame of a scroll or an animation (product owner, 2026-12-24:
 /// "super heavy optimization").
 class GlassCard extends StatelessWidget {

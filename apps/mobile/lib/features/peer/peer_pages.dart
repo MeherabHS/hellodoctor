@@ -13,6 +13,7 @@ import '../../core/theme/care_theme.dart';
 import '../../core/widgets/appearance_switch.dart';
 import '../../core/widgets/afya_auth_widgets.dart';
 import '../../core/widgets/motion.dart';
+import '../../core/widgets/nav_icons.dart';
 import '../../core/widgets/pill_bottom_nav.dart';
 import '../../core/widgets/ready_artwork.dart';
 import '../../core/cache/saved_content.dart';
@@ -277,12 +278,12 @@ class _PeerShellState extends State<PeerShell> {
 
   /// Bumped to make the Schedule tab open on "Create Slots" or "My Schedule".
   int scheduleMode = 0, scheduleVersion = 0;
-  static const _items = <(IconData, IconData, String)>[
-    (Icons.home_outlined, Icons.home_rounded, 'Home'),
-    (Icons.inbox_outlined, Icons.inbox_rounded, 'Requests'),
-    (Icons.event_note_outlined, Icons.event_note_rounded, 'Schedule'),
-    (Icons.forum_outlined, Icons.forum_rounded, 'Chats'),
-    (Icons.account_circle_outlined, Icons.account_circle_rounded, 'Profile'),
+  static const _items = <(NavIcon, String)>[
+    (NavIcon.home, 'Home'),
+    (NavIcon.requests, 'Requests'),
+    (NavIcon.appointments, 'Schedule'),
+    (NavIcon.chats, 'Chats'),
+    (NavIcon.profile, 'Profile'),
   ];
 
   final _seen = PeerSeen();
@@ -331,8 +332,8 @@ class _PeerShellState extends State<PeerShell> {
             child: PillBottomNav(
                 items: [
                   for (final item in _items)
-                    PillNavItem(item.$1, item.$2, item.$3,
-                        key: ValueKey('peer-tab-${item.$3}')),
+                    PillNavItem(item.$1, item.$2,
+                        key: ValueKey('peer-tab-${item.$2}')),
                 ],
                 selected: tab,
                 onSelected: go,
