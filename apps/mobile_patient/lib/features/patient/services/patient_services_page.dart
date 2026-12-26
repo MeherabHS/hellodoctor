@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../../l10n/app_localizations.dart';
+import '../modules/afya_module_widgets.dart';
 import '../modules/patient_modules.dart';
 
 /// Services tab: a directory of the nine approved modules. Entries and
@@ -23,8 +24,11 @@ class PatientServicesPage extends StatelessWidget {
     return Scaffold(
       backgroundColor: PatientTokens.bg,
       body: SafeArea(
+        // The page slides behind the bar.
+        bottom: false,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          padding: clearBottomBar(
+              context, const EdgeInsets.fromLTRB(20, 16, 20, 24)),
           children: appearAll([
             Text(l10n.navServices,
                 style: const TextStyle(

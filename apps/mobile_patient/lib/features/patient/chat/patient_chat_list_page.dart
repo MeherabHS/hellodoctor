@@ -358,10 +358,13 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
     return Scaffold(
         backgroundColor: PatientTokens.bg,
         body: SafeArea(
+            // The page slides behind the bar.
+            bottom: false,
             child: RefreshIndicator(
                 onRefresh: refresh,
                 child: ListView(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                    padding: clearBottomBar(
+                        context, const EdgeInsets.fromLTRB(20, 16, 20, 24)),
                     children: appearAll([
                       Text(l.navMessages,
                           style: const TextStyle(

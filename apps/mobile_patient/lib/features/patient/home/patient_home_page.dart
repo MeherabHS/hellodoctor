@@ -163,6 +163,8 @@ class _PatientHomePageState extends State<PatientHomePage> {
     return Scaffold(
       backgroundColor: PatientTokens.bg,
       body: SafeArea(
+        // The page slides behind the bar; its own end leaves the bar's room.
+        bottom: false,
         // Keeps `HomeCubit`'s active profile in sync with the Family
         // Profiles switcher: switching re-queries Upcoming Consultation for
         // the newly active profile.
@@ -225,7 +227,8 @@ class _PatientHomePageState extends State<PatientHomePage> {
                                 available: offline
                                     ? null
                                     : sc.viewportMainAxisExtent -
-                                        sc.precedingScrollExtent))),
+                                        sc.precedingScrollExtent -
+                                        MediaQuery.paddingOf(context).bottom))),
                         if (offline)
                           box(Padding(
                             padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
@@ -238,6 +241,8 @@ class _PatientHomePageState extends State<PatientHomePage> {
                                 background: PatientTokens.mintCard,
                                 accent: PatientTokens.primaryDark),
                           )),
+                        box(SizedBox(
+                            height: MediaQuery.paddingOf(context).bottom)),
                       ],
                     );
                   },

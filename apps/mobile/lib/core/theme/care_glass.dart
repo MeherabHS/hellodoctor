@@ -27,6 +27,9 @@ class CareGlass extends ThemeExtension<CareGlass> {
     required this.actionText,
     required this.nav,
     required this.navLine,
+    required this.iconFrom,
+    required this.iconTo,
+    required this.iconMark,
     required this.text,
     required this.body,
     required this.secondary,
@@ -67,8 +70,12 @@ class CareGlass extends ThemeExtension<CareGlass> {
   final Color nav;
   final Color navLine;
 
-  /// The bottom bar over [page]: its glass made solid, so words scrolling
-  /// under it never mix with the names of the tabs.
+  /// The logo's green and blue, which the chosen tab's icon flows between, and
+  /// the detail drawn on them.
+  final Color iconFrom, iconTo, iconMark;
+
+  /// The bottom bar over [page]: its glass made solid. Weak phones show it as
+  /// it is; others see the blurred page through it.
   Color bar(Color page) => Color.alphaBlend(nav, page);
 
   /// Text on glass. Dark mode is slightly softer than plain surfaces.
@@ -96,6 +103,9 @@ class CareGlass extends ThemeExtension<CareGlass> {
     actionText: Color(0xFF015C3A),
     nav: Color(0x6BFFFFFF), // 42%
     navLine: Color(0x2405804F), // 14%
+    iconFrom: Color(0xFF0B8F67),
+    iconTo: Color(0xFF1B6C90),
+    iconMark: Color(0xFFFFFFFF),
     text: Color(0xFF0B1026),
     body: Color(0xFF4C5161),
     secondary: Color(0xFF48625A),
@@ -121,6 +131,9 @@ class CareGlass extends ThemeExtension<CareGlass> {
     actionText: Color(0xFFA6E9C8),
     nav: Color(0x9E14201A), // 62%
     navLine: Color(0x1AA7E9C8), // 10%
+    iconFrom: Color(0xFF4FCB91),
+    iconTo: Color(0xFF62B4DC),
+    iconMark: Color(0xFF0D1411),
     text: Color(0xFFDCE6E1),
     body: Color(0xFFB9C6C0),
     secondary: Color(0xFF93A59E),
@@ -153,6 +166,9 @@ class CareGlass extends ThemeExtension<CareGlass> {
       actionText: l(actionText, other.actionText),
       nav: l(nav, other.nav),
       navLine: l(navLine, other.navLine),
+      iconFrom: l(iconFrom, other.iconFrom),
+      iconTo: l(iconTo, other.iconTo),
+      iconMark: l(iconMark, other.iconMark),
       text: l(text, other.text),
       body: l(body, other.body),
       secondary: l(secondary, other.secondary),

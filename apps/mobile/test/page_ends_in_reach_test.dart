@@ -299,6 +299,14 @@ void main() {
         await tester.tap(
             find.descendant(of: bar, matching: find.byType(Tooltip)).at(i));
         await _settle(tester);
+        // The page slides behind the bar instead of stopping above it.
+        expect(
+            find
+                .byWidgetPredicate((w) =>
+                    w is Scrollable && w.axisDirection == AxisDirection.down)
+                .evaluate()
+                .map((e) => tester.getRect(find.byWidget(e.widget)).bottom),
+            contains(_screen.height));
         final end = await _end(tester);
         expect(end, isNotNull, reason: 'Nothing to scroll proves nothing.');
         expect(end, lessThanOrEqualTo(tester.getRect(bar).top));

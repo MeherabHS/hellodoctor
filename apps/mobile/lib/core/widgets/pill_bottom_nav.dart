@@ -1,24 +1,26 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
+import '../device/light_mode.dart';
 import '../theme/care_glass.dart';
 import 'motion.dart';
+import 'nav_icons.dart';
 
 /// One tab of [PillBottomNav].
 class PillNavItem {
-  const PillNavItem(this.icon, this.activeIcon, this.label, {this.key});
-  final IconData icon;
-  final IconData activeIcon;
+  const PillNavItem(this.icon, this.label, {this.key});
+  final NavIcon icon;
   final String label;
   final Key? key;
 }
 
 /// Bottom navigation as a floating frosted-glass pill (product owner,
 /// 2026-12-04), shared by the Doctor and Peer navigator shells. The shells
-/// extend their body under the bar. The glass is solid and has no live
-/// blur: a blur under the bar was worked out again for every frame of every
-/// scroll and animation. Inactive tabs are icons only; the active tab widens into the
+/// extend their body under the bar, and the page shows through its frost.
+/// Inactive tabs are icons only; the active tab widens into the
 /// glass capsule every selected chip and main action copies (frost design,
 /// 2026-12-22). Every tab keeps its label as the tooltip, which screen
 /// readers announce.
@@ -41,20 +43,14 @@ class PillBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const radius = BorderRadius.all(Radius.circular(height / 2));
     final g = context.glass;
     final page = Theme.of(context).scaffoldBackgroundColor;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
       child: RepaintBoundary(
-        child: Container(
-          height: height,
-          // 5 (not 6) keeps every tab >=48 dp tall inside the 1 dp border.
-          padding: const EdgeInsets.all(5),
-          decoration: BoxDecoration(
-              borderRadius: radius,
-              color: g.bar(page.a == 0 ? g.page : page),
-              border: Border.all(color: g.navLine)),
+        child: _Frost(
+          solid: g.bar(page.a == 0 ? g.page : page),
+          line: g.navLine,
           child: Row(children: [
             for (var i = 0; i < items.length; i++)
               _PillTab(
@@ -69,6 +65,37 @@ class PillBottomNav extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// The frost behind the bottom bar: the page slides behind it and shows
+/// through softly (product owner, 2026-12-26). The one live blur in the app.
+/// It costs a little on every frame of a scroll, so weak phones get [solid]
+/// glass instead.
+class _Frost extends StatelessWidget {
+  const _Frost({required this.solid, required this.line, required this.child});
+  final Color solid, line;
+  final Widget child;
+  static const _radius =
+      BorderRadius.all(Radius.circular(PillBottomNav.height / 2));
+  static final _blur = ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14);
+
+  @override
+  Widget build(BuildContext context) {
+    final weak = LightMode.on;
+    final glass = Container(
+        height: PillBottomNav.height,
+        // 5 (not 6) keeps every tab >=48 dp tall inside the 1 dp border.
+        padding: const EdgeInsets.all(5),
+        decoration: BoxDecoration(
+            borderRadius: _radius,
+            color: weak ? solid : solid.withValues(alpha: .7),
+            border: Border.all(color: line)),
+        child: child);
+    if (weak) return glass;
+    return ClipRRect(
+        borderRadius: _radius,
+        child: BackdropFilter(filter: _blur, child: glass));
   }
 }
 
@@ -90,6 +117,7 @@ class _PillTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final g = context.glass;
     final name = Row(mainAxisSize: MainAxisSize.min, children: [
       const SizedBox(width: 6),
       Text(item.label,
@@ -133,9 +161,12 @@ class _PillTab extends StatelessWidget {
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            Icon(selected ? item.activeIcon : item.icon,
-                                size: selected ? 24 : 25,
-                                color: selected ? activeColor : inactiveColor),
+                            AfyaNavIcon(item.icon,
+                                selected: selected,
+                                color: inactiveColor,
+                                from: g.iconFrom,
+                                to: g.iconTo,
+                                mark: g.iconMark),
                             // Only the chosen tab shows its name.
                             if (selected)
                               ClipRect(

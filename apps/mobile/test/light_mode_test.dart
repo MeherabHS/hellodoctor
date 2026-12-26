@@ -1,5 +1,6 @@
 // Weak phones (2026-12-24): no decorative motion, the same screens otherwise.
-// No phone draws a live blur. Any failure to ask the phone keeps the full look.
+// The one live blur is the bottom bar's frost (product owner, 2026-12-26); weak
+// phones do not draw it. Any failure to ask the phone keeps the full look.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,7 @@ import 'package:hellodoctor_mobile/core/device/light_mode.dart';
 import 'package:hellodoctor_mobile/core/theme/tokens.dart';
 import 'package:hellodoctor_mobile/core/widgets/glass.dart';
 import 'package:hellodoctor_mobile/core/widgets/motion.dart';
+import 'package:hellodoctor_mobile/core/widgets/nav_icons.dart';
 import 'package:hellodoctor_mobile/core/widgets/pill_bottom_nav.dart';
 
 void main() {
@@ -49,8 +51,8 @@ void main() {
           ]),
           bottomNavigationBar: PillBottomNav(
               items: const [
-                PillNavItem(Icons.home_outlined, Icons.home, 'Home'),
-                PillNavItem(Icons.menu, Icons.menu, 'More'),
+                PillNavItem(NavIcon.home, 'Home'),
+                PillNavItem(NavIcon.more, 'More'),
               ],
               selected: 0,
               onSelected: (_) {},
@@ -67,10 +69,15 @@ void main() {
     expect(tester.hasRunningAnimations, isFalse);
   });
 
-  testWidgets('other phones keep the entrance, also without a live blur',
+  testWidgets('other phones keep the entrance; only the bar has a live blur',
       (tester) async {
     await tester.pumpWidget(screen());
-    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byType(PillBottomNav),
+            matching: find.byType(BackdropFilter)),
+        findsOneWidget);
     await tester.pump(const Duration(milliseconds: 16));
     expect(tester.hasRunningAnimations, isTrue);
     await tester.pumpAndSettle();

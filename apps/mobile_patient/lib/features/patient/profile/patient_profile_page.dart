@@ -57,6 +57,8 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
     return Scaffold(
       backgroundColor: PatientTokens.bg,
       body: SafeArea(
+        // The page slides behind the bar.
+        bottom: false,
         child: BlocBuilder<ProfileCubit, ProfileState>(
           builder: (context, state) {
             final l10n = AppLocalizations.of(context);
@@ -74,7 +76,8 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                 context.read<FamilyProfilesCubit>().load(),
               ]),
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                padding: clearBottomBar(
+                    context, const EdgeInsets.fromLTRB(20, 16, 20, 24)),
                 children: appearAll([
                   Text(l10n.navProfile,
                       style: const TextStyle(
