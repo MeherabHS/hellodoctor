@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../device/device_settings.dart';
+import '../device/frost_guard.dart';
 import '../theme/patient_glass.dart';
 import '../theme/tokens.dart';
 import 'nav_icons.dart';
@@ -61,8 +62,8 @@ class PatientBottomNav extends StatelessWidget {
 
 /// The frost behind the bottom bar: the page slides behind it and shows
 /// through softly (product owner, 2026-12-26). The one live blur in the app.
-/// It costs a little on every frame of a scroll, so weak phones get [solid]
-/// glass instead.
+/// It costs a little on every frame of a scroll, so weak phones, and phones
+/// that do not paint it in time ([FrostGuard]), get [solid] glass instead.
 class _Frost extends StatelessWidget {
   const _Frost({required this.solid, required this.line, required this.child});
   final Color solid, line;
@@ -73,21 +74,25 @@ class _Frost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final weak = DeviceSettings.weakPhone.value;
-    final glass = Container(
-        height: PatientTokens.navHeight,
-        // 5 (not 6) keeps every tab >=48 dp tall inside the 1 dp border.
-        padding: const EdgeInsets.all(5),
-        decoration: BoxDecoration(
+    if (DeviceSettings.weakPhone.value) return _glass(false);
+    FrostGuard.watch();
+    return ValueListenableBuilder(
+        valueListenable: FrostGuard.inTime,
+        builder: (context, frosted, _) => ClipRRect(
             borderRadius: _radius,
-            color: weak ? solid : solid.withValues(alpha: .7),
-            border: Border.all(color: line)),
-        child: child);
-    if (weak) return glass;
-    return ClipRRect(
-        borderRadius: _radius,
-        child: BackdropFilter(filter: _blur, child: glass));
+            child: BackdropFilter(
+                enabled: frosted, filter: _blur, child: _glass(frosted))));
   }
+
+  Widget _glass(bool frosted) => Container(
+      height: PatientTokens.navHeight,
+      // 5 (not 6) keeps every tab >=48 dp tall inside the 1 dp border.
+      padding: const EdgeInsets.all(5),
+      decoration: BoxDecoration(
+          borderRadius: _radius,
+          color: frosted ? solid.withValues(alpha: .7) : solid,
+          border: Border.all(color: line)),
+      child: child);
 }
 
 /// A tab that widens while its name slides out beside the icon. The letters

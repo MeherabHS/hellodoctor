@@ -339,6 +339,7 @@ class HomePage extends StatelessWidget {
                               child: _BoardCard(
                                   child: Row(children: [
                                 PulseDot(
+                                    once: true,
                                     color: s.duty
                                         ? c.care.primaryInk
                                         : c.care.warning),

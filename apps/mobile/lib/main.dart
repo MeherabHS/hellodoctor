@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'app.dart';
+import 'core/device/frost_guard.dart';
 import 'core/device/light_mode.dart';
 import 'core/widgets/startup_error_page.dart';
 import 'core/network/client_error_reporter.dart';
@@ -20,6 +21,7 @@ void main() {
     WidgetsFlutterBinding.ensureInitialized();
     ClientErrorBoundaries.install();
     unawaited(LightMode.detect());
+    unawaited(FrostGuard.load());
     ErrorWidget.builder =
         (details) => appErrorWidget(details, started: appFirstFrameShown);
     runApp(const HelloDoctorApp());
