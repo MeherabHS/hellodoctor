@@ -164,11 +164,17 @@ class SuccessTick extends StatelessWidget {
 }
 
 /// A status dot (online, patient waiting) that pulses three times when it
-/// appears, then rests.
+/// appears, then rests. A pulse paints the whole screen again for three
+/// seconds, so a dot on a page that is opened all the time pulses [once].
 class PulseDot extends StatefulWidget {
-  const PulseDot({super.key, required this.color, this.size = 10});
+  const PulseDot(
+      {super.key, required this.color, this.size = 10, this.once = false});
   final Color color;
   final double size;
+
+  /// Only the first time since the app started; a new colour still pulses.
+  final bool once;
+  static bool _shown = false;
 
   @override
   State<PulseDot> createState() => _PulseDotState();
@@ -186,8 +192,9 @@ class _PulseDotState extends State<PulseDot>
     if (motionOff(context)) {
       _c.value = 1;
     } else if (_c.isDismissed) {
-      _c.forward();
+      widget.once && PulseDot._shown ? _c.value = 1 : _c.forward();
     }
+    if (widget.once) PulseDot._shown = true;
   }
 
   @override
