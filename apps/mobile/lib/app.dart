@@ -32,6 +32,7 @@ import 'core/cache/saved_photos.dart';
 import 'core/notifications/background_sync_worker.dart';
 import 'core/notifications/battery_optimization.dart';
 import 'core/notifications/local_notification_service.dart';
+import 'core/notifications/unread_chats.dart';
 import 'core/theme/tokens.dart';
 import 'core/widgets/nav_icons.dart';
 import 'core/widgets/pill_bottom_nav.dart';
@@ -584,6 +585,18 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
   Set<String> _knownNotificationIds = {};
   PushNotificationService? _pushService;
 
+  /// The number on Home, asked at the start and with every new notice: a new
+  /// message makes one.
+  late final UnreadChats _unread;
+
+  /// Only a verified doctor has chats; the server refuses anyone else.
+  void _countUnread() {
+    if (!mounted) return;
+    if (context.read<DoctorCubit>().state.profile?.verified ?? false) {
+      _unread.start();
+    }
+  }
+
   void _refreshDoctorData() {
     if (mounted && tab <= 1) unawaited(_queueRefresh.run());
   }
@@ -602,6 +615,7 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     if (current == this) current = null;
+    _unread.dispose();
     _queueRefresh.dispose();
     _queueNoticeSubscription?.cancel();
     unawaited(_pushService?.dispose());
@@ -624,6 +638,8 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     current = this;
+    final doctors = context.read<DoctorCubit>().repo;
+    _unread = UnreadChats([doctors.unreadChats]);
     ClientErrorReporter.current?.screen = 'Home';
     _queueRefresh = ScreenRefresh(() => context.read<DoctorCubit>().loadQueue(),
         interval: const Duration(seconds: 30),
@@ -636,7 +652,10 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
       final ids = state.items.map((item) => item.id).toSet();
       final hasNew = ids.difference(_knownNotificationIds).isNotEmpty;
       _knownNotificationIds = ids;
-      if (hasNew) _refreshDoctorData();
+      if (hasNew) {
+        _refreshDoctorData();
+        _countUnread();
+      }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -657,6 +676,7 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
 
   /// Gets the other pages ready once Home itself is on screen and loaded.
   Future<void> _makeReady(Future<void> home) async {
+    unawaited(home.whenComplete(_countUnread));
     // A weak phone keeps its memory free; there each page unpacks its own.
     if (!LightMode.on) {
       await readyArtwork(context,
@@ -770,7 +790,12 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
         body: pages[tab],
         bottomNavigationBar: SafeArea(
             top: false,
-            child: DoctorBottomNav(selected: tab, onSelected: selectTab)));
+            child: ValueListenableBuilder(
+                valueListenable: _unread,
+                builder: (context, _, __) => DoctorBottomNav(
+                    selected: tab,
+                    unread: _unread.total,
+                    onSelected: selectTab))));
     final store = widget.onboardingStore;
     if (store == null) return shell;
     // Once per approved doctor account on this phone (product-owner
@@ -786,23 +811,29 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
 
 class DoctorBottomNav extends StatelessWidget {
   const DoctorBottomNav(
-      {super.key, required this.selected, required this.onSelected});
+      {super.key,
+      required this.selected,
+      required this.onSelected,
+      this.unread = 0});
   final int selected;
   final ValueChanged<int> onSelected;
-  static const items = <PillNavItem>[
-    PillNavItem(NavIcon.home, 'Home'),
-    PillNavItem(NavIcon.appointments, 'Appointments'),
-    PillNavItem(NavIcon.history, 'History'),
-    PillNavItem(NavIcon.more, 'More'),
-  ];
+
+  /// Patients' messages waiting to be read. Doctors open their chats from
+  /// Home, so Home carries the number.
+  final int unread;
   @override
   Widget build(BuildContext context) => PillBottomNav(
-      items: items,
-      selected: selected,
-      onSelected: onSelected,
-      activeColor: context.glass.selectedText,
-      activeFill: context.glass.selected,
-      inactiveColor: context.glass.secondary);
+          items: [
+            PillNavItem(NavIcon.home, 'Home', unread: unread),
+            const PillNavItem(NavIcon.appointments, 'Appointments'),
+            const PillNavItem(NavIcon.history, 'History'),
+            const PillNavItem(NavIcon.more, 'More'),
+          ],
+          selected: selected,
+          onSelected: onSelected,
+          activeColor: context.glass.selectedText,
+          activeFill: context.glass.selected,
+          inactiveColor: context.glass.secondary);
 }
 
 /// When the Care app may ask for notification permission and register for

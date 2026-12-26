@@ -2,6 +2,7 @@
 
 use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
+use crate::domain::ids::PatientProfileId;
 use crate::error::AppError;
 use crate::rate_limit;
 use crate::repository::AppState;
@@ -170,5 +171,37 @@ pub async fn mark_chat_read(
     Ok(Json(ApiResponse {
         success: true,
         data: serde_json::json!({ "last_read_at": at }),
+    }))
+}
+
+#[derive(Default, Deserialize)]
+pub struct UnreadQuery {
+    /// Patient only: one of the caller's own profiles; their own when absent.
+    pub profile_id: Option<PatientProfileId>,
+}
+
+/// `GET /chat/unread` — how many consultation messages wait for the caller,
+/// in total and per conversation (the red number in the apps, 2026-12-26).
+/// Peer support chats carry their own number in `GET /peer-chats`.
+pub async fn unread_chats(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Query(query): Query<UnreadQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::AnyAuthenticated)?;
+    let unread = ChatService::unread(&state, &ctx, query.profile_id).await?;
+    Ok(Json(ApiResponse {
+        success: true,
+        data: serde_json::json!({
+            "total": unread.iter().map(|(_, _, count)| count).sum::<i64>(),
+            "conversations": unread
+                .iter()
+                .map(|(conversation, appointment, count)| serde_json::json!({
+                    "conversation_id": conversation,
+                    "appointment_id": appointment,
+                    "unread_count": count,
+                }))
+                .collect::<Vec<_>>(),
+        }),
     }))
 }

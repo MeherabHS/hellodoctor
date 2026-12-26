@@ -9,6 +9,7 @@ import '../../../core/cache/saved_photos.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/client_error_reporter.dart';
 import '../../../core/network/connectivity_service.dart';
+import '../../../core/notifications/unread_chats.dart';
 import 'chat_models.dart';
 import '../home/home_models.dart';
 
@@ -48,6 +49,22 @@ class ChatRepository {
     requireOnline();
     await api.post('/chat/$conversation/read',
         data: {'up_to_message_id': messageId});
+    UnreadChats.current?.read(conversation);
+  }
+
+  /// `GET /chat/unread`: the consultation chats of [profileId] that hold
+  /// messages not read yet.
+  Future<Map<String, UnreadChat>> unread({String? profileId}) async {
+    requireOnline();
+    final raw = _data(await api.get('/chat/unread',
+        query: {if (profileId != null) 'profile_id': profileId})) as Map;
+    return {
+      for (final c in _listData(raw['conversations']))
+        '${(c as Map)['conversation_id']}': (
+          count: (c['unread_count'] as num).toInt(),
+          appointment: '${c['appointment_id']}'
+        )
+    };
   }
 
   Future<void> acknowledge(

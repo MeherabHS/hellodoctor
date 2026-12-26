@@ -10,6 +10,7 @@ import '../../core/cache/saved_content.dart';
 import '../../core/cache/saved_documents.dart';
 import '../../core/cache/saved_photos.dart';
 import '../../core/network/connectivity_service.dart';
+import '../../core/notifications/unread_chats.dart';
 import '../../core/video/join_eligibility.dart';
 import 'doctor_models.dart';
 
@@ -399,6 +400,21 @@ class DoctorRepository {
     requireOnline();
     await api.post('/chat/$conversation/read',
         data: {'up_to_message_id': messageId});
+    UnreadChats.current?.read(conversation);
+  }
+
+  /// `GET /chat/unread`: the doctor's consultation chats that hold messages
+  /// not read yet.
+  Future<Map<String, UnreadChat>> unreadChats() async {
+    requireOnline();
+    final raw = mapData(data(await api.get('/chat/unread')));
+    return {
+      for (final c in listData(raw['conversations']))
+        '${(c as Map)['conversation_id']}': (
+          count: (c['unread_count'] as num).toInt(),
+          appointment: '${c['appointment_id']}'
+        )
+    };
   }
 
   Future<List<MessageDto>> newerMessages(

@@ -15,6 +15,8 @@ import '../../core/network/chat_live.dart';
 import '../../core/network/keep_fresh.dart';
 import '../../core/widgets/motion.dart';
 import '../../core/widgets/person_photo.dart';
+import '../../core/widgets/unread_badge.dart';
+import '../../core/notifications/unread_chats.dart';
 import '../doctor/agora_page.dart';
 import 'peer_referral.dart';
 import 'peer_repository.dart';
@@ -70,6 +72,7 @@ class _PeerChatsTabState extends State<PeerChatsTab> {
   Future<void> _refresh() async {
     try {
       final chats = await widget.repo.chats();
+      UnreadChats.current?.known(0, unreadPeerChats(chats));
       if (mounted) {
         setState(() {
           _load = peerFresh(chats);
@@ -291,17 +294,9 @@ class _ChatRow extends StatelessWidget {
                         : context.care.grey)),
             if (unread) ...[
               const SizedBox(height: 8),
-              Container(
-                  width: 26,
-                  height: 26,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                      color: context.care.peerGreen, shape: BoxShape.circle),
-                  child: Text('${chat.unread}',
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800))),
+              Semantics(
+                  label: '${chat.unread} unread',
+                  child: UnreadBadge(chat.unread)),
             ],
           ]),
         ]));

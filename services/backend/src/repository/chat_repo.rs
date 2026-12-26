@@ -1,6 +1,9 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-use crate::domain::models::{ChatConversation, ChatMessage};
+use crate::domain::{
+    ids::{DoctorProfileId, PatientProfileId, UserId},
+    models::{ChatConversation, ChatMessage},
+};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
@@ -94,6 +97,52 @@ pub async fn list_messages<'e, E: PgExecutor<'e>>(
     let direction = if after_time.is_some() { "ASC" } else { "DESC" };
     sqlx::query_as::<_,ChatMessage>(&format!("SELECT id,conversation_id,sender_id,content,attachment_bucket,attachment_object_key,attachment_mime,attachment_size,attachment_hash,is_read,sent_at FROM chat_messages WHERE conversation_id=$1 AND ($2::timestamptz IS NULL OR (sent_at,id)<($2,$3)) AND ($4::timestamptz IS NULL OR (sent_at,id)>($4,$5)) ORDER BY sent_at {direction},id {direction} LIMIT 50"))
         .bind(conversation_id).bind(before_time).bind(before_id).bind(after_time).bind(after_id).fetch_all(executor).await
+}
+
+/// Whose conversations [`unread_by_conversation`] looks through.
+pub enum ChatOwner {
+    Doctor(DoctorProfileId),
+    Patient(PatientProfileId),
+}
+
+/// The owner's conversations that hold messages `reader` has not read, as
+/// (conversation, appointment, number of messages). A message counts when
+/// somebody else sent it after the reader's own marker.
+///
+/// `last_message_at` leaves out every conversation that is read to its end
+/// before `chat_messages` is touched: that table's row-level security is
+/// checked per message (see `doctor_handlers::list_own_chats`). Conversations
+/// quiet for 30 days are left out too, so an old one nobody will open again
+/// neither costs a scan nor keeps a number on screen for good.
+pub async fn unread_by_conversation<'e, E: PgExecutor<'e>>(
+    executor: E,
+    reader: UserId,
+    owner: ChatOwner,
+) -> Result<Vec<(Uuid, Uuid, i64)>, sqlx::Error> {
+    // A patient's conversations are found through their appointments, which
+    // have an index for it. Both texts are constants; every value is bound.
+    let (mine, owner): (&str, Uuid) = match owner {
+        ChatOwner::Doctor(id) => ("c.doctor_id = $2", id.into()),
+        ChatOwner::Patient(id) => (
+            "c.appointment_id IN (SELECT a.id FROM appointments a WHERE a.patient_id = $2)",
+            id.into(),
+        ),
+    };
+    sqlx::query_as(&format!(
+        "SELECT c.id, c.appointment_id, count(*) \
+         FROM chat_conversations c \
+         LEFT JOIN chat_read_markers r ON r.conversation_id = c.id AND r.user_id = $1 \
+         JOIN chat_messages m ON m.conversation_id = c.id AND m.sender_id <> $1 \
+              AND m.sent_at > COALESCE(r.last_read_at, '-infinity'::timestamptz) \
+         WHERE {mine} \
+           AND c.last_message_at > clock_timestamp() - interval '30 days' \
+           AND c.last_message_at > COALESCE(r.last_read_at, '-infinity'::timestamptz) \
+         GROUP BY c.id, c.appointment_id"
+    ))
+    .bind(reader)
+    .bind(owner)
+    .fetch_all(executor)
+    .await
 }
 
 pub async fn find_message<'e, E: PgExecutor<'e>>(

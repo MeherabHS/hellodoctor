@@ -15,6 +15,8 @@ import '../../core/widgets/glass.dart';
 import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/widgets/kenyan_ring.dart';
 import '../../core/widgets/motion.dart';
+import '../../core/widgets/unread_badge.dart';
+import '../../core/notifications/unread_chats.dart';
 import '../../core/theme/care_glass.dart';
 import '../auth/auth_cubit.dart';
 import '../doctor/articles_page.dart';
@@ -387,12 +389,27 @@ class HomePage extends StatelessWidget {
                             // Chat consultations and consultation history:
                             // product-owner instruction (2026-11-13); history
                             // replaces "Patient Records".
-                            BoardActionRow(
-                                index: 5,
-                                icon: Icons.chat_bubble_outline,
-                                title: 'Chat Consultations',
-                                subtitle: 'Open patient chats and reply',
-                                onTap: () => _push(c, const ChatPage())),
+                            UnreadChatsBuilder(builder: (c, unread) {
+                              final count = unread?.total ?? 0;
+                              return BoardActionRow(
+                                  index: 5,
+                                  icon: Icons.chat_bubble_outline,
+                                  title: 'Chat Consultations',
+                                  subtitle: switch (count) {
+                                    0 => 'Open patient chats and reply',
+                                    1 => '1 unread message',
+                                    _ => '$count unread messages',
+                                  },
+                                  trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        UnreadBadge(count),
+                                        const SizedBox(width: 6),
+                                        Icon(Icons.chevron_right,
+                                            color: c.care.navy, size: 24),
+                                      ]),
+                                  onTap: () => _push(c, const ChatPage()));
+                            }),
                             BoardActionRow(
                                 index: 6,
                                 icon: Icons.calendar_month_outlined,

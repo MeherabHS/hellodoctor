@@ -2,6 +2,7 @@
 
 import 'core/device/device_settings.dart';
 import 'core/notifications/local_notification_service.dart';
+import 'core/notifications/unread_chats.dart';
 import 'core/notifications/notification_taps.dart';
 import 'features/notifications/notification_navigation.dart';
 // ignore_for_file: prefer_const_constructors, prefer_const_literals_to_create_immutables, use_build_context_synchronously
@@ -34,7 +35,9 @@ import 'features/auth/auth_entry_page.dart';
 import 'features/auth/profile_completion_page.dart';
 import 'features/notifications/notification_cubit.dart';
 import 'features/notifications/notification_repository.dart';
+import 'features/patient/chat/chat_repository.dart';
 import 'features/patient/chat/patient_chat_list_page.dart';
+import 'features/patient/peer/peer_repository.dart';
 import 'features/patient/first_pages.dart';
 import 'features/patient/home/home_cubit.dart';
 import 'features/patient/home/home_repository.dart';
@@ -448,9 +451,61 @@ class _PatientShellState extends State<PatientShell> {
 
   static const _screens = ['Home', 'Services', 'Messages', 'Profile'];
 
+  /// The number on Messages: the active profile's consultation chats, and the
+  /// account holder's own Peer Navigator chats, as that tab lists them.
+  late final UnreadChats _unread;
+  final _unreadCauses = <StreamSubscription<void>>[];
+
+  void _countUnread() {
+    final home = context.read<HomeCubit>().repo;
+    final family = context.read<FamilyProfilesCubit>();
+    final chats = ChatRepository(home.api, connectivity: home.connectivity);
+    final peers =
+        PatientPeerRepository(home.api, connectivity: home.connectivity);
+    _unread = UnreadChats([
+      () => chats.unread(profileId: family.state.activeProfileId),
+      () async {
+        final active = family.state.activeProfile;
+        if (active != null && !active.isSelf) return const {};
+        return {
+          for (final c in await peers.chats())
+            if (c.unread > 0) c.id: (count: c.unread, appointment: null)
+        };
+      },
+    ]);
+    var profile = family.state.activeProfileId;
+    // Every new message also makes a notice; another profile has other chats.
+    _unreadCauses.addAll([
+      context
+          .read<NotificationCubit>()
+          .stream
+          .map((s) => s.items
+              .where((n) => n.type == 'NEW_CHAT_MESSAGE')
+              .map((n) => n.id)
+              .firstOrNull)
+          .distinct()
+          .listen((_) => unawaited(_unread.refresh())),
+      family.stream.listen((s) {
+        if (s.activeProfileId == profile) return;
+        profile = s.activeProfileId;
+        unawaited(_unread.forget());
+      }),
+    ]);
+  }
+
+  @override
+  void dispose() {
+    for (final cause in _unreadCauses) {
+      unawaited(cause.cancel());
+    }
+    _unread.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
+    _countUnread();
     ClientErrorReporter.current?.screen = 'Home';
     WidgetsBinding.instance.addPostFrameCallback((_) => _makeReady());
   }
@@ -458,6 +513,7 @@ class _PatientShellState extends State<PatientShell> {
   /// Gets the other pages ready once Home itself is on screen.
   Future<void> _makeReady() async {
     if (!mounted) return;
+    _unread.start();
     // A weak phone keeps its memory free; there each page unpacks its own.
     if (!DeviceSettings.weakPhone.value) {
       await readyArtwork(context,
@@ -513,6 +569,11 @@ class _PatientShellState extends State<PatientShell> {
         ]),
         bottomNavigationBar: SafeArea(
             top: false,
-            child: PatientBottomNav(selected: tab, onSelected: _selectTab)),
+            child: ValueListenableBuilder(
+                valueListenable: _unread,
+                builder: (context, _, __) => PatientBottomNav(
+                    selected: tab,
+                    unread: _unread.total,
+                    onSelected: _selectTab))),
       );
 }

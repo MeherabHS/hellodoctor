@@ -8,13 +8,17 @@ import '../device/light_mode.dart';
 import '../theme/care_glass.dart';
 import 'motion.dart';
 import 'nav_icons.dart';
+import 'unread_badge.dart';
 
 /// One tab of [PillBottomNav].
 class PillNavItem {
-  const PillNavItem(this.icon, this.label, {this.key});
+  const PillNavItem(this.icon, this.label, {this.key, this.unread = 0});
   final NavIcon icon;
   final String label;
   final Key? key;
+
+  /// Messages waiting to be read behind this tab.
+  final int unread;
 }
 
 /// Bottom navigation as a floating frosted-glass pill (product owner,
@@ -118,6 +122,8 @@ class _PillTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
+    final page = Theme.of(context).scaffoldBackgroundColor;
+    final rim = g.bar(page.a == 0 ? g.page : page);
     final name = Row(mainAxisSize: MainAxisSize.min, children: [
       const SizedBox(width: 6),
       Text(item.label,
@@ -138,6 +144,10 @@ class _PillTab extends StatelessWidget {
                 child: Semantics(
                   button: true,
                   selected: selected,
+                  value: item.unread > 0
+                      ? '${item.unread} unread '
+                          '${item.unread == 1 ? 'message' : 'messages'}'
+                      : null,
                   child: Material(
                     color: Colors.transparent,
                     child: InkWell(
@@ -161,12 +171,19 @@ class _PillTab extends StatelessWidget {
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            AfyaNavIcon(item.icon,
-                                selected: selected,
-                                color: inactiveColor,
-                                from: g.iconFrom,
-                                to: g.iconTo,
-                                mark: g.iconMark),
+                            Stack(clipBehavior: Clip.none, children: [
+                              AfyaNavIcon(item.icon,
+                                  selected: selected,
+                                  color: inactiveColor,
+                                  from: g.iconFrom,
+                                  to: g.iconTo,
+                                  mark: g.iconMark),
+                              // Clear of the name beside a chosen icon.
+                              Positioned(
+                                  top: -6,
+                                  right: -8 + 5 * open,
+                                  child: UnreadBadge(item.unread, edge: rim)),
+                            ]),
                             // Only the chosen tab shows its name.
                             if (selected)
                               ClipRect(

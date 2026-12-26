@@ -925,3 +925,162 @@ async fn test_chat_read_receipts_refuse_outsiders_admins_and_foreign_messages(po
         .unwrap();
     assert_eq!(markers, 0, "no refused attempt left a marker behind");
 }
+
+/// `GET /chat/unread`: the total and each conversation's number.
+async fn unread(app: &axum::Router, token: &str, query: &str) -> (i64, Vec<(Uuid, Uuid, i64)>) {
+    let res = get(app, &format!("/api/v1/chat/unread{query}"), Some(token)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = json_body(res).await;
+    let id = |v: &serde_json::Value| Uuid::parse_str(v.as_str().unwrap()).unwrap();
+    let each: Vec<_> = body["data"]["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                id(&c["conversation_id"]),
+                id(&c["appointment_id"]),
+                c["unread_count"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    (body["data"]["total"].as_i64().unwrap(), each)
+}
+
+/// The red number in the apps (2026-12-26): only what the other party sent
+/// after the caller's own read marker counts, and reading clears it.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_chat_unread_counts_the_other_partys_messages_until_they_are_read(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = fresh_patient_token(&pool).await;
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (apt_id, _) = book_free(&app, &patient, "CHAT").await;
+    let conv = conversation_id_for(&app, &patient, apt_id).await;
+    let (before, _) = unread(&app, &doctor, "").await;
+    assert_eq!(unread(&app, &patient, "").await, (0, vec![]));
+
+    // One's own messages never count for oneself.
+    let (first, _) = send_chat(&app, &patient, conv, "One").await;
+    let (second, _) = send_chat(&app, &patient, conv, "Two").await;
+    assert_eq!(unread(&app, &patient, "").await, (0, vec![]));
+    let (total, each) = unread(&app, &doctor, "").await;
+    assert_eq!(total, before + 2);
+    assert!(each.contains(&(conv, apt_id, 2)));
+
+    // Read halfway, then to the end; looking at the number reads nothing.
+    mark_read(&app, &doctor, conv, first).await;
+    for _ in 0..2 {
+        let (_, each) = unread(&app, &doctor, "").await;
+        assert!(each.contains(&(conv, apt_id, 1)));
+    }
+    mark_read(&app, &doctor, conv, second).await;
+    let (total, each) = unread(&app, &doctor, "").await;
+    assert_eq!(total, before);
+    assert!(each.iter().all(|(id, _, _)| *id != conv));
+
+    // The answer counts for the patient alone, and so does what comes later.
+    let (reply, _) = send_chat(&app, &doctor, conv, "Reply").await;
+    assert_eq!(
+        unread(&app, &patient, "").await,
+        (1, vec![(conv, apt_id, 1)])
+    );
+    assert_eq!(unread(&app, &doctor, "").await.0, before);
+    mark_read(&app, &patient, conv, reply).await;
+    assert_eq!(unread(&app, &patient, "").await, (0, vec![]));
+    send_chat(&app, &doctor, conv, "One more").await;
+    assert_eq!(unread(&app, &patient, "").await.0, 1);
+
+    // A conversation quiet for a month no longer keeps a number on screen.
+    sqlx::query(
+        "UPDATE chat_conversations SET last_message_at = now() - interval '31 days' WHERE id = $1",
+    )
+    .bind(conv)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(unread(&app, &patient, "").await, (0, vec![]));
+}
+
+/// Nobody sees another person's number: not another patient, not another
+/// doctor, not through someone else's profile, and not admins or anonymous
+/// callers. A guardian sees a dependant's chat only when acting for them.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_chat_unread_stays_with_the_conversations_own_parties(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = fresh_patient_token(&pool).await;
+    let other = fresh_patient_token(&pool).await;
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (apt_id, _) = book_free(&app, &patient, "CHAT").await;
+    let conv = conversation_id_for(&app, &patient, apt_id).await;
+    send_chat(&app, &doctor, conv, "For this patient only").await;
+    let profile: Uuid = sqlx::query_scalar("SELECT patient_id FROM appointments WHERE id = $1")
+        .bind(apt_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        unread(&app, &patient, &format!("?profile_id={profile}")).await,
+        (1, vec![(conv, apt_id, 1)])
+    );
+
+    assert_eq!(unread(&app, &other, "").await, (0, vec![]));
+    let doctor2 = make_token(uid(DOCTOR2_USER_ID), "DOCTOR");
+    let theirs = unread(&app, &doctor2, "").await.1;
+    assert!(theirs.iter().all(|(id, _, _)| *id != conv));
+
+    let uri = format!("/api/v1/chat/unread?profile_id={profile}");
+    assert_eq!(
+        get(&app, &uri, Some(&other)).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    assert_eq!(
+        get(&app, &uri, Some(&admin)).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        get(&app, "/api/v1/chat/unread", None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    // A dependant's chat: only their guardian sees it, acting for them.
+    let dependant = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO patient_profiles (id, user_id, guardian_patient_id, full_name, date_of_birth, gender, created_at, updated_at) \
+         VALUES ($1, NULL, $2, 'Unread Dependant', '2015-01-01', 'OTHER', NOW(), NOW())",
+    )
+    .bind(dependant)
+    .bind(profile)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let slot_id = first_bookable_slot(&app, &patient).await;
+    let res = post_idem(
+        &app,
+        "/api/v1/appointments/book",
+        Some(&patient),
+        &serde_json::json!({"doctor_id": DOCTOR1_PROFILE_ID, "slot_id": slot_id, "modality": "CHAT", "profile_id": dependant}),
+        &Uuid::new_v4().to_string(),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let body = json_body(res).await;
+    let theirs = Uuid::parse_str(body["data"]["appointment_id"].as_str().unwrap()).unwrap();
+    let their_conv = conversation_id_for(&app, &patient, theirs).await;
+    send_chat(&app, &doctor, their_conv, "For the guardian").await;
+    let query = format!("?profile_id={dependant}");
+    assert_eq!(
+        unread(&app, &patient, &query).await,
+        (1, vec![(their_conv, theirs, 1)])
+    );
+    assert_eq!(
+        unread(&app, &patient, "").await,
+        (1, vec![(conv, apt_id, 1)])
+    );
+    assert_eq!(
+        get(&app, &format!("/api/v1/chat/unread{query}"), Some(&other))
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+}

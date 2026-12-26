@@ -25,6 +25,7 @@ import '../../core/network/api_client.dart';
 import '../../core/network/keep_fresh.dart';
 import '../../core/notifications/battery_optimization.dart';
 import '../../core/notifications/local_notification_service.dart';
+import '../../core/notifications/unread_chats.dart';
 import '../../core/notifications/background_sync_worker.dart';
 import '../../core/notifications/push_notification_service.dart';
 import '../notifications/notification_cubit.dart';
@@ -228,10 +229,23 @@ class _PeerShellState extends State<PeerShell> {
     ..startPolling(interval: const Duration(minutes: 1));
   PushNotificationService? _push;
 
+  /// The number on Chats.
+  late final _unread =
+      UnreadChats([() async => unreadPeerChats(await widget.repo.chats())]);
+  late final StreamSubscription<void> _messageNotices;
+
   @override
   void initState() {
     super.initState();
     _alerts; // starts the poll now
+    // Every new message also makes a notice.
+    _messageNotices = _alerts.stream
+        .map((s) => s.items
+            .where((n) => n.type == 'NEW_CHAT_MESSAGE')
+            .map((n) => n.id)
+            .firstOrNull)
+        .distinct()
+        .listen((_) => unawaited(_unread.refresh()));
     WidgetsBinding.instance.addPostFrameCallback((_) => _makeReady());
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
@@ -258,6 +272,8 @@ class _PeerShellState extends State<PeerShell> {
 
   @override
   void dispose() {
+    unawaited(_messageNotices.cancel());
+    _unread.dispose();
     unawaited(_alerts.close());
     unawaited(_push?.dispose());
     super.dispose();
@@ -266,6 +282,7 @@ class _PeerShellState extends State<PeerShell> {
   /// Gets the other pages ready once Home itself is on screen.
   Future<void> _makeReady() async {
     if (!mounted) return;
+    _unread.start();
     // A weak phone keeps its memory free; there each page unpacks its own.
     if (!LightMode.on) {
       await readyArtwork(context,
@@ -329,17 +346,22 @@ class _PeerShellState extends State<PeerShell> {
         body: SafeArea(bottom: false, child: pages[tab]),
         bottomNavigationBar: SafeArea(
             top: false,
-            child: PillBottomNav(
-                items: [
-                  for (final item in _items)
-                    PillNavItem(item.$1, item.$2,
-                        key: ValueKey('peer-tab-${item.$2}')),
-                ],
-                selected: tab,
-                onSelected: go,
-                activeColor: context.care.peerGreenInk,
-                activeFill: context.care.mint,
-                inactiveColor: context.care.navy)));
+            child: ValueListenableBuilder(
+                valueListenable: _unread,
+                builder: (context, _, __) => PillBottomNav(
+                        items: [
+                          for (final item in _items)
+                            PillNavItem(item.$1, item.$2,
+                                unread: item.$1 == NavIcon.chats
+                                    ? _unread.total
+                                    : 0,
+                                key: ValueKey('peer-tab-${item.$2}')),
+                        ],
+                        selected: tab,
+                        onSelected: go,
+                        activeColor: context.care.peerGreenInk,
+                        activeFill: context.care.mint,
+                        inactiveColor: context.care.navy))));
   }
 }
 

@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import '../../core/cache/saved_content.dart';
 import '../../core/cache/saved_photos.dart';
 import '../../core/network/api_client.dart';
+import '../../core/notifications/unread_chats.dart';
 import '../../core/video/join_eligibility.dart';
 import '../doctor/doctor_models.dart' show QnaDto;
 
@@ -224,6 +225,12 @@ class ReferralDoctor {
 /// the server accepts only these (`peer_handlers::PEER_COUNTIES`).
 const peerCounties = ['Kisumu', 'Siaya'];
 
+/// The chats of [chats] that hold messages the peer has not read.
+Map<String, UnreadChat> unreadPeerChats(List<PeerChatSummary> chats) => {
+      for (final c in chats)
+        if (c.unread > 0) c.id: (count: c.unread, appointment: null)
+    };
+
 class PeerRepository {
   PeerRepository(this.api);
   final ApiClient api;
@@ -433,8 +440,10 @@ class PeerRepository {
     }, fixed: true))!;
   }
 
-  Future<void> markRead(String chatId) async =>
-      api.post('/peer-chats/$chatId/read');
+  Future<void> markRead(String chatId) async {
+    await api.post('/peer-chats/$chatId/read');
+    UnreadChats.current?.read(chatId);
+  }
 
   /// Same JSON as the doctor join-eligibility endpoint, from `/call`.
   Future<JoinEligibility?> joinEligibility(String requestId) async {
