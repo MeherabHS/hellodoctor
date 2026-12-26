@@ -843,6 +843,8 @@ pub async fn get_doctor_dossier(
     let doc = doctor_repo::find_by_id(&mut *tx, id)
         .await?
         .ok_or_else(|| AppError::NotFound("Doctor profile not found.".into()))?;
+    let date_of_birth =
+        crate::repository::user_repo::admin_staff_date_of_birth(&mut *tx, doc.user_id).await?;
 
     let appts = crate::repository::appointment_repo::list_all(&mut *tx).await?;
 
@@ -871,6 +873,7 @@ pub async fn get_doctor_dossier(
         data: serde_json::json!({
             "id": doc.id,
             "full_name": doc.full_name,
+            "date_of_birth": date_of_birth,
             "license_number": doc.license_number,
             "license_authority": doc.license_authority,
             "license_country": doc.license_country,

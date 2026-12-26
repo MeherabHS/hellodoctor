@@ -80,6 +80,8 @@ pub struct PeerRegistrationRequest {
     pub password: String,
     pub county: String,
     pub organization: Option<String>,
+    /// Asked by the Care app since 2026-12-26; earlier versions send none.
+    pub date_of_birth: Option<chrono::NaiveDate>,
     /// The three current Peer documents (`PEER_TERMS`, `PEER_PRIVACY_NOTICE`,
     /// `PEER_CONDUCT_SAFEGUARDING`), each with its current version.
     #[serde(default)]
@@ -126,6 +128,8 @@ pub async fn register(
         150,
         "Facility / Organization",
     )?;
+    let date_of_birth =
+        validation::validate_staff_date_of_birth(payload.date_of_birth, Utc::now())?;
     let phone = validation::normalize_kenya_phone_number(&payload.phone_number)?;
     validation::validate_email(&payload.email)?;
     validation::validate_password_strength(&payload.password)?;
@@ -200,6 +204,9 @@ pub async fn register(
         )
         .await?;
     user_repo::insert_user(&mut *tx, &user).await?;
+    if let Some(date) = date_of_birth {
+        user_repo::set_date_of_birth(&mut *tx, user_id, date).await?;
+    }
     let peer_id = Uuid::new_v4();
     peer_repo::insert(
         &mut *tx,
@@ -785,8 +792,8 @@ struct PeerHistoryRow {
 }
 
 /// `GET /admin/peers/:peer_id/history` — the peer's sessions with the
-/// patients they supported, plus their account status history. Never the
-/// topic a patient wrote or any message. Viewing is audited.
+/// patients they supported, plus their account status history and date of
+/// birth. Never the topic a patient wrote or any message. Viewing is audited.
 pub async fn admin_history(
     State(state): State<AppState>,
     ctx: AuthContext,
@@ -794,9 +801,10 @@ pub async fn admin_history(
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ManagePeerNavigators)?;
     let mut tx = state.begin_authed(&ctx).await?;
-    peer_repo::find_by_id(&mut *tx, peer_id)
+    let peer = peer_repo::find_by_id(&mut *tx, peer_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Peer Navigator not found.".into()))?;
+    let date_of_birth = user_repo::admin_staff_date_of_birth(&mut *tx, peer.user_id).await?;
     let sessions: Vec<PeerHistoryRow> = sqlx::query_as("SELECT * FROM fn_admin_peer_history($1)")
         .bind(peer_id)
         .fetch_all(&mut *tx)
@@ -821,6 +829,7 @@ pub async fn admin_history(
     .await?;
     tx.commit().await?;
     Ok(ok(json!({
+        "date_of_birth": date_of_birth,
         "sessions": sessions,
         "status_history": status_history
             .into_iter()

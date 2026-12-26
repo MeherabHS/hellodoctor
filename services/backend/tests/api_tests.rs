@@ -70,6 +70,8 @@ mod consultation_live_reservation;
 mod consultation_recovery;
 #[path = "cases/cross_account_sweep.rs"]
 mod cross_account_sweep;
+#[path = "cases/directory_exports.rs"]
+mod directory_exports;
 #[path = "cases/doctor_legal_website.rs"]
 mod doctor_legal_website;
 #[path = "cases/doctor_queue_nairobi_day.rs"]
@@ -135,10 +137,14 @@ mod remediation_c;
 mod schedule_exclusivity;
 #[path = "cases/security_acceptance.rs"]
 mod security_acceptance;
+#[path = "cases/staff_date_of_birth.rs"]
+mod staff_date_of_birth;
 #[path = "cases/transactional_email_dispatch.rs"]
 mod transactional_email_dispatch;
 #[path = "cases/transactional_email_triggers.rs"]
 mod transactional_email_triggers;
+#[path = "cases/web_session_limit.rs"]
+mod web_session_limit;
 
 // ============================================================================
 // Test configuration & fixed test secrets (never real secrets — same shape as
@@ -9670,6 +9676,41 @@ async fn test_t15_reminder_scheduler_fires_once_and_cancellation_suppresses_it(p
     assert_eq!(
         count_b, 0,
         "a cancelled appointment must never get a T-15 reminder"
+    );
+}
+
+/// The Patient app unlocks a chat booked for later at the reminder's moment, so
+/// the patient's reminder says the chat is open; the doctor's stays as it was.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_t15_reminder_of_a_chat_tells_the_patient_it_is_open(pool: PgPool) {
+    let (_app, pool, state) = test_app_and_state(pool).await;
+    use hellodoctor_backend::services::notification_scheduler::run_t15_reminder_pass;
+    let now = Utc::now();
+    let (_slot, chat) =
+        insert_confirmed_appointment(&pool, now + chrono::Duration::minutes(14)).await;
+    sqlx::query("UPDATE appointments SET modality = 'CHAT' WHERE id = $1")
+        .bind(chat)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    run_t15_reminder_pass(&state, now).await.unwrap();
+
+    let title = |user: Uuid| {
+        sqlx::query_scalar::<_, String>(
+            "SELECT title FROM notifications WHERE related_entity_id = $1 AND type = 'CONSULTATION_REMINDER_15M' AND user_id = $2",
+        )
+        .bind(chat)
+        .bind(user)
+        .fetch_one(&pool)
+    };
+    assert_eq!(
+        title(uid(PATIENT_USER_ID)).await.unwrap(),
+        "Your chat is open"
+    );
+    assert_ne!(
+        title(uid(DOCTOR1_USER_ID)).await.unwrap(),
+        "Your chat is open"
     );
 }
 
