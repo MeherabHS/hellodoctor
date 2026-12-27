@@ -245,4 +245,39 @@ void main() {
       }
     });
   }
+
+  // The checks above see only the greeting of the hour they run in.
+  for (final (locale, scale, hour) in [
+    for (final locale in ['en', 'sw'])
+      for (final scale in [1.0, 2.0])
+        for (final hour in [6, 13, 19]) (locale, scale, hour)
+  ]) {
+    testWidgets('the greeting is whole: $locale, $hour h, text $scale',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(MaterialApp(
+          theme: PatientTokens.theme(),
+          locale: Locale(locale),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+              body: SingleChildScrollView(
+                  child: GreetingCard(
+                      name: 'Christopher Mwangi',
+                      // Kenya is three hours ahead of UTC.
+                      now: DateTime.utc(2026, 12, 27, hour - 3))))));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('Christopher'), findsOneWidget);
+      for (final p
+          in tester.renderObjectList<RenderParagraph>(find.byType(RichText))) {
+        expect(p.didExceedMaxLines, isFalse,
+            reason: 'cut off: "${p.text.toPlainText()}"');
+      }
+    });
+  }
 }

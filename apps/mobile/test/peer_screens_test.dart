@@ -866,6 +866,34 @@ void main() {
     expect(repo.created.last.minute, 50);
   });
 
+  // 2026-12-27 is a Sunday, the first day of its week.
+  for (var d = 27; d < 34; d++) {
+    final day = DateTime(2026, 12, d, 6);
+    testWidgets(
+        'schedule: a tap keeps the page where it is, ${peerWeekdays[day.weekday - 1]}',
+        (tester) async {
+      _phone(tester, height: 1800);
+      final repo = _FakeRepo();
+      await tester.pumpWidget(
+          _host(Scaffold(body: PeerScheduleTab(repo: repo, clock: () => day))));
+      await tester.pumpAndSettle();
+      final page = tester
+          .stateList<ScrollableState>(find.byType(Scrollable))
+          .firstWhere((s) => s.position.axis == Axis.vertical)
+          .position;
+      await tester.drag(find.byType(ListView).first, const Offset(0, -2000));
+      await tester.pumpAndSettle();
+      final before = page.pixels;
+      expect(before, greaterThan(100));
+      await tester.tap(find.byKey(const ValueKey('peer-preset-1')));
+      await tester.pumpAndSettle();
+      expect(page.pixels, before);
+      await tester.tap(find.byKey(const ValueKey('peer-slots-create')));
+      await tester.pumpAndSettle();
+      expect(repo.created, hasLength(6));
+    });
+  }
+
   testWidgets('schedule: a closed time menu lays out only the chosen time',
       (tester) async {
     _phone(tester, height: 3400);

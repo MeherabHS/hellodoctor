@@ -161,8 +161,10 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
         Appear(index: 1, child: _dateHeader()),
         _weekStrip(),
         PeerLoader<(List<PeerSlot>, List<PeerInboxItem>)>(
-            // One day's slots never show under another day.
-            key: ValueKey(day),
+            // One day's slots never show under another day. Not the bare date:
+            // on a Sunday that is the week strip's key too, and the page then
+            // jumped to its top at every tap.
+            key: ValueKey('slots-$day'),
             future: _load,
             keepShown: true,
             last: _saved,
@@ -285,7 +287,7 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
 
     // Another week comes in as new; picking a day in it only moves the fill.
     return Appear(
-        key: ValueKey(week.first),
+        key: ValueKey('week-${week.first}'),
         always: true,
         index: 1,
         child: Padding(

@@ -219,7 +219,7 @@ class _PatientHomePageState extends State<PatientHomePage> {
                       slivers: [
                         box(AfyaBrandHeader(
                             deps: AppHeaderDeps.of(context, widget.nav))),
-                        box(_GreetingCard(name: name)),
+                        box(GreetingCard(name: name)),
                         if (_nextStep(homeState, offline) case final step?)
                           box(step),
                         if (offline)
@@ -287,14 +287,18 @@ String homeGreeting(AppLocalizations l10n, String first, DateTime now) {
 String _firstName(String? name) =>
     (name ?? '').trim().split(RegExp(r'\s+')).first;
 
-class _GreetingCard extends StatelessWidget {
-  const _GreetingCard({required this.name});
+@visibleForTesting
+class GreetingCard extends StatelessWidget {
+  const GreetingCard({super.key, required this.name, this.now});
   final String? name;
+
+  /// For tests; otherwise the present time.
+  final DateTime? now;
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final first = _firstName(name);
-    final now = DateTime.now();
+    final now = this.now ?? DateTime.now();
     final date =
         DateFormat('EEEE d MMMM', l10n.localeName).format(kenyaTime(now));
     return Padding(
@@ -303,8 +307,10 @@ class _GreetingCard extends StatelessWidget {
         hero: true,
         padding: const EdgeInsets.fromLTRB(16, 13, 16, 14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // "Habari za asubuhi, Christopher" needs two lines, and three with
+          // large text.
           Text(homeGreeting(l10n, first, now),
-              maxLines: 1,
+              maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                   fontSize: 20,
