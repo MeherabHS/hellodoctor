@@ -1932,9 +1932,13 @@ pub async fn run_birthday_pass(state: &AppState, now: DateTime<Utc>) -> Result<(
         patient_id: Uuid,
         user_id: UserId,
         language: String,
+        /// The first name of a family member, whose wish the guardian gets.
+        family_member: Option<String>,
     }
     let recipients: Vec<BirthdayRecipient> = sqlx::query_as(
         "SELECT p.id AS patient_id, COALESCE(p.user_id, g.user_id) AS user_id, \
+                CASE WHEN p.user_id IS NULL THEN split_part(btrim(p.full_name), ' ', 1) END \
+                    AS family_member, \
                 COALESCE(pu.preferred_language, gu.preferred_language) AS language \
            FROM patient_profiles p \
            LEFT JOIN patient_profiles g ON g.id = p.guardian_patient_id \
@@ -1955,11 +1959,17 @@ pub async fn run_birthday_pass(state: &AppState, now: DateTime<Utc>) -> Result<(
     .await?;
 
     for recipient in recipients {
+        // Without a name, a guardian took a family member's wish for their
+        // own (product owner, 2026-12-27).
+        let (template, name) = match &recipient.family_member {
+            Some(name) => ("family_birthday_greeting", name.as_str()),
+            None => ("birthday_greeting", ""),
+        };
         let (title, body) = crate::services::NotificationService::render(
             &state.system_db,
-            "birthday_greeting",
+            template,
             &recipient.language,
-            &[],
+            &[("name", name)],
             "Happy Birthday!",
             "Happy Birthday from everyone at AfyaMkononi! We wish you good health in the year ahead.",
         )

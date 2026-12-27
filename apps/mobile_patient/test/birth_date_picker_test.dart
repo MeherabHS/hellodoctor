@@ -16,6 +16,7 @@ import 'package:hellodoctor_mobile_patient/features/patient/profile/profile_edit
 import 'package:hellodoctor_mobile_patient/features/patient/profile/profile_models.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/profile/profile_repository.dart';
 import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
+import 'package:intl/intl.dart';
 
 /// Taps through the open calendar: the year from the list, the 15th, OK.
 Future<void> chooseBirthDate(WidgetTester tester) async {
@@ -29,6 +30,12 @@ Future<void> chooseBirthDate(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.tap(find.text('OK'));
   await tester.pumpAndSettle();
+  // Asked when these tests run on a 15th.
+  final right = find.text('Yes, that is right');
+  if (right.evaluate().isNotEmpty) {
+    await tester.tap(right);
+    await tester.pumpAndSettle();
+  }
 }
 
 /// The calendar opens on today, not on an invented date such as 1 January
@@ -157,6 +164,71 @@ void main() {
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(TextField, '1999-02-20'), findsOneWidget);
+  });
+
+  // Whoever chose only a year was stored as born on today's date, and got a
+  // birthday wish at once (product owner, 2026-12-27).
+  testWidgets("a year alone is not taken as today's date", (tester) async {
+    DateTime? picked;
+    await pump(tester,
+        opener((context) async => picked = await pickBirthDate(context)));
+    Future<void> tap(Finder what) async {
+      await tester.tap(what);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> chooseYear() async {
+      await tap(find.text('open'));
+      await tester.scrollUntilVisible(find.text('2000'), -120,
+          scrollable: find.descendant(
+              of: find.byType(YearPicker), matching: find.byType(Scrollable)));
+      await tester.pumpAndSettle();
+      await tap(find.text('2000'));
+    }
+
+    // 2000 has every day of the year.
+    final kept = DateTime(2000, today.month, today.day);
+    final question =
+        find.text('Born on ${DateFormat('d MMMM yyyy').format(kept)}?');
+    await chooseYear();
+    await tap(find.text('OK'));
+    expect(question, findsOneWidget);
+    expect(picked, isNull);
+
+    // Choose again: the year stays, and the day is chosen now.
+    await tap(find.text('Choose again'));
+    expect(calendar(tester).initialDate, kept);
+    expect(find.byType(YearPicker), findsNothing);
+    final day = today.day == 9 ? 10 : 9;
+    await tap(find.text('$day'));
+    await tap(find.text('OK'));
+    expect(question, findsNothing);
+    expect(picked, DateTime(2000, today.month, day));
+
+    // Turning to another month without tapping a day changes nothing.
+    picked = null;
+    await chooseYear();
+    await tap(find.byTooltip('Previous month'));
+    await tap(find.text('OK'));
+    expect(question, findsOneWidget);
+    // Some people are born on this day.
+    await tap(find.text('Yes, that is right'));
+    expect(picked, kept);
+  });
+
+  testWidgets('a date that was there before is not asked about',
+      (tester) async {
+    DateTime? picked;
+    final before = DateTime(2000, today.month, today.day);
+    await pump(
+        tester,
+        opener((context) async => picked =
+            await pickBirthDate(context, chosen: birthDateText(before))));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(picked, before);
   });
 
   testWidgets('a family member may be born today', (tester) async {

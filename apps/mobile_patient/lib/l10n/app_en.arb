@@ -118,6 +118,14 @@
   "@authEnterFullName": {
     "description": "Profile completion validation error."
   },
+  "birthDateCheck": "Born on {date}?",
+  "@birthDateCheck": {
+    "description": "Asked when the chosen date of birth has today's day and month.",
+    "placeholders": {"date": {"type": "String"}}
+  },
+  "birthDateCheckBody": "That is today's day and month. If you chose only the year, choose the month and day too.",
+  "birthDateChooseAgain": "Choose again",
+  "birthDateIsRight": "Yes, that is right",
   "authSelectDateOfBirth": "Select your date of birth.",
   "@authSelectDateOfBirth": {
     "description": "Profile completion validation error."

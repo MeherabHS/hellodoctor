@@ -33,6 +33,9 @@ Future<void> chooseBirthDate(WidgetTester tester,
   await tester.pumpAndSettle();
   await _open(tester, find.text('$day'));
   await _open(tester, find.text('OK'));
+  // Asked when it is today's day and month.
+  final right = find.text('Yes, that is right');
+  if (right.evaluate().isNotEmpty) await _open(tester, right);
 }
 
 /// Taps [target], scrolled into sight first.
@@ -286,6 +289,30 @@ void main() {
         await _open(tester, birthDateField);
         expect(calendar(tester).initialDate, chosen);
         expect(find.byType(YearPicker), findsNothing);
+      });
+
+      // A year alone kept today's day and month, and was sent as the date of
+      // birth (product owner, 2026-12-27).
+      testWidgets("a year alone is not taken as today's date", (tester) async {
+        await pump(tester);
+        await _open(tester, birthDateField);
+        await tester.scrollUntilVisible(find.text('2000'), -120,
+            scrollable: find.descendant(
+                of: find.byType(YearPicker),
+                matching: find.byType(Scrollable)));
+        await tester.pumpAndSettle();
+        await _open(tester, find.text('2000'));
+        await _open(tester, find.text('OK'));
+        final kept = DateTime(2000, today.month, today.day);
+        expect(find.text('Born on ${birthDateWords(kept)}?'), findsOneWidget);
+        expect(shown(tester), isEmpty);
+
+        await _open(tester, find.text('Choose again'));
+        expect(calendar(tester).initialDate, kept);
+        final day = today.day == 9 ? 10 : 9;
+        await _open(tester, find.text('$day'));
+        await _open(tester, find.text('OK'));
+        expect(shown(tester), birthDateWords(DateTime(2000, today.month, day)));
       });
 
       testWidgets('without a date, step 2 does not open', (tester) async {
