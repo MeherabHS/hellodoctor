@@ -139,6 +139,8 @@ mod schedule_exclusivity;
 mod security_acceptance;
 #[path = "cases/staff_date_of_birth.rs"]
 mod staff_date_of_birth;
+#[path = "cases/staff_privacy_date_of_birth.rs"]
+mod staff_privacy_date_of_birth;
 #[path = "cases/transactional_email_dispatch.rs"]
 mod transactional_email_dispatch;
 #[path = "cases/transactional_email_triggers.rs"]
@@ -11009,7 +11011,7 @@ async fn test_doctor_registration_is_pending_and_cannot_set_privileged_fields(po
         "residential_address": "Nairobi",
         "accepted_documents": [
             {"type": "DOCTOR_TERMS", "version": "2.2"},
-            {"type": "PRIVACY_NOTICE", "version": "1.1"},
+            {"type": "PRIVACY_NOTICE", "version": "1.2"},
             {"type": "PROFESSIONAL_VERIFICATION_DECLARATION", "version": "1.0-afyamkononi"},
             {"type": "TELEMEDICINE_PRACTITIONER_POLICY", "version": "1.0-afyamkononi"}
         ]
@@ -11368,7 +11370,7 @@ async fn test_doctor_registration_legal_consent_gate_enforces_current_required_s
     };
     let required_only = serde_json::json!([
         {"type": "DOCTOR_TERMS", "version": "2.2"},
-        {"type": "PRIVACY_NOTICE", "version": "1.1"},
+        {"type": "PRIVACY_NOTICE", "version": "1.2"},
         {"type": "PROFESSIONAL_VERIFICATION_DECLARATION", "version": "1.0-afyamkononi"},
         {"type": "TELEMEDICINE_PRACTITIONER_POLICY", "version": "1.0-afyamkononi"}
     ]);
@@ -11388,7 +11390,7 @@ async fn test_doctor_registration_legal_consent_gate_enforces_current_required_s
         "102",
         serde_json::json!([
             {"type": "DOCTOR_TERMS", "version": "2.2"},
-            {"type": "PRIVACY_NOTICE", "version": "1.1"},
+            {"type": "PRIVACY_NOTICE", "version": "1.2"},
             {"type": "PROFESSIONAL_VERIFICATION_DECLARATION", "version": "1.0-afyamkononi"}
         ]),
     );
@@ -11413,7 +11415,7 @@ async fn test_doctor_registration_legal_consent_gate_enforces_current_required_s
         "103",
         serde_json::json!([
             {"type": "DOCTOR_TERMS", "version": "0.9"},
-            {"type": "PRIVACY_NOTICE", "version": "1.1"},
+            {"type": "PRIVACY_NOTICE", "version": "1.2"},
             {"type": "PROFESSIONAL_VERIFICATION_DECLARATION", "version": "1.0-afyamkononi"},
             {"type": "TELEMEDICINE_PRACTITIONER_POLICY", "version": "1.0-afyamkononi"}
         ]),
@@ -11536,7 +11538,7 @@ async fn test_legal_document_version_bump_preserves_history_and_flags_stale(pool
         "residential_address": "Nairobi",
         "accepted_documents": [
             {"type": "DOCTOR_TERMS", "version": "2.2"},
-            {"type": "PRIVACY_NOTICE", "version": "1.1"},
+            {"type": "PRIVACY_NOTICE", "version": "1.2"},
             {"type": "PROFESSIONAL_VERIFICATION_DECLARATION", "version": "1.0-afyamkononi"},
             {"type": "TELEMEDICINE_PRACTITIONER_POLICY", "version": "1.0-afyamkononi"}
         ]

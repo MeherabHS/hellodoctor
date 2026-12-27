@@ -634,6 +634,8 @@ Admins review and hide Peer Navigators' answers exactly like doctors' (section 8
 
 ### Date of birth of Doctors and Peer Navigators (2026-12-26)
 Migration `20261226000001_staff_date_of_birth` (reversible while no date is stored).
+The notices accepted at sign-up name it since `PRIVACY_NOTICE` 1.2 and `PEER_PRIVACY_NOTICE` 1.1
+(`20261227000001_staff_privacy_date_of_birth`); existing accounts are not asked again.
 
 `POST /api/v1/auth/doctor/register` and `POST /api/v1/auth/peer/register` accept `date_of_birth` (`YYYY-MM-DD`). It is optional on the server, because earlier apps do not send it; the Care app and Doctor Web require it. Under 18 (by Kenya's date), over 120 or in the future is refused with 422, field `date_of_birth`, issue `INVALID_DATE_OF_BIRTH`, and no account is made.
 
