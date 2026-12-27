@@ -18,16 +18,16 @@ the file names below with real captures; the README picks them up by name.
 | File | Screen | Status |
 |---|---|---|
 | `patient-home.jpg` | Patient Home | ✅ |
-| `patient-prevention.jpg` | HIV Prevention & Sexual Health (Learn) | ✅ |
+| `patient-prevention.jpg` | HIV Prevention & Sexual Health Education (Learn) | ✅ |
 | `patient-find-doctor.jpg` | Find a Doctor | ✅ |
-| `patient-health-vault.jpg` | Health Vault (from your doctor) | ✅ |
-| `care-home.jpg` | Care app Home dashboard | ✅ |
+| `patient-chat.jpg` | Chat with a doctor | ✅ |
+| `care-home.jpg` | Care app Home (doctor) | ✅ |
 | `care-schedule.jpg` | Consultation schedule (10-minute slots) | ✅ |
 | `care-appointments.jpg` | Appointments (today) | ✅ |
-| `care-chats.jpg` | Consultation chats | ✅ |
-| `doctor-web-dashboard.jpg` | Doctor Web dashboard (design-preview fixtures) | ✅ |
-| `doctor-web-chat.jpg` | Doctor Web patient chat (design-preview fixtures) | ✅ |
-| `admin-overview.jpg` | Admin overview (no patient conditions are ever shown) | ✅ |
+| `care-peer-home.jpg` | Care app Home (peer navigator) | ✅ |
+| `doctor-web-dashboard.jpg` | Doctor Web dashboard (invented sample data) | ✅ |
+| `doctor-web-chat.jpg` | Doctor Web patient chat (invented sample data) | ✅ |
+| `admin-overview.jpg` | Admin programme dashboard (counts only, invented) | ✅ |
 | `admin-verification.jpg` | Admin doctor verification | ✅ |
 
 Phone captures are shown 180 px wide and web captures 400 px wide inside the README tables, each linked to the full-size file.

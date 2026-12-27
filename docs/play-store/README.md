@@ -153,4 +153,4 @@ medical-result claim.
 
 Before uploading, check each screen against the release build, and redraw the
 set when a screen has changed. `docs/screenshots` is not used: those
-captures show a team member's real name and photo and test data.
+are smaller copies for the project README.
