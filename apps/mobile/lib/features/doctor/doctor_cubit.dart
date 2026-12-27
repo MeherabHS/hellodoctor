@@ -196,7 +196,19 @@ class DoctorCubit extends Cubit<DoctorState> {
       emit(state.copyWith(
           loading: true, refreshing: false, offline: false, error: null));
     }
+    Future<List<Object>> clinical() => Future.wait<Object>([
+          repo.allQueue(),
+          repo.allSlots(day: kenyaTime(DateTime.now())),
+          repo.chats(limit: 100),
+          repo.questions(),
+          repo.duty(),
+        ]);
     try {
+      // A Doctor known to be approved: everything is asked for at once. The
+      // server decides on each request, and what it answers is only shown if
+      // the profile still says approved.
+      final early = state.profile?.verified ?? false ? clinical() : null;
+      early?.ignore();
       // A non-approved Doctor must still see their real review state, even
       // though clinical endpoints correctly return 403 for them.
       final profile = await repo.profile();
@@ -206,13 +218,7 @@ class DoctorCubit extends Cubit<DoctorState> {
             profile: profile, lastUpdatedAt: DateTime.now().toUtc()));
         return;
       }
-      final r = await Future.wait([
-        repo.allQueue(),
-        repo.allSlots(day: kenyaTime(DateTime.now())),
-        repo.chats(limit: 100),
-        repo.questions(),
-        repo.duty(),
-      ]);
+      final r = await (early ?? clinical());
       if (isClosed) return;
       emit(state.copyWith(
         loading: false,

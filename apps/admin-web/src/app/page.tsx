@@ -13,12 +13,18 @@ import { AdminTeamPage } from '@/components/team/AdminTeamPage';
 import { ActivityLogPage } from '@/components/team/ActivityLogPage';
 import { AdminProfilePage, initialsOf } from '@/components/team/AdminProfilePage';
 import { getMe, getMyPhoto } from '@/lib/profileApi';
+import { forgetSessionKey } from '@/lib/session-key';
+import { SessionTime } from '@/components/shell/SessionTime';
 import { NotificationCenter } from '@/components/shell/NotificationCenter';
 import { StepUpDialog, StepUpTimer } from '@/components/shell/StepUpDialog';
 import { PatientsDirectory } from '@/components/people/PatientsDirectory';
+import { DirectoryPdfButton } from '@/components/people/DirectoryPdfButton';
+import { ExportPasswordDialog, type ExportRequest } from '@/components/people/ExportPasswordDialog';
+import { doctorsReport } from '@/lib/directoryPdf';
 import { PatientRecord } from '@/components/people/PatientRecord';
 import { PeerDirectory } from '@/components/people/PeerDirectory';
 import { DoctorVerification } from '@/components/people/DoctorVerification';
+import { birthDateText } from '@/components/people/birthDate';
 import { PeerNavigators } from '@/components/people/PeerNavigators';
 import { CommandCenter } from '@/components/operations/CommandCenter';
 import { SlotMatrix } from '@/components/operations/SlotMatrix';
@@ -34,7 +40,8 @@ import { AdminSidebar, pageTrail, type AdminPageId } from '@/components/shell/Ad
 import { ChevronRight, LogOut, Search } from 'lucide-react';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useBackendSync, ModalitySplit } from '@/lib/useBackendSync';
+import { useBackendSync, type LoadState, type ModalitySplit, type SyncedList } from '@/lib/useBackendSync';
+import { LoadFailed } from '@/components/ui/afya';
 import { useSlotSync } from '@/lib/useSlotSync';
 import { scheduleDay, scheduleLabel } from '@/lib/schedule';
 import {
@@ -47,6 +54,7 @@ import {
   adjudicateGrievanceDismiss,
   getPatientDossier,
   getDoctorDossier,
+  recordPersonExport,
   executePatientDataRights,
   executeDoctorDataRights,
   AdminOverview,
@@ -135,7 +143,7 @@ function AdminPortalContent() {
   const [slotBusy, setSlotBusy] = useState<string | null>(null);
   const [logActionBusy, setLogActionBusy] = useState<string | null>(null);
   const [dataRightsBusy, setDataRightsBusy] = useState<string | null>(null);
-  const [selectedVerificationId, setSelectedVerificationId] = useState<string | null>(null);
+  const [exportRequest, setExportRequest] = useState<ExportRequest | null>(null);
   const [adjudicationBusy, setAdjudicationBusy] = useState(false);
 
   // Modals Active State
@@ -143,6 +151,11 @@ function AdminPortalContent() {
   const [selectedPatientKey, setSelectedPatientKey] = useState<string | null>(null);
   const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
   const [selectedGrievanceId, setSelectedGrievanceId] = useState<string | null>(null);
+
+  // Lists and records that did not load: their pages say so instead of looking empty.
+  const [failedLists, setFailedLists] = useState<Partial<Record<SyncedList, boolean>>>({});
+  const [recordState, setRecordState] = useState<Record<'doctor' | 'patient', LoadState>>({ doctor: 'loading', patient: 'loading' });
+  const [recordAttempt, setRecordAttempt] = useState(0);
 
   // Live Backend Synchronization Hook
   // Once the backend has answered at least once, its data is the source of truth —
@@ -165,11 +178,14 @@ function AdminPortalContent() {
     onCommandTelemetryUpdate: setCommandTelemetry,
     onVerificationQueueUpdate: (doctors) => {
       setVerificationQueue(doctors);
-      setSelectedVerificationId((prev) => (prev && doctors.some((d) => d.id === prev) ? prev : doctors[0]?.id ?? null));
     },
     onModalitySplitUpdate: setModalitySplit,
     onComplianceAlertsUpdate: setComplianceAlerts,
-  }, activeAdminPage, selectedDoctorKey, selectedPatientKey);
+    onListState: (list, failed) => setFailedLists((prev) => (Boolean(prev[list]) === failed ? prev : { ...prev, [list]: failed })),
+    onRecordState: (record, state) => setRecordState((prev) => ({ ...prev, [record]: state })),
+  }, activeAdminPage, selectedDoctorKey, selectedPatientKey, recordAttempt);
+  const retryLists = () => void refreshBackend();
+  const retryRecord = () => setRecordAttempt((n) => n + 1);
 
   // Filter States
   const [doctorSearchQuery, setDoctorSearchQuery] = useState('');
@@ -238,13 +254,14 @@ function AdminPortalContent() {
     showToast(tr('extra.logsExportedTitle'), tr('extra.logsExportedBody', { count: errorLogs.length }), '📥', 'success');
   }
 
-  // 2. Professional registration Approval — operates on whichever real pending doctor is selected, not a fixed id.
-  async function handleVerificationAction(action: 'approve' | 'reject') {
-    if (verificationBusy) return;
-    const candidate = verificationQueue.find((d) => d.id === selectedVerificationId);
+  // 2. Professional registration Approval — of exactly the application on screen (`id`), never
+  // of another one in the queue. Resolves true once the server accepted the decision.
+  async function handleVerificationAction(action: 'approve' | 'reject', id: string): Promise<boolean> {
+    if (verificationBusy) return false;
+    const candidate = verificationQueue.find((d) => d.id === id);
     if (!candidate) {
-      showToast(tr('ui.noApplicationSelected'), tr('ui.selectADoctorFromTheVetting'), 'ℹ️', 'info');
-      return;
+      showToast(tr('ui.applicationNoLongerWaiting'), tr('ui.anotherAdminMayHaveDecided'), 'ℹ️', 'info');
+      return false;
     }
 
     setVerificationBusy(true);
@@ -254,6 +271,7 @@ function AdminPortalContent() {
           await verifyDoctorProfessionalRegistration(candidate.id, `${candidate.license_number} approved by admin`);
           showToast(`${candidate.full_name} Approved ✓`, `${candidate.license_number} credentialed by the backend.`, '✓', 'success');
           await refreshBackend();
+          return true;
         } catch (e) {
           showToast(tr('ui.approvalFailed'), tr('ui.theBackendDidNotVerifyThis'), '⚠️', 'warning');
           console.warn('Professional registration verify API notice:', e);
@@ -263,11 +281,13 @@ function AdminPortalContent() {
           await rejectDoctorProfessionalRegistration(candidate.id, 'Application declined by admin');
           showToast(tr('ui.applicationDeclined'), `${candidate.full_name}'s application was rejected.`, '✕', 'warning');
           await refreshBackend();
+          return true;
         } catch (e) {
           showToast(tr('ui.rejectionFailed'), tr('ui.theBackendDidNotRejectThis'), '⚠️', 'warning');
           console.warn('Professional registration reject API notice:', e);
         }
       }
+      return false;
     } finally {
       setVerificationBusy(false);
     }
@@ -316,8 +336,8 @@ function AdminPortalContent() {
     }
   }
 
-  // Data Protection Act 2019 (Kenya) rights: export always works (the
-  // dossier already fetched to render this modal is the full record);
+  // Data Protection Act 2019 (Kenya) rights: export needs the Admin's
+  // password every time (the server records it before the record is loaded);
   // erase requires a typed reason and confirmation since the backend may
   // perform a true, irreversible delete when there is no retained history.
   function downloadJson(filenamePrefix: string, data: unknown) {
@@ -332,33 +352,24 @@ function AdminPortalContent() {
     URL.revokeObjectURL(url);
   }
 
-  async function handleExportPatientData(patientId: string) {
-    if (dataRightsBusy) return;
-    setDataRightsBusy(patientId);
-    try {
-      const dossier = await getPatientDossier(patientId);
-      downloadJson(`hellodoctor-patient-${patientId.slice(0, 8)}-export`, dossier);
-      showToast(tr('ui.patientDataExported'), tr('ui.fullRecordDownloadedAsJson'), '📥', 'success');
-    } catch (error) {
-      showToast(tr('ui.exportFailed'), apiErrorMessage(error, tr('ui.theBackendDidNotReturnThis')), '⚠️', 'warning');
-    } finally {
-      setDataRightsBusy(null);
-    }
+  // The person is fixed when the button is pressed, whatever is opened meanwhile.
+  function askForExport(type: 'PATIENT' | 'DOCTOR_PROFILE', id: string, name: string, save: () => Promise<void>) {
+    if (dataRightsBusy || exportRequest) return;
+    setExportRequest({
+      title: tr('ui2.exportDataJson2'), what: tr('directoryPdf.onePerson', { name }), action: tr('ui2.exportDataJson2'), busyAction: tr('ui2.working'),
+      authorize: (password) => recordPersonExport(type, id, password), save,
+    });
   }
 
-  async function handleExportDoctorData(doctorId: string) {
-    if (dataRightsBusy) return;
-    setDataRightsBusy(doctorId);
-    try {
-      const dossier = await getDoctorDossier(doctorId);
-      downloadJson(`hellodoctor-doctor-${doctorId.slice(0, 8)}-export`, dossier);
-      showToast(tr('ui.doctorDataExported'), tr('ui.fullRecordDownloadedAsJson'), '📥', 'success');
-    } catch (error) {
-      showToast(tr('ui.exportFailed'), apiErrorMessage(error, tr('ui.theBackendDidNotReturnThis')), '⚠️', 'warning');
-    } finally {
-      setDataRightsBusy(null);
-    }
-  }
+  const handleExportPatientData = (patientId: string, name: string) => askForExport('PATIENT', patientId, name, async () => {
+    downloadJson(`hellodoctor-patient-${patientId.slice(0, 8)}-export`, await getPatientDossier(patientId));
+    showToast(tr('ui.patientDataExported'), tr('ui.fullRecordDownloadedAsJson'), '📥', 'success');
+  });
+
+  const handleExportDoctorData = (doctorId: string, name: string) => askForExport('DOCTOR_PROFILE', doctorId, name, async () => {
+    downloadJson(`hellodoctor-doctor-${doctorId.slice(0, 8)}-export`, await getDoctorDossier(doctorId));
+    showToast(tr('ui.doctorDataExported'), tr('ui.fullRecordDownloadedAsJson'), '📥', 'success');
+  });
 
   async function handleErasePatientData(patientId: string, displayName: string) {
     if (dataRightsBusy) return;
@@ -527,7 +538,7 @@ function AdminPortalContent() {
         ))}
       </div>
 
-      <StepUpDialog /><StepUpTimer />
+      <StepUpDialog /><StepUpTimer /><SessionTime />
       <AdminSidebar
         active={activeAdminPage}
         onNavigate={navigateAdmin}
@@ -602,6 +613,8 @@ function AdminPortalContent() {
               onClick={() => requestNavigation(async () => {
                 try {
                   clearAdminRuntime();
+                  // Without its key this browser is signed out, also when it is offline.
+                  await forgetSessionKey();
                   const result = await fetch('/api/logout', { method: 'POST' });
                   if (!result.ok) window.alert(tr('ui.signedOutLocallyServerRevocationCould'));
                 } catch { window.alert(tr('ui.unableToReachTheServerServer')); }
@@ -625,6 +638,7 @@ function AdminPortalContent() {
                   <h2>{tr('ui.doctorsDirectory')}</h2>
                   <p>{tr('ui.doctorsDirectorySubtitle')}</p>
                 </div>
+                <DirectoryPdfButton count={filteredDoctors.length} madeBy={myEmail} report={() => doctorsReport(filteredDoctors, [[tr('common.search'), doctorSearchQuery]])} />
               </div>
               <div className="admin-card">
                 <div className="admin-card-header" style={{ flexWrap: 'wrap', gap: '12px', alignItems: 'center' }}>
@@ -644,6 +658,7 @@ function AdminPortalContent() {
                     />
                   </div>
                 </div>
+                {failedLists.doctors && <LoadFailed onRetry={retryLists}>{tr('ui.doctorsCouldNotBeLoaded')}</LoadFailed>}
                 <div style={{ overflowX: 'auto' }}>
                   <table className="admin-table">
                     <thead>
@@ -707,12 +722,14 @@ function AdminPortalContent() {
                 <PatientRecord
                   patient={selectedPatObj}
                   onBack={() => setSelectedPatientKey(null)}
-                  onExport={() => handleExportPatientData(selectedPatientKey)}
+                  onExport={() => handleExportPatientData(selectedPatientKey, selectedPatObj.name)}
                   onErase={() => handleErasePatientData(selectedPatientKey, selectedPatObj.name || 'this patient')}
                   busy={dataRightsBusy === selectedPatientKey}
+                  load={recordState.patient}
+                  onRetry={retryRecord}
                 />
               ) : (
-                <PatientsDirectory patients={Object.values(patientStore)} onOpen={setSelectedPatientKey} topSearch={patientSearchQuery} />
+                <PatientsDirectory patients={Object.values(patientStore)} onOpen={setSelectedPatientKey} topSearch={patientSearchQuery} madeBy={myEmail} failed={failedLists.patients} onRetry={retryLists} />
               )}
             </div>
           )}
@@ -720,7 +737,7 @@ function AdminPortalContent() {
           {/* PAGE 5: DOCTOR VERIFICATION — People & Care board, panels 3 to 5 */}
           {activeAdminPage === 'verification' && (
             <div className="admin-page-view active" id="adminPage_verification">
-              <DoctorVerification queue={verificationQueue} busy={verificationBusy} onSelect={setSelectedVerificationId} onDecide={handleVerificationAction} />
+              <DoctorVerification queue={verificationQueue} busy={verificationBusy} failed={failedLists.verification} onRetry={retryLists} onDecide={handleVerificationAction} />
             </div>
           )}
 
@@ -756,7 +773,7 @@ function AdminPortalContent() {
           {/* PAGE 8: CONSULTATION GRIEVANCES — Operations board, panel 4 (with appeals) */}
           {activeAdminPage === 'grievances' && (
             <div className="admin-page-view active" id="adminPage_grievances">
-              <GrievancesPage grievances={grievances} onOpen={setSelectedGrievanceId} onChanged={async () => { await refreshBackend(); }} />
+              <GrievancesPage failed={failedLists.grievances} onRetry={retryLists} grievances={grievances} onOpen={setSelectedGrievanceId} onChanged={async () => { await refreshBackend(); }} />
             </div>
           )}
 
@@ -768,7 +785,7 @@ function AdminPortalContent() {
           {activeAdminPage === 'topics' && <div className="admin-page-view active" id="adminPage_topics"><TopicsPage /></div>}
           {activeAdminPage === 'team' && <div className="admin-page-view active" id="adminPage_team"><AdminTeamPage /></div>}
           {activeAdminPage === 'peers' && <div className="admin-page-view active" id="adminPage_peers"><PeerNavigators /></div>}
-          {activeAdminPage === 'peerDirectory' && <div className="admin-page-view active" id="adminPage_peerDirectory"><PeerDirectory onOpenPatient={(id) => requestNavigation(() => { setSelectedPatientKey(id); setActiveAdminPage('patients'); })} /></div>}
+          {activeAdminPage === 'peerDirectory' && <div className="admin-page-view active" id="adminPage_peerDirectory"><PeerDirectory madeBy={myEmail} onOpenPatient={(id) => requestNavigation(() => { setSelectedPatientKey(id); setActiveAdminPage('patients'); })} /></div>}
           {activeAdminPage === 'activity' && <div className="admin-page-view active" id="adminPage_activity"><ActivityLogPage /></div>}
           {activeAdminPage === 'profile' && <div className="admin-page-view active" id="adminPage_profile"><AdminProfilePage email={myEmail} photo={myPhoto} onPhotoChanged={() => setPhotoRevision(v => v + 1)} /></div>}
           {activeAdminPage === 'campaigns' && (
@@ -800,24 +817,29 @@ function AdminPortalContent() {
                     </>}
                     {selectedDocObj.professionalVerificationStatus === 'PENDING' && <span className="badge badge-amber">{tr('ui.pendingReview')}</span>}
                     {selectedDocObj.professionalVerificationStatus === 'REJECTED' && <span className="badge badge-rose">{tr('ui.rejected')}</span>}
+                    {selectedDocObj.professionalVerificationStatus === 'REVOKED' && <span className="badge badge-rose">{tr('ui.revoked')}</span>}
                   </div>
-                  <div style={{ fontSize: '11.5px', color: '#94A3B8', marginTop: '2px' }}>{selectedDocObj.meta}</div>
+                  <div style={{ fontSize: '11.5px', color: '#CFE6DC', marginTop: '2px' }}>{selectedDocObj.meta}</div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginTop: '6px', fontSize: '11px', flexWrap: 'wrap' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#94A3B8' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#CFE6DC' }}>
                       <span>{tr('ui.phone')}</span> <b style={{ color: '#FFFFFF', fontFamily: 'monospace' }}>{selectedDocObj.phone}</b>
                     </span>
-                    <span style={{ color: '#475569' }}>•</span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#94A3B8' }}>
+                    <span style={{ color: '#CFE6DC' }}>•</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#CFE6DC' }}>
                       <span>{tr('ui.residence')}</span> <b style={{ color: '#FFFFFF' }}>{selectedDocObj.residence}</b>
                     </span>
-                    <span style={{ color: '#475569' }}>•</span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#94A3B8' }}>
+                    <span style={{ color: '#CFE6DC' }}>•</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#CFE6DC' }}>
                       <span>{tr('ui.email')}</span> <b style={{ color: '#E2E8F0' }}>{selectedDocObj.email}</b>
+                    </span>
+                    <span style={{ color: '#CFE6DC' }}>•</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#CFE6DC' }}>
+                      <span>{tr('ui.dateOfBirth')}:</span> <b style={{ color: '#FFFFFF' }}>{birthDateText(selectedDocObj.dateOfBirth)}</b>
                     </span>
                   </div>
                 </div>
               </div>
-              <button onClick={() => setSelectedDoctorKey(null)} style={{ background: 'transparent', border: 'none', color: '#94A3B8', fontSize: '20px', cursor: 'pointer' }}>✕</button>
+              <button aria-label={tr('common.close')} onClick={() => setSelectedDoctorKey(null)} style={{ background: 'transparent', border: 'none', color: '#CFE6DC', fontSize: '20px', cursor: 'pointer' }}>✕</button>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '1px', background: '#E2E8F0', borderBottom: '1px solid #E2E8F0' }}>
@@ -832,6 +854,7 @@ function AdminPortalContent() {
             </div>
 
             <div style={{ padding: '18px 22px', overflowY: 'auto', flex: 1 }}>
+              {recordState.doctor === 'failed' && <LoadFailed onRetry={retryRecord}>{tr('ui.recordCouldNotBeLoaded')}</LoadFailed>}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                 <strong style={{ fontSize: '13.5px', color: '#0F172A' }}>{tr('ui.recentConsultationEncountersIssuedPrescr')}</strong>
                 <span style={{ fontSize: '11px', color: '#64748B' }}>{tr('ui.archivedAcrossAllPatientEncounters')}</span>
@@ -843,7 +866,7 @@ function AdminPortalContent() {
                     <th>{tr('ui.dateTime')}</th>
                     <th>{tr('ui.patientName')}</th>
                     <th>{tr('ui.consultationMode')}</th>
-                    <th>{tr('ui.clinicalDiagnosis')}</th>
+                    <th>{tr('ui.outcome')}</th>
                     <th>{tr('ui.rxIssued')}</th>
                   </tr>
                 </thead>
@@ -868,7 +891,7 @@ function AdminPortalContent() {
                 <button
                   className="admin-btn-sec"
                   disabled={dataRightsBusy === selectedDoctorKey}
-                  onClick={() => selectedDoctorKey && handleExportDoctorData(selectedDoctorKey)}
+                  onClick={() => selectedDoctorKey && handleExportDoctorData(selectedDoctorKey, selectedDocObj.name)}
                 >
                   {dataRightsBusy === selectedDoctorKey ? tr('ui2.working') : tr('ui2.exportDataJson')}
                 </button>
@@ -886,6 +909,9 @@ function AdminPortalContent() {
           </div>
         </div>
       )}
+
+      {/* After the doctor's window, so that it opens on top of it. */}
+      {exportRequest && <ExportPasswordDialog request={exportRequest} onClose={() => setExportRequest(null)} />}
 
       {/* ── MODAL 3: LOG DETAIL MODAL ── */}
       {selectedLogObj && (

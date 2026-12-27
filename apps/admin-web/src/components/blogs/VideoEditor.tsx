@@ -8,16 +8,16 @@ import type {AdminArticle,ArticleCategory,ArticleContent} from '../../lib/blogCo
 import {blankArticle,editableArticle,isYouTubeLink,nairobiSchedule} from '../../lib/blogContent';
 import {getArticle,listCategories,saveCategory,transitionArticle} from '../../lib/blogApi';
 import {named,VIDEO_CATEGORY,youTubeId} from '../../lib/contentTopics';
-import {CoverError,persistEntry,publishEntry} from '../../lib/entryPublish';
+import {CoverError,PlanLostError,persistEntry,publishEntry,publishSaved} from '../../lib/entryPublish';
 import {blogErrorMessage} from '../../lib/blogErrors';
-import {isUnpublished} from '../../lib/publishFlow';
 import {useAdminNavigation,useUnsavedChanges} from '../navigation/NavigationGuard';
+import {signedFetch} from '../../lib/session-key';
 import {CoverPicker} from './CoverPicker';
 import {PublishCard} from './PublishCard';
 
 /** The YouTube cover for a video id, as a file ready to upload as the cover. */
 export async function fetchYouTubeCover(videoId:string):Promise<File>{
-  const res=await fetch(`/api/youtube-thumbnail/${encodeURIComponent(videoId)}`,{credentials:'include',cache:'no-store'});
+  const res=await signedFetch(`/api/youtube-thumbnail/${encodeURIComponent(videoId)}`,{credentials:'include',cache:'no-store'});
   if(!res.ok||res.headers.get('content-type')!=='image/jpeg')throw new Error(tr('ui2.noYoutubeCoverFoundUploadAn'));
   return new File([await res.blob()],`youtube-${videoId}.jpg`,{type:'image/jpeg'});
 }
@@ -72,11 +72,11 @@ export function VideoEditor({initial,categories,onSaved,onClose}:{initial:AdminA
   async function run(work:()=>Promise<void>,failure=''){
     setBusy(true);setError('');setNotice('');
     try{await work();}
-    catch(e){if(e instanceof CoverError){settle(e.saved);setError(tr('tpl.videoSavedCoverNot', { error: blogErrorMessage(e.cause) }));}else setError(`${failure}${blogErrorMessage(e)}`);}
+    catch(e){if(e instanceof CoverError){settle(e.saved);setError(tr('tpl.videoSavedCoverNot', { error: blogErrorMessage(e.cause) }));}else if(e instanceof PlanLostError)setError(`${e.message} ${blogErrorMessage(e.cause)}`);else setError(`${failure}${blogErrorMessage(e)}`);}
     finally{setBusy(false);onSaved();}
   }
   const save=()=>run(async()=>{await persist();setNotice(tr('ui.draftSavedPatientsCannotSeeIt'));});
-  const publish=()=>run(async()=>{const saved=await persist();if(isUnpublished(saved.status))await publishEntry(saved);onClose(tr('tpl.published', { title: saved.title_en }));},tr('tpl.notPublished'));
+  const publish=()=>run(async()=>{const waiting=await publishSaved(await persist(),article);onClose(tr(waiting?'tpl.scheduled':'tpl.published', { title: content.title_en.trim() }));},tr('tpl.notPublished'));
   const schedule=(when:string)=>run(async()=>{const at=nairobiSchedule(when);const saved=await persist();await publishEntry(saved,'schedule',at);onClose(tr('tpl.scheduled', { title: saved.title_en }));});
   const action=(name:'unpublish'|'archive')=>run(async()=>{if(!article)return;settle(await transitionArticle(article.id,article.version,name));setNotice(name==='unpublish'?tr('ui2.unpublishedItIsADraftAgain'):tr('ui2.archived'));});
   async function reload(){setBusy(true);try{settle(await getArticle(id));setCover(null);setError('');}catch(e){setError(blogErrorMessage(e));}finally{setBusy(false);}}

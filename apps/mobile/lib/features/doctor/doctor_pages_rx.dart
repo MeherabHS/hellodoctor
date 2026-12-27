@@ -960,7 +960,10 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (widget.afterCall != null) ...[
-            const Appear(key: ValueKey('rx-call-ended'), child: _RxCallEnded()),
+            const Appear(
+                key: ValueKey('rx-call-ended'),
+                always: true,
+                child: _RxCallEnded()),
             const SizedBox(height: 12),
           ],
           if (offline) ...[

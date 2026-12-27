@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, authorizedDocument, errorText, post, runtimeGeneration, useResource } from '../lib/client';
 import { Appointment, RecordDto, consultationAction, consultationActionLabel, rxCorrectable, rxDispatchAllowed } from '../lib/contracts';
+import { publishSlots, type SlotBatch } from '../lib/slot-batch';
 import { Avatar, Badge, Modal, State, appointmentStatus, demographics, outcomeLabel } from './Common';
 import { Icon } from './Icons';
 import { ModalityBadge } from './Dashboard';
@@ -76,9 +77,14 @@ const outcomes: [string, string, string][] = [
   ['COMPLETED_NO_RX', 'Completed without prescription', 'Advice given; no medicine prescribed.'],
   // No referral or escalation outcomes (product owner, 2026-11-24).
 ];
-export function Completion({ appointment: a, onCompleted, onClose, onView, onPrescribe }: { appointment: Appointment; onCompleted: () => void; onClose: () => void; onView: () => void; onPrescribe: () => void }) {
+/** While a request is on its way its window stays open: Escape would hide whether it worked. */
+export type Hold = React.MutableRefObject<boolean>;
+function useHold(hold: Hold, busy: boolean) { useEffect(() => { hold.current = busy; return () => { hold.current = false; }; }, [hold, busy]); }
+
+export function Completion({ appointment: a, hold, onCompleted, onClose, onView, onPrescribe }: { appointment: Appointment; hold: Hold; onCompleted: () => void; onClose: () => void; onView: () => void; onPrescribe: () => void }) {
   const [outcome, setOutcome] = useState('COMPLETED_WITH_RX'); const [reason, setReason] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [confirmed, setConfirmed] = useState(false);
   const key = useRef(crypto.randomUUID()); const submitted = useRef(false); const previous = useRef('');
+  useHold(hold, busy);
   async function submit(e: React.FormEvent) { e.preventDefault(); if (submitted.current) return; submitted.current = true; setBusy(true); setError(''); const body = outcome === 'COMPLETED_NO_RX' ? { reason } : { outcome }; const serialized = JSON.stringify(body); if (previous.current && previous.current !== serialized) key.current = crypto.randomUUID(); previous.current = serialized; try { await post(`consultations/${a.id}/${outcome === 'COMPLETED_NO_RX' ? 'complete-no-rx' : 'complete'}`, body, key.current); setConfirmed(true); onCompleted(); } catch (e) { setError(errorText(e)); } finally { submitted.current = false; setBusy(false); } }
   if (confirmed) return <div className="am-success" role="status">
     <span className="am-success-mark"><Icon name="check" size={38} stroke={2.6}/></span>
@@ -102,11 +108,14 @@ export function Completion({ appointment: a, onCompleted, onClose, onView, onPre
   </form>;
 }
 
-export function SlotForm({ onCreated, onClose }: { onCreated: (date: string) => void; onClose: () => void }) {
+export function SlotForm({ hold, onCreated, onClose }: { hold: Hold; onCreated: (date: string) => void; onClose: () => void }) {
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [done, setDone] = useState(false); const [batch, setBatch] = useState(true);
   const [selectedDate, setDate] = useState(''); const [startTime, setStart] = useState('08:00'); const [endTime, setEnd] = useState('09:00'); const [weeks, setWeeks] = useState(1);
-  const lock = useRef(false); const [created, setCreated] = useState<string[]>([]);
-  const pending = useRef<{ ranges: Date[][]; keys: string[]; saved: string[] } | null>(null);
+  const lock = useRef(false); const [progress, setProgress] = useState({ created: 0, taken: 0 });
+  const pending = useRef<SlotBatch | null>(null);
+  // Leaving the page (Back) stops the rest instead of publishing it unseen.
+  const alive = useRef(true); useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useHold(hold, busy);
   const start = new Date(`${selectedDate}T${startTime}:00+03:00`), end = new Date(`${selectedDate}T${endTime}:00+03:00`);
   const perDay = Number.isFinite(start.getTime()) && end > start ? (batch ? Math.ceil((end.getTime() - start.getTime()) / 600000) : 1) : 0;
   const count = perDay * weeks;
@@ -118,12 +127,20 @@ export function SlotForm({ onCreated, onClose }: { onCreated: (date: string) => 
     lock.current = true; setBusy(true);
     const week = 7 * 24 * 3600000;
     const ranges = Array.from({ length: weeks }, (_, w) => (batch ? Array.from({ length: perDay }, (_, i) => [new Date(start.getTime() + w * week + i * 600000), new Date(Math.min(end.getTime(), start.getTime() + (i + 1) * 600000) + w * week)]) : [[new Date(start.getTime() + w * week), new Date(end.getTime() + w * week)]])).flat();
-    pending.current ??= { ranges, keys: ranges.map(() => crypto.randomUUID()), saved: [] }; const job = pending.current; const generation = runtimeGeneration();
-    try { for (let i = job.saved.length; i < job.ranges.length; i++) { if (generation !== runtimeGeneration()) return; const [from, to] = job.ranges[i]; const dto = await post<RecordDto>('doctor/slots', { start_time: from.toISOString(), end_time: to.toISOString() }, job.keys[i]); if (generation !== runtimeGeneration()) return; job.saved.push(String(dto.id)); setCreated([...job.saved]); } setDone(true); onCreated(selectedDate); }
-    catch (e) { if (!job.saved.length && e instanceof ApiError && [409, 422].includes(e.status)) pending.current = null; setError((job.saved.length ? `${job.saved.length} slots were created. Retry continues with the remaining slots. ` : '') + errorText(e)); if (job.saved.length) onCreated(selectedDate); } finally { lock.current = false; setBusy(false); }
+    pending.current ??= { ranges, keys: ranges.map(() => crypto.randomUUID()), saved: [], taken: 0 }; const job = pending.current; const generation = runtimeGeneration();
+    try {
+      const finished = await publishSlots(job,
+        async (from, to, key) => String((await post<RecordDto>('doctor/slots', { start_time: from.toISOString(), end_time: to.toISOString() }, key)).id),
+        e => e instanceof ApiError && e.status === 409, () => alive.current && generation === runtimeGeneration(),
+        () => setProgress({ created: job.saved.length, taken: job.taken }));
+      if (!finished) return;
+      if (!job.saved.length) { pending.current = null; setProgress({ created: 0, taken: 0 }); setError(job.taken > 1 ? 'You already have slots at all of these times. Choose other times.' : 'You already have a slot at this time. Choose another time.'); return; }
+      setDone(true); onCreated(selectedDate);
+    }
+    catch (e) { if (!job.saved.length && e instanceof ApiError && e.status === 422) { pending.current = null; setProgress({ created: 0, taken: 0 }); } setError((job.saved.length ? `${job.saved.length} slots were created. Retry continues with the remaining slots. ` : '') + errorText(e)); if (job.saved.length) onCreated(selectedDate); } finally { lock.current = false; setBusy(false); }
   }
   const frozen = busy || done || !!pending.current;
-  if (done) return <div className="am-success" role="status"><span className="am-success-mark"><Icon name="calendarPlus" size={34}/></span><h2 style={{ fontSize: 20 }}>Availability published</h2><p className="am-muted">{created.length} slot{created.length === 1 ? '' : 's'} are now open for booking.</p><button className="am-btn primary" onClick={onClose}>Back to schedule</button></div>;
+  if (done) return <div className="am-success" role="status"><span className="am-success-mark"><Icon name="calendarPlus" size={34}/></span><h2 style={{ fontSize: 20 }}>Availability published</h2><p className="am-muted">{progress.created === 1 ? '1 slot is' : `${progress.created} slots are`} now open for booking.{progress.taken > 0 && ` ${progress.taken === 1 ? '1 time' : `${progress.taken} times`} already had a slot and stayed as before.`}</p><button className="am-btn primary" onClick={onClose}>Back to schedule</button></div>;
   return <div className="am-form">
     <p className="am-muted">Patients can book these times. All times are East Africa Time (UTC+3).</p>
     <label className="am-field"><span>Date</span><input className="am-input" aria-label="Slot date" type="date" required value={selectedDate} disabled={frozen} onChange={e => setDate(e.target.value)}/></label>
@@ -136,7 +153,7 @@ export function SlotForm({ onCreated, onClose }: { onCreated: (date: string) => 
       <label className="am-field"><span>Repeat</span><select className="am-select" value={weeks} disabled={frozen} onChange={e => setWeeks(Number(e.target.value))}><option value={1}>Does not repeat</option><option value={2}>Weekly for 2 weeks</option><option value={3}>Weekly for 3 weeks</option><option value={4}>Weekly for 4 weeks</option></select></label>
     </div>
     <div className="am-callout"><Icon name="calendar"/><span>{count ? <><strong>{count} slot{count === 1 ? '' : 's'}</strong>{weeks > 1 && selectedDate ? ` · every ${new Date(`${selectedDate}T12:00:00+03:00`).toLocaleDateString('en-KE', { weekday: 'long', timeZone: 'Africa/Nairobi' })} for ${weeks} weeks` : ''}</> : 'Choose a date and time to preview your slots.'}</span></div>
-    {busy && <div><progress className="am-meter" max={count} value={created.length} aria-label="Publishing slots"/><p className="am-faint">Publishing {created.length} of {count}…</p></div>}
+    {busy && <div><progress className="am-meter" max={count} value={progress.created + progress.taken} aria-label="Publishing slots"/><p className="am-faint">Publishing {progress.created + progress.taken} of {count}…</p></div>}
     <State error={error}/>
     <div className="am-row end"><button className="am-btn ghost" onClick={onClose} disabled={busy}>Cancel</button><button className="am-btn primary" onClick={() => void submit()} disabled={busy}><Icon name="check" size={16}/>{busy ? 'Publishing…' : pending.current ? 'Retry remaining slots' : 'Save & publish'}</button></div>
   </div>;

@@ -36,12 +36,12 @@ void main() {
 
   testWidgets('the chosen icon fills once and comes to rest', (tester) async {
     await tester.pumpWidget(bar(0));
-    expect(filled(tester), [1, 0, 0, 0]);
+    expect(filled(tester), [1, 0, 0, 0, 0]);
     await tester.pumpWidget(bar(2));
     await tester.pump(const Duration(milliseconds: 100));
     expect(filled(tester)[2], inExclusiveRange(0, 1));
     await tester.pump(const Duration(milliseconds: 500));
-    expect(filled(tester), [0, 0, 1, 0]);
+    expect(filled(tester), [0, 0, 1, 0, 0]);
     expect(tester.hasRunningAnimations, isFalse);
   });
 
@@ -50,9 +50,9 @@ void main() {
     for (final weak in [false, true]) {
       LightMode.on = weak;
       await tester.pumpWidget(bar(0, still: !weak));
-      await tester.pumpWidget(bar(3, still: !weak));
+      await tester.pumpWidget(bar(4, still: !weak));
       await tester.pump();
-      expect(filled(tester), [0, 0, 0, 1], reason: 'weak: $weak');
+      expect(filled(tester), [0, 0, 0, 0, 1], reason: 'weak: $weak');
       expect(tester.hasRunningAnimations, isFalse);
     }
   });

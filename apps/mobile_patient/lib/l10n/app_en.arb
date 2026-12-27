@@ -118,6 +118,14 @@
   "@authEnterFullName": {
     "description": "Profile completion validation error."
   },
+  "birthDateCheck": "Born on {date}?",
+  "@birthDateCheck": {
+    "description": "Asked when the chosen date of birth has today's day and month.",
+    "placeholders": {"date": {"type": "String"}}
+  },
+  "birthDateCheckBody": "That is today's day and month. If you chose only the year, choose the month and day too.",
+  "birthDateChooseAgain": "Choose again",
+  "birthDateIsRight": "Yes, that is right",
   "authSelectDateOfBirth": "Select your date of birth.",
   "@authSelectDateOfBirth": {
     "description": "Profile completion validation error."
@@ -555,10 +563,6 @@
   "@waitingRoomVideoTitle": {
     "description": "Waiting room screen title for a video consultation."
   },
-  "waitingRoomChatTitle": "Chat Consultation",
-  "@waitingRoomChatTitle": {
-    "description": "Waiting room screen title for a chat consultation."
-  },
   "waitingRoomDoctorInitiated": "Doctor-initiated appointment",
   "@waitingRoomDoctorInitiated": {
     "description": "Waiting room screen subtitle."
@@ -593,17 +597,9 @@
   "@waitingRoomVideoCallsYou": {
     "description": "Waiting room video-modality readiness banner title."
   },
-  "waitingRoomChatMessageAnytime": "Message Your Doctor Any Time in This Window",
-  "@waitingRoomChatMessageAnytime": {
-    "description": "Waiting room chat-modality readiness banner title."
-  },
   "waitingRoomVideoCallsYouDetail": "Tap Join Video Call when your consultation room opens. Your doctor joins the same room.",
   "@waitingRoomVideoCallsYouDetail": {
     "description": "Waiting room video-modality readiness banner detail."
-  },
-  "waitingRoomChatWindowDetail": "You can chat with your doctor until 24 hours after your booked time. After that, the chat becomes read-only.",
-  "@waitingRoomChatWindowDetail": {
-    "description": "Waiting room chat-modality readiness banner detail."
   },
   "waitingRoomJoinVideoCall": "Join Video Call",
   "@waitingRoomJoinVideoCall": {
@@ -1867,7 +1863,8 @@
   "homeHeroLine2": "Stay protected.",
   "homeHeroLine3": "Stay in care.",
   "homeHeroCta": "Explore HIV prevention",
-  "moduleHivPrevention": "HIV Prevention\n& Sexual Health",
+  "homeBookLine": "By chat or video",
+  "moduleHivPrevention": "HIV Prevention\n& Sexual Health\nEducation",
   "moduleSupportChat": "HIV Support\nChat",
   "moduleBookConsultation": "Book Consultation",
   "modulePeerNavigator": "Peer Navigator\nSupport",
@@ -2158,7 +2155,7 @@
   "consultStatusConfirmedTitle": "Consultation confirmed",
   "consultStatusInProgressTitle": "Consultation in progress",
   "consultStatusActiveVideoBody": "Go to the waiting room. You can join when your consultation room opens.",
-  "consultStatusActiveChatBody": "Go to the chat waiting room to message your doctor.",
+  "consultStatusActiveChatBody": "Open your chat to message your doctor. If you booked for later, it unlocks shortly before your time and we will let you know.",
   "consultStatusCompletedTitle": "Consultation completed",
   "consultStatusCompletedBody": "View the outcome your doctor recorded.",
   "consultStatusEndedTitle": "This consultation is closed",
@@ -2166,7 +2163,6 @@
   "consultStatusNotActiveTitle": "This booking is not active",
   "consultStatusNotActiveBody": "It was never confirmed. Please book a new consultation.",
   "consultOpenVideoWaitingRoom": "Open waiting room",
-  "consultOpenChatWaitingRoom": "Open chat waiting room",
   "consultViewOutcome": "View outcome",
   "consultViewMessages": "View messages",
   "consultBookNew": "Book a new consultation",
@@ -2588,57 +2584,50 @@
   "@onboardingSkip": {
     "description": "Patient onboarding (reference boards, 2026-11-20)"
   },
-  "onboarding1Title": "Welcome to\nAfyaMkononi!",
-  "@onboarding1Title": {
-    "description": "Slide 1 title; the waving hand is drawn after it"
+  "onboardingKaribu": "Karibu!",
+  "@onboardingKaribu": {
+    "description": "Her greeting on the first onboarding screen; Swahili for welcome, in both languages"
   },
-  "onboarding1Body": "Your private and friendly\nhealth companion for\nHIV care, prevention and\noverall well-being.",
-  "@onboarding1Body": {
-    "description": "Slide 1 body; line breaks as in the reference"
+  "onboardingWelcomeTitle": "Your health is\nin your hands.",
+  "@onboardingWelcomeTitle": {
+    "description": "AfyaMkononi means health in your hands"
   },
-  "onboarding2Title": "Learn & Stay Safe",
-  "@onboarding2Title": {
-    "description": "Slide 2 title"
+  "onboardingWelcomeBody": "I’m your guide. Let me show you what every card does.",
+  "onboardingShowMe": "Show me around",
+  "onboardingCardPrevention": "Learn about HIV, PrEP, condoms and healthy relationships in simple words.",
+  "@onboardingCardPrevention": {
+    "description": "What the guide says about each Home card"
   },
-  "onboarding2Body": "Get trusted information on\nHIV, prevention, testing,\ntreatment and sexual health\n— made for youth like you.",
-  "@onboarding2Body": {
-    "description": "Slide 2 body"
+  "onboardingCardSupportChat": "Ask about HIV without giving your name. A clinician will answer you.",
+  "onboardingCardPeer": "Talk with a trained peer navigator who listens and encourages you.",
+  "onboardingCardBook": "Choose a verified doctor and a time that suits you. Talk by chat or video.",
+  "onboardingCardReminders": "Reminders for medicine, tests and appointments. They work offline too.",
+  "onboardingCardRecords": "Your prescriptions and documents. You can open them offline too.",
+  "onboardingCardFacilities": "Find youth-friendly clinics and health services.",
+  "onboardingCardVideos": "Watch short videos and try quick quizzes.",
+  "onboardingCardMore": "Your profile, settings, help and privacy are all in here.",
+  "onboardingNextCard": "Next: {card}",
+  "@onboardingNextCard": {
+    "description": "{card} is the name of the next Home card",
+    "placeholders": {
+      "card": {
+        "type": "String"
+      }
+    }
   },
-  "onboarding3Title": "Get Confidential Support",
-  "@onboarding3Title": {
-    "description": "Slide 3 title"
+  "onboardingFinishTour": "Finish",
+  "onboardingExplained": "Explained",
+  "@onboardingExplained": {
+    "description": "Read aloud by TalkBack on a card the guide has already explained"
   },
-  "onboarding3Body": "Chat privately with trained\ncounsellors, peer supporters\nand care providers for\nguidance, questions\nor concerns.",
-  "@onboarding3Body": {
-    "description": "Slide 3 body"
+  "onboardingReadyTitle": "You’re ready.\nTwende!",
+  "@onboardingReadyTitle": {
+    "description": "Twende is Swahili for let’s go"
   },
-  "onboarding4Title": "Access Care, Anytime",
-  "@onboarding4Title": {
-    "description": "Slide 4 title"
-  },
-  "onboarding4Body": "Book video consultations\nwith a doctor, get reminders\nand keep your health records\nin one secure place.",
-  "@onboarding4Body": {
-    "description": "Slide 4 body"
-  },
-  "onboardingNext": "Next",
-  "@onboardingNext": {
-    "description": "Onboarding button on slides 1-3"
-  },
+  "onboardingReadyBody": "Your cards are waiting on Home. Open any one of them, whenever you like.",
   "onboardingGetStarted": "Get Started",
   "@onboardingGetStarted": {
     "description": "Onboarding button on the last slide"
-  },
-  "onboardingCounter": "{current} of {total}",
-  "@onboardingCounter": {
-    "description": "Onboarding progress",
-    "placeholders": {
-      "current": {
-        "type": "int"
-      },
-      "total": {
-        "type": "int"
-      }
-    }
   },
   "batteryPromptAllow": "Allow",
   "@batteryPromptAllow": {
@@ -3385,6 +3374,39 @@
   "homeTipFactTitle": "Fact or myth?",
   "homeTipFactBody": "You may have heard many stories about HIV. Get the facts here.",
   "homeTipReadButton": "Start reading",
+  "chatStatusBooked": "Booked",
+  "chatBookedTitle": "You're all set! Your chat with {doctor} is booked",
+  "@chatBookedTitle": {
+    "placeholders": {"doctor": {"type": "String"}}
+  },
+  "chatBookedBody": "Your chat unlocks right here, {minutes} minutes before your booked time. There is nothing to do until then.",
+  "@chatBookedBody": {
+    "placeholders": {"minutes": {"type": "int"}}
+  },
+  "chatOpensIn": "Opens in {countdown}",
+  "@chatOpensIn": {
+    "placeholders": {"countdown": {"type": "String"}}
+  },
+  "chatUnlocksAt": "Unlocks: {time}",
+  "@chatUnlocksAt": {
+    "placeholders": {"time": {"type": "String"}}
+  },
+  "chatNotifyTitle": "We'll let you know",
+  "chatNotifyBody": "You will get a notification when your chat opens. Tap it to come straight back here.",
+  "chatNotifyOffTitle": "Notifications are off",
+  "chatNotifyOffBody": "We cannot remind you on this phone. Please come back here at this time: {time}.",
+  "@chatNotifyOffBody": {
+    "placeholders": {"time": {"type": "String"}}
+  },
+  "chatNowOpen": "Your chat is open. Say hello to {doctor}!",
+  "@chatNowOpen": {
+    "placeholders": {"doctor": {"type": "String"}}
+  },
+  "chatSayHello": "Say hello to {doctor} and share what is on your mind.",
+  "@chatSayHello": {
+    "placeholders": {"doctor": {"type": "String"}}
+  },
+  "messagesVideoConsultation": "Video consultation",
   "unreadMessages": "{count, plural, =1{1 unread message} other{{count} unread messages}}",
   "@unreadMessages": {
     "placeholders": {"count": {"type": "int"}}

@@ -49,7 +49,7 @@ export async function POST(req: NextRequest) {
 
   let res: Response;
   try {
-    res = await withAdminSession(async accessToken=>fetch(`${backendUrl()}/api/v1/client-errors`, {
+    res = await withAdminSession(req, async accessToken=>fetch(`${backendUrl()}/api/v1/client-errors`, {
       method: 'POST', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(2500),
       headers: { ...(await backendHeaders()), 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
       body: JSON.stringify(payload),

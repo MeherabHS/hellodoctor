@@ -412,10 +412,16 @@ jobs:
           session_token="$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['data'].get('session_token',''))" "$step1_body")"
           test -n "$otp_code" || { echo "::error::no debug_otp_code in login step 1 response - DEV_AUTH_OTP_ENABLED/ENVIRONMENT bypass may not be active for admin-web"; exit 1; }
 
+          # A session only works with the key that signed in, and every request
+          # is signed with it (docs/AUTH_SECURITY.md 2.2).
+          session_key="$(mktemp -u)"
+          proof() { node .github/scripts/web_session_proof.mjs "$session_key" "$1" "$2"; }
+
           step2_headers="$(mktemp)"
           step2_body="$(curl --silent --show-error --cacert "$CA_PATH" --resolve admin.localhost:58443:127.0.0.1 \
             -D "$step2_headers" -c "$COOKIE_JAR" -X POST https://admin.localhost:58443/api/login/verify \
             -H "Origin: $admin_origin" \
+            -H "X-Session-Proof: $(proof POST /api/login/verify)" \
             -H 'Content-Type: application/json' \
             -d "{\"session_token\":\"${session_token}\",\"otp_code\":\"${otp_code}\"}")"
           grep -q '"success":true' <<<"$step2_body" || {
@@ -437,12 +443,17 @@ jobs:
           # /api/v1/admin/doctors/pending-verification (docs/API_SPEC.md)
           # requires ClinicalAdmin/PlatformAdmin, which the seeded dev admin
           # (services/backend/src/seed.rs ADMIN_USER_ID) holds.
+          stolen_status="$(curl --silent --show-error --cacert "$CA_PATH" --resolve admin.localhost:58443:127.0.0.1 \
+            -o /dev/null -w '%{http_code}' -b "$COOKIE_JAR" https://admin.localhost:58443/api/proxy/admin/doctors/pending-verification)"
+          test "$stolen_status" = "428" || { echo "::error::session cookies without the browser's signature returned $stolen_status, expected 428"; exit 1; }
+          echo "PASS: the session cookies alone open nothing"
           protected_status="$(curl --silent --show-error --cacert "$CA_PATH" --resolve admin.localhost:58443:127.0.0.1 \
+            -H "X-Session-Proof: $(proof GET /api/proxy/admin/doctors/pending-verification)" \
             -o /dev/null -w '%{http_code}' -b "$COOKIE_JAR" https://admin.localhost:58443/api/proxy/admin/doctors/pending-verification)"
           test "$protected_status" = "200" || { echo "::error::protected admin BFF route returned $protected_status, expected 200"; exit 1; }
           echo "PASS: protected request through the admin-web BFF proxy succeeded using the session cookie"
           echo "NOT TESTED: the transparent refresh-on-401 path in this same proxy route. The access token is freshly minted (15-minute TTL) at this point in the flow, so this call will not naturally hit the 401-then-refresh branch. Exercising it deterministically needs either a short-TTL test token (a backend test hook, not something this script should invent) or waiting out the real TTL, which is too slow for CI. Do not treat refresh as verified from this step alone."
-          rm -f "$step1_headers" "$step2_headers"
+          rm -f "$step1_headers" "$step2_headers" "$session_key"
       - name: Restart services and verify recovery
         shell: bash
         run: |

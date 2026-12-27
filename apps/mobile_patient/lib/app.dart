@@ -518,6 +518,7 @@ class _PatientShellState extends State<PatientShell> {
     if (!DeviceSettings.weakPhone.value) {
       await readyArtwork(context,
           folders: const [
+            'assets/tiles/',
             'assets/illustrations/',
             'assets/education/',
             'assets/facilities/',

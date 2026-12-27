@@ -10,11 +10,11 @@ import { isProfessionallyVerified, professionalVerificationLabel } from '../lib/
 export type Page = 'dashboard' | 'appointments' | 'schedule' | 'telehealth' | 'rx' | 'consultation-history' | 'patients' | 'chat' | 'qna' | 'articles' | 'settings';
 type NavItem = { page: Page; label: string; icon: IconName; count?: number };
 
-export function Shell({ profile, photo, page, go, navOpen, setNavOpen, search, onSearch, duty, onDuty, unread, onNotifications, onProfile, onSettings, onLogout, liveCount, openQuestions, offline, children }: {
+export function Shell({ profile, photo, page, go, navOpen, setNavOpen, search, onSearch, duty, onDuty, unread, onNotifications, onProfile, onSettings, onLogout, liveCount, openQuestions, offline, endsAt, children }: {
   profile: Profile; photo?: string; page: Page; go: (page: Page) => void; navOpen: boolean; setNavOpen: (open: boolean) => void;
   search: string; onSearch: (value: string) => void; duty: { value?: boolean; busy: boolean; error: string }; onDuty: () => void;
   unread?: number; onNotifications: () => void; onProfile: () => void; onSettings: () => void; onLogout: () => void;
-  liveCount: number; openQuestions?: number; offline: boolean; children: React.ReactNode;
+  liveCount: number; openQuestions?: number; offline: boolean; endsAt: number | null; children: React.ReactNode;
 }) {
   const groups: { label: string; items: NavItem[] }[] = [
     { label: 'Overview', items: [{ page: 'dashboard', label: 'Dashboard', icon: 'dashboard' }] },
@@ -67,6 +67,7 @@ export function Shell({ profile, photo, page, go, navOpen, setNavOpen, search, o
     {navOpen && <button className="am-backdrop" aria-label="Close navigation" onClick={() => setNavOpen(false)}/>}
     <div className="am-main">
       {offline && <div className="am-offline" role="status"><Icon name="alert" size={16}/>You are offline. Reconnect to continue working.</div>}
+      {endsAt !== null && <div className="am-offline" role="status"><Icon name="clock" size={16}/>For safety you will be signed out at {new Date(endsAt).toLocaleTimeString('en-GB', { timeZone: 'Africa/Nairobi', hour: '2-digit', minute: '2-digit' })}. Save your work, then sign in again.</div>}
       <header className="am-topbar">
         <button className="am-icon-btn am-menu-toggle" aria-label={navOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={navOpen} aria-controls="doctorWebSidebar" onClick={() => setNavOpen(!navOpen)}><Icon name="menu"/></button>
         <label className="am-search"><Icon name="search" size={17}/><span className="am-sr">Search your appointments</span><input value={search} placeholder="Search your patients or appointment numbers…" onChange={e => onSearch(e.target.value)}/></label>

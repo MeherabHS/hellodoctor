@@ -5,8 +5,9 @@ import { startScheduleSync } from '../lib/schedule-sync';
 import { ClinicalAttachment } from './ClinicalAttachment';
 import { compressRxPhoto } from '../lib/rx-compression';
 import { useEffect, useRef, useState } from 'react';
-import { api, chatReceipts, errorText, post, useResource, runtimeGeneration } from '../lib/client';
+import { api, chatDrafts, chatReceipts, errorText, post, useResource, runtimeGeneration } from '../lib/client';
 import { Appointment, Conversation, Message, Profile, chatExpired, chatLocked, messageSide, consultationContext, compareMessageInstants, rxDispatchAllowed } from '../lib/contracts';
+import { hasMoreRows, withNextPage } from '../lib/paging';
 import { Avatar, Badge, PageHeader, State, demographics } from './Common';
 import { Icon } from './Icons';
 import { ClinicalAction, date, time } from './Queue';
@@ -18,10 +19,11 @@ export function Chat({ profile, appointments, selectedAppointment, focusAppointm
   const [filter,setFilter] = useState('all');
   const [moreBusy,setMoreBusy] = useState(false);
   const [moreError,setMoreError] = useState('');
-  const [hasMore,setHasMore] = useState(false);
+  const [end,setEnd] = useState<number|null>(null);
+  const hasMore = hasMoreRows(list.data?.length??0,end);
+  const refreshList=()=>{setEnd(null);void list.refresh();};
   const [now,setNow]=useState(Date.now());
   useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),10000);return()=>clearInterval(timer);},[]);
-  useEffect(()=>{ if(list.data) setHasMore(list.data.length===100); },[list.data]);
   // Opens the requested appointment's conversation once. Later list
   // refreshes leave the doctor's own choice alone (bug audit D4: every
   // refresh jumped back to this conversation).
@@ -42,7 +44,7 @@ export function Chat({ profile, appointments, selectedAppointment, focusAppointm
   async function loadMore() {
     if (!list.data || moreBusy) return;
     setMoreBusy(true);setMoreError('');
-    try { const next=await api<Conversation[]>(`doctor/chats?limit=100&offset=${list.data.length}`); list.setData([...list.data,...next]);setHasMore(next.length===100); }
+    try { const next=await api<Conversation[]>(`doctor/chats?limit=100&offset=${list.data.length}`); list.setData(rows=>withNextPage(rows??[],next));setEnd(next.length<100?withNextPage(list.data,next).length:null); }
     catch(e) { setMoreError(errorText(e)); } finally { setMoreBusy(false); }
   }
   const filtered = (list.data??[]).filter(c=>c.patient_display_name.toLowerCase().includes(search.toLowerCase()) && (filter==='all' || filter==='active'&&!chatLocked(c,now) || filter==='locked'&&chatLocked(c,now)));
@@ -50,7 +52,7 @@ export function Chat({ profile, appointments, selectedAppointment, focusAppointm
   const appointment=consultationContext(appointments,current?.appointment_id,focusAppointment);
   return <>
     <PageHeader title="Patient chats" subtitle="Consultation conversations and follow-up messages. Each chat closes when its consultation window ends.">
-      <button className="am-btn ghost" disabled={list.loading} onClick={()=>void list.refresh()}><Icon name="refresh" size={16}/>Refresh</button>
+      <button className="am-btn ghost" disabled={list.loading} onClick={refreshList}><Icon name="refresh" size={16}/>Refresh</button>
     </PageHeader>
     <div className={`am-chat${current?' has-thread':''}`} id="webChatWorkspace">
       <section className="am-card am-chat-list" aria-label="Patient conversations">
@@ -161,7 +163,8 @@ export function ChatThread({ chat, profile, appointment, onBack, action, gap, vi
     try {const first=thread[0];const query=new URLSearchParams({before_time:first.sent_at,before_id:first.id});const older=await api<Message[]>(`chat/${chat.id}/messages?${query}`);setThread(old=>merge(old,older));setHasOlder(older.length===50);}
     catch(e){setError(errorText(e));}finally{setLoadingOlder(false);}
   }
-  const [content,setContent]=useState('');
+  const [content,setTyped]=useState(()=>chatDrafts.get(chat.id)??'');
+  const setContent=(text:string)=>{if(text)chatDrafts.set(chat.id,text);else chatDrafts.delete(chat.id);setTyped(text);};
   const [sending,setSending]=useState(false);
   const [error,setError]=useState('');
   // Background refresh failures clear themselves on the next good refresh (bug audit D13).

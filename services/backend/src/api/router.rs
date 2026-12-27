@@ -746,6 +746,8 @@ fn protected_routes() -> Router<AppState> {
         .route("/admin/activity", get(activity_handlers::list_activity))
         .route("/admin/notifications", get(activity_handlers::notifications))
         .route("/admin/audit/views", axum::routing::post(activity_handlers::record_view))
+        .route("/admin/audit/exports", axum::routing::post(activity_handlers::record_export).layer(axum::extract::DefaultBodyLimit::max(1024)))
+        .route("/admin/audit/record-exports", axum::routing::post(activity_handlers::record_file_export).layer(axum::extract::DefaultBodyLimit::max(1024)))
         // Admin Team: invite other Admins by email.
         .route("/admin/team", get(admin_team_handlers::team))
         // The signed-in Admin's own profile page.

@@ -8,7 +8,7 @@ import '../doctor/doctor_models.dart';
 import '../doctor/doctor_pages.dart' show ChatThreadPage;
 import '../doctor/articles_page.dart';
 import '../doctor/articles_repository.dart';
-import 'notification_appointment_page.dart';
+import '../home/consultation_pages.dart' show PatientDetailsPage;
 import 'notification_center_page.dart';
 import 'notification_cubit.dart';
 import 'notification_destination.dart';
@@ -45,8 +45,8 @@ Future<void> openNotificationDestination(BuildContext context,
         Widget? page;
         switch (destination.kind) {
           case NotificationDestinationKind.appointment:
-            page = NotificationAppointmentPage(
-                api: cubit.repo.api, id: destination.id!);
+            // The patient, not a booking number (product owner, 2026-12-26).
+            page = PatientDetailsPage(appointmentId: destination.id!);
           case NotificationDestinationKind.chat:
             page = ChatThreadPage(chat: ChatDto.fromJson(destination.data));
           case NotificationDestinationKind.doctorArticle:

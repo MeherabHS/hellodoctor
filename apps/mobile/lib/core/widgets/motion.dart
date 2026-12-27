@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../device/light_mode.dart';
 import '../theme/care_glass.dart';
+import 'entrances.dart';
 
 /// Motion for the Care app, Doctor and Peer Navigator (product owner,
 /// 2026-12-24). Short, played once and only ever decorative: content is there
@@ -17,17 +18,24 @@ import '../theme/care_glass.dart';
 bool motionOff(BuildContext context) =>
     LightMode.on || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
 
-/// Glides its child up into place when it first appears. It is on screen from
+/// Glides its child up into place the first time its screen is opened since the
+/// app started; later it is simply there (see [Entrances]). It is on screen from
 /// the first frame and never fades: a fade showed a blank page first, then
 /// cards popping in one by one (product owner, 2026-12-24: "opening every
 /// section provides a short glitch"). [index] settles the items of a list one
 /// after another.
-/// Give it a new key (such as the selected tab) to play again. Items a list
+/// With a new key (such as the selected tab) it is another one, which plays
+/// once too. Items a list
 /// builds while it is being scrolled are simply there, so scrolling back up
 /// never replays them.
 class Appear extends StatefulWidget {
-  const Appear({super.key, this.index = 0, required this.child});
+  const Appear(
+      {super.key, this.index = 0, this.always = false, required this.child});
   final int index;
+
+  /// Not a screen's entrance but news on it (a message that arrives, a count
+  /// that changes): it plays every time.
+  final bool always;
   final Widget child;
 
   @override
@@ -49,10 +57,13 @@ class _AppearState extends State<Appear> with SingleTickerProviderStateMixin {
     final scrolling =
         Scrollable.maybeOf(context)?.position.isScrollingNotifier.value ??
             false;
-    if (motionOff(context) || (_c.isDismissed && scrolling)) {
+    if (motionOff(context)) {
       _c.value = 1;
     } else if (_c.isDismissed) {
-      _c.forward();
+      final play = !scrolling &&
+          (widget.always ||
+              Entrances.take(context, (widget.key, widget.index)));
+      play ? _c.forward() : _c.value = 1;
     }
   }
 

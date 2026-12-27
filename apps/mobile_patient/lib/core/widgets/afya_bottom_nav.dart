@@ -44,7 +44,6 @@ class PatientBottomNav extends StatelessWidget {
       child: RepaintBoundary(
         child: _Frost(
           solid: g.bar(g.page),
-          line: g.navLine,
           child: Row(children: [
             for (final (i, icon) in NavIcon.values.indexed)
               _PillTab(
@@ -65,33 +64,44 @@ class PatientBottomNav extends StatelessWidget {
 /// It costs a little on every frame of a scroll, so weak phones, and phones
 /// that do not paint it in time ([FrostGuard]), get [solid] glass instead.
 class _Frost extends StatelessWidget {
-  const _Frost({required this.solid, required this.line, required this.child});
-  final Color solid, line;
+  const _Frost({required this.solid, required this.child});
+  final Color solid;
   final Widget child;
   static const _radius =
       BorderRadius.all(Radius.circular(PatientTokens.navHeight / 2));
-  static final _blur = ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14);
+  static final _blur = ui.ImageFilter.blur(sigmaX: 7, sigmaY: 7);
 
   @override
   Widget build(BuildContext context) {
-    if (DeviceSettings.weakPhone.value) return _glass(false);
+    if (DeviceSettings.weakPhone.value) return _glass(context.glass, false);
     FrostGuard.watch();
     return ValueListenableBuilder(
         valueListenable: FrostGuard.inTime,
         builder: (context, frosted, _) => ClipRRect(
             borderRadius: _radius,
             child: BackdropFilter(
-                enabled: frosted, filter: _blur, child: _glass(frosted))));
+                enabled: frosted,
+                filter: _blur,
+                child: _glass(context.glass, frosted))));
   }
 
-  Widget _glass(bool frosted) => Container(
+  Widget _glass(PatientGlass g, bool frosted) => Container(
       height: PatientTokens.navHeight,
       // 5 (not 6) keeps every tab >=48 dp tall inside the 1 dp border.
       padding: const EdgeInsets.all(5),
       decoration: BoxDecoration(
           borderRadius: _radius,
-          color: frosted ? solid.withValues(alpha: .7) : solid,
-          border: Border.all(color: line)),
+          // Lighter at the top, like the edge of real glass.
+          gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: frosted
+                  ? [
+                      g.frost.withValues(alpha: g.frost.a + .1),
+                      g.frost.withValues(alpha: g.frost.a - .06)
+                    ]
+                  : [solid, solid]),
+          border: Border.all(color: frosted ? g.frostLine : g.navLine)),
       child: child);
 }
 
@@ -113,6 +123,7 @@ class _PillTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
+    final fill = g.pill(g.selected);
     final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final name = Row(mainAxisSize: MainAxisSize.min, children: [
       const SizedBox(width: 6),
@@ -153,8 +164,7 @@ class _PillTab extends StatelessWidget {
                         alignment: Alignment.center,
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                         decoration: BoxDecoration(
-                            color: g.selected
-                                .withValues(alpha: g.selected.a * open),
+                            color: fill.withValues(alpha: fill.a * open),
                             border: Border.all(
                                 color: g.selectedLine.withValues(
                                     alpha: g.selectedLine.a * open)),
@@ -165,7 +175,8 @@ class _PillTab extends StatelessWidget {
                             Stack(clipBehavior: Clip.none, children: [
                               AfyaNavIcon(icon,
                                   selected: selected,
-                                  color: g.navText,
+                                  // Dark enough for whatever slides behind.
+                                  color: PatientTokens.text,
                                   from: g.iconFrom,
                                   to: g.iconTo),
                               // Clear of the name beside a chosen icon.

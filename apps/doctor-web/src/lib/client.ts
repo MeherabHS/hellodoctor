@@ -3,9 +3,10 @@
 'use client';
 import { observeServerDate } from './server-clock';
 import { createInflightReads } from './inflight.mjs';
+import { sessionProof, signedFetch, signatureRefused } from './session-key';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createIncidentReporter, incidentRoute, operationContext, IncidentContext } from './client-incidents';
-import { deliverCallTelemetry, CallEvent } from './call-telemetry';
+import { createIncidentReporter, incidentRoute, operationContext, type IncidentContext } from './client-incidents';
+import { deliverCallTelemetry, type CallEvent } from './call-telemetry';
 
 let scope: string | null = null;
 let generation = 0;
@@ -17,6 +18,7 @@ const inflightReads=createInflightReads();
 export function clearRuntime() {
   generation++;
   inflightReads.clear();
+  chatDrafts.clear();
   scope = null;
   pending.forEach(controller => controller.abort());
   pending.clear();
@@ -26,13 +28,15 @@ export function clearRuntime() {
 export const NETWORK_ERROR_MESSAGE = 'Network error. Please check your connection and try again.';
 
 export class ApiError extends Error {
-  constructor(public status: number, public code: string, message: string, public reference?: string) {
+  status: number; code: string; reference?: string;
+  constructor(status: number, code: string, message: string, reference?: string) {
     super(status >= 500 ? NETWORK_ERROR_MESSAGE : message);
+    this.status = status; this.code = code; this.reference = reference;
   }
 }
 const reportIncident = createIncidentReporter(() => scope !== null,
   async body => {
-    const response = await fetch('/api/diagnostics', { method: 'POST', credentials: 'same-origin',
+    const response = await signedFetch('/api/diagnostics', { method: 'POST', credentials: 'same-origin',
       headers: {'Content-Type':'application/json'}, body: JSON.stringify(body),
       signal: AbortSignal.timeout(3000), keepalive: true });
     if (!response.ok) throw new Error('Incident delivery failed');
@@ -49,7 +53,7 @@ async function performRequest<T>(path: string, options: RequestInit = {}): Promi
   pending.add(controller);
   let responseReceived = false;
   try {
-    const res = await fetch(path, { ...options, credentials: 'same-origin', cache: 'no-store', signal: options.signal ?? controller.signal, headers: { 'Content-Type': 'application/json', 'X-Request-Id':crypto.randomUUID(), 'X-Client-Type':'DOCTOR_WEB', ...options.headers } });
+    const res = await signedFetch(path, { ...options, credentials: 'same-origin', cache: 'no-store', signal: options.signal ?? controller.signal, headers: { 'Content-Type': 'application/json', 'X-Request-Id':crypto.randomUUID(), 'X-Client-Type':'DOCTOR_WEB', ...options.headers } });
     responseReceived = true;
     observeServerDate(res.headers.get('Date'));
     if (version !== generation) throw new DOMException('Session changed', 'AbortError');
@@ -99,13 +103,16 @@ async function performRequest<T>(path: string, options: RequestInit = {}): Promi
 export const api = <T,>(path: string, options?: RequestInit) => request<T>('/api/proxy/' + path, options);
 /** Latest read receipt per conversation id (the other party read up to this ISO time). */
 export const chatReceipts = new Map<string, string>();
+/** Typed and not sent yet, per conversation: opening another chat or page used to
+ * throw it away. In memory only, and gone with the session. */
+export const chatDrafts = new Map<string, string>();
 export async function authorizedDocument(path: string): Promise<Blob> {
   const version = generation;
   const controller = new AbortController();
   pending.add(controller);
   let responseReceived = false;
   try {
-    const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+    const response = await signedFetch(path, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
     responseReceived = true;
     const serverScope = response.headers.get('X-Doctor-Scope');
     if (version !== generation || (serverScope && scope && serverScope !== scope)) throw new DOMException('Session changed', 'AbortError');
@@ -150,7 +157,14 @@ export function uploadPrescription<T>(appointmentId: string, body: unknown, key:
       if (version === generation) onProgress(event.lengthComputable && event.total > 0 ? event.loaded / event.total : null);
     };
     xhr.upload.onload = () => { if (version === generation) onProgress(1); };
+    let again = false;
     xhr.onload = () => {
+      if (xhr.status === 428 && !again && version === generation) {
+        // Refused before anything happened: signed once more, as in signedFetch.
+        again = true; signatureRefused(xhr.getResponseHeader('Date'));
+        void sessionProof('POST', path).then(send, () => send(null));
+        return;
+      }
       try {
         if (version !== generation) throw new DOMException('Session changed', 'AbortError');
         const serverScope = xhr.getResponseHeader('X-Doctor-Scope');
@@ -175,15 +189,16 @@ export function uploadPrescription<T>(appointmentId: string, body: unknown, key:
     xhr.onerror = () => reject(new ApiError(0, 'NETWORK_UNAVAILABLE', 'Network unavailable. Check your connection and retry.'));
     xhr.ontimeout = () => reject(new ApiError(0, 'UPLOAD_TIMEOUT', 'Upload timed out. Check your connection and retry.'));
     xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
-    xhr.onloadend = () => controller.signal.removeEventListener('abort', abort);
-    try {
+    const send = (proof: string | null) => { if (controller.signal.aborted) return; try {
       xhr.open('POST', path);
       xhr.timeout = 120000;
+      if (proof) xhr.setRequestHeader('X-Session-Proof', proof);
       xhr.setRequestHeader('Content-Type', 'application/json');
       xhr.setRequestHeader('Idempotency-Key', key);
       xhr.setRequestHeader('X-Request-Id',crypto.randomUUID());
       xhr.send(JSON.stringify(body));
-    } catch { reject(new ApiError(0, 'NETWORK_UNAVAILABLE', 'Unable to start this upload. Please retry.')); }
+    } catch { reject(new ApiError(0, 'NETWORK_UNAVAILABLE', 'Unable to start this upload. Please retry.')); } };
+    void sessionProof('POST', path).then(send, () => send(null));
   }).finally(() => { pending.delete(controller); });
 }
 export function diagnostic(category: string, error?: unknown, context: IncidentContext = {}) {

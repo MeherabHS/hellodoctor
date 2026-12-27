@@ -187,10 +187,8 @@ void main() {
       await open(tester, peer: peer);
       expect(numbers(tester, bar), [3]);
       expect(
-          numbers(
-              tester,
-              find.descendant(
-                  of: bar, matching: find.byTooltip(peer ? 'Chats' : 'Home'))),
+          numbers(tester,
+              find.descendant(of: bar, matching: find.byTooltip('Chats'))),
           [3]);
       waiting['c3'] = 4;
       notices = 2; // every message makes a notice; the app polls for those
@@ -216,6 +214,32 @@ void main() {
     await tester.tap(find.text('Chat Consultations'));
     await pass(tester);
     expect(numbers(tester, find.byType(ChatPage))..sort(), [1, 2]);
+  });
+
+  // One place for the doctors' chats (product owner, 2026-12-26): every way
+  // there opens the tab, with the bar still in reach.
+  testWidgets('doctor: every way to the chats opens the Chats tab',
+      (tester) async {
+    await open(tester, peer: false);
+    Finder tab(String name) =>
+        find.descendant(of: bar, matching: find.byTooltip(name));
+    for (final (from, way) in [
+      ('Home', tab('Chats')),
+      ('Home', find.text('Chat Consultations')),
+      ('Appointments', find.byTooltip('Consultation chats')),
+      ('More', find.text('Consultation Chats')),
+    ]) {
+      await tester.tap(tab(from));
+      await pass(tester);
+      await tester.ensureVisible(way);
+      await pass(tester);
+      await tester.tap(way);
+      await pass(tester);
+      expect(find.byType(ChatPage), findsOneWidget, reason: from);
+      expect(tester.widget<PillBottomNav>(bar).selected, DoctorShell.chats);
+      expect(find.byTooltip('Back'), findsNothing, reason: from);
+      expect(Navigator.of(tester.element(bar)).canPop(), isFalse);
+    }
   });
 
   testWidgets('peer: each chat shows its own number', (tester) async {

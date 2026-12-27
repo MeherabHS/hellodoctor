@@ -8,6 +8,7 @@ import '../../core/widgets/patient_widgets.dart';
 import 'auth_cubit.dart';
 import 'auth_messages.dart';
 import 'create_new_password_page.dart';
+import '../../core/widgets/appear.dart';
 
 /// Phase 2 — step 2 ("Check your email"). Enters the 6-digit code; on
 /// success, the backend returns a one-time `reset_authorization` the cubit
@@ -58,7 +59,8 @@ class _ResetOtpVerifyPageState extends State<ResetOtpVerifyPage>
       backgroundColor: PatientTokens.bg,
       appBar: AppBar(title: Text(l.resetOtpScreenTitle)),
       body: SafeArea(
-        child: BlocConsumer<AuthCubit, AuthState>(
+        child: Appear(
+            child: BlocConsumer<AuthCubit, AuthState>(
           bloc: widget.auth,
           listenWhen: (_, s) => s is PasswordResetVerified || s is AuthFailure,
           listener: (context, state) {
@@ -131,7 +133,7 @@ class _ResetOtpVerifyPageState extends State<ResetOtpVerifyPage>
               ),
             );
           },
-        ),
+        )),
       ),
     );
   }

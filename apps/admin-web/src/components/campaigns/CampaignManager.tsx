@@ -3,18 +3,16 @@
 'use client';
 import { tr } from '@/lib/i18n';
 import { apiErrorMessage } from '@/lib/i18n/apiErrors';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Campaign,
   CampaignAudience,
   CampaignContent,
   CampaignStats,
   CampaignStatus,
-  AdminLog,
   approveCampaign,
   cancelCampaign,
   createCampaign,
-  getAdminLogs,
   getCampaign,
   getCampaignAudiencePreview,
   getCampaignStats,
@@ -29,7 +27,9 @@ import { CampaignNotificationPreview } from './CampaignNotificationPreview';
 import { ArrowLeft, Megaphone, Pencil, Plus, Send } from 'lucide-react';
 import { Card, Chip, EmptyState, PageHead, SearchField, eatDate, type ChipTone } from '../ui/afya';
 import { CAMPAIGN_BODY_MAX, CAMPAIGN_TITLE_MAX, campaignFieldErrors, hasUnsavedEdits } from '@/lib/campaignValidation';
+import { getActivity, type ActivityItem } from '@/lib/activityApi';
 import { isUnpublished, stepsBeforePublish } from '@/lib/publishFlow';
+import { useAdminNavigation, useUnsavedChanges } from '../navigation/NavigationGuard';
 
 // Kenya has a single fixed UTC+3 offset year-round (no DST), so an
 // Africa/Nairobi wall-clock time entered in the schedule picker converts to
@@ -62,6 +62,12 @@ const AUDIENCE_LABEL: Record<CampaignAudience, string> = { get PATIENTS(){return
 function emptyContent(): CampaignContent {
   return { title_en: '', title_sw: '', body_en: '', body_sw: '', audience: 'PATIENTS' };
 }
+
+const textOf = ({ title_en, title_sw, body_en, body_sw, audience }: CampaignContent): CampaignContent => ({ title_en, title_sw, body_en, body_sw, audience });
+
+/** When a campaign will be (or was) sent. A draft keeps an old time on the
+ *  server, but nothing is sent then, so no time is shown for it. */
+const sendTime = (c: Campaign): Date | null => (c.scheduled_for && !isUnpublished(c.status) ? new Date(c.scheduled_for) : null);
 
 function errorMessage(e: unknown): string {
   return apiErrorMessage(e, tr('ui.somethingWentWrongPleaseRetry'));
@@ -99,9 +105,14 @@ export function CampaignManager() {
   const [statsLoading, setStatsLoading] = useState(false);
   const [statsError, setStatsError] = useState('');
 
-  const [auditLogs, setAuditLogs] = useState<AdminLog[] | null>(null);
+  const [auditLogs, setAuditLogs] = useState<ActivityItem[] | null>(null);
   const [auditError, setAuditError] = useState('');
   const [auditOpen, setAuditOpen] = useState(false);
+
+  // The campaign on screen: a slow answer about another one is dropped.
+  const showing = useRef<string | 'new' | null>(null);
+  const show = useCallback((id: string | 'new' | null) => { showing.current = id; setSelectedId(id); }, []);
+  const countedFor = useRef<CampaignAudience | null>(null);
 
   const loadList = useCallback(async () => {
     setListLoading(true);
@@ -124,19 +135,17 @@ export function CampaignManager() {
   }, [loadList]);
 
   const loadAudiencePreview = useCallback(async (audience: CampaignAudience) => {
+    countedFor.current = audience;
     setAudiencePreviewLoading(true);
-    try {
-      const result = await getCampaignAudiencePreview(audience);
-      setAudiencePreview(result.eligible_count);
-    } catch {
-      setAudiencePreview(null);
-    } finally {
-      setAudiencePreviewLoading(false);
-    }
+    const result = await getCampaignAudiencePreview(audience).catch(() => null);
+    if (countedFor.current !== audience) return;
+    setAudiencePreview(result?.eligible_count ?? null);
+    setAudiencePreviewLoading(false);
   }, []);
 
   function startNewCampaign() {
-    setSelectedId('new');
+    show('new');
+    setDetailLoading(false);
     setSelected(null);
     setContent(emptyContent());
     setCreationKey(crypto.randomUUID());
@@ -151,7 +160,8 @@ export function CampaignManager() {
 
   const openCampaign = useCallback(
     async (id: string) => {
-      setSelectedId(id);
+      show(id);
+      setSelected(null);
       setDetailLoading(true);
       setDetailError('');
       setActionError('');
@@ -160,47 +170,52 @@ export function CampaignManager() {
       setAuditOpen(false);
       try {
         const campaign = await getCampaign(id);
+        if (showing.current !== id) return;
         setSelected(campaign);
-        setContent({
-          title_en: campaign.title_en,
-          title_sw: campaign.title_sw,
-          body_en: campaign.body_en,
-          body_sw: campaign.body_sw,
-          audience: campaign.audience,
-        });
+        setContent(textOf(campaign));
         setTouched(false);
         void loadAudiencePreview(campaign.audience);
         if (campaign.status !== 'DRAFT') void loadStats(id);
       } catch (e) {
-        setDetailError(errorMessage(e));
+        if (showing.current === id) setDetailError(errorMessage(e));
       } finally {
-        setDetailLoading(false);
+        if (showing.current === id) setDetailLoading(false);
       }
     },
-    [loadAudiencePreview]
+    [loadAudiencePreview, show]
   );
 
   async function loadStats(id: string) {
     setStatsLoading(true);
     setStatsError('');
     try {
-      setStats(await getCampaignStats(id));
+      const result = await getCampaignStats(id);
+      if (showing.current === id) setStats(result);
     } catch (e) {
-      setStatsError(errorMessage(e));
+      if (showing.current === id) setStatsError(errorMessage(e));
     } finally {
-      setStatsLoading(false);
+      if (showing.current === id) setStatsLoading(false);
     }
   }
 
-  async function loadAudit(id: string) {
+  async function loadAudit({ id, created_at }: Campaign) {
     // Show and Refresh both load the latest entries (bug audit AW-14:
     // Refresh returned early once anything had been loaded).
     setAuditOpen(true);
     setAuditError('');
     try {
-      setAuditLogs(await getAdminLogs());
+      // Campaign entries only, newest first, back to the day this one was
+      // made: the newest entries of the whole log do not reach old campaigns.
+      const found: ActivityItem[] = [];
+      let before: string | null = null;
+      do {
+        const page = await getActivity({ area: 'campaigns', search: '', mine: false, before, limit: 100 });
+        found.push(...page.items.filter((item) => item.resource_id === id));
+        before = page.next_before;
+      } while (before && Date.parse(before) >= Date.parse(created_at));
+      if (showing.current === id) setAuditLogs(found);
     } catch (e) {
-      setAuditError(errorMessage(e));
+      if (showing.current === id) setAuditError(errorMessage(e));
     }
   }
 
@@ -226,16 +241,31 @@ export function CampaignManager() {
       if (selectedId === 'new') {
         const created = await createCampaign(creationKey, content);
         setSelected(created);
-        setSelectedId(created.id);
+        setContent(textOf(created));
+        show(created.id);
       } else if (selected) {
         const updated = await updateCampaign(selected.id, selected.version, content);
         setSelected(updated);
+        setContent(textOf(updated));
+        // Saving a change turns a scheduled campaign into a draft on the
+        // server, which is never sent: it goes back to its own time.
+        const due = sendTime(selected);
+        if (due && selected.status === 'SCHEDULED') await keepTime(updated, due);
       }
       await loadList();
     } catch (e) {
       setActionError(errorMessage(e));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function keepTime(campaign: Campaign, due: Date) {
+    try {
+      const ready = await readyToSchedule(campaign);
+      setSelected(await scheduleCampaign(ready.id, ready.version, new Date(Math.max(due.getTime(), Date.now())).toISOString()));
+    } catch (e) {
+      setActionError(`${tr('ui2.savedButNoLongerScheduled')} ${errorMessage(e)}`);
     }
   }
 
@@ -246,13 +276,7 @@ export function CampaignManager() {
     try {
       const updated = await action(selected.id, selected.version);
       setSelected(updated);
-      setContent({
-        title_en: updated.title_en,
-        title_sw: updated.title_sw,
-        body_en: updated.body_en,
-        body_sw: updated.body_sw,
-        audience: updated.audience,
-      });
+      setContent(textOf(updated));
       await loadList();
       if (updated.status !== 'DRAFT') void loadStats(updated.id);
     } catch (e) {
@@ -301,13 +325,7 @@ export function CampaignManager() {
       let updated = await readyToSchedule(saved);
       updated = await scheduleCampaign(updated.id, updated.version, new Date().toISOString());
       setSelected(updated);
-      setContent({
-        title_en: updated.title_en,
-        title_sw: updated.title_sw,
-        body_en: updated.body_en,
-        body_sw: updated.body_sw,
-        audience: updated.audience,
-      });
+      setContent(textOf(updated));
       await loadList();
       void loadStats(updated.id);
     } catch (e) {
@@ -352,18 +370,16 @@ export function CampaignManager() {
     await runTransition(cancelCampaign);
   }
 
-  const filteredAuditLogs = useMemo(
-    () => (selected ? (auditLogs ?? []).filter((l) => l.resource_type === 'CAMPAIGN' && l.resource_id === selected.id) : []),
-    [auditLogs, selected]
-  );
-
   const [search, setSearch] = useState('');
   const [audienceFilter, setAudienceFilter] = useState<CampaignAudience | 'ALL'>('ALL');
   const [lang, setLang] = useState<'en' | 'sw'>('en');
   const visibleCampaigns = campaigns.filter((c) =>
     (audienceFilter === 'ALL' || c.audience === audienceFilter) &&
     (!search.trim() || `${c.title_en} ${c.title_sw} ${c.body_en}`.toLowerCase().includes(search.trim().toLowerCase())));
-  const closeEditor = () => { setSelectedId(null); setSelected(null); };
+  const { requestNavigation } = useAdminNavigation();
+  const unsaved = canEditContent && selectedId !== null && !detailLoading && hasUnsavedEdits(selected ?? emptyContent(), content);
+  useUnsavedChanges(unsaved, busy);
+  const closeEditor = () => requestNavigation(() => { show(null); setSelected(null); });
   const titleKey = lang === 'en' ? 'title_en' : 'title_sw';
   const bodyKey = lang === 'en' ? 'body_en' : 'body_sw';
 
@@ -394,7 +410,7 @@ export function CampaignManager() {
                       <div><div style={{ fontWeight: 700 }}>{c.title_en}</div><div className="afya-stat-note" style={{ maxWidth: 360, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.body_en}</div></div></div></td>
                     <td><Chip tone="info">{tr('ui.push')}</Chip></td>
                     <td>{AUDIENCE_LABEL[c.audience]}</td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{c.scheduled_for ? new Date(c.scheduled_for).toLocaleString('en-KE', { timeZone: 'Africa/Nairobi', dateStyle: 'medium', timeStyle: 'short' }) : '—'}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{sendTime(c)?.toLocaleString('en-KE', { timeZone: 'Africa/Nairobi', dateStyle: 'medium', timeStyle: 'short' }) ?? '—'}</td>
                     <td><Chip tone={STATUS_TONE[c.status]}>{STATUS_LABEL[c.status]}</Chip></td>
                     <td style={{ whiteSpace: 'nowrap' }}>{eatDate(c.updated_at)}</td>
                     <td style={{ textAlign: 'right' }}><button type="button" className="afya-icon-btn" aria-label={tr('tpl.openNamed', { name: c.title_en })} onClick={(e) => { e.stopPropagation(); void openCampaign(c.id); }}><Pencil size={16} /></button></td>
@@ -420,7 +436,7 @@ export function CampaignManager() {
             <p style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               {selected ? <Chip tone={STATUS_TONE[selected.status]}>{STATUS_LABEL[selected.status]}</Chip> : <Chip tone="neutral">{tr('ui.notSavedYet')}</Chip>}
               {selected && tr('tpl.createdOn', { date: eatDate(selected.created_at) })}
-              {selected?.scheduled_for && tr('tpl.scheduledFor', { date: new Date(selected.scheduled_for).toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' }) })}
+              {selected && sendTime(selected) && tr('tpl.scheduledFor', { date: sendTime(selected)!.toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' }) })}
             </p>
           </div>
         </div>
@@ -471,22 +487,22 @@ export function CampaignManager() {
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               {canEditContent && <button type="button" className="afya-btn-outline-green" disabled={busy} onClick={() => void saveDraft()}>{selectedId === 'new' ? tr('ui2.saveDraft') : tr('ui2.saveChanges')}</button>}
               {selected && isUnpublished(selected.status) && <button type="button" className="afya-btn-primary" disabled={busy} onClick={() => void publishCampaignNow()}><Send size={15} aria-hidden />{tr('ui.publishNow')}</button>}
-              {selected && selected.status === 'PAUSED' && <button type="button" className="afya-btn-secondary" disabled={busy} onClick={() => void runTransition(resumeCampaign)}>{tr('ui.resume')}</button>}
-              {selected && ['SCHEDULED', 'SENDING'].includes(selected.status) && <button type="button" className="afya-btn-secondary" disabled={busy} onClick={() => void runTransition(pauseCampaign)}>{tr('ui.pause')}</button>}
+              {selected && selected.status === 'PAUSED' && <button type="button" className="afya-btn-secondary" disabled={busy} onClick={() => requestNavigation(() => runTransition(resumeCampaign))}>{tr('ui.resume')}</button>}
+              {selected && ['SCHEDULED', 'SENDING'].includes(selected.status) && <button type="button" className="afya-btn-secondary" disabled={busy} onClick={() => requestNavigation(() => runTransition(pauseCampaign))}>{tr('ui.pause')}</button>}
               {selected && !['COMPLETED', 'CANCELLED'].includes(selected.status) && <button type="button" className="afya-btn-danger" disabled={busy} onClick={() => void doCancel()}>{tr('ui.cancelCampaign')}</button>}
             </div>
 
             {selected && (
-              <Card title={tr('ui.auditHistory')} actions={<button type="button" className="afya-btn-secondary" onClick={() => void loadAudit(selected.id)}>{auditOpen ? tr('ui2.refresh') : tr('ui2.show')}</button>}>
+              <Card title={tr('ui.auditHistory')} actions={<button type="button" className="afya-btn-secondary" onClick={() => void loadAudit(selected)}>{auditOpen ? tr('ui2.refresh') : tr('ui2.show')}</button>}>
                 {!auditOpen ? <p className="afya-stat-note" style={{ margin: 0 }}>{tr('ui.everyChangeToThisCampaignIs')}</p> : (
                   <>
                     {auditError && <div className="afya-login-error" role="alert">{auditError}</div>}
                     {!auditError && auditLogs === null && <p role="status" className="afya-stat-note">{tr('ui.loadingAuditHistory')}</p>}
-                    {auditLogs !== null && filteredAuditLogs.length === 0 && <p className="afya-stat-note">{tr('ui.noAuditEventsRecordedForThis')}</p>}
-                    {filteredAuditLogs.length > 0 && (
+                    {auditLogs?.length === 0 && <p className="afya-stat-note">{tr('ui.noAuditEventsRecordedForThis')}</p>}
+                    {auditLogs !== null && auditLogs.length > 0 && (
                       <div className="afya-table-wrap"><table className="admin-table">
                         <thead><tr><th>{tr('ui.action')}</th><th>{tr('ui.actor')}</th><th>{tr('ui.result')}</th><th>{tr('ui.when')}</th></tr></thead>
-                        <tbody>{filteredAuditLogs.map((l) => <tr key={l.id}><td>{l.action}</td><td>{l.actor_role}</td><td>{l.result}</td><td>{new Date(l.created_at).toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' })}</td></tr>)}</tbody>
+                        <tbody>{auditLogs.map((l) => <tr key={l.id}><td>{l.action}</td><td>{l.actor_email ?? l.actor_role}</td><td>{l.result}</td><td>{new Date(l.at).toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' })}</td></tr>)}</tbody>
                       </table></div>
                     )}
                   </>

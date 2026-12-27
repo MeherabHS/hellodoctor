@@ -25,6 +25,10 @@
 //! names (hd_admin_access / hd_doctor_access, plus each app's marker cookie),
 //! so real backend session validation remains exercised without adding login
 //! traffic to the dashboard measurement window.
+//! NEEDS WORK BEFORE ITS NEXT RUN: since 2026-12-27 both websites seal those
+//! cookies for one browser key and refuse unsigned requests
+//! (docs/AUTH_SECURITY.md 2.2), so this harness has to sign in through the
+//! websites and sign like .github/scripts/web_session_proof.mjs.
 //!
 //! NO REAL EXTERNAL TRAFFIC: every endpoint this harness calls is a
 //! read-only GET (dashboard pages, `/admin/overview`, `/admin/doctors`,

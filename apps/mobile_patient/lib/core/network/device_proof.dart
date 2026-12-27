@@ -1,5 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -13,8 +15,23 @@ class DeviceProofSigner {
   final bool enabled;
   static const _channel = MethodChannel('hellodoctor/device_proof');
 
-  Future<String?> sign(String method, String path, String binding) async {
-    if (!enabled) return null;
+  /// The phone signs one request after another and turns away whatever finds
+  /// its short waiting line full. A Home that asks for ten things at once then
+  /// said it could not reach the server (2026-12-26), so they queue up here.
+  static Future<void> _line = Future<void>.value();
+
+  Future<String?> sign(String method, String path, String binding) {
+    if (!enabled) return Future.value();
+    final turn = _line.then((_) => _sign(method, path, binding));
+    // One that fails, or never comes back, does not hold up the next.
+    _line = turn
+        .then<void>((_) {})
+        .timeout(const Duration(seconds: 5))
+        .catchError((_) {});
+    return turn;
+  }
+
+  Future<String> _sign(String method, String path, String binding) async {
     final proof = await _channel.invokeMethod<String>('sign', {
       'method': method.toUpperCase(),
       'path': path,

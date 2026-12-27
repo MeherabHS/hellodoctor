@@ -2,6 +2,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { exposureHeaders, ExposureError } from './lib/exposure';
+import { pageIsOpen } from './lib/open-page';
 import { hasPrototypePollution, hasTunnelingHeader, isJsonStateChangingRequest, isPerimeterBlockedPath } from './lib/sideDoorGuard';
 
 function sideDoorBlocked(status: number) {
@@ -84,10 +85,9 @@ export async function middleware(req: NextRequest) {
     return next();
   }
 
-  const hasSession = req.cookies.has(SESSION_MARKER);
-  if (!hasSession && !pathname.startsWith('/api/')) {
-    // /api-scoped refresh cookies are intentionally invisible on page requests.
-    // Recover there before deciding this browser needs the login form.
+  if (!pageIsOpen(req.cookies.get(SESSION_MARKER)?.value) && !pathname.startsWith('/api/')) {
+    // Nobody is signed in, or the browser was closed since. The /api-scoped
+    // tokens are invisible here, so that route ends whatever is left of them.
     return NextResponse.redirect(new URL('/api/session', process.env.ADMIN_WEB_ORIGIN || req.url));
   }
 

@@ -12,7 +12,7 @@ import 'support/patient_flows.dart';
 /// Services modules, as the Services list names them.
 const _modules = [
   ('Book Consultation', '20_book_consultation'),
-  ('HIV Prevention & Sexual Health', '21_hiv_prevention'),
+  ('HIV Prevention & Sexual Health Education', '21_hiv_prevention'),
   ('Videos & Quizzes', '22_videos_quizzes'),
   ('Health Records', '23_health_records'),
   ('Reminders', '24_reminders'),

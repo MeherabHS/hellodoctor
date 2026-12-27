@@ -2,6 +2,7 @@
 
 import '../../../core/widgets/appear.dart';
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -35,10 +36,7 @@ import 'upcoming_consultation_section.dart';
 
 /// Home dashboard, rebuilt to reference panel 1 of
 /// `docs/design/afyamkononi-patient-ui-reference.jpeg`: brand header, greeting
-/// card, hero banner and the 3 x 3 grid of the nine modules. The grid's rows
-/// share the height left on screen, so everything is visible without
-/// scrolling on ordinary phones; only a screen too small for legible cards
-/// (or very large system text) scrolls.
+/// card, hero banner and the tiles of the nine modules ([_ServiceGrid]).
 ///
 /// Differences from the panel, each by product-owner decision:
 /// - Card 3 reads "Book Consultation" (v2.1 brief, M03).
@@ -129,11 +127,25 @@ class _PatientHomePageState extends State<PatientHomePage> {
           at: at,
           onOpen: () => openModule(context, widget.nav, 'reminders'));
     }
-    final tip = offline ? null : home.tip;
+    final cubit = context.read<HomeCubit>();
+    final pending = !offline && cubit.awaitingStep;
+    final saved = pending ? home.nextUpcoming : null;
+    if (saved != null &&
+        saved.startTime.difference(DateTime.now()).inMinutes < 15) {
+      // Most likely this one: its size only, as the saved copy is never shown.
+      return _UpcomingCard(appointment: saved, pending: true, onOpen: () {});
+    }
+    final tip = offline
+        ? null
+        : pending
+            // The likely one, for its size only.
+            ? HomeTip.forTurn(home.tipTurn ?? 0,
+                neverBooked: false, hasUpcoming: home.nextUpcoming != null)
+            : home.tip;
     if (tip != null) {
-      final cubit = context.read<HomeCubit>();
       return _TipCard(
           tip: tip,
+          pending: pending,
           name:
               _firstName(context.read<ProfileCubit>().state.profile?.fullName),
           onShown: cubit.tipShown,
@@ -207,7 +219,7 @@ class _PatientHomePageState extends State<PatientHomePage> {
                       slivers: [
                         box(AfyaBrandHeader(
                             deps: AppHeaderDeps.of(context, widget.nav))),
-                        box(_GreetingCard(name: name)),
+                        box(GreetingCard(name: name)),
                         if (_nextStep(homeState, offline) case final step?)
                           box(step),
                         if (offline)
@@ -275,25 +287,30 @@ String homeGreeting(AppLocalizations l10n, String first, DateTime now) {
 String _firstName(String? name) =>
     (name ?? '').trim().split(RegExp(r'\s+')).first;
 
-class _GreetingCard extends StatelessWidget {
-  const _GreetingCard({required this.name});
+@visibleForTesting
+class GreetingCard extends StatelessWidget {
+  const GreetingCard({super.key, required this.name, this.now});
   final String? name;
+
+  /// For tests; otherwise the present time.
+  final DateTime? now;
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final first = _firstName(name);
-    final now = DateTime.now();
+    final now = this.now ?? DateTime.now();
     final date =
         DateFormat('EEEE d MMMM', l10n.localeName).format(kenyaTime(now));
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+      padding: const EdgeInsets.fromLTRB(20, PatientTokens.cardGap, 20, 0),
       child: GlassCard(
         hero: true,
-        radius: 18,
         padding: const EdgeInsets.fromLTRB(16, 13, 16, 14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // "Habari za asubuhi, Christopher" needs two lines, and three with
+          // large text.
           Text(homeGreeting(l10n, first, now),
-              maxLines: 1,
+              maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                   fontSize: 20,
@@ -304,7 +321,7 @@ class _GreetingCard extends StatelessWidget {
           const SizedBox(height: 2),
           Text(date,
               style: const TextStyle(
-                  fontSize: 12.5,
+                  fontSize: 13,
                   fontWeight: FontWeight.w700,
                   color: PatientTokens.primaryDark)),
           const SizedBox(height: 4),
@@ -331,11 +348,11 @@ class _HeroBanner extends StatelessWidget {
         fontWeight: FontWeight.w800,
         color: PatientTokens.navy);
     return Container(
-      margin: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+      margin: const EdgeInsets.fromLTRB(20, PatientTokens.cardGap, 20, 0),
       constraints: const BoxConstraints(minHeight: 150),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(PatientTokens.cardRadius),
           gradient: const LinearGradient(
               begin: Alignment.bottomLeft,
               end: Alignment.topRight,
@@ -352,7 +369,7 @@ class _HeroBanner extends StatelessWidget {
                 child: RepaintBoundary(
                   child: CustomPaint(
                       size: Size.square(ring),
-                      painter: const KenyanRingPainter(Color(0x40FFFFFF))),
+                      painter: const KenyanRingPainter(Color(0x24FFFFFF))),
                 ),
               ),
             ),
@@ -421,129 +438,99 @@ class _HeroArt extends StatelessWidget {
       );
 }
 
-/// The nine modules as a 3 x 3 grid.
+/// The nine modules on four rows (Design 2, product owner, 2026-12-26): HIV
+/// Prevention first and in full colour, as Book Consultation is, and the
+/// others softly tinted around them.
 ///
-/// Given [available] (the screen height left below the banner), the three
-/// rows share it equally so all nine cards are on screen with no scrolling;
-/// each card's icon shrinks to its row and every label keeps its full size.
-/// When a row cannot hold a full-size label (a very small screen or very
-/// large system text), or offline, each row instead takes its tallest card's
-/// natural height and Home scrolls.
+/// Given [available] (the screen height left below the banner), the rows
+/// share it when every picture keeps at least the size it had before;
+/// otherwise the pictures take their own size and Home scrolls. Labels always
+/// keep their full size.
 class _ServiceGrid extends StatelessWidget {
   const _ServiceGrid({required this.nav, this.offline = false, this.available});
   final PatientShellNav nav;
   final double? available;
 
-  static const _top = 12.0, _bottom = 10.0, _gap = 10.0;
-  static const _maxRow = 136.0;
+  static const _gap = PatientTokens.cardGap;
+  static const _rows = homeTileRows;
 
   /// Offline design: modules that need the network are greyed out and
   /// explain themselves when tapped; the two that work offline are marked.
   final bool offline;
 
-  /// Row height of the fill-the-screen layout, or null when not legible.
-  double? _fittedRow(BuildContext context) {
-    final space = available;
-    if (space == null || !space.isFinite) return null;
-    final row = (space - _top - _bottom - 2 * _gap) / 3;
-    if (row < AfyaServiceTile.minHeight(context)) return null;
-    return row > _maxRow ? _maxRow : row;
-  }
+  static AfyaTileLook _look(String id) => homeTileLook(id);
 
   @override
   Widget build(BuildContext context) {
-    final modules = patientModules(context, nav);
-    final fitted = _fittedRow(context);
-    if (fitted != null) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(20, _top, 20, _bottom),
-        child: LayoutBuilder(
-            builder: (context, c) => Column(children: [
-                  for (var row = 0; row < 3; row++)
-                    Padding(
-                      padding: EdgeInsets.only(bottom: row == 2 ? 0 : _gap),
-                      child: SizedBox(
-                        height: fitted,
-                        child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              for (var col = 0; col < 3; col++) ...[
-                                if (col > 0) const SizedBox(width: _gap),
-                                Expanded(
-                                    child: Appear(
-                                        index: row * 3 + col,
-                                        child: AfyaServiceTile(
-                                            icon: modules[row * 3 + col].icon,
-                                            color: modules[row * 3 + col].color,
-                                            background: modules[row * 3 + col]
-                                                .background,
-                                            label: modules[row * 3 + col].label,
-                                            labelWidth:
-                                                (c.maxWidth - 2 * _gap) / 3 - 8,
-                                            height: fitted,
-                                            onTap: () => modules[row * 3 + col]
-                                                .open(context)))),
-                              ],
-                            ]),
-                      ),
-                    ),
-                ])),
-      );
+    final l = AppLocalizations.of(context);
+    final modules = {for (final m in patientModules(context, nav)) m.id: m};
+    void open(PatientModule m) {
+      if (!offline || m.availableOffline) return m.open(context);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(l.offlineNeedsInternet)));
     }
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, _top, 20, _bottom),
-      // Measured here, outside the rows' IntrinsicHeight: each tile is a
-      // third of the width less the two gaps, and its label has 4 px of
-      // padding either side.
-      child: LayoutBuilder(
-          builder: (context, c) => Column(children: [
-                for (var row = 0; row < 3; row++)
-                  Padding(
-                    padding: EdgeInsets.only(bottom: row == 2 ? 0 : 10),
-                    child: IntrinsicHeight(
-                      child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (var col = 0; col < 3; col++) ...[
-                              if (col > 0) const SizedBox(width: 10),
-                              Expanded(
-                                  child: Appear(
-                                      index: row * 3 + col,
-                                      child: AfyaServiceTile(
-                                          icon: modules[row * 3 + col].icon,
-                                          color: modules[row * 3 + col].color,
-                                          background:
-                                              modules[row * 3 + col].background,
-                                          label: modules[row * 3 + col].label,
-                                          labelWidth: (c.maxWidth - 20) / 3 - 8,
-                                          enabled: !offline ||
-                                              modules[row * 3 + col]
-                                                  .availableOffline,
-                                          badge: offline &&
-                                                  modules[row * 3 + col]
-                                                      .availableOffline
-                                              ? AppLocalizations.of(context)
-                                                  .offlineAvailable
-                                              : null,
-                                          onTap: () {
-                                            final m = modules[row * 3 + col];
-                                            if (offline &&
-                                                !m.availableOffline) {
-                                              ScaffoldMessenger.of(context)
-                                                ..hideCurrentSnackBar()
-                                                ..showSnackBar(SnackBar(
-                                                    content: Text(AppLocalizations
-                                                            .of(context)
-                                                        .offlineNeedsInternet)));
-                                            } else {
-                                              m.open(context);
-                                            }
-                                          }))),
-                            ],
-                          ]),
-                    ),
-                  ),
-              ])),
+      padding: const EdgeInsets.fromLTRB(20, _gap, 20, _gap),
+      child: LayoutBuilder(builder: (context, c) {
+        final third = (c.maxWidth - 2 * _gap) / 3;
+        final rest = AfyaServiceTile.restFor(
+            context,
+            modules.values
+                .where((m) => _look(m.id) == AfyaTileLook.small)
+                .map((m) => m.label),
+            third);
+        final share = available == null
+            ? 0.0
+            : (available! - 2 * _gap - (_rows.length - 1) * _gap) /
+                    _rows.length -
+                rest;
+        final icon = share >= AfyaServiceTile.minIcon
+            ? math.min(share, AfyaServiceTile.maxIcon)
+            : AfyaServiceTile.restIcon;
+        var turn = 0;
+        Widget tile(PatientModule m, double width) => SizedBox(
+            width: width,
+            child: Appear(
+                index: turn++,
+                child: AfyaServiceTile(
+                    art: m.id,
+                    tint: m.tint,
+                    label: m.label,
+                    subtitle: m.id == 'book' ? l.homeBookLine : null,
+                    look: _look(m.id),
+                    width: width,
+                    iconSize: icon,
+                    enabled: !offline || m.availableOffline,
+                    badge: offline && m.availableOffline
+                        ? l.offlineAvailable
+                        : null,
+                    onTap: () => open(m))));
+        return Column(children: [
+          for (final (i, row) in _rows.indexed) ...[
+            if (i > 0) const SizedBox(height: _gap),
+            SizedBox(
+                height: rest +
+                    icon +
+                    (offline && row.any((id) => modules[id]!.availableOffline)
+                        ? AfyaServiceTile.badgeHeight(context)
+                        : 0),
+                child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (k, id) in row.indexed) ...[
+                        if (k > 0) const SizedBox(width: _gap),
+                        tile(
+                            modules[id]!,
+                            _look(id) == AfyaTileLook.small
+                                ? third
+                                : 2 * third + _gap),
+                      ],
+                    ])),
+          ],
+        ]);
+      }),
     );
   }
 }
@@ -558,7 +545,11 @@ class _StepCard extends StatelessWidget {
       required this.action,
       this.badge,
       this.heading,
-      this.onClose});
+      this.onClose,
+      this.pending = false});
+
+  /// Only the card's own shape, in the size of all this, until it is known.
+  final bool pending;
   final Widget leading;
   final String title;
   final List<Widget> lines;
@@ -575,59 +566,62 @@ class _StepCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+      padding: const EdgeInsets.fromLTRB(20, PatientTokens.cardGap, 20, 0),
       child: Stack(children: [
         GlassCard(
-          radius: 18,
           padding: const EdgeInsets.all(14),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Container(
-                  width: 8,
-                  height: 8,
-                  decoration: const BoxDecoration(
-                      color: PatientTokens.primary, shape: BoxShape.circle)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Text((heading ?? l.homeNextStep).toUpperCase(),
-                      style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: .9,
-                          color: PatientTokens.primaryDark)),
-                ),
-              ),
-              if (badge != null) badge!,
-              // Room for the close button in the corner.
-              if (onClose != null) const SizedBox(width: 34),
-            ]),
-            const SizedBox(height: 10),
-            Row(children: [
-              leading,
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w800,
-                              color: PatientTokens.navy)),
-                      ...lines,
+          child: _StepPending(
+              on: pending,
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      Container(
+                          width: 8,
+                          height: 8,
+                          decoration: const BoxDecoration(
+                              color: PatientTokens.primary,
+                              shape: BoxShape.circle)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Semantics(
+                          header: true,
+                          child: Text((heading ?? l.homeNextStep).toUpperCase(),
+                              style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: .9,
+                                  color: PatientTokens.primaryDark)),
+                        ),
+                      ),
+                      if (badge != null) badge!,
+                      // Room for the close button in the corner.
+                      if (onClose != null) const SizedBox(width: 34),
                     ]),
-              ),
-            ]),
-            const SizedBox(height: 12),
-            action,
-          ]),
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      leading,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: PatientTokens.navy)),
+                              ...lines,
+                            ]),
+                      ),
+                    ]),
+                    const SizedBox(height: 12),
+                    action,
+                  ])),
         ),
-        if (onClose != null)
+        if (onClose != null && !pending)
           Positioned(
             top: 0,
             right: 0,
@@ -639,6 +633,55 @@ class _StepCard extends StatelessWidget {
           ),
       ]),
     );
+  }
+}
+
+/// Soft bars where the card's words will be; [child] only gives the size.
+class _StepPending extends StatelessWidget {
+  const _StepPending({required this.on, required this.child});
+  final bool on;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!on) return child;
+    Widget bar(double width, double height, [double radius = 6]) =>
+        FractionallySizedBox(
+            widthFactor: width,
+            alignment: Alignment.centerLeft,
+            child: Container(
+                height: height,
+                decoration: BoxDecoration(
+                    color: PatientTokens.primary.withValues(alpha: .09),
+                    borderRadius: BorderRadius.circular(radius))));
+    return Stack(children: [
+      Visibility(
+          visible: false,
+          maintainSize: true,
+          maintainAnimation: true,
+          maintainState: true,
+          child: child),
+      Positioned.fill(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        bar(.34, 12),
+        const SizedBox(height: 14),
+        Row(children: [
+          SizedBox(width: 56, child: bar(1, 56, 16)),
+          const SizedBox(width: 12),
+          Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                bar(.8, 14),
+                const SizedBox(height: 9),
+                bar(.95, 11),
+              ])),
+        ]),
+        const Spacer(),
+        bar(1, 46, 14),
+      ])),
+    ]);
   }
 }
 
@@ -673,8 +716,12 @@ ButtonStyle _primaryStepButton() => FilledButton.styleFrom(
 /// waiting room, where joining stays gated by the server's join window; it
 /// never starts a call directly.
 class _UpcomingCard extends StatelessWidget {
-  const _UpcomingCard({required this.appointment, required this.onOpen});
+  const _UpcomingCard(
+      {required this.appointment, required this.onOpen, this.pending = false});
   final AppointmentSummaryDto appointment;
+
+  /// See [_StepCard.pending].
+  final bool pending;
   final VoidCallback onOpen;
 
   String? _badge(AppLocalizations l) {
@@ -694,6 +741,7 @@ class _UpcomingCard extends StatelessWidget {
     final video = a.modality == 'VIDEO';
     final badge = _badge(l);
     return _StepCard(
+      pending: pending,
       badge: badge == null
           ? null
           : _StepBadge(badge,
@@ -753,12 +801,7 @@ class _ReminderStep extends StatelessWidget {
           fill: PatientTokens.tileAmberBg,
           line: const Color(0xFFE0A21F),
           ink: const Color(0xFF7A4F06)),
-      leading: const AfyaIconTile(
-          icon: Icons.notifications_rounded,
-          color: PatientTokens.tileAmber,
-          background: PatientTokens.tileAmberBg,
-          size: 48,
-          square: true),
+      leading: const AfyaTileArt('reminders', size: 56),
       title: reminder.title,
       lines: [
         Text(l.homeReminderTodayAt(DateFormat.jm(locale).format(at)),
@@ -796,11 +839,15 @@ class _TipCard extends StatefulWidget {
   const _TipCard(
       {required this.tip,
       required this.name,
+      this.pending = false,
       required this.onShown,
       required this.onOpen,
       required this.onClose});
   final HomeTip tip;
   final String name;
+
+  /// Which card it will be is not known yet; see [_StepCard.pending].
+  final bool pending;
   final VoidCallback onShown, onOpen, onClose;
 
   @override
@@ -812,6 +859,12 @@ class _TipCardState extends State<_TipCard> {
   void initState() {
     super.initState();
     widget.onShown();
+  }
+
+  @override
+  void didUpdateWidget(_TipCard old) {
+    super.didUpdateWidget(old);
+    if (old.pending && !widget.pending) widget.onShown();
   }
 
   (String, String) _words(AppLocalizations l) =>
@@ -839,13 +892,8 @@ class _TipCardState extends State<_TipCard> {
             ? l.homeTipForYou
             : l.homeTipForName(widget.name),
         onClose: widget.onClose,
-        leading: AfyaIconTile(
-            icon: learn ? Icons.menu_book_rounded : Icons.event_note_rounded,
-            color: learn ? PatientTokens.tileGreen : PatientTokens.tileRed,
-            background:
-                learn ? PatientTokens.tileGreenBg : PatientTokens.tileRedBg,
-            size: 48,
-            square: true),
+        pending: widget.pending,
+        leading: AfyaTileArt(learn ? 'prevention' : 'book', size: 56),
         title: title,
         lines: [
           const SizedBox(height: 2),
@@ -878,10 +926,10 @@ class _OfflineBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return Container(
-      margin: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+      margin: const EdgeInsets.fromLTRB(20, PatientTokens.cardGap, 20, 0),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(PatientTokens.cardRadius),
           gradient: const LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
@@ -898,7 +946,7 @@ class _OfflineBanner extends StatelessWidget {
               child: ExcludeSemantics(
                 child: CustomPaint(
                     size: Size.square(ring),
-                    painter: const KenyanRingPainter(Color(0x47FFFFFF))),
+                    painter: const KenyanRingPainter(Color(0x29FFFFFF))),
               ),
             ),
           ),

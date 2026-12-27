@@ -12,14 +12,18 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../core/theme/tokens.dart';
-import '../../../core/l10n/kenya_time.dart';
 import '../../../core/utils/time_format.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/notifications/battery_optimization.dart';
 import '../../../core/widgets/patient_widgets.dart';
 import '../../../core/widgets/consultation_chat_day.dart';
+import '../../../core/widgets/appear.dart';
+import '../../../core/widgets/empty_art.dart';
 import '../../../core/widgets/person_photo.dart';
 import '../../../l10n/app_localizations.dart';
+import '../booking/join_eligibility.dart' show formatCountdown;
 import '../booking/pre_consult_intake_modal.dart' show deletePickedSourceFile;
+import '../modules/afya_module_widgets.dart';
 import '../grievance/grievance_modal.dart';
 import '../grievance/grievance_repository.dart';
 import 'chat_cubit.dart';
@@ -36,6 +40,23 @@ import '../../../core/widgets/photo_review.dart';
 const _whiteLine = Color(0x73009A73);
 const _onMine = Color(0xE6FFFFFF);
 
+/// A chat booked for later: when it unlocks ([opensAt]) and when the
+/// consultation starts ([startsAt]).
+class ChatLock {
+  const ChatLock(
+      {required this.opensAt,
+      required this.startsAt,
+      required this.left,
+      required this.onUpload});
+  final DateTime opensAt, startsAt;
+
+  /// The time left until [opensAt], by the server's clock.
+  final Duration Function() left;
+
+  /// Files for the doctor can be handed in before the chat opens.
+  final VoidCallback onUpload;
+}
+
 /// `docs/design/prototype/index.html` view-6 — "Consultation Chat & Digital Rx". Scoped
 /// to plain-text messaging plus a real "Report Issue" grievance shortcut
 /// (M8): the prototype's digital-Rx and patient-history shortcuts in the
@@ -49,11 +70,20 @@ class PatientChatPage extends StatefulWidget {
     required this.doctorDisplayName,
     required this.repo,
     this.myUserId,
+    this.lock,
+    this.onSummary,
   });
   final ChatConversationDto conversation;
   final String doctorDisplayName;
   final ChatRepository repo;
   final String? myUserId;
+
+  /// Set while the chat waits for its booked time: a friendly note stands
+  /// where the text box will be.
+  final ChatLock? lock;
+
+  /// Opens the summary of a completed consultation.
+  final VoidCallback? onSummary;
 
   @override
   State<PatientChatPage> createState() => _PatientChatPageState();
@@ -279,6 +309,26 @@ class _PatientChatPageState extends State<PatientChatPage> {
     await _cubit.sendImage(photo.bytes, photo.mimeType);
   }
 
+  Widget _bubble(ChatMessageDto m, ChatState state) {
+    final fromMe = widget.myUserId != null && m.senderId == widget.myUserId;
+    if (!fromMe) {
+      _displayed.add(m.id);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _ackRead();
+      });
+    }
+    return _ChatBubble(
+        message: m,
+        fromMe: fromMe,
+        receipt: fromMe ? state.receiptFor(m) : null,
+        onViewAttachment: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+                builder: (_) => ClinicalImageViewer(
+                    load: () => widget.repo
+                        .clinicalImage(widget.conversation.id, m.id)))));
+  }
+
   void _attachProblem(String message) => ScaffoldMessenger.of(context)
       .showSnackBar(SnackBar(content: Text(message)));
 
@@ -292,6 +342,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
   Widget build(BuildContext context) {
     final locked = widget.conversation.isExpired || _cubit.state.serverLocked;
     final l10n = AppLocalizations.of(context);
+    final lock = locked ? null : widget.lock;
     return BlocProvider.value(
       value: _cubit,
       child: Scaffold(
@@ -303,15 +354,35 @@ class _PatientChatPageState extends State<PatientChatPage> {
                 expiresAt: widget.conversation.expiresAt,
                 appointmentId: widget.conversation.appointmentId,
                 closed: locked,
+                booked: lock != null,
                 api: widget.repo.api,
                 grievanceRepo: GrievanceRepository(widget.repo.api)),
-            _ExpiryBar(
-                expiresAt: widget.conversation.expiresAt,
-                closed: locked,
-                doctorName: widget.doctorDisplayName),
+            if (lock == null)
+              _ExpiryBar(
+                  expiresAt: widget.conversation.expiresAt,
+                  closed: locked,
+                  doctorName: widget.doctorDisplayName),
+            if (widget.onSummary != null)
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                  child: OutlinedButton.icon(
+                      onPressed: widget.onSummary,
+                      icon: const Icon(Icons.fact_check_outlined, size: 18),
+                      label: Text(l10n.waitingRoomViewSummary))),
             Expanded(
               child: BlocBuilder<ChatCubit, ChatState>(
                 builder: (context, state) {
+                  if (lock != null) {
+                    return ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          for (final m in state.messages) _bubble(m, state),
+                          Appear(
+                              child: _BookedForLater(
+                                  lock: lock,
+                                  doctorName: widget.doctorDisplayName)),
+                        ]);
+                  }
                   if (state.loading && state.messages.isEmpty) {
                     return const Center(child: CircularProgressIndicator());
                   }
@@ -320,11 +391,18 @@ class _PatientChatPageState extends State<PatientChatPage> {
                   }
                   if (state.messages.isEmpty) {
                     return Center(
-                        child: Text(l10n.chatNoMessages,
-                            style:
-                                const TextStyle(color: PatientTokens.textSub)));
+                        child: SingleChildScrollView(
+                            child: AfyaUnavailableNote(
+                                icon: Icons.chat_bubble_outline_rounded,
+                                character: AfyaCharacter.doctor,
+                                title: l10n.chatNoMessages,
+                                body: locked
+                                    ? l10n.chatTimeOver
+                                    : l10n.chatSayHello(patientDoctorName(
+                                        widget.doctorDisplayName)))));
                   }
-                  return ListView.builder(
+                  return Appear(
+                      child: ListView.builder(
                     reverse: true,
                     scrollCacheExtent: const ScrollCacheExtent.pixels(0),
                     padding: const EdgeInsets.all(16),
@@ -353,26 +431,9 @@ class _PatientChatPageState extends State<PatientChatPage> {
                             : const SizedBox.shrink();
                       }
                       final m = state.messages[state.messages.length - 1 - i];
-                      final fromMe = widget.myUserId != null &&
-                          m.senderId == widget.myUserId;
-                      if (!fromMe) {
-                        _displayed.add(m.id);
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted) _ackRead();
-                        });
-                      }
-                      return _ChatBubble(
-                          message: m,
-                          fromMe: fromMe,
-                          receipt: fromMe ? state.receiptFor(m) : null,
-                          onViewAttachment: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => ClinicalImageViewer(
-                                      load: () => widget.repo.clinicalImage(
-                                          widget.conversation.id, m.id)))));
+                      return _bubble(m, state);
                     },
-                  );
+                  ));
                 },
               ),
             ),
@@ -384,6 +445,8 @@ class _PatientChatPageState extends State<PatientChatPage> {
                     style: const TextStyle(
                         color: PatientTokens.danger, fontSize: 12)),
               )
+            else if (lock != null)
+              _LockedInput(opensAt: lock.opensAt)
             else
               BlocBuilder<ChatCubit, ChatState>(
                 builder: (context, state) => Container(
@@ -521,13 +584,14 @@ class _ChatTopBar extends StatelessWidget {
     required this.expiresAt,
     required this.appointmentId,
     required this.closed,
+    required this.booked,
     required this.api,
     required this.grievanceRepo,
   });
   final String name;
   final DateTime expiresAt;
   final String appointmentId;
-  final bool closed;
+  final bool closed, booked;
   final ApiClient api;
   final GrievanceRepository grievanceRepo;
 
@@ -594,9 +658,17 @@ class _ChatTopBar extends StatelessWidget {
                     fontSize: 13,
                     color: PatientTokens.text)),
             const SizedBox(height: 3),
-            StatusChip(closed ? l10n.chatStatusExpired : l10n.chatStatusActive,
-                key: ValueKey(
-                    closed ? 'chat-status-expired' : 'chat-status-active'),
+            StatusChip(
+                closed
+                    ? l10n.chatStatusExpired
+                    : booked
+                        ? l10n.chatStatusBooked
+                        : l10n.chatStatusActive,
+                key: ValueKey(closed
+                    ? 'chat-status-expired'
+                    : booked
+                        ? 'chat-status-booked'
+                        : 'chat-status-active'),
                 color: closed
                     ? PatientTokens.surfaceSubtle
                     : PatientTokens.primaryLight,
@@ -688,7 +760,7 @@ class _ExpiryBar extends StatelessWidget {
     final label = closed
         ? l10n.chatTimeOver
         : l10n.chatActiveUntil(patientDoctorName(doctorName),
-            '${consultationChatDayLabel(l10n, expiresAt)}, ${formatTime12h(kenyaTime(expiresAt))}');
+            consultationChatTime(l10n, expiresAt));
     return Container(
         margin: const EdgeInsets.fromLTRB(14, 8, 14, 0),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -710,6 +782,137 @@ class _ExpiryBar extends StatelessWidget {
                       color: closed
                           ? PatientTokens.danger
                           : const Color(0xFF065F46)))),
+        ]));
+  }
+}
+
+/// The note in a chat booked for later: when it unlocks, that a notification
+/// will come, and what can be done until then.
+class _BookedForLater extends StatefulWidget {
+  const _BookedForLater({required this.lock, required this.doctorName});
+  final ChatLock lock;
+  final String doctorName;
+  @override
+  State<_BookedForLater> createState() => _BookedForLaterState();
+}
+
+class _BookedForLaterState extends State<_BookedForLater> {
+  /// False once the phone says it shows no notifications: then none is
+  /// promised.
+  bool _notifies = true;
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(BatteryOptimization.status().then((s) {
+      if (mounted && s != null) {
+        setState(() => _notifies = s.notificationsEnabled);
+      }
+    }));
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      // On the last day the time left is counted down.
+      if (widget.lock.left() < const Duration(days: 1)) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final lock = widget.lock;
+    final left = lock.left();
+    final early = lock.startsAt.difference(lock.opensAt).inMinutes;
+    return Column(children: [
+      const EmptyArt(
+          character: AfyaCharacter.doctor, icon: Icons.lock_clock_rounded),
+      const SizedBox(height: 14),
+      Text(l.chatBookedTitle(patientDoctorName(widget.doctorName)),
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: PatientTokens.text)),
+      const SizedBox(height: 12),
+      Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          decoration: BoxDecoration(
+              color: PatientTokens.primaryLight,
+              borderRadius: BorderRadius.circular(999)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.event_available_rounded,
+                size: 18, color: PatientTokens.primaryDark),
+            const SizedBox(width: 8),
+            Flexible(
+                child: Text(consultationChatTime(l, lock.startsAt),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: PatientTokens.primaryDark))),
+          ])),
+      const SizedBox(height: 12),
+      Text(l.chatBookedBody(early),
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+              fontSize: 13.5, height: 1.5, color: PatientTokens.textSub)),
+      if (left < const Duration(days: 1)) ...[
+        const SizedBox(height: 8),
+        Text(l.chatOpensIn(formatCountdown(left)),
+            key: const ValueKey('chat-opens-in'),
+            style: const TextStyle(
+                fontWeight: FontWeight.w800, color: PatientTokens.primaryDark)),
+      ],
+      const SizedBox(height: 16),
+      AfyaInfoCard(
+          icon: _notifies
+              ? Icons.notifications_active_rounded
+              : Icons.notifications_off_rounded,
+          title: _notifies ? l.chatNotifyTitle : l.chatNotifyOffTitle,
+          body: _notifies
+              ? l.chatNotifyBody
+              : l.chatNotifyOffBody(consultationChatTime(l, lock.opensAt))),
+      const SizedBox(height: 10),
+      AfyaInfoCard(
+          icon: Icons.upload_file_rounded,
+          title: l.waitingRoomUploadTitle,
+          body: l.waitingRoomUploadBody),
+      const SizedBox(height: 10),
+      OutlinedButton.icon(
+          onPressed: lock.onUpload,
+          icon: const Icon(Icons.attach_file_rounded),
+          label: Text(l.waitingRoomUploadAction)),
+    ]);
+  }
+}
+
+/// Where the text box will be once the chat opens.
+class _LockedInput extends StatelessWidget {
+  const _LockedInput({required this.opensAt});
+  final DateTime opensAt;
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    return Container(
+        margin: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: _whiteLine)),
+        child: Row(children: [
+          const Icon(Icons.lock_clock_rounded,
+              size: 20, color: PatientTokens.primaryDark),
+          const SizedBox(width: 10),
+          Expanded(
+              child: Text(l.chatUnlocksAt(consultationChatTime(l, opensAt)),
+                  style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: PatientTokens.textSub))),
         ]));
   }
 }

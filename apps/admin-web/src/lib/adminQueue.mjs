@@ -5,6 +5,7 @@
 // here instead of racing into that ceiling. Reads rejected with 503 are
 // retried a couple of times with a short back-off; writes are never retried.
 // Plain .mjs (like inflight.mjs) so Node's test runner can load it directly.
+import { signedFetch } from './session-key.ts';
 
 export const ADMIN_SLOTS = 2;
 let active = 0;
@@ -44,7 +45,7 @@ export async function adminFetch(input, init = {}, retries = 2, backoffMs = 400)
   const method = (init.method ?? 'GET').toUpperCase();
   const idempotent = method === 'GET' || method === 'HEAD';
   for (let attempt = 0; ; attempt++) {
-    const response = await withAdminSlot(() => fetch(input, init));
+    const response = await withAdminSlot(() => signedFetch(input, init));
     if (response.status !== 503 || !idempotent || attempt >= retries) return response;
     await pause(backoffMs * (attempt + 1));
   }

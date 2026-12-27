@@ -908,64 +908,72 @@ class _ChatThreadState extends State<ChatThreadPage> {
                           ? Center(
                               child: Text('No messages yet',
                                   style: TextStyle(color: c.care.textSub)))
-                          : ListView.builder(
-                              reverse: true,
-                              scrollCacheExtent:
-                                  const ScrollCacheExtent.pixels(0),
-                              padding: const EdgeInsets.all(16),
-                              itemCount: messages.length +
-                                  1 +
-                                  (_pendingText != null ? 1 : 0),
-                              itemBuilder: (_, index) {
-                                final pending = _pendingText;
-                                if (pending != null && index == 0) {
-                                  return Appear(
-                                      key: const ValueKey('sending'),
-                                      child:
-                                          _PendingDoctorBubble(text: pending));
-                                }
-                                final i = pending != null ? index - 1 : index;
-                                if (i == messages.length) {
-                                  return hasOlder
-                                      ? TextButton(
-                                          onPressed:
-                                              loadingOlder ? null : loadOlder,
-                                          child: Text(loadingOlder
-                                              ? 'Loading history...'
-                                              : 'Load earlier messages'))
-                                      : const SizedBox.shrink();
-                                }
-                                final m = messages[messages.length - 1 - i];
-                                if (m.senderId != myUserId) {
-                                  _displayed.add(m.id);
-                                  WidgetsBinding.instance.addPostFrameCallback(
-                                      (_) => acknowledgeDisplayed());
-                                }
-                                final bubble = ClinicalMessageBubble(
-                                    message: m,
-                                    myUserId: myUserId,
-                                    receipt:
-                                        receiptFor(m.sentAt, _peerReadUpTo),
-                                    onViewAttachment: () => Navigator.push(
-                                        c,
-                                        MaterialPageRoute(
-                                            builder: (_) => ClinicalImageViewer(
-                                                load: () => c
-                                                    .read<DoctorCubit>()
-                                                    .repo
-                                                    .clinicalImage(
-                                                        chat.id, m.id)))));
-                                // The doctor's own text already rose into
-                                // place as the "Sending…" bubble.
-                                return index == 0 &&
-                                        _justArrived(m.id) &&
-                                        (m.senderId != myUserId ||
-                                            m.attachmentId != null)
-                                    ? Appear(
-                                        key: ValueKey('arrived-${m.id}'),
-                                        child: bubble)
-                                    : bubble;
-                              })),
+                          : Appear(
+                              child: ListView.builder(
+                                  reverse: true,
+                                  scrollCacheExtent:
+                                      const ScrollCacheExtent.pixels(0),
+                                  padding: const EdgeInsets.all(16),
+                                  itemCount: messages.length +
+                                      1 +
+                                      (_pendingText != null ? 1 : 0),
+                                  itemBuilder: (_, index) {
+                                    final pending = _pendingText;
+                                    if (pending != null && index == 0) {
+                                      return Appear(
+                                          key: const ValueKey('sending'),
+                                          always: true,
+                                          child: _PendingDoctorBubble(
+                                              text: pending));
+                                    }
+                                    final i =
+                                        pending != null ? index - 1 : index;
+                                    if (i == messages.length) {
+                                      return hasOlder
+                                          ? TextButton(
+                                              onPressed: loadingOlder
+                                                  ? null
+                                                  : loadOlder,
+                                              child: Text(loadingOlder
+                                                  ? 'Loading history...'
+                                                  : 'Load earlier messages'))
+                                          : const SizedBox.shrink();
+                                    }
+                                    final m = messages[messages.length - 1 - i];
+                                    if (m.senderId != myUserId) {
+                                      _displayed.add(m.id);
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback(
+                                              (_) => acknowledgeDisplayed());
+                                    }
+                                    final bubble = ClinicalMessageBubble(
+                                        message: m,
+                                        myUserId: myUserId,
+                                        receipt:
+                                            receiptFor(m.sentAt, _peerReadUpTo),
+                                        onViewAttachment: () => Navigator.push(
+                                            c,
+                                            MaterialPageRoute(
+                                                builder: (_) =>
+                                                    ClinicalImageViewer(
+                                                        load: () => c
+                                                            .read<DoctorCubit>()
+                                                            .repo
+                                                            .clinicalImage(
+                                                                chat.id,
+                                                                m.id)))));
+                                    // The doctor's own text already rose into
+                                    // place as the "Sending…" bubble.
+                                    return index == 0 &&
+                                            _justArrived(m.id) &&
+                                            (m.senderId != myUserId ||
+                                                m.attachmentId != null)
+                                        ? Appear(
+                                            key: ValueKey('arrived-${m.id}'),
+                                            always: true,
+                                            child: bubble)
+                                        : bubble;
+                                  }))),
           if (chat.isClosed || serverClosed)
             Padding(
                 padding: const EdgeInsets.all(14),

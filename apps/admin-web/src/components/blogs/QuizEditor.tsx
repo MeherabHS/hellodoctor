@@ -95,7 +95,7 @@ export function QuizEditor({initial,categories,onSaved,onClose}:{initial:AdminAr
   const publish=()=>run(async()=>{
     const {saved,current}=await persist();
     // The entry goes live first; its questions can only be published on a live entry.
-    if(isUnpublished(saved.status))settle(await publishEntry(saved));
+    if(saved.status!=='PUBLISHED')settle(await publishEntry(saved));
     let rev=current;
     if(rev&&isUnpublished(rev.status)){
       for(const step of stepsBeforePublish(rev.status)){const doc=await transitionQuiz(saved.id,rev,step);rev=doc.draft??rev;}
@@ -106,7 +106,7 @@ export function QuizEditor({initial,categories,onSaved,onClose}:{initial:AdminAr
   const action=(name:'unpublish'|'archive')=>run(async()=>{if(!article)return;settle(await transitionArticle(article.id,article.version,name));setNotice(name==='unpublish'?tr('ui2.unpublishedItIsADraftAgain'):tr('ui2.archived'));});
   async function reload(){setBusy(true);try{settle(await getArticle(id));applyQuiz(await getQuiz(id));setCover(null);setError('');}catch(e){setError(blogErrorMessage(e));}finally{setBusy(false);}}
   const savedCover=article?.cover_image_id?`/api/article-media/${article.id}?v=${article.version}`:'';
-  const live=Boolean(article&&!isUnpublished(article.status)&&!archived);
+  const live=article?.status==='PUBLISHED';
   const problems=quizProblems(content,questions,true);
   const sw=language==='sw';
 

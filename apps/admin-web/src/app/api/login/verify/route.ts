@@ -1,7 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import { NextRequest, NextResponse } from 'next/server';
-import { setSessionCookies, backendUrl, backendHeaders } from '@/lib/session';
+import { browserKeyOf, startSession, backendUrl, backendHeaders } from '@/lib/session';
 import { readAuthBody, AuthBodyError } from '@/lib/turnstile';
 import { validateAdminVerifyBody } from '@/lib/adminVerify';
 
@@ -27,6 +27,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: false, error: validated.error }, { status: validated.status });
   }
   const { session_token, otp_code } = validated;
+  // The session will belong to the browser key that signs this request, so it
+  // is checked before the code is used up.
+  const browserKey = browserKeyOf(req);
+  if (typeof browserKey !== 'string') return browserKey;
 
   let backendRes: Response;
   try {
@@ -47,7 +51,7 @@ export async function POST(req: NextRequest) {
   }
 
   const { access_token, refresh_token, user } = payload.data;
-  await setSessionCookies(access_token, refresh_token);
+  await startSession(browserKey, access_token, refresh_token);
 
   return NextResponse.json({ success: true, data: { user } }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

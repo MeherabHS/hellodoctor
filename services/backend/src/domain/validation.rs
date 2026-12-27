@@ -1,7 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 use crate::error::AppError;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 
 /// Active deployment accepts Kenyan phone numbers only — validated
 /// STRUCTURALLY (country code `+254` plus exactly 9 national digits), never
@@ -64,6 +64,27 @@ pub fn validate_residential_address(address: &str) -> Result<String, AppError> {
         ));
     }
     Ok(clean.to_owned())
+}
+
+/// The date of birth of whoever signs up as a Doctor or a Peer Navigator, by
+/// the same rule as for patients: 18 to 120 years old, by Kenya's date.
+/// Versions of the apps from before 2026-12-26 send none.
+pub fn validate_staff_date_of_birth(
+    date_of_birth: Option<NaiveDate>,
+    now: DateTime<Utc>,
+) -> Result<Option<NaiveDate>, AppError> {
+    let Some(date) = date_of_birth else {
+        return Ok(None);
+    };
+    let age = super::kenya_time::age_on(date, super::kenya_time::kenya_today(now));
+    if (18..=120).contains(&age) {
+        return Ok(Some(date));
+    }
+    Err(AppError::FieldValidation {
+        field: "date_of_birth",
+        code: "INVALID_DATE_OF_BIRTH",
+        message: "You must be at least 18 years old to register. Check your date of birth.".into(),
+    })
 }
 
 pub fn normalize_email(email: &str) -> String {

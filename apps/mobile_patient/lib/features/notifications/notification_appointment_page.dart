@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import '../../core/network/api_client.dart';
 import '../../l10n/app_localizations.dart';
+import '../../core/widgets/appear.dart';
 
 /// A focused, authenticated appointment destination. Reads current server state
 /// on opening/retry; never auto-enters a clinical room.
@@ -72,11 +73,12 @@ class _AppointmentState extends State<NotificationAppointmentPage> {
                         ])));
               }
               final data = snapshot.data!;
-              return ListView(
+              return Appear(
+                  child: ListView(
 // Clear of Android's own buttons.
-                  padding: EdgeInsets.fromLTRB(
-                      24, 24, 24, 24 + MediaQuery.paddingOf(context).bottom),
-                  children: [
+                      padding: EdgeInsets.fromLTRB(24, 24, 24,
+                          24 + MediaQuery.paddingOf(context).bottom),
+                      children: [
                     Text(l10n.appointmentReference,
                         style: Theme.of(context).textTheme.labelLarge),
                     const SizedBox(height: 8),
@@ -88,7 +90,7 @@ class _AppointmentState extends State<NotificationAppointmentPage> {
                             ? l10n.apptStatusLapsed
                             : statuses[data['status']] ?? l10n.appointmentTitle,
                         style: Theme.of(context).textTheme.titleMedium),
-                  ]);
+                  ]));
             }));
   }
 }

@@ -10,6 +10,7 @@ import '../../../core/theme/tokens.dart';
 import '../../../core/widgets/afya_widgets.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../core/widgets/hold_to_confirm.dart';
+import '../../../core/widgets/appear.dart';
 
 /// The request types `POST /patients/me/data-requests` accepts.
 const dataRequestTypeCodes = [
@@ -167,7 +168,8 @@ class _DataRightsPageState extends State<DataRightsPage> {
     const heading = TextStyle(fontWeight: FontWeight.bold, fontSize: 16);
     return Scaffold(
       appBar: AppBar(title: Text(l.dataRightsTitle)),
-      body: ListView(
+      body: Appear(
+          child: ListView(
 // Clear of Android's own buttons.
         padding: EdgeInsets.fromLTRB(
             20, 20, 20, 20 + MediaQuery.paddingOf(context).bottom),
@@ -249,7 +251,6 @@ class _DataRightsPageState extends State<DataRightsPage> {
             GlassCard(
               key: const ValueKey('privacy-delete-account'),
               tint: PatientTokens.urgentCard.withValues(alpha: .8),
-              radius: 16,
               padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
               onTap: () => Navigator.of(context).pushReplacement(
                   MaterialPageRoute(
@@ -277,7 +278,7 @@ class _DataRightsPageState extends State<DataRightsPage> {
             ),
           ],
         ],
-      ),
+      )),
     );
   }
 }

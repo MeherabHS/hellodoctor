@@ -125,6 +125,7 @@ class _ScheduleState extends State<SchedulePage> {
                                 CacheStatusBar(
                                     offline: s.offline,
                                     refreshing: s.refreshing,
+                                    showsTime: false,
                                     lastUpdated:
                                         s.offline ? s.lastUpdatedAt : null),
                                 if (s.error != null)
@@ -566,6 +567,7 @@ class _ScheduleSummaryBanner extends StatelessWidget {
                             // stays one text that can wrap.
                             Appear(
                                 key: ValueKey(leftToday),
+                                always: true,
                                 child: Text('$leftToday Left To See',
                                     style: TextStyle(
                                         fontSize: 20,

@@ -18,6 +18,7 @@ import '../home/home_models.dart';
 import '../profile/family_profiles_cubit.dart';
 import '../vault/health_vault_page.dart';
 import '../vault/vault_repository.dart';
+import '../../../core/widgets/appear.dart';
 
 /// `docs/design/prototype/index.html` view-11 — "Consultation Completed" / Post
 /// Consultation. Reached from the Waiting Room once polling detects the
@@ -101,7 +102,8 @@ class PostConsultationPage extends StatelessWidget {
               art: 'consult_complete_header',
               title: video ? l10n.completeTitleVideo : l10n.completeTitleChat,
               subtitle: l10n.completeBody),
-          Padding(
+          Appear(
+              child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -131,7 +133,8 @@ class PostConsultationPage extends StatelessWidget {
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
                         color: PatientTokens.surface,
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius:
+                            BorderRadius.circular(PatientTokens.cardRadius),
                         border: Border.all(color: PatientTokens.border)),
                     child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -211,7 +214,7 @@ class PostConsultationPage extends StatelessWidget {
                             fontWeight: FontWeight.w700)),
                   ),
                 ]),
-          ),
+          )),
           Image.asset('assets/illustrations/hills_footer.webp',
               width: double.infinity,
               fit: BoxFit.fitWidth,

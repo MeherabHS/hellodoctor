@@ -7,6 +7,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../../core/validation/kenya_phone.dart';
+import '../../../core/widgets/birth_date_picker.dart';
 import 'family_profiles_cubit.dart';
 
 /// `docs/design/prototype/index.html` view-7's "+ Add Dependent" link, made real. Fields
@@ -59,17 +60,10 @@ class _AddDependentSheetState extends State<_AddDependentSheet> {
   }
 
   Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime.now().subtract(const Duration(days: 365 * 10)),
-      firstDate: DateTime(1900),
-      lastDate: DateTime.now(),
-    );
-    if (picked != null) {
-      _dobController.text =
-          '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
-      setState(() {});
-    }
+    final picked = await pickBirthDate(context, chosen: _dobController.text);
+    if (picked == null || !mounted) return;
+    // Today is a real answer here: a newborn.
+    setState(() => _dobController.text = birthDateText(picked));
   }
 
   Future<void> _submit() async {

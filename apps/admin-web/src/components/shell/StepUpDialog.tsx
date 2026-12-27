@@ -5,6 +5,7 @@ import {useEffect, useRef, useState} from 'react';
 import {KeyRound, ShieldCheck} from 'lucide-react';
 import {confirmAdminPassword} from '@/lib/api';
 import {useT} from '@/lib/i18n';
+import {tabInside} from '@/lib/tabInside';
 import {clearStepUpExpiry, registerStepUpPrompt, setStepUpExpiry, subscribeStepUpExpiry} from '@/lib/stepUp.mjs';
 
 /**
@@ -53,7 +54,7 @@ export function StepUpDialog() {
   }
 
   if (!open) return null;
-  return <div className="admin-modal-backdrop" style={{zIndex: 10001}} onKeyDown={e => { if (e.key === 'Escape' && !busy) finish(false); }}>
+  return <div className="admin-modal-backdrop" tabIndex={-1} onKeyDown={e => { if (e.key === 'Escape' && !busy) finish(false); else tabInside(e); }}>
     <section role="dialog" aria-modal="true" aria-labelledby="stepup-title" aria-describedby="stepup-description" className="admin-modal-card" style={{maxWidth: 440, padding: 0}}>
       <form onSubmit={submit} noValidate>
         <div className="afya-modal-head" style={{justifyContent: 'flex-start'}}>
@@ -69,7 +70,7 @@ export function StepUpDialog() {
             <input ref={input} type="password" aria-label={t('stepUp.password')} placeholder={t('stepUp.password')} autoComplete="current-password" maxLength={128} value={password} onChange={e => { setPassword(e.target.value); setError(''); }}/>
           </label>
           {error && <div className="afya-login-error" role="alert" style={{marginTop: 12}}>{error}</div>}
-          <p className="afya-stat-note" style={{margin: '12px 0 0'}}>{t('stepUp.recorded')}</p>
+          <p className="afya-stat-note" style={{margin: '12px 0 0', color: 'var(--afya-muted)'}}>{t('stepUp.recorded')}</p>
         </div>
         <div className="afya-modal-foot">
           <button type="button" className="afya-btn-secondary" disabled={busy} onClick={() => finish(false)}>{t('stepUp.cancel')}</button>

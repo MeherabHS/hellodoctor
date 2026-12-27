@@ -715,20 +715,23 @@ class _PeerChatPageState extends State<PeerChatPage> {
                           ? Center(
                               child: Text('No messages yet. Say hello.',
                                   style: TextStyle(color: context.care.grey)))
-                          : ListView(
-                              reverse: true,
-                              padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-                              children: [
+                          : Appear(
+                              child: ListView(
+                                  reverse: true,
+                                  padding:
+                                      const EdgeInsets.fromLTRB(12, 12, 12, 8),
+                                  children: [
                                   for (final m in messages.reversed)
                                     // The key keeps it still at later polls.
                                     if (m.id == _arrived &&
                                         identical(m, messages.last))
                                       Appear(
                                           key: ValueKey('arrived-${m.id}'),
+                                          always: true,
                                           child: _message(m))
                                     else
                                       _message(m),
-                                ])),
+                                ]))),
           if (widget.status == 'ACCEPTED' && !widget.callClosed)
             Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),

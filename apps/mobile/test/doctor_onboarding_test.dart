@@ -1,14 +1,25 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hellodoctor_mobile/app.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
 import 'package:hellodoctor_mobile/core/theme/tokens.dart';
+import 'package:hellodoctor_mobile/core/widgets/care_splash.dart';
+import 'package:hellodoctor_mobile/features/auth/auth_cubit.dart';
+import 'package:hellodoctor_mobile/features/doctor/doctor_cubit.dart';
+import 'package:hellodoctor_mobile/features/doctor/doctor_repository.dart';
+import 'package:hellodoctor_mobile/features/home/home_pages.dart';
+import 'package:hellodoctor_mobile/features/notifications/notification_cubit.dart';
+import 'package:hellodoctor_mobile/features/notifications/notification_repository.dart';
 import 'package:hellodoctor_mobile/features/onboarding/account_onboarding_gate.dart';
 import 'package:hellodoctor_mobile/features/onboarding/doctor_onboarding_page.dart';
 import 'package:hellodoctor_mobile/l10n/app_localizations.dart';
 import 'package:hellodoctor_mobile/core/l10n/doctor_locale.dart';
+
+import 'fake_server.dart';
 
 class _Store implements TokenStore {
   final values = <String, String>{};
@@ -54,90 +65,12 @@ void main() {
     view.resetDevicePixelRatio();
   });
 
-  testWidgets('four slides with Back, Next and Go to Dashboard',
-      (tester) async {
-    var done = 0;
-    await tester.pumpWidget(_app(DoctorOnboardingPage(onDone: () => done++)));
+  // The gate gives the picture 0.3 s to be ready with the words.
+  Future<void> decided(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('1 of 4'), findsOneWidget);
-    expect(find.textContaining('Welcome, Doctor!'), findsOneWidget);
-    expect(find.text('Get Started'), findsOneWidget);
-    expect(find.text('AfyaMkononi'), findsOneWidget);
-    expect(_key('doctor-onboarding-back'), findsNothing);
-
-    await tester.tap(_key('doctor-onboarding-next'));
-    await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('2 of 4'), findsOneWidget);
-    expect(find.text('Provide Care Online'), findsOneWidget);
-
-    await tester.tap(_key('doctor-onboarding-back'));
-    await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('1 of 4'), findsOneWidget);
-
-    for (var i = 2; i <= 4; i++) {
-      await tester.tap(_key('doctor-onboarding-next'));
-      await tester.pumpAndSettle();
-      expect(find.bySemanticsLabel('$i of 4'), findsOneWidget);
-    }
-    expect(find.text('Manage Appointments'), findsNothing);
-    expect(find.text('You’re All Set!'), findsOneWidget);
-    // Signed-in wording: the account already exists.
-    expect(find.text('Go to Dashboard'), findsOneWidget);
-    expect(find.text('Create Doctor Account'), findsNothing);
-    expect(_key('doctor-onboarding-next'), findsNothing);
-    expect(done, 0);
-    await tester.tap(_key('doctor-onboarding-finish'));
-    expect(done, 1);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('Skip leaves from any slide', (tester) async {
-    var done = 0;
-    await tester.pumpWidget(_app(DoctorOnboardingPage(onDone: () => done++)));
-    await tester.pumpAndSettle();
-    await tester.tap(_key('doctor-onboarding-next'));
-    await tester.pumpAndSettle();
-    await tester.tap(_key('doctor-onboarding-skip'));
-    expect(done, 1);
-  });
-
-  testWidgets('Swahili copy', (tester) async {
-    await tester.pumpWidget(
-        _app(DoctorOnboardingPage(onDone: () {}), locale: const Locale('sw')));
-    await tester.pumpAndSettle();
-    expect(find.text('Ruka'), findsOneWidget);
-    expect(find.text('Anza'), findsOneWidget);
-    expect(find.textContaining('Karibu, Daktari!'), findsOneWidget);
-    expect(find.text('Kinga · Pima · Tibu · Dumisha Afya'), findsOneWidget);
-  });
-
-  testWidgets('fits other screen shapes, buttons above the navigation bar',
-      (tester) async {
-    for (final size in const [
-      Size(720, 1280),
-      Size(1080, 2400),
-      Size(1440, 3200),
-      Size(1600, 2560),
-    ]) {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = size.width > 1200 ? 3.5 : 2.5;
-      tester.view.viewPadding = const FakeViewPadding(bottom: 48 * 2.5);
-      tester.view.padding = const FakeViewPadding(bottom: 48 * 2.5);
-      await tester.pumpWidget(_app(DoctorOnboardingPage(onDone: () {})));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull, reason: '$size');
-      final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
-      final inset =
-          tester.view.viewPadding.bottom / tester.view.devicePixelRatio;
-      final next = tester.getRect(_key('doctor-onboarding-next'));
-      expect(next.bottom <= screen.height - inset, isTrue, reason: '$size');
-      final skip = tester.getRect(_key('doctor-onboarding-skip'));
-      expect(skip.right <= screen.width && skip.top >= 0, isTrue,
-          reason: '$size');
-    }
-    tester.view.resetViewPadding();
-    tester.view.resetPadding();
-  });
+  }
 
   testWidgets('gate: once per doctor account, then remembered', (tester) async {
     final store = _Store();
@@ -146,26 +79,137 @@ void main() {
 
     // Profile not loaded yet: the dashboard shows, no onboarding.
     await tester.pumpWidget(gate(null));
-    await tester.pumpAndSettle();
+    await decided(tester);
     expect(_key('dashboard'), findsOneWidget);
 
     await tester.pumpWidget(gate('doctor-a'));
-    await tester.pumpAndSettle();
+    await decided(tester);
     expect(find.byType(DoctorOnboardingPage), findsOneWidget);
-    await tester.tap(_key('doctor-onboarding-skip'));
-    await tester.pumpAndSettle();
+    await tester.tap(_key('doctor-onboarding-finish'));
+    await decided(tester);
     expect(_key('dashboard'), findsOneWidget);
     expect(store.values[doctorOnboardingSeenKey('doctor-a')], '1');
 
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(gate('doctor-a'));
-    await tester.pumpAndSettle();
+    await decided(tester);
     expect(find.byType(DoctorOnboardingPage), findsNothing);
 
     // Another doctor on the same phone still gets it.
     await tester.pumpWidget(gate('doctor-b'));
-    await tester.pumpAndSettle();
+    await decided(tester);
     expect(find.byType(DoctorOnboardingPage), findsOneWidget);
+  });
+
+  // Home used to flash up before the onboarding covered it (2026-12-26).
+  group('before it is known whether the onboarding is due', () {
+    const token = 'x.eyJ1c2VyX2lkIjoiZG9jdG9yLWEifQ.x'; // user_id: doctor-a
+    late _Store store;
+    setUp(() => store = _Store()..values['access_token'] = token);
+
+    Widget app(FakeServer server) => MultiBlocProvider(
+            providers: [
+              BlocProvider(create: (_) => AuthCubit(server.api)),
+              BlocProvider(
+                  create: (_) => DoctorCubit(DoctorRepository(server.api))),
+              BlocProvider(
+                  create: (_) =>
+                      NotificationCubit(NotificationRepository(server.api))),
+            ],
+            child: _app(DoctorLocaleScope(
+                controller: DoctorLocaleController(_Store()),
+                child: DoctorShell(onboardingStore: store))));
+
+    final home = find.byType(HomePage);
+    final splash = find.byType(CareSplash);
+    final onboarding = find.byType(DoctorOnboardingPage);
+
+    Future<FakeServer> open(WidgetTester tester) async {
+      final server = FakeServer()
+        ..answers.addAll({
+          '/doctor/profile': const {
+            'user_id': 'doctor-a',
+            'full_name': 'Dr. Grace Otieno',
+            'license_number': 'A12345',
+            'primary_specialty': 'General Practice',
+            'professional_verification_status': 'VERIFIED',
+            'qualifications': ['MBChB'],
+          },
+          '/doctor/duty': const {'is_on_duty': true},
+          for (final list in [
+            '/doctor/appointments',
+            '/doctor/slots',
+            '/doctor/qna/questions',
+            '/doctor/chats',
+            '/notifications'
+          ])
+            list: const <Object>[],
+          '/chat/unread': const {'conversations': <Object>[]},
+          '/notifications/unread-count': const {'unread_count': 0},
+        })
+        ..slow();
+      await tester.pumpWidget(app(server));
+      return server;
+    }
+
+    Future<void> close(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(minutes: 2));
+    }
+
+    testWidgets('the first time: the opening screen stays, never Home',
+        (tester) async {
+      final server = await open(tester);
+      for (var i = 0; i < 20; i++) {
+        expect(home, findsNothing, reason: 'frame $i');
+        expect(splash, findsOneWidget, reason: 'frame $i');
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      server.go();
+      for (var i = 0; i < 20; i++) {
+        expect(home, findsNothing, reason: 'after the answer, frame $i');
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(onboarding, findsOneWidget);
+      await tester.tap(_key('doctor-onboarding-finish'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(home, findsOneWidget);
+      // What the onboarding names is there under the same name.
+      for (final name in ['My Appointments', 'Open questions']) {
+        expect(find.descendant(of: home, matching: find.text(name)),
+            findsOneWidget);
+      }
+      await close(tester);
+    });
+
+    testWidgets('a returning doctor is not held up by the server',
+        (tester) async {
+      store.values[doctorOnboardingSeenKey('doctor-a')] = '1';
+      final server = await open(tester);
+      await tester.pump();
+      await tester.pump();
+      expect(home, findsOneWidget);
+      server.go();
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(home, findsOneWidget, reason: 'frame $i');
+      }
+      await close(tester);
+    });
+
+    testWidgets('no profile to be had: Home, which says so', (tester) async {
+      final server = await open(tester);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(home, findsNothing);
+      server.lost = true;
+      server.go();
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(home, findsOneWidget);
+      expect(find.text('Retry'), findsWidgets);
+      await close(tester);
+    });
   });
 
   testWidgets('prompts wait until the first-login onboarding is done',
@@ -178,7 +222,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(DoctorOnboardingPage), findsOneWidget);
     expect(released, isFalse);
-    await tester.tap(_key('doctor-onboarding-skip'));
+    await tester.tap(_key('doctor-onboarding-finish'));
     await tester.pumpAndSettle();
     expect(released, isTrue);
 
@@ -216,7 +260,7 @@ void main() {
     expect(await store.read(doctorOnboardingSeenKey('doctor-b')), '1');
   });
 
-  testWidgets('EN | SW beside Skip switches onboarding and saves the choice',
+  testWidgets('EN | SW switches onboarding and saves the choice',
       (tester) async {
     final store = _Store();
     final locale = DoctorLocaleController(store);
@@ -231,12 +275,12 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('Skip'), findsOneWidget);
+    expect(find.text('Get Started'), findsOneWidget);
     expect(find.text('SW'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('onboarding-language-sw')));
     await tester.pumpAndSettle();
-    expect(find.text('Ruka'), findsOneWidget);
+    expect(find.text('Anza'), findsOneWidget);
     expect(find.textContaining('Karibu, Daktari!'), findsOneWidget);
     expect(store.values['doctor_locale_v1'], 'sw');
     await locale.serverSync;

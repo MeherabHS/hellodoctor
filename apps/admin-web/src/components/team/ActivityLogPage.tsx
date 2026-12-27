@@ -24,7 +24,7 @@ const AREAS: {id: ActivityArea; label: string}[] = [
 const ROLE_LABEL: Record<string, string> = {get ADMIN(){return tr('ui2.admin')}, get DOCTOR(){return tr('ui2.aDoctor')}, get PATIENT(){return tr('ui2.aPatient')}, get SYSTEM(){return tr('ui2.system')}};
 /** Plain-language names for actions whose codes read poorly. */
 const ACTION_LABEL: Record<string, string> = {
-  get ADMIN_REAUTH_FAILED(){return tr('ui2.wrongPasswordWhenInviting')},
+  get ADMIN_REAUTH_FAILED(){return tr('ui2.wrongPasswordWhenConfirming')},
   get ADMIN_SIGNED_IN(){return tr('ui2.signedInToAdmin')},
   get PATIENT_RECORD_VIEWED(){return tr('ui2.openedPatientRecord')},
   get DOCTOR_RECORD_VIEWED(){return tr('ui2.openedDoctorRecord')},
@@ -39,6 +39,11 @@ const ACTION_LABEL: Record<string, string> = {
   get ADMIN_INVITATION_RESENT(){return tr('ui2.resentAnAdminInvitation')},
   get ADMIN_INVITATION_REVOKED(){return tr('ui2.revokedAnAdminInvitation')},
   get ADMIN_INVITATION_ACCEPTED(){return tr('ui2.acceptedAnAdminInvitation')},
+  get PATIENT_DIRECTORY_EXPORTED(){return tr('directoryPdf.patientsDownloaded')},
+  get DOCTOR_DIRECTORY_EXPORTED(){return tr('directoryPdf.doctorsDownloaded')},
+  get PEER_DIRECTORY_EXPORTED(){return tr('directoryPdf.peersDownloaded')},
+  get PATIENT_RECORD_EXPORTED(){return tr('directoryPdf.patientRecordDownloaded')},
+  get DOCTOR_RECORD_EXPORTED(){return tr('directoryPdf.doctorRecordDownloaded')},
   get SYSTEM_ERROR_RESOLVED(){return tr('activity.incidentResolved')},
   get SYSTEM_ERROR_ACKNOWLEDGED(){return tr('activity.incidentInvestigating')},
 };

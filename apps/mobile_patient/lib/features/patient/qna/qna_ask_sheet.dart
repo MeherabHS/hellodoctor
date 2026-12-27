@@ -8,6 +8,7 @@ import '../profile/family_profiles_cubit.dart';
 import 'qna_cubit.dart';
 import 'qna_models.dart';
 import 'question_cards.dart';
+import '../../../core/widgets/appear.dart';
 
 Future<void> showAskQuestionSheet(
   BuildContext context, {
@@ -73,129 +74,142 @@ class _AskQuestionPageState extends State<AskQuestionPage> {
       appBar:
           AppBar(title: Text(peers ? l.qnaPeerScreenTitle : l.qnaAskAction)),
       body: SafeArea(
-          child: BlocBuilder<QnaCubit, QnaState>(
-              bloc: widget.cubit,
-              builder: (context, state) {
-                if (state.submitted) {
-                  return Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const SizedBox(height: 32),
-                            const Icon(Icons.check_circle_outline_rounded,
-                                color: PatientTokens.primary, size: 40),
-                            const SizedBox(height: 20),
-                            Text(l.qnaSuccessTitle,
-                                style:
-                                    Theme.of(context).textTheme.headlineSmall,
-                                textAlign: TextAlign.center),
-                            const SizedBox(height: 12),
-                            Text(
-                                peers ? l.qnaPeerSuccessBody : l.qnaSuccessBody,
-                                textAlign: TextAlign.center),
-                            const SizedBox(height: 28),
-                            FilledButton(
-                                // In place of the form, so Back leads to the
-                                // page the question was asked from.
-                                onPressed: () => Navigator.of(context)
-                                    .pushReplacement(MaterialPageRoute<void>(
-                                        builder: (_) => OpenQuestionsPage(
-                                            cubit: widget.cubit))),
-                                child: Text(l.qnaSeeOpen,
-                                    textAlign: TextAlign.center)),
-                          ]));
-                }
-                return Form(
-                    key: _form,
-                    child:
-                        ListView(padding: const EdgeInsets.all(24), children: [
-                      Text(peers
-                          ? l.qnaPeerScreenSubtitle
-                          : l.qnaScreenSubtitle),
-                      const SizedBox(height: 24),
-                      if (profiles.length > 1) ...[
-                        Text(l.qnaAskingAs,
-                            style: Theme.of(context).textTheme.titleSmall),
-                        const SizedBox(height: 8),
-                        DropdownButtonFormField<String>(
-                            initialValue: _profileId ?? 'self',
-                            isExpanded: true,
-                            items: profiles
-                                .map((p) => DropdownMenuItem(
-                                    value: p.isSelf ? 'self' : p.id,
-                                    child: Text(p.fullName,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis)))
-                                .toList(),
-                            onChanged: state.submitting
-                                ? null
-                                : (v) => setState(
-                                    () => _profileId = v == 'self' ? null : v)),
-                        const SizedBox(height: 24),
-                      ],
-                      Text(l.qnaSelectTopic,
-                          style: Theme.of(context).textTheme.titleSmall),
-                      const SizedBox(height: 8),
-                      DropdownButtonFormField<String>(
-                          initialValue: _category,
-                          isExpanded: true,
-                          items: qnaCategories
-                              .map((c) => DropdownMenuItem(
-                                  value: c, child: Text(qnaTopicLabel(l, c))))
-                              .toList(),
-                          onChanged: state.submitting
-                              ? null
-                              : (v) => setState(
-                                  () => _category = v ?? qnaCategories.first)),
-                      const SizedBox(height: 24),
-                      Text(l.qnaQuestionLabel,
-                          style: Theme.of(context).textTheme.titleSmall),
-                      const SizedBox(height: 8),
-                      TextFormField(
-                          key: const Key('qna-question'),
-                          controller: _question,
-                          enabled: !state.submitting,
-                          minLines: 5,
-                          maxLines: 10,
-                          maxLength: 4000,
-                          keyboardType: TextInputType.multiline,
-                          decoration: InputDecoration(
-                              hintText: peers ? l.qnaPeerHint : l.qnaHint,
-                              alignLabelWithHint: true),
-                          validator: (v) => v == null ||
-                                  v.trim().isEmpty ||
-                                  v.trim().runes.length > 4000
-                              ? l.qnaValidation
-                              : null),
-                      const SizedBox(height: 12),
-                      Text(l.qnaPrivacyGuide),
-                      const SizedBox(height: 12),
-                      Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Icon(Icons.shield_outlined,
-                                size: 18, color: PatientTokens.primary),
-                            const SizedBox(width: 8),
-                            Expanded(child: Text(l.qnaAnonymousNotice))
-                          ]),
-                      if (state.submitError != null)
-                        Padding(
-                            padding: const EdgeInsets.only(top: 16),
-                            child: Text(state.submitError!,
-                                style: const TextStyle(
-                                    color: PatientTokens.danger))),
-                      const SizedBox(height: 28),
-                      FilledButton(
-                          key: const Key('qna-submit'),
-                          onPressed: state.submitting ? null : _submit,
-                          child: Text(
-                              state.submitting
-                                  ? l.qnaSubmitting
-                                  : l.qnaSubmitAction,
-                              textAlign: TextAlign.center)),
-                    ]));
-              })),
+          child: Appear(
+              child: BlocBuilder<QnaCubit, QnaState>(
+                  bloc: widget.cubit,
+                  builder: (context, state) {
+                    if (state.submitted) {
+                      return Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const SizedBox(height: 32),
+                                const Icon(Icons.check_circle_outline_rounded,
+                                    color: PatientTokens.primary, size: 40),
+                                const SizedBox(height: 20),
+                                Text(l.qnaSuccessTitle,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .headlineSmall,
+                                    textAlign: TextAlign.center),
+                                const SizedBox(height: 12),
+                                Text(
+                                    peers
+                                        ? l.qnaPeerSuccessBody
+                                        : l.qnaSuccessBody,
+                                    textAlign: TextAlign.center),
+                                const SizedBox(height: 28),
+                                FilledButton(
+                                    // In place of the form, so Back leads to the
+                                    // page the question was asked from.
+                                    onPressed: () => Navigator.of(context)
+                                        .pushReplacement(
+                                            MaterialPageRoute<void>(
+                                                builder: (_) =>
+                                                    OpenQuestionsPage(
+                                                        cubit: widget.cubit))),
+                                    child: Text(l.qnaSeeOpen,
+                                        textAlign: TextAlign.center)),
+                              ]));
+                    }
+                    return Form(
+                        key: _form,
+                        child: ListView(
+                            padding: const EdgeInsets.all(24),
+                            children: [
+                              Text(peers
+                                  ? l.qnaPeerScreenSubtitle
+                                  : l.qnaScreenSubtitle),
+                              const SizedBox(height: 24),
+                              if (profiles.length > 1) ...[
+                                Text(l.qnaAskingAs,
+                                    style:
+                                        Theme.of(context).textTheme.titleSmall),
+                                const SizedBox(height: 8),
+                                DropdownButtonFormField<String>(
+                                    initialValue: _profileId ?? 'self',
+                                    isExpanded: true,
+                                    items: profiles
+                                        .map((p) => DropdownMenuItem(
+                                            value: p.isSelf ? 'self' : p.id,
+                                            child: Text(p.fullName,
+                                                maxLines: 2,
+                                                overflow:
+                                                    TextOverflow.ellipsis)))
+                                        .toList(),
+                                    onChanged: state.submitting
+                                        ? null
+                                        : (v) => setState(() => _profileId =
+                                            v == 'self' ? null : v)),
+                                const SizedBox(height: 24),
+                              ],
+                              Text(l.qnaSelectTopic,
+                                  style:
+                                      Theme.of(context).textTheme.titleSmall),
+                              const SizedBox(height: 8),
+                              DropdownButtonFormField<String>(
+                                  initialValue: _category,
+                                  isExpanded: true,
+                                  items: qnaCategories
+                                      .map((c) => DropdownMenuItem(
+                                          value: c,
+                                          child: Text(qnaTopicLabel(l, c))))
+                                      .toList(),
+                                  onChanged: state.submitting
+                                      ? null
+                                      : (v) => setState(() => _category =
+                                          v ?? qnaCategories.first)),
+                              const SizedBox(height: 24),
+                              Text(l.qnaQuestionLabel,
+                                  style:
+                                      Theme.of(context).textTheme.titleSmall),
+                              const SizedBox(height: 8),
+                              TextFormField(
+                                  key: const Key('qna-question'),
+                                  controller: _question,
+                                  enabled: !state.submitting,
+                                  minLines: 5,
+                                  maxLines: 10,
+                                  maxLength: 4000,
+                                  keyboardType: TextInputType.multiline,
+                                  decoration: InputDecoration(
+                                      hintText:
+                                          peers ? l.qnaPeerHint : l.qnaHint,
+                                      alignLabelWithHint: true),
+                                  validator: (v) => v == null ||
+                                          v.trim().isEmpty ||
+                                          v.trim().runes.length > 4000
+                                      ? l.qnaValidation
+                                      : null),
+                              const SizedBox(height: 12),
+                              Text(l.qnaPrivacyGuide),
+                              const SizedBox(height: 12),
+                              Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Icon(Icons.shield_outlined,
+                                        size: 18, color: PatientTokens.primary),
+                                    const SizedBox(width: 8),
+                                    Expanded(child: Text(l.qnaAnonymousNotice))
+                                  ]),
+                              if (state.submitError != null)
+                                Padding(
+                                    padding: const EdgeInsets.only(top: 16),
+                                    child: Text(state.submitError!,
+                                        style: const TextStyle(
+                                            color: PatientTokens.danger))),
+                              const SizedBox(height: 28),
+                              FilledButton(
+                                  key: const Key('qna-submit'),
+                                  onPressed: state.submitting ? null : _submit,
+                                  child: Text(
+                                      state.submitting
+                                          ? l.qnaSubmitting
+                                          : l.qnaSubmitAction,
+                                      textAlign: TextAlign.center)),
+                            ]));
+                  }))),
     );
   }
 }

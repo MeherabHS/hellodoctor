@@ -70,6 +70,9 @@ pub struct DoctorRegistrationRequest {
     pub current_hospital: String,
     pub qualifications: Vec<String>,
     pub residential_address: String,
+    /// Asked by the Care app and Doctor Web since 2026-12-26; earlier versions
+    /// send none.
+    pub date_of_birth: Option<chrono::NaiveDate>,
     /// Every currently-required legal document (Doctor Terms, Privacy
     /// Notice, Professional Verification Declaration, Telemedicine
     /// Practitioner Policy) plus, optionally, Marketing Communications. See
@@ -193,6 +196,10 @@ impl std::fmt::Debug for DoctorRegistrationRequest {
             .field("current_hospital", &self.current_hospital)
             .field("qualifications", &self.qualifications)
             .field("residential_address", &self.residential_address)
+            .field(
+                "date_of_birth",
+                &self.date_of_birth.map(|date| redacted(&date.to_string())),
+            )
             .field("accepted_documents", &self.accepted_documents)
             .finish()
     }
@@ -447,6 +454,8 @@ pub async fn doctor_register(
             "Qualifications must contain 1-10 entries of 1-150 characters.".into(),
         ));
     }
+    let date_of_birth =
+        crate::domain::validation::validate_staff_date_of_birth(payload.date_of_birth, Utc::now())?;
     let accepted_pairs: Vec<(String, String)> = payload
         .accepted_documents
         .iter()
@@ -536,6 +545,9 @@ pub async fn doctor_register(
         )
         .await?;
     crate::repository::user_repo::insert_user(&mut *auth_tx, &user).await?;
+    if let Some(date) = date_of_birth {
+        crate::repository::user_repo::set_date_of_birth(&mut *auth_tx, user_id, date).await?;
+    }
 
     let doctor = DoctorProfile {
         id: doctor_id,
@@ -1138,9 +1150,11 @@ mod remediation_e4_debug_redaction_tests {
             current_hospital: "Test Hospital".into(),
             qualifications: vec!["MBChB".into()],
             residential_address: "Nairobi".into(),
+            date_of_birth: chrono::NaiveDate::from_ymd_opt(1988, 4, 23),
             accepted_documents: vec![],
         };
         assert_redacted(&format!("{req:?}"), SYNTHETIC_PASSWORD);
+        assert_redacted(&format!("{req:?}"), "1988-04-23");
     }
 
     #[test]

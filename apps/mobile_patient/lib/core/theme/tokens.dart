@@ -38,9 +38,10 @@ abstract final class PatientTokens {
   static const _brandGreen = Color(0xFF009A73);
   static const primaryLight = Color(0xFFDEF5ED); // ref: greeting card
   static const text = Color(0xFF10212B);
-  static const textSub = Color(0xFF55635F); // 4.5:1 or better on the page
+  // Small text reads at 7:1 or better on the page (product owner, 2026-12-26).
+  static const textSub = Color(0xFF43504C);
   static const border = Color(0xFFE3EAEE);
-  static const muted = Color(0xFF527169);
+  static const muted = Color(0xFF3B5650);
   static const warning = Color(0xFFB7791F);
   static const warningLight = Color(0xFFFFF6DD);
   static const info = Color(0xFF2563EB);
@@ -54,14 +55,14 @@ abstract final class PatientTokens {
 
   // --- AfyaMkononi reference palette (ref) ---
   static const brandTeal = Color(0xFF17607A); // wordmark
-  static const brandTealSoft = Color(0xFF3F7F86); // tagline
+  static const brandTealSoft = Color(0xFF275C63); // tagline
   static const navy = Color(0xFF0B2A3F); // hero headline
-  static const ink = Color(0xFF33485A); // tile labels
-  static const greetingSub = Color(0xFF406B67);
+  static const ink = Color(0xFF22364A); // tile labels
+  static const greetingSub = Color(0xFF2F524E);
   static const avatarGreen = Color(0xFF0B5A45);
   static const navActive = Color(0xFF0B7253);
   static const navInactive = Color(0xFF3C505F);
-  static const hint = Color(0xFF7E8A95);
+  static const hint = Color(0xFF5F6B76);
   static const heroSky = Color(0xFF85DCF0);
   static const heroSkyLight = Color(0xFFD9F2F7);
   static const heroCta = Color(0xFF09738B);
@@ -99,7 +100,11 @@ abstract final class PatientTokens {
     BoxShadow(color: Color(0x14102A43), blurRadius: 14, offset: Offset(0, 3)),
   ];
   static const radius = 12.0;
-  static const cardRadius = 16.0;
+
+  /// Every card, glass or solid, has these corners and stands this far from
+  /// the next (product owner, 2026-12-26).
+  static const cardRadius = 20.0;
+  static const cardGap = 12.0;
   static const chipRadius = 9.0;
   static const navHeight = 60.0;
   static const inputHeight = 52.0;

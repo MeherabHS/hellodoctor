@@ -18,8 +18,7 @@ class PatientCard extends StatelessWidget {
   final Widget child;
   final EdgeInsets padding;
   @override
-  Widget build(BuildContext c) => GlassCard(
-      padding: padding, radius: PatientTokens.cardRadius, child: child);
+  Widget build(BuildContext c) => GlassCard(padding: padding, child: child);
 }
 
 class StatusChip extends StatelessWidget {

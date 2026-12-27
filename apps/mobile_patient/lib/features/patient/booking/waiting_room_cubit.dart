@@ -84,7 +84,8 @@ class WaitingRoomCubit extends Cubit<WaitingRoomState> {
       final terminal = kWaitingRoomTerminalStatuses.contains(detail.status);
       if (trackJoin && !terminal) {
         try {
-          join = await repo.joinEligibility(appointmentId);
+          // Comes with the appointment; asked for only when it did not.
+          join = detail.join ?? await repo.joinEligibility(appointmentId);
         } catch (_) {
           // Keep the last known eligibility; the server still decides at token time.
         }

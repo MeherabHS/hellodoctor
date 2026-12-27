@@ -10,6 +10,9 @@ const nextConfig = {
   // right after (HMR/dev-resource requests get rejected), which is what
   // looked like the dashboard going blank post-login.
   allowedDevOrigins: ['127.0.0.1'],
+  // Next cuts request bodies above 10 MB when a middleware runs, and images may
+  // be up to 25 MB (lib/imageLimits); each upload route enforces its own limit.
+  experimental: { proxyClientMaxBodySize: '26mb' },
   // No rewrites to the backend anymore — the previous rule here transparently
   // passed browser requests straight through to the Rust backend with no
   // authentication attached at all. Every backend call now goes through

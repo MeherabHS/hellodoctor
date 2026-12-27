@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/tokens.dart';
 import 'auth_cubit.dart';
 import 'auth_messages.dart';
+import '../../core/widgets/appear.dart';
 
 /// Shows the success screen above the sign-in screen, which stays underneath
 /// so "Continue to sign in" has somewhere to return to (bug audit B1: every
@@ -32,7 +33,8 @@ class PasswordResetSuccessPage extends StatelessWidget {
     return Scaffold(
       backgroundColor: PatientTokens.bg,
       body: SafeArea(
-        child: Center(
+        child: Appear(
+            child: Center(
           child: Padding(
             padding: const EdgeInsets.all(28),
             child: Column(
@@ -63,7 +65,7 @@ class PasswordResetSuccessPage extends StatelessWidget {
               ],
             ),
           ),
-        ),
+        )),
       ),
     );
   }

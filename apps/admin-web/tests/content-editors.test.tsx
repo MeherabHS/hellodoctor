@@ -77,7 +77,8 @@ test('a video: the YouTube cover is fetched from the link, then one Publish save
     await act(async()=>{by(v,'video-link').props.onChange({target:{value:'https://youtu.be/dQw4w9WgXcQ'}});});
     assert.ok(fake.calls.some(c=>c.path==='/api/youtube-thumbnail/dQw4w9WgXcQ'),'cover fetched from YouTube');
     await act(async()=>{button(v,'Publish').props.onClick();});
-    const order=fake.calls.filter(c=>!c.path.startsWith('/api/youtube')).map(c=>`${c.method} ${c.path.replace(/[0-9a-f-]{36}/,'ID')}`);
+    // The saved cover is shown again by a signed read; only the writes have an order.
+    const order=fake.calls.filter(c=>!c.path.startsWith('/api/youtube')&&!(c.method==='GET'&&c.path.startsWith('/api/article-media/'))).map(c=>`${c.method} ${c.path.replace(/[0-9a-f-]{36}/,'ID')}`);
     assert.deepEqual(order,['GET /admin/article-categories','POST /admin/article-categories','POST /admin/articles','POST /api/article-media/ID','POST /admin/articles/ID/submit','POST /admin/articles/ID/approve','POST /admin/articles/ID/publish']);
     assert.deepEqual(fake.calls.find(c=>c.method==='POST'&&c.path.endsWith('/admin/article-categories'))!.body,{name_en:'Videos',name_sw:'Video',sensitive:true,topic_key:null});
     const saved=fake.calls.find(c=>c.path==='/admin/articles')!.body!.content as Record<string,string>;

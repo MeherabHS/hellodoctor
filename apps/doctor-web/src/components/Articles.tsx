@@ -3,6 +3,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { api, errorText, post } from '../lib/client';
+import { signedFetch } from '../lib/session-key';
 import { ARTICLE_TOPICS, articleActions, ArticleContent, articleValidation, DoctorArticle, topicLabel } from '../lib/articles';
 import { Badge, PageHeader, State, Stat, type Tone } from './Common';
 import { Icon } from './Icons';
@@ -18,7 +19,7 @@ function useCover(article: DoctorArticle | null) {
   useEffect(() => {
     if (!key) { setUrl(undefined); return; }
     let objectUrl = ''; let cancelled = false;
-    fetch(`/api/article-cover/${key.split(':')[0]}`, { credentials: 'same-origin', cache: 'no-store' })
+    signedFetch(`/api/article-cover/${key.split(':')[0]}`, { credentials: 'same-origin', cache: 'no-store' })
       .then(async res => { if (!res.ok || cancelled) return; const blob = await res.blob(); if (cancelled) return; objectUrl = URL.createObjectURL(blob); setUrl(objectUrl); }).catch(() => {}); // created only if still needed (bug audit D18)
     return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); setUrl(undefined); };
   }, [key]);
@@ -47,7 +48,7 @@ export function Articles({ specialty }: { specialty: string }) {
   const [topic, setTopic] = useState(''), [titleSw, setTitleSw] = useState(''), [summarySw, setSummarySw] = useState(''), [bodySw, setBodySw] = useState('');
   const [language, setLanguage] = useState<'en' | 'sw'>('en');
   const [filter, setFilter] = useState<Filter>('all'), [search, setSearch] = useState(''), [preview, setPreview] = useState(false);
-  const creationKey = useRef(''), locked = useRef(false), alive = useRef(true), coverPicker = useRef<HTMLInputElement>(null);
+  const creationKey = useRef(''), stored = useRef(''), locked = useRef(false), alive = useRef(true), coverPicker = useRef<HTMLInputElement>(null);
   useEffect(() => { alive.current = true; void load(0); return () => { alive.current = false; }; }, []);
   async function load(offset: number) {
     setLoading(true); setError('');
@@ -58,8 +59,11 @@ export function Articles({ specialty }: { specialty: string }) {
     setSelected(article); setTitle(article?.title ?? ''); setSummary(article?.summary ?? ''); setBody(article?.body ?? '');
     setReferences(article?.references_list.join('\n') ?? ''); setTopic(article?.topic_key ?? '');
     setTitleSw(article?.title_sw ?? ''); setSummarySw(article?.summary_sw ?? ''); setBodySw(article?.body_sw ?? ''); setLanguage('en');
+    stored.current = JSON.stringify([article?.title ?? '', article?.summary ?? '', article?.body ?? '', article?.references_list.join('\n') ?? '', article?.topic_key ?? '', article?.title_sw ?? '', article?.summary_sw ?? '', article?.body_sw ?? '']);
     creationKey.current = crypto.randomUUID(); setEditing(true); setPreview(false); setError(''); setNotice('');
   }
+  const typed = () => JSON.stringify([title, summary, body, references, topic, titleSw, summarySw, bodySw]);
+  function back() { if (typed() === stored.current || window.confirm('Leave without saving? What you typed since the last save will be lost.')) setEditing(false); }
   function content(): ArticleContent {
     const hasSw = !!(titleSw.trim() || summarySw.trim() || bodySw.trim());
     return { title: title.trim(), summary: summary.trim(), body: body.trim(), references_list: references.split('\n').map(r => r.trim()).filter(Boolean),
@@ -70,9 +74,10 @@ export function Articles({ specialty }: { specialty: string }) {
     const value = content();
     const invalid = articleValidation(value); if (invalid) { setError(invalid); if (invalid.startsWith('Swahili')) setLanguage('sw'); return; }
     locked.current = true; setBusy(true); setError(''); setNotice('');
+    const sent = typed();
     try {
       let article = await api<DoctorArticle>(selected ? `doctor/articles/${selected.id}` : 'doctor/articles', { method: selected ? 'PATCH' : 'POST', body: JSON.stringify(selected ? { version: selected.version, content: value } : { creation_key: creationKey.current, content: value }) });
-      if (!alive.current) return; setSelected(article);
+      if (!alive.current) return; setSelected(article); stored.current = sent;
       if (publish) { article = await api<DoctorArticle>(`doctor/articles/${article.id}/publish`, { method: 'POST', body: JSON.stringify({ version: article.version }) }); if (!alive.current) return; setSelected(article); }
       setNotice(publish ? 'Published. Your article is now in the patient feed.' : article.status === 'PUBLISHED' ? 'Published article updated.' : 'Draft saved.');
       await load(0);
@@ -97,7 +102,7 @@ export function Articles({ specialty }: { specialty: string }) {
     const sw = language === 'sw';
     const hasSw = !!(titleSw.trim() || summarySw.trim() || bodySw.trim());
     return <section className="am-stack" style={{ gap: 22 }} aria-label="Article editor">
-      <PageHeader title={selected ? 'Edit article' : 'New article'} subtitle={`Health education for patients · ${specialty}`} back={{ label: 'My articles', onClick: () => setEditing(false) }}>
+      <PageHeader title={selected ? 'Edit article' : 'New article'} subtitle={`Health education for patients · ${specialty}`} back={{ label: 'My articles', onClick: back }}>
         <button className="am-btn ghost" onClick={() => setPreview(p => !p)}><Icon name="eye" size={16}/>{preview ? 'Back to editing' : 'Preview'}</button>
       </PageHeader>
       <div className="am-grid main-side" style={{ alignItems: 'start' }}>

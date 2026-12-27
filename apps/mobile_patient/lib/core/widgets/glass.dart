@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/patient_glass.dart';
+import '../theme/tokens.dart';
 
 /// Frosted glass from the approved premium layer (2026-12-22): tinted glass
 /// the beadwork ring shows through, a bright sheen at the top, a hairline
@@ -20,10 +21,11 @@ class GlassCard extends StatelessWidget {
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(14),
-    this.radius = 18,
+    this.radius = PatientTokens.cardRadius,
     this.onTap,
     this.hero = false,
     this.tint,
+    this.fill,
   });
 
   final Widget child;
@@ -39,6 +41,9 @@ class GlassCard extends StatelessWidget {
   /// A coloured glass instead of the white one (an information note).
   final Color? tint;
 
+  /// A full colour instead of glass: the few tiles that matter most.
+  final Gradient? fill;
+
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
@@ -47,13 +52,14 @@ class GlassCard extends StatelessWidget {
     Widget card = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: shape,
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color.alphaBlend(g.cardHighlight, base), base],
-          stops: const [0, .5],
-        ),
-        border: Border.all(color: g.cardLine),
+        gradient: fill ??
+            LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color.alphaBlend(g.cardHighlight, base), base],
+              stops: const [0, .5],
+            ),
+        border: fill == null ? Border.all(color: g.cardLine) : null,
       ),
       child: onTap == null
           ? Padding(padding: padding, child: child)

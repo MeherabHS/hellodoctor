@@ -37,9 +37,9 @@ Future<void> signInDoctor(WidgetTester tester,
   }
   if (AccountOnboardingGate.showing.value == true) {
     await pumpUntil(
-        tester, find.byKey(const ValueKey('doctor-onboarding-skip')));
+        tester, find.byKey(const ValueKey('doctor-onboarding-finish')));
     await onTour?.call();
-    await tapKey(tester, 'doctor-onboarding-skip');
+    await tapKey(tester, 'doctor-onboarding-finish');
   }
   await pumpUntil(tester, find.byTooltip('Home'),
       timeout: const Duration(seconds: 45));

@@ -195,7 +195,8 @@ Then check that the Admin audit log shows `PLAY_REVIEW_FIXED_CODE` rows.
 ### 6. Fill in Play Console → App content → App access
 
 For each app, choose "All or some functionality is restricted" and add these
-instructions.
+instructions. While the review runs, the demo doctor needs free times close to
+the present time, or the reviewer finds only locked chats.
 
 **Patient app (AfyaMkononi):**
 
@@ -204,7 +205,9 @@ instructions.
 > account. This is a closed demo account: it sees one demo doctor and one
 > demo peer navigator, whom you can book for a video or chat consultation.
 > Calls connect only when the demo doctor is online, so a booked consultation
-> may show as waiting. The app is for adults (18+) in Kenya.
+> may show as waiting. A chat booked for later opens 15 minutes before its
+> time; to try the chat at once, book the earliest free time. The app is for
+> adults (18+) in Kenya.
 > Email: `play.review.patient@…` · Password: `…`
 
 **Care app (AfyaMkononi Care):**

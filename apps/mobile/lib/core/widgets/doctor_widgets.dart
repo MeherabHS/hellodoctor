@@ -167,8 +167,13 @@ class CacheStatusBar extends StatelessWidget {
       {super.key,
       required this.offline,
       required this.refreshing,
+      this.showsTime = true,
       this.lastUpdated});
   final bool offline, refreshing;
+
+  /// False on a page that never says when it was updated: a line kept free
+  /// for that closed again at every refresh, and the page moved with it.
+  final bool showsTime;
   final DateTime? lastUpdated;
 
   @override
@@ -203,7 +208,7 @@ class CacheStatusBar extends StatelessWidget {
         )
       // While refreshing its line is kept free, so the page does not move when
       // the time comes in.
-      else if (time != null || refreshing)
+      else if (time != null || (refreshing && showsTime))
         Align(
             alignment: Alignment.centerLeft,
             child: Padding(

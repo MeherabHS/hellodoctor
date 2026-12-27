@@ -85,6 +85,30 @@ class AppointmentSummaryDto {
         .toUpperCase();
   }
 
+  /// When the chat of a chat consultation booked for later unlocks; null once
+  /// it may be written in. It opens with the server's window, as a video room
+  /// does. [saved]: a copy kept on the phone, whose server clock has stopped,
+  /// so the phone's own is used.
+  DateTime? chatOpensAt({bool saved = false, DateTime? now}) {
+    final window = join;
+    if (modality != 'CHAT' ||
+        lapsed ||
+        window == null ||
+        !const ['CONFIRMED', 'WAITING'].contains(status)) {
+      return null;
+    }
+    return _clock(saved, now).isBefore(window.joinOpenAt)
+        ? window.joinOpenAt
+        : null;
+  }
+
+  Duration untilChatOpens({bool saved = false, DateTime? now}) =>
+      chatOpensAt(saved: saved, now: now)?.difference(_clock(saved, now)) ??
+      Duration.zero;
+
+  DateTime _clock(bool saved, DateTime? now) =>
+      saved ? (now ?? DateTime.now()).toUtc() : join!.serverNow(now);
+
   bool get hasActiveConsultation =>
       modality == 'VIDEO' &&
       status == 'IN_CONSULTATION' &&

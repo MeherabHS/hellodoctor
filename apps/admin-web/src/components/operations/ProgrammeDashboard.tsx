@@ -7,7 +7,7 @@ import {tr} from '@/lib/i18n';
 import {getProgrammeHistory,getProgrammeKpis,type ProgrammeHistory,type ProgrammeKpis,type ProgrammePeriodQuery} from '../../lib/api';
 import {apiErrorMessage} from '@/lib/i18n/apiErrors';
 import {buildXlsx,downloadFile,toCsv} from '../../lib/xlsx';
-import {indicatorRows,programmeFileName,programmeJson,programmeSheets} from '../../lib/programmeExport';
+import {indicatorRows,kenyaDay,programmeFileName,programmeJson,programmeSheets} from '../../lib/programmeExport';
 import {Card,Notice,StatTile,Tabs} from '../ui/afya';
 
 /**
@@ -26,7 +26,7 @@ type Period='7'|'30'|'90'|'all'|'custom';
 export const pct=(value:number|null|undefined)=>value==null?'—':`${value}%`;
 
 /** Today's Kenya calendar date (UTC+3) as YYYY-MM-DD. */
-export const kenyaToday=(now=new Date())=>new Date(now.getTime()+3*3600_000).toISOString().slice(0,10);
+export const kenyaToday=(now=new Date())=>kenyaDay(now);
 
 const heading:React.CSSProperties={margin:'22px 0 10px',fontSize:13,textTransform:'uppercase',letterSpacing:'.04em'};
 
@@ -96,7 +96,7 @@ export function ProgrammeDashboard(){
     {error&&<div style={{marginBottom:16}}><Notice title={tr('programme.loadFailed')}>{error}</Notice></div>}
     {data&&<div style={{display:'flex',flexWrap:'wrap',gap:10,alignItems:'center',justifyContent:'space-between',marginBottom:6}}>
       <span className="afya-stat-note">{period==='all'&&data.period.first_activity
-        ?tr('programme.sinceFirst',{date:data.period.first_activity.slice(0,10)})
+        ?tr('programme.sinceFirst',{date:kenyaDay(data.period.first_activity)})
         :tr('programme.showing',{label:periodLabel})}</span>
       <span style={{display:'inline-flex',gap:8,alignItems:'center'}}>
         <Download size={16} aria-hidden/>
@@ -136,7 +136,7 @@ export function ProgrammeDashboard(){
     </div>
     <h3 className="afya-stat-label" style={{...heading,margin:'22px 0 6px'}}>{tr('programme.historyTitle')}</h3>
     <p className="afya-stat-note" style={{margin:'0 0 10px'}}>{history?.first_activity
-      ?tr('programme.historySubtitle',{date:history.first_activity.slice(0,10)})
+      ?tr('programme.historySubtitle',{date:kenyaDay(history.first_activity)})
       :tr('programme.historyEmpty')}</p>
     {!!history?.months?.length&&<div className="afya-table-wrap"><table className="admin-table" aria-label={tr('programme.historyTitle')}>
       <thead><tr>

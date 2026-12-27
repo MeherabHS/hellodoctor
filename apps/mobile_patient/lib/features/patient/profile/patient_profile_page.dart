@@ -205,7 +205,6 @@ class _Hero extends StatelessWidget {
     // around the photo.
     return GlassCard(
       hero: true,
-      radius: 18,
       padding: const EdgeInsets.fromLTRB(8, 8, 6, 8),
       child: Row(children: [
         const SizedBox.square(

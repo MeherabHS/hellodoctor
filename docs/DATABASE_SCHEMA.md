@@ -58,7 +58,11 @@ CREATE TABLE users (
     is_verified BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    deleted_at TIMESTAMPTZ
+    deleted_at TIMESTAMPTZ,
+    -- Doctors and Peer Navigators only, adults only; null when never given.
+    -- hellodoctor_api has no right to read it: Admins get it one person at a
+    -- time through fn_admin_staff_date_of_birth (migration 20261226000001).
+    date_of_birth DATE
 );
 
 CREATE INDEX idx_users_phone ON users(phone_number) WHERE deleted_at IS NULL;

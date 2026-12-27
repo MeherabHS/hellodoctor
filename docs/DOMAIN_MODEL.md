@@ -130,6 +130,7 @@ uses the same single-factor (password + emailed OTP) model as `Doctor` and
   - `is_verified`: legacy derived compatibility boolean, true exactly when status is VERIFIED
   - `created_at`: `DateTime<Utc>`
   - `updated_at`: `DateTime<Utc>`
+- **Not here:** the date of birth given at sign-up is a column of the account (`users.date_of_birth`), so that no profile response can carry it. Only an Admin who opens the record sees it. The same holds for Peer Navigators.
 - **Sensitivity:** `OPERATIONAL` / Contact info is `IDENTITY`.
 - **Ownership:** Doctor. Governed by Admin.
 

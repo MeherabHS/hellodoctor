@@ -27,14 +27,37 @@ void main() {
       const FlutterSecureStorage().read(key: FrostGuard.storageKey);
 
   test('a phone that keeps missing 60 a second gets plain glass', () async {
-    paint(23, 60);
+    paint(23, 30);
     expect(FrostGuard.inTime.value, isTrue);
-    paint(1, 60);
+    paint(1, 30);
     expect(FrostGuard.inTime.value, isFalse);
     await pumpEventQueue();
     expect(
         DateTime.parse((await saved())!).difference(DateTime.now()).inMinutes,
         0);
+  });
+
+  test('very weak graphics are noticed within the first moments', () async {
+    // The frames of the app's opening picture come before the bar's.
+    for (final ms in [53, 235, 9, 148, 28, 28]) {
+      paint(1, ms);
+    }
+    paint(11, 57);
+    expect(FrostGuard.inTime.value, isTrue);
+    paint(1, 57);
+    expect(FrostGuard.inTime.value, isFalse);
+    await pumpEventQueue();
+    expect(await saved(), isNotNull);
+  });
+
+  test('a good phone may open heavily', () {
+    // Drawing everything for the first time, then a page that is not ready.
+    paint(1, 400);
+    paint(10, 60);
+    paint(5, 12);
+    paint(11, 90);
+    paint(600, 8);
+    expect(FrostGuard.inTime.value, isTrue);
   });
 
   test('a good phone keeps its frost through heavy moments', () async {
@@ -83,7 +106,9 @@ void main() {
                     matching: find.byType(Container))
                 .first)
             .decoration! as BoxDecoration)
-        .color!
+        .gradient!
+        .colors
+        .last
         .a;
     final clear = glass();
     expect(frost().enabled, isTrue);

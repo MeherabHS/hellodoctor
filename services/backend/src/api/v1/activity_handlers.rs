@@ -64,6 +64,8 @@ fn area_resources(area: &str) -> Result<&'static [&'static str], AppError> {
             "PATIENT",
             "ERASURE_JOB",
             "IDENTITY_TRACE",
+            "PEER_NAVIGATOR",
+            "PEER_REQUEST",
         ],
         "operations" => &[
             "SCHEDULE_SLOT",
@@ -365,6 +367,161 @@ pub async fn record_view(
             ctx.role,
             action,
             body.resource_type.as_str(),
+            Some(body.resource_id),
+            "SUCCESS",
+        ),
+    )
+    .await?;
+    Ok(Json(
+        serde_json::json!({ "success": true, "data": { "recorded": true } }),
+    ))
+}
+
+/// A directory of people that Admin Web can save as a PDF.
+#[derive(Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ExportedDirectory {
+    Patients,
+    Doctors,
+    PeerNavigators,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordExportRequest {
+    pub directory: ExportedDirectory,
+    /// People in the file.
+    pub rows: u32,
+    pub current_password: String,
+}
+
+/// `POST /admin/audit/exports`: an Admin is about to save a directory as a
+/// PDF. The file takes people's details out of the system, so each one needs
+/// the Admin's password, whatever was confirmed before, and leaves an audit
+/// row. Admin Web makes the file only after this succeeds.
+pub async fn record_export(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Json(body): Json<RecordExportRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let (allowed, action, resource) = match body.directory {
+        ExportedDirectory::Patients => (
+            Action::ViewPatientDirectory,
+            "PATIENT_DIRECTORY_EXPORTED",
+            "PATIENT",
+        ),
+        ExportedDirectory::Doctors => (
+            Action::ViewDoctorDossier,
+            "DOCTOR_DIRECTORY_EXPORTED",
+            "DOCTOR_PROFILE",
+        ),
+        ExportedDirectory::PeerNavigators => (
+            Action::ManagePeerNavigators,
+            "PEER_DIRECTORY_EXPORTED",
+            "PEER_NAVIGATOR",
+        ),
+    };
+    abac::authorize(&ctx, allowed)?;
+    if !(1..=100_000).contains(&body.rows) {
+        return Err(AppError::Validation(
+            "There is nothing to download in this directory.".into(),
+        ));
+    }
+    crate::services::admin_step_up::confirm_password(
+        &state,
+        &ctx,
+        &body.current_password,
+        "DIRECTORY_EXPORT",
+    )
+    .await?;
+    crate::services::audit_service::AuditService::log(
+        &state,
+        &ctx,
+        crate::services::audit_service::AuditLogEntry::new(
+            Some(ctx.user_id),
+            ctx.role,
+            action,
+            resource,
+            None,
+            "SUCCESS",
+        )
+        .with_after(serde_json::json!({ "rows": body.rows })),
+    )
+    .await?;
+    Ok(Json(
+        serde_json::json!({ "success": true, "data": { "recorded": true } }),
+    ))
+}
+
+/// A person whose full record Admin Web can save as a file.
+#[derive(Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ExportedRecord {
+    Patient,
+    DoctorProfile,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordFileRequest {
+    pub resource_type: ExportedRecord,
+    pub resource_id: Uuid,
+    pub current_password: String,
+}
+
+/// `POST /admin/audit/record-exports`: an Admin is about to save one person's
+/// full record ("Export data"). Same rule as [`record_export`]: the password
+/// every time, and an audit row that names the record.
+pub async fn record_file_export(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Json(body): Json<RecordFileRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let (allowed, action, resource) = match body.resource_type {
+        ExportedRecord::Patient => (
+            Action::ViewPatientDossier,
+            "PATIENT_RECORD_EXPORTED",
+            "PATIENT",
+        ),
+        ExportedRecord::DoctorProfile => (
+            Action::ViewDoctorDossier,
+            "DOCTOR_RECORD_EXPORTED",
+            "DOCTOR_PROFILE",
+        ),
+    };
+    abac::authorize(&ctx, allowed)?;
+    let mut tx = state.begin_authed(&ctx).await?;
+    let known = match body.resource_type {
+        ExportedRecord::Patient => {
+            crate::repository::patient_repo::find_by_id(&mut *tx, body.resource_id.into())
+                .await?
+                .is_some()
+        }
+        ExportedRecord::DoctorProfile => {
+            crate::repository::doctor_repo::find_by_id(&mut *tx, body.resource_id.into())
+                .await?
+                .is_some()
+        }
+    };
+    tx.commit().await?;
+    if !known {
+        return Err(AppError::NotFound("This record no longer exists.".into()));
+    }
+    crate::services::admin_step_up::confirm_password(
+        &state,
+        &ctx,
+        &body.current_password,
+        "RECORD_EXPORT",
+    )
+    .await?;
+    crate::services::audit_service::AuditService::log(
+        &state,
+        &ctx,
+        crate::services::audit_service::AuditLogEntry::new(
+            Some(ctx.user_id),
+            ctx.role,
+            action,
+            resource,
             Some(body.resource_id),
             "SUCCESS",
         ),

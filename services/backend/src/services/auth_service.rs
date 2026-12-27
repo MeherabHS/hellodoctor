@@ -17,6 +17,9 @@ use uuid::Uuid;
 
 const OTP_MAX_ATTEMPTS: i16 = 3;
 const REFRESH_TOKEN_TTL_DAYS: i64 = 7;
+/// A website session (every Admin, and doctors on Doctor Web) is over after
+/// this time, however active it is (product owner, 2026-12-27).
+const WEB_SESSION_TTL_HOURS: i64 = 6;
 const MFA_CHALLENGE_TTL_SECONDS: i64 = 300;
 
 #[path = "auth_abuse.rs"]
@@ -1313,7 +1316,7 @@ impl AuthService {
             last_used_at: now,
             rotated_at: None,
             revoked_at: None,
-            expires_at: now + Duration::days(REFRESH_TOKEN_TTL_DAYS),
+            expires_at: now + session_lifetime(user.role),
         };
         let access_token = crypto::create_access_token(
             user.id.into_inner(),
@@ -1340,6 +1343,18 @@ impl AuthService {
                 phone_number: user.phone_number.clone(),
             },
         })
+    }
+}
+
+/// How long a new session may last. Renewing it keeps the end that was set at
+/// sign-in, so nothing can stretch it. Admins only ever sign in on the website.
+fn session_lifetime(role: UserRole) -> Duration {
+    let doctor_web = crate::api::middleware::request_context::current()
+        .is_some_and(|request| request.client_type.as_deref() == Some("DOCTOR_WEB"));
+    if role == UserRole::Admin || doctor_web {
+        Duration::hours(WEB_SESSION_TTL_HOURS)
+    } else {
+        Duration::days(REFRESH_TOKEN_TTL_DAYS)
     }
 }
 

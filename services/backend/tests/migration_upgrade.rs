@@ -155,7 +155,18 @@ async fn production_schema_upgrades_to_this_build() {
 
     // 5. Existing data is intact and the new columns default correctly.
     for (table, expected) in tables.iter().zip(counts) {
-        assert_eq!(count(&pool, table).await, expected, "{table} rows changed");
+        // 20261227000001 adds a version of each of the two staff privacy
+        // notices beside the earlier ones.
+        let added = if *table == "legal_documents" && pending.contains(&20261227000001) {
+            2
+        } else {
+            0
+        };
+        assert_eq!(
+            count(&pool, table).await,
+            expected + added,
+            "{table} rows changed"
+        );
     }
     let flagged: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE is_play_review")
         .fetch_one(&pool)

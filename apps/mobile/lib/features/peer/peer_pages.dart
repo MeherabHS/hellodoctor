@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import '../../core/widgets/care_splash.dart';
 import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
@@ -77,43 +78,80 @@ class PeerApp extends StatefulWidget {
 }
 
 class _PeerAppState extends State<PeerApp> {
-  late Future<PeerProfile> _profile = widget.repo.profile();
+  /// The server's answer; until it is here, what an approved account's phone
+  /// kept of the last one, so that the app does not open on an empty page.
+  PeerProfile? _profile;
+  Object? _error;
   late final NotificationRepository _notifications =
       widget.notifications ?? NotificationRepository(widget.repo.api);
-  void _reload() => setState(() => _profile = widget.repo.profile());
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<PeerProfile>(
-      future: _profile,
-      builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) {
-          return const Scaffold(
-              body: Center(child: CircularProgressIndicator()));
-        }
-        if (snap.hasError) {
-          return _Message(
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  void _reload() {
+    setState(() => _profile = _error = null);
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    var answered = false;
+    unawaited(widget.repo.savedProfile().then((saved) {
+      if (mounted && !answered && (saved?.approved ?? false)) {
+        setState(() => _profile = saved);
+      }
+    }));
+    try {
+      final profile = await widget.repo.profile();
+      answered = true;
+      if (mounted) setState(() => _profile = profile);
+    } catch (e) {
+      answered = true;
+      if (!mounted) return;
+      // Without a connection the saved pages stay, as they do for Doctors. A
+      // refusal closes them.
+      final status = e is ApiException ? e.status : null;
+      final refused = status != null && status >= 400 && status < 500;
+      if (_profile == null || refused) {
+        setState(() {
+          _profile = null;
+          _error = e;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profile = _profile;
+    if (profile == null) {
+      final error = _error;
+      return error == null
+          ? const CareSplash(restoring: false)
+          : _Message(
               icon: Icons.cloud_off_outlined,
               title: 'Unable to load your account',
-              body: peerErrorText(snap.error!),
+              body: peerErrorText(error),
               action: 'Retry',
               onAction: _reload);
-        }
-        final profile = snap.data!;
-        if (!profile.approved) {
-          return _ApprovalGate(profile: profile, onRefresh: _reload);
-        }
-        final shell = PeerShell(
-            repo: widget.repo, profile: profile, notifications: _notifications);
-        final store = widget.onboardingStore;
-        // Once per approved Peer Navigator account on this phone
-        // (product-owner instruction, 2026-11-20).
-        return store == null
-            ? shell
-            : PeerOnboardingGate(
-                store: store,
-                account: profile.id.isEmpty ? null : profile.id,
-                child: shell);
-      });
+    }
+    if (!profile.approved) {
+      return _ApprovalGate(profile: profile, onRefresh: _reload);
+    }
+    final shell = PeerShell(
+        repo: widget.repo, profile: profile, notifications: _notifications);
+    final store = widget.onboardingStore;
+    // Once per approved Peer Navigator account on this phone
+    // (product-owner instruction, 2026-11-20).
+    return store == null
+        ? shell
+        : PeerOnboardingGate(
+            store: store,
+            account: profile.id.isEmpty ? null : profile.id,
+            child: shell);
+  }
 }
 
 class _ApprovalGate extends StatelessWidget {
@@ -174,7 +212,8 @@ class _Message extends StatelessWidget {
           child: Center(
               child: Padding(
                   padding: const EdgeInsets.all(28),
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  child: Appear(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
                     const AfyaLogoMark(size: 58),
                     const SizedBox(height: 22),
                     Icon(icon, size: 42, color: context.care.peerGreenInk),
@@ -197,7 +236,7 @@ class _Message extends StatelessWidget {
                     if (secondary != null)
                       TextButton(
                           onPressed: onSecondary, child: Text(secondary!)),
-                  ])))));
+                  ]))))));
 }
 
 // ---------------------------------------------------------------------------
@@ -360,7 +399,7 @@ class _PeerShellState extends State<PeerShell> {
                         selected: tab,
                         onSelected: go,
                         activeColor: context.care.peerGreenInk,
-                        activeFill: context.care.mint,
+                        activeFill: context.care.mint.withValues(alpha: .6),
                         inactiveColor: context.care.navy))));
   }
 }
@@ -856,6 +895,13 @@ class PeerProfileTab extends StatefulWidget {
 
 class _PeerProfileTabState extends State<PeerProfileTab> {
   late PeerProfile p = widget.profile;
+
+  @override
+  void didUpdateWidget(PeerProfileTab old) {
+    super.didUpdateWidget(old);
+    // The app opened with the saved profile, and the server's is here now.
+    if (!identical(old.profile, widget.profile)) p = widget.profile;
+  }
 
   /// Edits one field in a dialog and saves it.
   Future<void> _edit(

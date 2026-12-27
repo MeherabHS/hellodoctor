@@ -158,7 +158,7 @@ void main() {
     expect(tester.hasRunningAnimations, isFalse);
   });
 
-  testWidgets("the doctors' bar shows it on Home only, and says it",
+  testWidgets("the doctors' bar shows it on Chats only, and says it",
       (tester) async {
     final handle = tester.ensureSemantics();
     for (final (count, said) in [
@@ -176,11 +176,11 @@ void main() {
           tester
               .widgetList<UnreadBadge>(find.byType(UnreadBadge))
               .map((b) => b.count),
-          [count, 0, 0, 0]);
+          [0, 0, count, 0, 0]);
       expect(
           tester
               .getSemantics(find.descendant(
-                  of: find.byTooltip('Home'), matching: find.byType(InkWell)))
+                  of: find.byTooltip('Chats'), matching: find.byType(InkWell)))
               .value,
           said);
     }

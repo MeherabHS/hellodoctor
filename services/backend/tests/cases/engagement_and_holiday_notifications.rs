@@ -506,6 +506,83 @@ async fn test_birthday_greeting_fires_only_on_exact_date_and_excludes_placeholde
     );
 }
 
+/// A family member's wish goes to the guardian's account, so it says whose
+/// birthday it is, in the guardian's language (product owner, 2026-12-27: it
+/// read as the guardian's own).
+#[sqlx::test(migrations = "./migrations")]
+async fn test_a_family_members_birthday_greeting_names_them(pool: PgPool) {
+    let (_app, pool, state) = test_app_and_state(pool).await;
+    sqlx::query("UPDATE patient_profiles SET date_of_birth = '1996-01-01' WHERE id = $1")
+        .bind(uid(PATIENT_PROFILE_ID))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO patient_profiles (id, user_id, guardian_patient_id, full_name, date_of_birth, gender, created_at, updated_at) \
+         VALUES ($1, NULL, $2, ' Zawadi Wanjiru', '2016-12-27', 'FEMALE', NOW(), NOW())",
+    )
+    .bind(Uuid::new_v4())
+    .bind(uid(PATIENT_PROFILE_ID))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut sent = Vec::new();
+    for (language, day, expected) in [
+        (
+            "en",
+            "2026-12-27T09:00:00Z",
+            (
+                "Happy birthday to Zawadi!",
+                "Happy birthday to Zawadi from everyone at AfyaMkononi! \
+                 We wish Zawadi good health in the year ahead.",
+            ),
+        ),
+        (
+            "sw",
+            "2027-12-27T09:00:00Z",
+            (
+                "Heri ya kuzaliwa kwa Zawadi!",
+                "Heri ya kuzaliwa kwa Zawadi kutoka kwa familia ya AfyaMkononi! \
+                 Tunamtakia Zawadi afya njema mwaka huu.",
+            ),
+        ),
+        // The guardian's own is still for them.
+        (
+            "en",
+            "2028-01-01T09:00:00Z",
+            (
+                "Happy Birthday!",
+                "Happy Birthday from everyone at AfyaMkononi! \
+                 We wish you good health in the year ahead.",
+            ),
+        ),
+    ] {
+        sqlx::query("UPDATE users SET preferred_language = $2 WHERE id = $1")
+            .bind(uid(PATIENT_USER_ID))
+            .bind(language)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let now = DateTime::parse_from_rfc3339(day)
+            .unwrap()
+            .with_timezone(&Utc);
+        notification_scheduler::run_birthday_pass(&state, now)
+            .await
+            .unwrap();
+        let wishes: Vec<(String, String)> = sqlx::query_as(
+            "SELECT title, body FROM notifications \
+             WHERE user_id = $1 AND type = 'BIRTHDAY_GREETING' ORDER BY created_at",
+        )
+        .bind(uid(PATIENT_USER_ID))
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        sent.push((expected.0.to_owned(), expected.1.to_owned()));
+        assert_eq!(wishes, sent, "{day}");
+    }
+}
+
 /// Kenyan holiday calendar: fires only on the exact gazetted date, never a
 /// day late (simulating a scheduler outage that resumes after the holiday
 /// already passed), and a religious-origin holiday (Eid) additionally

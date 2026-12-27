@@ -164,7 +164,7 @@ class ConsultationDoctorCard extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
           color: PatientTokens.surface,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(PatientTokens.cardRadius),
           boxShadow: PatientTokens.softShadow),
       child: Column(children: [
         Row(children: [
@@ -256,7 +256,7 @@ class ConsultationTipsCard extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
         decoration: BoxDecoration(
             color: PatientTokens.infoCard,
-            borderRadius: BorderRadius.circular(16)),
+            borderRadius: BorderRadius.circular(PatientTokens.cardRadius)),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Icon(Icons.info_outline_rounded,
               size: 24, color: PatientTokens.tileBlue),

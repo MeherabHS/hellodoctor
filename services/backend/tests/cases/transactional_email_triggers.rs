@@ -100,7 +100,7 @@ async fn doctor_registration_sends_application_received_email(pool: PgPool) {
         "residential_address": "Nairobi",
         "accepted_documents": [
             {"type": "DOCTOR_TERMS", "version": "2.2"},
-            {"type": "PRIVACY_NOTICE", "version": "1.1"},
+            {"type": "PRIVACY_NOTICE", "version": "1.2"},
             {"type": "PROFESSIONAL_VERIFICATION_DECLARATION", "version": "1.0-afyamkononi"},
             {"type": "TELEMEDICINE_PRACTITIONER_POLICY", "version": "1.0-afyamkononi"}
         ]

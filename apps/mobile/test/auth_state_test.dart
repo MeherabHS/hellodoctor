@@ -38,6 +38,7 @@ void main() {
       fullName: '',
       licenseNumber: '',
       phoneNumber: '',
+      dateOfBirth: '',
       email: '',
       password: '',
       specialty: '',

@@ -1,4 +1,8 @@
-"""Actual Next BFF + rendered Admin UI; isolated synthetic backend, no real accounts."""
+"""Actual Next BFF + rendered Admin UI; isolated synthetic backend, no real accounts.
+
+Historical (October 2026). Its session checks no longer hold since 2026-12-27:
+sessions are sealed for one browser, last 6 hours and end with the browser
+(docs/AUTH_SECURITY.md 2.2, tests/session-security.test.tsx)."""
 import asyncio, copy, json, os, subprocess, sys, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path

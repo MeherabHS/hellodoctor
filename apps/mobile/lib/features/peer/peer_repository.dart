@@ -241,20 +241,34 @@ class PeerRepository {
     return _list(raw);
   }
 
+  static const _profileKey = '/peer/profile';
+  static PeerProfile _keepProfile(Object? raw) {
+    final profile = PeerProfile.fromJson(_map(raw));
+    SavedContent.write(_profileKey, raw);
+    return profile;
+  }
+
   Future<PeerProfile> profile() async =>
-      PeerProfile.fromJson(_map(_data(await api.get('/peer/profile'))));
+      _keepProfile(_data(await api.get(_profileKey)));
+
+  /// The profile as last loaded, to open the app with. The server decides
+  /// again what this account may do, at every request.
+  Future<PeerProfile?> savedProfile() async {
+    await SavedContent.ready;
+    return SavedContent.one(_profileKey, PeerProfile.fromJson);
+  }
 
   Future<PeerProfile> updateProfile(
           {String? fullName,
           String? county,
           String? organization,
           String? bio}) async =>
-      PeerProfile.fromJson(_map(_data(await api.patch('/peer/profile', data: {
+      _keepProfile(_data(await api.patch(_profileKey, data: {
         if (fullName != null) 'full_name': fullName,
         if (county != null) 'county': county,
         if (organization != null) 'organization': organization,
         if (bio != null) 'bio': bio,
-      }))));
+      })));
 
   /// Saves the peer's own profile photo (JPEG or PNG); the server
   /// compresses it and stores it encrypted.
@@ -464,6 +478,7 @@ class PeerRepository {
       {required String fullName,
       required String email,
       required String phone,
+      required String dateOfBirth,
       required String password,
       required String county,
       String? organization,
@@ -472,6 +487,7 @@ class PeerRepository {
       'full_name': fullName,
       'email': email,
       'phone_number': phone,
+      'date_of_birth': dateOfBirth,
       'password': password,
       'county': county,
       if (organization != null && organization.trim().isNotEmpty)

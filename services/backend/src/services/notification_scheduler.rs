@@ -1196,6 +1196,7 @@ struct DueConsultation {
     patient_user_id: Option<UserId>,
     patient_language: Option<String>,
     start_time: DateTime<Utc>,
+    modality: String,
 }
 
 /// Creates a `CONSULTATION_REMINDER_15M` for every eligible (`CONFIRMED`/
@@ -1214,7 +1215,8 @@ pub async fn run_t15_reminder_pass(
     let due: Vec<DueConsultation> = sqlx::query_as(
         "SELECT a.id AS appointment_id, d.user_id AS doctor_user_id, du.preferred_language AS doctor_language, \
                 COALESCE(p.user_id, g.user_id) AS patient_user_id, \
-                COALESCE(pu.preferred_language, gu.preferred_language) AS patient_language, s.start_time \
+                COALESCE(pu.preferred_language, gu.preferred_language) AS patient_language, s.start_time, \
+                a.modality::text AS modality \
          FROM appointments a \
          JOIN doctor_schedule_slots s ON s.id = a.slot_id \
          JOIN doctor_profiles d ON d.id = a.doctor_id \
@@ -1273,8 +1275,11 @@ pub async fn run_t15_reminder_pass(
                 c.start_time.to_rfc3339()
             );
             let patient_language = c.patient_language.as_deref().unwrap_or("en");
-            let (template_key, fallback_title, fallback_body) =
-                t15_reminder_text(late, patient_language);
+            let (template_key, fallback_title, fallback_body) = if c.modality == "CHAT" {
+                chat_open_text(late, patient_language)
+            } else {
+                t15_reminder_text(late, patient_language)
+            };
             let (title, body) = crate::services::NotificationService::render(
                 &state.system_db,
                 template_key,
@@ -1341,6 +1346,34 @@ pub(crate) fn t15_reminder_text(
     }
 }
 
+/// The patient's reminder of a chat consultation. The Patient app keeps a
+/// chat booked for later locked until this moment (product owner,
+/// 2026-12-26), so the reminder says that it is open.
+fn chat_open_text(late: bool, language: &str) -> (&'static str, &'static str, &'static str) {
+    match (late, language) {
+        (false, "sw") => (
+            "chat_open_15m",
+            "Gumzo lako limefunguliwa",
+            "Mashauriano yako yanaanza baada ya dakika 15. Gusa hapa uanze kuandika.",
+        ),
+        (false, _) => (
+            "chat_open_15m",
+            "Your chat is open",
+            "Your consultation starts in 15 minutes. Tap to start writing.",
+        ),
+        (true, "sw") => (
+            "chat_open_soon",
+            "Gumzo lako limefunguliwa",
+            "Mashauriano yako yanaanza hivi karibuni. Gusa hapa uanze kuandika.",
+        ),
+        (true, _) => (
+            "chat_open_soon",
+            "Your chat is open",
+            "Your consultation is starting soon. Tap to start writing.",
+        ),
+    }
+}
+
 #[cfg(test)]
 mod t15_reminder_text_tests {
     use super::*;
@@ -1364,6 +1397,11 @@ mod t15_reminder_text_tests {
         for lang in ["en", "sw"] {
             assert!(t15_reminder_text(false, lang).2.contains("15"));
             assert!(!t15_reminder_text(true, lang)
+                .2
+                .chars()
+                .any(|c| c.is_ascii_digit()));
+            assert!(chat_open_text(false, lang).2.contains("15"));
+            assert!(!chat_open_text(true, lang)
                 .2
                 .chars()
                 .any(|c| c.is_ascii_digit()));
@@ -1894,9 +1932,13 @@ pub async fn run_birthday_pass(state: &AppState, now: DateTime<Utc>) -> Result<(
         patient_id: Uuid,
         user_id: UserId,
         language: String,
+        /// The first name of a family member, whose wish the guardian gets.
+        family_member: Option<String>,
     }
     let recipients: Vec<BirthdayRecipient> = sqlx::query_as(
         "SELECT p.id AS patient_id, COALESCE(p.user_id, g.user_id) AS user_id, \
+                CASE WHEN p.user_id IS NULL THEN split_part(btrim(p.full_name), ' ', 1) END \
+                    AS family_member, \
                 COALESCE(pu.preferred_language, gu.preferred_language) AS language \
            FROM patient_profiles p \
            LEFT JOIN patient_profiles g ON g.id = p.guardian_patient_id \
@@ -1917,11 +1959,17 @@ pub async fn run_birthday_pass(state: &AppState, now: DateTime<Utc>) -> Result<(
     .await?;
 
     for recipient in recipients {
+        // Without a name, a guardian took a family member's wish for their
+        // own (product owner, 2026-12-27).
+        let (template, name) = match &recipient.family_member {
+            Some(name) => ("family_birthday_greeting", name.as_str()),
+            None => ("birthday_greeting", ""),
+        };
         let (title, body) = crate::services::NotificationService::render(
             &state.system_db,
-            "birthday_greeting",
+            template,
             &recipient.language,
-            &[],
+            &[("name", name)],
             "Happy Birthday!",
             "Happy Birthday from everyone at AfyaMkononi! We wish you good health in the year ahead.",
         )

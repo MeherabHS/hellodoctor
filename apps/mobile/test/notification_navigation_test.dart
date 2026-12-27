@@ -2,7 +2,11 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_cubit.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_models.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_center_page.dart';
-import 'package:hellodoctor_mobile/features/notifications/notification_appointment_page.dart';
+import 'package:hellodoctor_mobile/app.dart';
+import 'package:hellodoctor_mobile/core/theme/tokens.dart';
+import 'package:hellodoctor_mobile/features/doctor/doctor_cubit.dart';
+import 'package:hellodoctor_mobile/features/doctor/doctor_repository.dart';
+import 'package:hellodoctor_mobile/features/home/consultation_pages.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_navigation.dart';
 import 'package:hellodoctor_mobile/core/notifications/push_notification_service.dart';
 import 'package:hellodoctor_mobile/l10n/app_localizations.dart';
@@ -14,6 +18,8 @@ import 'package:hellodoctor_mobile/core/network/api_client.dart';
 import 'package:hellodoctor_mobile/core/notifications/notification_taps.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_destination.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_repository.dart';
+
+import 'fake_server.dart';
 
 const noticeId = '11111111-1111-4111-8111-111111111111';
 const entityId = '22222222-2222-4222-8222-222222222222';
@@ -108,29 +114,156 @@ class ReadAwareRepo extends NavigationRepo {
   Future<int> unreadCount() async => reads > 0 ? 0 : 1;
 }
 
+/// The visit the notices are about, as the doctor's list gives it.
+const visit = {
+  'id': entityId,
+  'appointment_number': 'HD-2041',
+  'patient_id': 'p1',
+  'patient_name': 'Neema Kiptoo',
+  'modality': 'VIDEO',
+  'status': 'CONFIRMED',
+  'lifecycle': 'UPCOMING',
+  'start_time': '2099-01-05T09:00:00Z',
+  'end_time': '2099-01-05T09:10:00Z',
+};
+
 void main() {
+  /// The doctor's inbox with one "New appointment" notice, on real
+  /// repositories; [queue] is what the doctor's list answers.
+  Future<(FakeServer, NotificationCubit)> inbox(
+      WidgetTester tester, Object? queue,
+      {String language = 'en'}) async {
+    final server = FakeServer()
+      ..answers.addAll({
+        '/notifications': const [
+          {
+            'id': noticeId,
+            'user_id': 'owner',
+            'type': 'BOOKING_CONFIRMED',
+            'title': 'New appointment',
+            'body': 'Neema Kiptoo booked a video consultation',
+            'related_entity_type': 'APPOINTMENT',
+            'related_entity_id': entityId,
+            'created_at': '2026-12-26T09:00:00Z',
+            'delivery_status': 'SENT',
+          }
+        ],
+        '/notifications/$noticeId': const {
+          'id': noticeId,
+          'user_id': 'owner',
+          'notification_type': 'BOOKING_CONFIRMED',
+          'title': 'New appointment',
+          'body': 'Neema Kiptoo booked a video consultation',
+          'related_entity_type': 'APPOINTMENT',
+          'related_entity_id': entityId,
+        },
+        '/notifications/unread-count': const {'unread_count': 1},
+        'POST /notifications/$noticeId/read': const <String, dynamic>{},
+        '/appointments/$entityId': visit,
+        '/doctor/consultations/$entityId/summary': const {
+          'documents': [],
+          'prescriptions': []
+        },
+        '/doctor/duty': const {'is_on_duty': true},
+        '/doctor/appointments': queue,
+      });
+    final doctor = DoctorCubit(DoctorRepository(server.api));
+    final cubit = NotificationCubit(NotificationRepository(server.api));
+    addTearDown(doctor.close);
+    addTearDown(cubit.close);
+    await tester.pumpWidget(MultiBlocProvider(
+        providers: [
+          BlocProvider.value(value: doctor),
+          BlocProvider.value(value: cubit),
+        ],
+        child: MaterialApp(
+            theme: DoctorTokens.doctorTheme(),
+            locale: Locale(language),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const NotificationCenterPage())));
+    await tester.pump(const Duration(seconds: 1));
+    return (server, cubit);
+  }
+
+  Future<void> pass(WidgetTester tester) async {
+    for (var i = 0; i < 15; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  // Product owner, 2026-12-26: a booking notice led to a page with only a
+  // reference number.
+  testWidgets('a booking notice opens that patient, even a brand-new booking',
+      (tester) async {
+    final (server, _) = await inbox(tester, [visit]);
+    await tester.tap(find.text('New appointment'));
+    await pass(tester);
+    expect(find.byType(PatientDetailsPage), findsOneWidget);
+    expect(find.text('Neema Kiptoo'), findsOneWidget);
+    expect(find.text('Open Consultation'), findsOneWidget);
+    expect(find.textContaining('Booking reference'), findsNothing);
+    expect(server.asked, contains('POST /notifications/$noticeId/read'));
+  });
+
+  testWidgets('a list that cannot load says so and can be retried',
+      (tester) async {
+    final (server, _) = await inbox(tester, 500);
+    await tester.tap(find.text('New appointment'));
+    await pass(tester);
+    expect(find.text('This appointment is no longer listed.'), findsNothing);
+    server.answers['/doctor/appointments'] = [visit];
+    await tester.tap(find.text('Retry'));
+    await pass(tester);
+    expect(find.text('Neema Kiptoo'), findsOneWidget);
+  });
+
+  testWidgets('a booking that is gone leads on to the appointments',
+      (tester) async {
+    final (server, _) = await inbox(tester, const []);
+    server.answers['/doctor/consultations/$entityId/summary'] = 404;
+    await tester.tap(find.text('New appointment'));
+    await pass(tester);
+    expect(find.text('This appointment is no longer listed.'), findsOneWidget);
+    expect(find.text('See my appointments'), findsOneWidget);
+    // Outside the signed-in shell there are no tabs: nothing breaks.
+    DoctorShell.switchTab(DoctorShell.appointments);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a refresh that started before the booking is asked again',
+      (tester) async {
+    var asked = 0;
+    final (server, _) = await inbox(
+        tester, (Map<String, dynamic> _) => asked++ == 0 ? const [] : [visit]);
+    server.slow();
+    final doctor = BlocProvider.of<DoctorCubit>(
+        tester.element(find.byType(NotificationCenterPage)));
+    unawaited(doctor.loadQueue());
+    await tester.pump(const Duration(milliseconds: 100));
+    unawaited(Navigator.of(tester.element(find.byType(NotificationCenterPage)))
+        .push(MaterialPageRoute<void>(
+            builder: (_) =>
+                const PatientDetailsPage(appointmentId: entityId))));
+    await pass(tester);
+    expect(find.text('This appointment is no longer listed.'), findsNothing);
+    server.go();
+    await pass(tester);
+    expect(find.text('Neema Kiptoo'), findsOneWidget);
+  });
+
   for (final language in ['en', 'sw']) {
     testWidgets('inbox opens its authorized appointment in $language',
         (tester) async {
-      final api = NavigationApi(), repo = NavigationRepo(NavigationApi());
-      addTearDown(api.dispose);
-      addTearDown(repo.api.dispose);
-      final cubit = NotificationCubit(repo);
-      addTearDown(cubit.close);
-      await tester.pumpWidget(BlocProvider.value(
-          value: cubit,
-          child: MaterialApp(
-              locale: Locale(language),
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              home: const NotificationCenterPage())));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Appointment update'));
-      await tester.pumpAndSettle();
-      expect(find.byType(NotificationAppointmentPage), findsOneWidget);
-      expect(find.text(language == 'sw' ? 'Imethibitishwa' : 'Confirmed'),
-          findsOneWidget);
-      expect(repo.reads, 1);
+      final (server, _) = await inbox(tester, [visit], language: language);
+      await tester.tap(find.text('New appointment'));
+      await pass(tester);
+      expect(find.byType(PatientDetailsPage), findsOneWidget);
+      expect(
+          server.asked
+              .where((r) => r == 'POST /notifications/$noticeId/read')
+              .length,
+          1);
     });
   }
   testWidgets(
@@ -152,7 +285,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Appointment update'));
     await tester.pumpAndSettle();
-    expect(find.byType(NotificationAppointmentPage), findsNothing);
+    expect(find.byType(PatientDetailsPage), findsNothing);
     expect(repo.reads, 0);
     expect(cubit.state.unreadCount, 1);
     final l10n = AppLocalizations.of(
@@ -169,9 +302,15 @@ void main() {
     addTearDown(repo.api.dispose);
     final cubit = NotificationCubit(repo);
     addTearDown(cubit.close);
-    await tester.pumpWidget(BlocProvider.value(
-        value: cubit,
+    final doctor = DoctorCubit(DoctorRepository(api));
+    addTearDown(doctor.close);
+    await tester.pumpWidget(MultiBlocProvider(
+        providers: [
+          BlocProvider.value(value: cubit),
+          BlocProvider.value(value: doctor),
+        ],
         child: MaterialApp(
+            theme: DoctorTokens.doctorTheme(),
             home: NotificationNavigationHost(
                 cubit: cubit, child: const Scaffold(body: Text('Signed in'))),
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -179,7 +318,7 @@ void main() {
     NotificationTaps.receive({'notification_id': noticeId});
     NotificationTaps.receive({'notification_id': noticeId});
     await tester.pumpAndSettle();
-    expect(find.byType(NotificationAppointmentPage), findsOneWidget);
+    expect(find.byType(PatientDetailsPage), findsOneWidget);
     expect(
         (repo.api as NavigationApi)
             .requests

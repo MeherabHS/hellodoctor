@@ -15,6 +15,7 @@ import 'article_quiz_section.dart';
 import '../education/education_topics.dart';
 import '../education/education_widgets.dart';
 import '../../../core/utils/initials.dart';
+import '../../../core/widgets/appear.dart';
 
 /// Existing article detail flow: Doctor plain text/references are preserved;
 /// Admin content uses safe Markdown, localized metadata and authenticated covers.
@@ -102,7 +103,8 @@ class _BlogDetailPageState extends State<BlogDetailPage> {
               Expanded(
                   child: KeepFresh(
                       refresh: _refresh,
-                      child: _body(context, snapshot, l10n, language))),
+                      child: Appear(
+                          child: _body(context, snapshot, l10n, language)))),
             ]),
           ),
         );

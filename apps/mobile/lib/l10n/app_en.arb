@@ -24,23 +24,11 @@
   "notificationsLoadingOlder": "Loading earlier notifications...",
   "notificationDestinationError": "This destination is unavailable or you no longer have access. Please try again from your inbox.",
   "retryButton": "Retry",
-  "appointmentTitle": "Appointment",
-  "appointmentReference": "Booking reference",
-  "refreshButton": "Refresh",
   "doctorLabel": "Doctor",
   "patientLabel": "Patient",
   "restoringSession": "Restoring secure Doctor session...",
   "notificationLanguage": "Notification language",
   "notificationSettingsError": "Could not save notification settings.",
-  "appointmentStatusConfirmed": "Confirmed",
-  "appointmentStatusWaiting": "Waiting",
-  "appointmentStatusInConsultation": "In consultation",
-  "appointmentStatusCompleted": "Completed",
-  "appointmentStatusCancelled": "Cancelled",
-  "appointmentStatusLapsed": "Time passed",
-  "appointmentStatusExpired": "Expired",
-  "appointmentStatusDisputed": "Under review",
-  "appointmentStatusPrematureTermination": "Interrupted",
   "cacheOffline": "Offline — showing saved data",
   "cacheLastUpdated": "Last updated {time}",
   "@cacheLastUpdated": {
@@ -122,213 +110,77 @@
       }
     }
   },
-  "doctorOnboardingSkip": "Skip",
-  "@doctorOnboardingSkip": {
-    "description": "Leaves the doctor onboarding"
+  "welcomeStart": "Get Started",
+  "@welcomeStart": {
+    "description": "The one button of the Doctor and Peer Navigator onboarding"
   },
-  "doctorOnboardingBack": "Back",
-  "@doctorOnboardingBack": {
-    "description": "Doctor onboarding: previous slide"
+  "doctorWelcomeTitle": "Welcome, Doctor!",
+  "@doctorWelcomeTitle": {
+    "description": "Doctor onboarding, one screen"
   },
-  "doctorOnboardingNext": "Next",
-  "@doctorOnboardingNext": {
-    "description": "Doctor onboarding: next slide"
+  "doctorWelcomeBody": "Confidential, youth-friendly care. Meet your patients by video or chat.",
+  "@doctorWelcomeBody": {
+    "description": "Doctor onboarding"
   },
-  "doctorOnboardingGetStarted": "Get Started",
-  "@doctorOnboardingGetStarted": {
-    "description": "Doctor onboarding: slide 1 button"
+  "doctorWelcomeTimes": "Availability",
+  "@doctorWelcomeTimes": {
+    "description": "Doctor onboarding; the name of the page on Home"
   },
-  "doctorOnboardingFinish": "Go to Dashboard",
-  "@doctorOnboardingFinish": {
-    "description": "Doctor onboarding: last button; the doctor is already signed in"
+  "doctorWelcomeTimesText": "Set the times you are free.",
+  "@doctorWelcomeTimesText": {
+    "description": "Doctor onboarding"
   },
-  "doctorOnboardingCounter": "{current} of {total}",
-  "@doctorOnboardingCounter": {
-    "description": "Page dots label for screen readers",
-    "placeholders": {
-      "current": {
-        "type": "int"
-      },
-      "total": {
-        "type": "int"
-      }
-    }
+  "doctorWelcomeVisits": "My Appointments",
+  "@doctorWelcomeVisits": {
+    "description": "Doctor onboarding; the name of the page on Home"
   },
-  "doctorOnboarding1Title": "Welcome, Doctor!",
-  "@doctorOnboarding1Title": {
-    "description": "Slide 1 title; the waving hand follows it"
+  "doctorWelcomeVisitsText": "See who is next and join them.",
+  "@doctorWelcomeVisitsText": {
+    "description": "Doctor onboarding"
   },
-  "doctorOnboarding1Body": "Join AfyaMkononi to provide\nquality, confidential and\nyouth-friendly care.",
-  "@doctorOnboarding1Body": {
-    "description": "Slide 1 body; line breaks as on the board"
+  "doctorWelcomeQuestions": "Open questions",
+  "@doctorWelcomeQuestions": {
+    "description": "Doctor onboarding; the name of the page on Home"
   },
-  "doctorOnboarding2Title": "Provide Care Online",
-  "@doctorOnboarding2Title": {
-    "description": "Slide 2 title"
+  "doctorWelcomeQuestionsText": "Answer anonymous questions.",
+  "@doctorWelcomeQuestionsText": {
+    "description": "Doctor onboarding"
   },
-  "doctorOnboarding2Body": "Consult patients through\nsecure video or chat, give\nadvice, and support\nfollow-up care.",
-  "@doctorOnboarding2Body": {
-    "description": "Slide 2 body"
+  "peerWelcomeTitle": "Welcome, Peer Navigator",
+  "@peerWelcomeTitle": {
+    "description": "Peer Navigator onboarding, one screen"
   },
-  "doctorOnboarding3Title": "Manage Appointments",
-  "@doctorOnboarding3Title": {
-    "description": "Slide 3 title"
+  "peerWelcomeBody": "Be kind, be respectful, and keep what people tell you private.",
+  "@peerWelcomeBody": {
+    "description": "Peer Navigator onboarding"
   },
-  "doctorOnboarding3Body": "View and manage your\nconsultation schedule easily,\nwith timely notifications\nand reminders.",
-  "@doctorOnboarding3Body": {
-    "description": "Slide 3 body"
+  "peerWelcomeTimes": "Schedule & Availability",
+  "@peerWelcomeTimes": {
+    "description": "Peer Navigator onboarding; the name of the page"
   },
-  "doctorOnboarding4Title": "You’re All Set!",
-  "@doctorOnboarding4Title": {
-    "description": "Slide 4 title"
+  "peerWelcomeTimesText": "Set the times you are free.",
+  "@peerWelcomeTimesText": {
+    "description": "Peer Navigator onboarding"
   },
-  "doctorOnboarding4Body": "Start providing trusted,\nconfidential and\nadolescent-friendly care\non AfyaMkononi.",
-  "@doctorOnboarding4Body": {
-    "description": "Slide 4 body (signed-in wording)"
+  "peerWelcomeRequests": "Support Requests",
+  "@peerWelcomeRequests": {
+    "description": "Peer Navigator onboarding; the name of the page"
+  },
+  "peerWelcomeRequestsText": "Accept or decline each request.",
+  "@peerWelcomeRequestsText": {
+    "description": "Peer Navigator onboarding"
+  },
+  "peerWelcomeChats": "Chats",
+  "@peerWelcomeChats": {
+    "description": "Peer Navigator onboarding; the name of the page"
+  },
+  "peerWelcomeChatsText": "Talk with the people you support.",
+  "@peerWelcomeChatsText": {
+    "description": "Peer Navigator onboarding"
   },
   "brandTagline": "Prevent · Test · Treat · Stay Healthy",
   "@brandTagline": {
     "description": "AfyaMkononi tagline; parts separated by ·"
-  },
-  "peerOnboardingSkip": "Skip",
-  "@peerOnboardingSkip": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboardingNext": "Next",
-  "@peerOnboardingNext": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboardingBack": "Back",
-  "@peerOnboardingBack": {
-    "description": "Peer onboarding: previous slide (screen-reader label of the back arrow)"
-  },
-  "peerOnboardingGetStarted": "Get Started",
-  "@peerOnboardingGetStarted": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboardingFinish": "Go to My Dashboard",
-  "@peerOnboardingFinish": {
-    "description": "Peer onboarding last button; opens the peer Home"
-  },
-  "peerOnboardingCounter": "{current} of {total}",
-  "@peerOnboardingCounter": {
-    "description": "Page dots label for screen readers",
-    "placeholders": {
-      "current": {
-        "type": "int"
-      },
-      "total": {
-        "type": "int"
-      }
-    }
-  },
-  "peerOnboarding1Bubble": "Hi there! 👋\nWelcome to\nAfyaMkononi!",
-  "@peerOnboarding1Bubble": {
-    "description": "Slide 1 speech bubble"
-  },
-  "peerOnboarding1Title": "Welcome, Peer Navigator",
-  "@peerOnboarding1Title": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding1Body": "You are a trusted peer for young people in your community. Share accurate information, offer support and help them reach care in a safe and friendly way.",
-  "@peerOnboarding1Body": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding1Tile1": "Support\nYour Peers",
-  "@peerOnboarding1Tile1": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding1Tile2": "Share\nTrusted Info",
-  "@peerOnboarding1Tile2": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding1Tile3": "Encourage\nCare",
-  "@peerOnboarding1Tile3": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding2Bubble": "You’re not alone.\nLet’s talk. I’m here\nto listen and support! 💚",
-  "@peerOnboarding2Bubble": {
-    "description": "Slide 2 speech bubble"
-  },
-  "peerOnboarding2Title": "Be a Supportive Peer",
-  "@peerOnboarding2Title": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding2Body": "Chat with young people, offer encouragement and share positive experiences in a safe and respectful space.",
-  "@peerOnboarding2Body": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding3Bubble": "Here’s what you can\ndo on your peer\ndashboard!",
-  "@peerOnboarding3Bubble": {
-    "description": "Slide 3 speech bubble"
-  },
-  "peerOnboarding3Title": "Your Peer Dashboard",
-  "@peerOnboarding3Title": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding3Body": "Everything you need to support others, in one place.",
-  "@peerOnboarding3Body": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding3Row1Title": "Support Requests",
-  "@peerOnboarding3Row1Title": {
-    "description": "Matches the Requests tab"
-  },
-  "peerOnboarding3Row1Body": "Accept or decline requests for your support.",
-  "@peerOnboarding3Row1Body": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding3Row2Title": "Chats",
-  "@peerOnboarding3Row2Title": {
-    "description": "Matches the Chats tab"
-  },
-  "peerOnboarding3Row2Body": "Continue conversations with the people you support.",
-  "@peerOnboarding3Row2Body": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding3Row3Title": "Schedule & Availability",
-  "@peerOnboarding3Row3Title": {
-    "description": "Matches the Schedule tab"
-  },
-  "peerOnboarding3Row3Body": "Set when you are available and create support slots.",
-  "@peerOnboarding3Row3Body": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding4Bubble": "You’re ready! 👋\nThank you for walking\nwith young people on\ntheir health journey.",
-  "@peerOnboarding4Bubble": {
-    "description": "Slide 4 speech bubble"
-  },
-  "peerOnboarding4Row1Title": "Be kind",
-  "@peerOnboarding4Row1Title": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding4Row1Body": "Make every chat a safe and friendly space.",
-  "@peerOnboarding4Row1Body": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding4Row2Title": "Be respectful",
-  "@peerOnboarding4Row2Title": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding4Row2Body": "Respect each person’s choices and experiences.",
-  "@peerOnboarding4Row2Body": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding4Row3Title": "Stay confidential",
-  "@peerOnboarding4Row3Title": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding4Row3Body": "Keep what people share private and protected.",
-  "@peerOnboarding4Row3Body": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding4Title": "Ready to begin?",
-  "@peerOnboarding4Title": {
-    "description": "Peer Navigator onboarding"
-  },
-  "peerOnboarding4Body": "Set your availability so young people can request your support.",
-  "@peerOnboarding4Body": {
-    "description": "Peer Navigator onboarding"
   },
   "batteryPromptAllow": "Allow",
   "@batteryPromptAllow": {

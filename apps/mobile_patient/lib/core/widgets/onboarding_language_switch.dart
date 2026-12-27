@@ -17,12 +17,16 @@ class OnboardingLanguageSwitch extends StatelessWidget {
     required this.active,
     required this.text,
     required this.fontSize,
+    this.activeText = Colors.white,
   });
 
   final Color fill;
   final Color active;
   final Color text;
   final double fontSize;
+
+  /// The letters of the chosen side, on [active].
+  final Color activeText;
 
   @override
   Widget build(BuildContext context) {
@@ -66,7 +70,7 @@ class OnboardingLanguageSwitch extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                         fontVariations: const [FontVariation('wght', 700)],
                         letterSpacing: 0.4,
-                        color: selected ? Colors.white : text)),
+                        color: selected ? activeText : text)),
               ),
             ),
           ),

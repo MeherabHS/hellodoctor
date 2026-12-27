@@ -37,6 +37,8 @@ export function IncidentsPage(props:{
   busyId:string|null;onInspect:(id:string)=>void;onResolve:(id:string)=>void;onExport:()=>void;onRefresh:()=>void;
 }){
   const {logs,filtered}=props;const [offset,setOffset]=useState(0);
+  // The last row of a page can leave the list while that page is open.
+  const start=offset<filtered.length?offset:0;
   const counts=incidentCounts(props.summary,logs);
   const resetTo=(f:()=>void)=>{f();setOffset(0);};
   const statusCount=(s:string)=>counts.byStatus[s as keyof typeof counts.byStatus]??0;
@@ -71,7 +73,7 @@ export function IncidentsPage(props:{
       <div className="afya-table-wrap">
         <table className="admin-table">
           <thead><tr><th>{tr('extra.colTraceId')}</th><th>{tr('extra.colIncident')}</th><th>{tr('extra.module')}</th><th>{tr('extra.colUser')}</th><th>{tr('extra.severity')}</th><th>{tr('ui.status')}</th><th>{tr('ui.updated')}</th><th style={{textAlign:'right'}}>{tr('ui.actions')}</th></tr></thead>
-          <tbody>{filtered.slice(offset,offset+PAGE).map(log=><tr key={log.id} className="admin-clickable-row" onClick={()=>props.onInspect(log.id)}>
+          <tbody>{filtered.slice(start,start+PAGE).map(log=><tr key={log.id} className="admin-clickable-row" onClick={()=>props.onInspect(log.id)}>
             <td><span className="afya-mono">{log.traceId}</span></td>
             <td style={{maxWidth:360}}><div style={{fontWeight:700}}>{log.errorMessage}</div><div className="afya-stat-note"><span className="afya-mono">{log.errorCode}</span>{log.occurrenceCount>1?` · ${tr('extra.occurrences',{count:log.occurrenceCount})}`:''}</div></td>
             <td><Chip tone="topic">{subsystems().find(([v])=>v===log.subsystem)?.[1]??log.subsystem}</Chip></td>
@@ -87,7 +89,7 @@ export function IncidentsPage(props:{
         </table>
         {!filtered.length&&<EmptyState title={logs.length?tr('extra.noIncidentsMatch'):tr('extra.noIncidentsLogged')}>{logs.length?tr('extra.tryAnotherFilter'):tr('extra.incidentsAppearHere')}</EmptyState>}
       </div>
-      <Pagination offset={offset} pageSize={PAGE} total={filtered.length} onChange={setOffset}/>
+      <Pagination offset={start} pageSize={PAGE} total={filtered.length} onChange={setOffset}/>
     </Card>
   </div>;
 }

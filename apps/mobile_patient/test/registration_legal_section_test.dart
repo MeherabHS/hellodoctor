@@ -9,6 +9,8 @@ import 'package:hellodoctor_mobile_patient/features/auth/auth_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/auth_entry_page.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/email_otp_verify_page.dart';
 
+import 'birth_date_picker_test.dart' show chooseBirthDate;
+
 /// The Patient documents are ticked on the Create account form, one tick per
 /// document, each with a Read pop-up of the server's text. The
 /// afyamkononi.app link(s) appear only inside that pop-up, not in the row.
@@ -159,8 +161,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(field('Date of birth'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('OK'));
-    await tester.pumpAndSettle();
+    await chooseBirthDate(tester);
     await tester.ensureVisible(field('Address'));
     await tester.enterText(field('Address'), 'Kilimani, Nairobi');
     FocusManager.instance.primaryFocus?.unfocus();

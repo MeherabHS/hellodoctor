@@ -76,7 +76,7 @@ void main() {
   // Every state is shown from the server's appointment status, with no
   // price, payment status or checkout.
   final cases = <(String, String, String, String)>[
-    ('CONFIRMED', 'CHAT', 'Consultation confirmed', 'Open chat waiting room'),
+    ('CONFIRMED', 'CHAT', 'Consultation confirmed', 'Open Chat'),
     ('CONFIRMED', 'VIDEO', 'Consultation confirmed', 'Open waiting room'),
     (
       'IN_CONSULTATION',
@@ -161,15 +161,14 @@ void main() {
           current ? findsOneWidget : findsNothing);
       expect(find.text('Checking your consultation'),
           current ? findsNothing : findsOneWidget);
-      expect(find.text('Open chat waiting room'),
-          current ? findsOneWidget : findsNothing);
+      expect(find.text('Open Chat'), current ? findsOneWidget : findsNothing);
       // It is asked again in both cases, and the answer wins.
       repo.answer
           .complete(const AppointmentDetailDto(id: 'a', status: 'CANCELLED'));
       await tester.pump();
       await tester.pump();
       expect(find.text('This consultation is closed'), findsOneWidget);
-      expect(find.text('Open chat waiting room'), findsNothing);
+      expect(find.text('Open Chat'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       await family.close();
     });

@@ -6,6 +6,7 @@
 // residential address, and the required Doctor documents accepted with one
 // tick, each readable in a pop-up with its afyamkononi.app page under it.
 // Framework-free so tests/doctor-registration.test.ts can load it directly.
+import { serverNow } from './server-clock.ts';
 
 /** Kenya's 47 counties, as in the Care app's picker. */
 export const KENYA_COUNTIES = [
@@ -21,11 +22,12 @@ export const KENYA_COUNTIES = [
 /** Sign-up fields in the Care app's order. `county` and `confirm_password`
  *  stay in the browser: the county is folded into the residential address
  *  and the confirmation is only compared with the password. */
-export type RegistrationField = { name: string; label: string; type: 'text' | 'email' | 'tel' | 'password' | 'number' | 'county'; hint?: string };
+export type RegistrationField = { name: string; label: string; type: 'text' | 'email' | 'tel' | 'password' | 'number' | 'date' | 'county'; hint?: string };
 export const REGISTRATION_FIELDS: RegistrationField[] = [
   { name: 'full_name', label: 'Full name', type: 'text' },
   { name: 'email', label: 'Email address', type: 'email', hint: 'you@hospital.co.ke' },
   { name: 'phone_number', label: 'Phone number', type: 'tel', hint: '+254…' },
+  { name: 'date_of_birth', label: 'Date of birth', type: 'date' },
   { name: 'password', label: 'Password', type: 'password', hint: '8+ characters: upper, lower, number, symbol' },
   { name: 'confirm_password', label: 'Confirm password', type: 'password' },
   { name: 'license_number', label: 'KMPDC registration number', type: 'text', hint: 'e.g. A12345' },
@@ -72,9 +74,33 @@ export function readableList(items: string[]): string {
 /** Mirrors the backend's validate_password_strength. */
 export const STRONG_PASSWORD = '(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,128}';
 
+export const EARLIEST_DATE_OF_BIRTH = '1900-01-01';
+const isRealDate = (value: string) => {
+  const [year, month, day] = value.split('-').map(Number);
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10) === value;
+};
+/** The last birth date that is 18 today. Today is Kenya's date (UTC+3, no
+ *  daylight saving) by the server's clock, not the computer's own date. */
+export function latestDateOfBirth(now = serverNow()): string {
+  const today = new Date(now + 3 * 60 * 60 * 1000).toISOString();
+  const latest = `${Number(today.slice(0, 4)) - 18}${today.slice(4, 10)}`;
+  // On 29 February, 18 years ago had no such day.
+  return isRealDate(latest) ? latest : latest.replace('-02-29', '-02-28');
+}
+/** Why [value] (YYYY-MM-DD) cannot be a doctor's date of birth, or null.
+ *  Someone born on 29 February turns 18 on 1 March, as on the server. */
+export function dateOfBirthProblem(value: string, now = serverNow()): string | null {
+  if (!value) return 'Enter your date of birth.';
+  if (!isRealDate(value) || value < EARLIEST_DATE_OF_BIRTH) return 'Enter a valid date of birth.';
+  if (value > latestDateOfBirth(now)) return 'You must be at least 18 years old to register.';
+  return null;
+}
+
 /** The first problem the form can see before sending, or null. The server
  *  validates everything again. */
 export function registrationProblem(values: Record<string, string>, agreed: boolean): string | null {
+  const birthProblem = dateOfBirthProblem(values.date_of_birth ?? '');
+  if (birthProblem) return birthProblem;
   if ((values.password ?? '') !== (values.confirm_password ?? '')) return 'Passwords do not match.';
   if (!KENYA_COUNTIES.includes((values.county ?? '') as (typeof KENYA_COUNTIES)[number])) return 'Select your location.';
   if (!agreed) return 'You must agree to the Doctor legal terms and notices before submitting.';

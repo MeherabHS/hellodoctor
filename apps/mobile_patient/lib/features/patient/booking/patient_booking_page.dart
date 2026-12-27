@@ -17,6 +17,7 @@ import 'slot_picker.dart';
 
 import '../chat/consultation_status_page.dart';
 import '../home/home_models.dart';
+import '../../../core/widgets/appear.dart';
 
 /// `docs/design/prototype/index.html` view-4 — "Booking Flow & Slots". Real date/slot
 /// selection replaces the prototype's six hardcoded placeholder days and
@@ -147,7 +148,8 @@ class _PatientBookingPageState extends State<PatientBookingPage> {
               Expanded(
                 child: BlocBuilder<BookingCubit, BookingState>(
                   builder: (context, state) {
-                    return ListView(
+                    return Appear(
+                        child: ListView(
                       padding: const EdgeInsets.fromLTRB(18, 10, 18, 110),
                       children: [
                         const _StepIndicator(),
@@ -210,7 +212,7 @@ class _PatientBookingPageState extends State<PatientBookingPage> {
                           InlineError(state.submitError!),
                         ],
                       ],
-                    );
+                    ));
                   },
                 ),
               ),

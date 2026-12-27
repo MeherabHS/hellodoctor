@@ -52,6 +52,7 @@ import 'features/home/consultation_history_tab.dart';
 import 'features/home/home_pages.dart';
 import 'features/onboarding/account_onboarding_gate.dart';
 import 'features/onboarding/doctor_onboarding_page.dart';
+import 'core/widgets/motion.dart';
 
 class HelloDoctorApp extends StatefulWidget {
   const HelloDoctorApp({super.key});
@@ -307,7 +308,7 @@ class _LoginState extends State<LoginPage> {
                 child: Center(
                     child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 460),
-                        child:
+                        child: Appear(child:
                             BlocBuilder<AuthCubit, AuthState>(builder: (_, s) {
                           final busy = s is AuthBusy;
                           final m = s is MfaRequired ||
@@ -438,7 +439,7 @@ class _LoginState extends State<LoginPage> {
                                       style: TextStyle(fontSize: 16))),
                             const SizedBox(height: 16),
                           ]);
-                        }))))));
+                        })))))));
   }
 }
 
@@ -555,8 +556,15 @@ class DoctorShell extends StatefulWidget {
     shell.openSchedule();
   }
 
-  static void switchTab(BuildContext context, int index) {
-    context.findAncestorStateOfType<_ShellState>()?.selectTab(index);
+  /// The tabs, in the order of the bottom bar.
+  static const home = 0, appointments = 1, chats = 2, history = 3, more = 4;
+
+  /// Shows one of the tabs, from a tab or from a page on top of them.
+  static void switchTab(int index) {
+    final shell = _ShellState.current;
+    if (shell == null) return;
+    Navigator.of(shell.context).popUntil((route) => route.isFirst);
+    shell.selectTab(index);
   }
 
   @override
@@ -569,14 +577,14 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
   bool _schedule = false;
 
   /// The tab the schedule was opened from, for its back arrow.
-  int _scheduleFrom = 1;
+  int _scheduleFrom = DoctorShell.appointments;
 
   /// What the History tab last showed; gone with the shell at sign-out.
   final _history = <AppointmentDto>[];
 
   void openSchedule() => setState(() {
         if (!_schedule) _scheduleFrom = tab;
-        tab = 1;
+        tab = DoctorShell.appointments;
         _schedule = true;
         ClientErrorReporter.current?.screen = 'Schedule';
       });
@@ -585,7 +593,7 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
   Set<String> _knownNotificationIds = {};
   PushNotificationService? _pushService;
 
-  /// The number on Home, asked at the start and with every new notice: a new
+  /// The number on Chats, asked at the start and with every new notice: a new
   /// message makes one.
   late final UnreadChats _unread;
 
@@ -629,7 +637,7 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
       tab = index;
       _schedule = false;
       ClientErrorReporter.current?.screen =
-          const ['Home', 'Appointments', 'History', 'More'][index];
+          const ['Home', 'Appointments', 'Chats', 'History', 'More'][index];
     });
     if (index <= 1) _refreshDoctorData();
   }
@@ -680,7 +688,7 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
     // A weak phone keeps its memory free; there each page unpacks its own.
     if (!LightMode.on) {
       await readyArtwork(context,
-          folders: const ['assets/doctor/', 'assets/history/'],
+          folders: const ['assets/tiles/', 'assets/doctor/', 'assets/history/'],
           dark: Theme.of(context).brightness == Brightness.dark);
     }
     await home;
@@ -754,7 +762,8 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext c) {
-    final professional = c.watch<DoctorCubit>().state.profile;
+    final doctor = c.watch<DoctorCubit>().state;
+    final professional = doctor.profile;
     if (professional != null && !professional.verified) {
       return Scaffold(
           backgroundColor: c.care.screen,
@@ -767,21 +776,21 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
               onLogout: c.read<AuthCubit>().logout));
     }
     // Home and Appointments show live appointment data; both are refreshed
-    // by the shell. Chat, prescriptions, Q&A and articles are reached
-    // from More (product-owner decision, 2026-11-13).
+    // by the shell. Prescriptions, Q&A and articles are reached from More
+    // (product-owner decision, 2026-11-13); chats have their own tab, as in
+    // the Patient and Peer Navigator apps (2026-12-26).
     final pages = [
       HomePage(onOpenTab: selectTab),
       _schedule
           ? SchedulePage(
-              header: DoctorTopBar(
-                  onMenu: () => selectTab(3),
-                  onBack: () => selectTab(_scheduleFrom)))
+              header: DoctorTopBar(onBack: () => selectTab(_scheduleFrom)))
           : AppointmentsPage(
               onBack: () => selectTab(0), onOpenSchedule: openSchedule),
+      const ChatPage(),
       ConsultationHistoryTab(
           kept: _history,
           onBack: () => selectTab(0),
-          onOpenAppointments: () => selectTab(1)),
+          onOpenAppointments: () => selectTab(DoctorShell.appointments)),
       MorePage(onBack: () => selectTab(0)),
     ];
     final shell = Scaffold(
@@ -805,7 +814,11 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
         : (professional.userId?.isNotEmpty ?? false)
             ? professional.userId
             : professional.license;
-    return DoctorOnboardingGate(store: store, account: account, child: shell);
+    return DoctorOnboardingGate(
+        store: store,
+        account: account,
+        loading: professional == null && doctor.error == null,
+        child: shell);
   }
 }
 
@@ -818,14 +831,14 @@ class DoctorBottomNav extends StatelessWidget {
   final int selected;
   final ValueChanged<int> onSelected;
 
-  /// Patients' messages waiting to be read. Doctors open their chats from
-  /// Home, so Home carries the number.
+  /// Patients' messages waiting to be read, on Chats.
   final int unread;
   @override
   Widget build(BuildContext context) => PillBottomNav(
           items: [
-            PillNavItem(NavIcon.home, 'Home', unread: unread),
+            const PillNavItem(NavIcon.home, 'Home'),
             const PillNavItem(NavIcon.appointments, 'Appointments'),
+            PillNavItem(NavIcon.chats, 'Chats', unread: unread),
             const PillNavItem(NavIcon.history, 'History'),
             const PillNavItem(NavIcon.more, 'More'),
           ],
@@ -833,7 +846,7 @@ class DoctorBottomNav extends StatelessWidget {
           onSelected: onSelected,
           activeColor: context.glass.selectedText,
           activeFill: context.glass.selected,
-          inactiveColor: context.glass.secondary);
+          inactiveColor: context.glass.text);
 }
 
 /// When the Care app may ask for notification permission and register for

@@ -9,6 +9,7 @@ import '../patient/blogs/blog_detail_page.dart';
 import '../patient/blogs/blogs_repository.dart';
 import '../patient/chat/chat_models.dart';
 import '../patient/chat/chat_repository.dart';
+import '../patient/chat/consultation_chat_page.dart';
 import '../patient/chat/patient_chat_page.dart';
 import '../patient/booking/booking_repository.dart';
 import '../patient/consultation/appointment_destination.dart';
@@ -82,8 +83,23 @@ Future<void> openNotificationDestination(BuildContext context,
           case NotificationDestinationKind.chat:
             final profile = await ProfileRepository(cubit.repo.api).profile();
             if (!context.mounted || !gate.current) return;
+            final conversation = ChatConversationDto.fromJson(destination.data);
+            if (deps != null) {
+              // With the booking known, the chat shows the doctor's name and
+              // whether its time has come.
+              final booking = await BookingRepository(cubit.repo.api)
+                  .appointmentSummary(conversation.appointmentId);
+              if (!context.mounted || !gate.current) return;
+              page = ConsultationChatPage(
+                  appointment: booking,
+                  isCurrent: true,
+                  repo: BookingRepository(cubit.repo.api),
+                  familyProfilesCubit: deps.familyProfilesCubit,
+                  myUserId: deps.myUserId ?? profile.userId);
+              break;
+            }
             page = PatientChatPage(
-                conversation: ChatConversationDto.fromJson(destination.data),
+                conversation: conversation,
                 doctorDisplayName: AppLocalizations.of(context).doctorLabel,
                 repo: ChatRepository(cubit.repo.api),
                 myUserId: profile.userId);

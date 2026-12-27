@@ -18,7 +18,7 @@ pub async fn anonymize_and_deactivate<'e, E: PgExecutor<'e>>(
     anonymized_phone: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE users SET phone_number=$2, email=NULL, password_hash=NULL, \
+        "UPDATE users SET phone_number=$2, email=NULL, password_hash=NULL, date_of_birth=NULL, \
          is_active=FALSE, deleted_at=NOW(), updated_at=NOW() WHERE id=$1",
     )
     .bind(id)
@@ -26,6 +26,35 @@ pub async fn anonymize_and_deactivate<'e, E: PgExecutor<'e>>(
     .execute(executor)
     .await?;
     Ok(())
+}
+
+/// Stores the date of birth a Doctor or Peer Navigator gave at sign-up. Only
+/// `DbRole::AuthWorker` may, in the transaction that creates the account.
+/// It is deliberately not a field of [`User`], so nothing that loads an account
+/// carries it along; see [`admin_staff_date_of_birth`].
+pub async fn set_date_of_birth<'e, E: PgExecutor<'e>>(
+    executor: E,
+    id: UserId,
+    date_of_birth: chrono::NaiveDate,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET date_of_birth = $2 WHERE id = $1")
+        .bind(id)
+        .bind(date_of_birth)
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
+/// The date of birth of a Doctor or Peer Navigator, for the Admin who opened
+/// their record. The database answers nobody else.
+pub async fn admin_staff_date_of_birth<'e, E: PgExecutor<'e>>(
+    executor: E,
+    id: UserId,
+) -> Result<Option<chrono::NaiveDate>, sqlx::Error> {
+    sqlx::query_scalar("SELECT fn_admin_staff_date_of_birth($1)")
+        .bind(id)
+        .fetch_one(executor)
+        .await
 }
 
 pub async fn find_by_phone<'e, E: PgExecutor<'e>>(

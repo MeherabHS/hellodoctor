@@ -34,17 +34,17 @@ void main() {
       await enterField(tester, 'Password', _password);
       await tapText(tester, 'Sign In');
     }
-    // The first-run tour may show; its Skip can be under the closing
+    // The welcome may show; its button can be under the closing
     // keyboard for a moment, so keep trying until Home shows.
     final homeBy = DateTime.now().add(const Duration(seconds: 120));
-    final skip = find.byKey(const ValueKey('peer-onboarding-skip'));
+    final start = find.byKey(const ValueKey('peer-onboarding-finish'));
     while (find.byTooltip('Home').evaluate().isEmpty) {
       if (DateTime.now().isAfter(homeBy)) {
         dumpScreen();
         throw TestFailure('The peer Home never showed');
       }
-      if (skip.evaluate().isNotEmpty) {
-        await tester.tap(skip.first, warnIfMissed: false);
+      if (start.evaluate().isNotEmpty) {
+        await tester.tap(start.first, warnIfMissed: false);
       }
       await tester.pump(const Duration(milliseconds: 800));
     }

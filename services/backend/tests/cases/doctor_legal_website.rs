@@ -1,6 +1,7 @@
 //! Doctor sign-up documents follow the public website (migration
 //! `20261222000026_doctor_legal_website`): Doctor Terms (2.2) and the Doctor
-//! Privacy Notice (1.1) are the afyamkononi.app texts word for word, with no
+//! Privacy Notice (1.2; 1.1 until `20261227000001_staff_privacy_date_of_birth`)
+//! are the afyamkononi.app texts word for word, with no
 //! payment, platform-charge or Azure wording left; the two declarations stay
 //! as they were; earlier acceptances keep their own versions, and the
 //! migration rolls back and re-applies cleanly.
@@ -10,7 +11,7 @@ use super::*;
 const BEFORE: i64 = 20261222000025;
 
 /// Current Doctor sign-up documents as `TYPE@version`, sorted by type.
-const CURRENT_WEBSITE: &str = "DOCTOR_TERMS@2.2,PRIVACY_NOTICE@1.1,\
+const CURRENT_WEBSITE: &str = "DOCTOR_TERMS@2.2,PRIVACY_NOTICE@1.2,\
     PROFESSIONAL_VERIFICATION_DECLARATION@1.0-afyamkononi,\
     TELEMEDICINE_PRACTITIONER_POLICY@1.0-afyamkononi";
 const CURRENT_V1_0: &str = "DOCTOR_TERMS@1.0-afyamkononi,PRIVACY_NOTICE@1.0-afyamkononi,\
@@ -89,10 +90,16 @@ async fn current_doctor_documents_are_the_website_texts(pool: PgPool) {
             "DOCTOR_TERMS",
             "2.2",
             "Doctor Terms and Professional Declaration",
+            "December 8, 2026",
         ),
-        ("PRIVACY_NOTICE", "1.1", "Doctor Privacy Notice"),
+        (
+            "PRIVACY_NOTICE",
+            "1.2",
+            "Doctor Privacy Notice",
+            "December 27, 2026",
+        ),
     ];
-    for (doc_type, version, title) in expected {
+    for (doc_type, version, title, updated) in expected {
         let row: (String, String, bool, bool) = sqlx::query_as(
             "SELECT title, body, required, \
                     document_hash = encode(sha256(convert_to(body, 'UTF8')), 'hex') \
@@ -106,8 +113,7 @@ async fn current_doctor_documents_are_the_website_texts(pool: PgPool) {
         let (stored_title, body, required, hash_ok) = row;
         assert_eq!(stored_title, title, "{doc_type} title");
         assert!(required, "{doc_type} stays required at sign-up");
-        let header =
-            format!("Official Public Document · Version {version} · Updated: December 8, 2026");
+        let header = format!("Official Public Document · Version {version} · Updated: {updated}");
         assert!(body.starts_with(&header), "{doc_type} header");
         assert!(body.contains(&format!("\n{title}\n")), "{doc_type} heading");
         assert!(hash_ok, "{doc_type} hash is computed by Postgres");
@@ -191,7 +197,7 @@ async fn doctor_legal_website_rolls_back_keeping_acceptances_and_reapplies(pool:
     let kept: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM legal_documents \
          WHERE NOT is_current AND (document_type::text, version) IN \
-             (('DOCTOR_TERMS', '2.2'), ('PRIVACY_NOTICE', '1.1'))",
+             (('DOCTOR_TERMS', '2.2'), ('PRIVACY_NOTICE', '1.2'))",
     )
     .fetch_one(&pool)
     .await
@@ -216,7 +222,7 @@ async fn doctor_legal_website_rollback_removes_versions_nobody_accepted(pool: Pg
     let left: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM legal_documents \
          WHERE (document_type::text, version) IN \
-             (('DOCTOR_TERMS', '2.2'), ('PRIVACY_NOTICE', '1.1'))",
+             (('DOCTOR_TERMS', '2.2'), ('PRIVACY_NOTICE', '1.2'))",
     )
     .fetch_one(&pool)
     .await

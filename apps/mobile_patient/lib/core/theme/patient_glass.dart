@@ -22,6 +22,8 @@ class PatientGlass extends ThemeExtension<PatientGlass> {
     required this.nav,
     required this.navLine,
     required this.navText,
+    required this.frost,
+    required this.frostLine,
     required this.iconFrom,
     required this.iconTo,
     required this.shadow,
@@ -42,8 +44,16 @@ class PatientGlass extends ThemeExtension<PatientGlass> {
   /// The active tab and selected pills: a tint, its line, its text.
   final Color selected, selectedLine, selectedText;
 
-  /// The bottom bar's glass, its line and its inactive icons and labels.
+  /// The bottom bar's glass, its line, and the labels of tabs not chosen.
   final Color nav, navLine, navText;
+
+  /// The bottom bar where the blurred page shows through it: a breath of mint,
+  /// so that it keeps its shape on a white card, and its bright rim.
+  final Color frost, frostLine;
+
+  /// The chosen tab on that glass: [tint] on a denser pane, so that its name
+  /// reads whatever slides behind it.
+  Color pill(Color tint) => Color.alphaBlend(tint, page.withValues(alpha: .75));
 
   /// The logo's green and blue, which the chosen tab's icon flows between.
   final Color iconFrom, iconTo;
@@ -51,13 +61,14 @@ class PatientGlass extends ThemeExtension<PatientGlass> {
   /// The soft lift under glass (outside the card only).
   final Color shadow;
 
-  /// The bottom bar over [page]: its glass made solid. Weak phones show it as
-  /// it is; others see the blurred page through it.
+  /// The bottom bar over [page], made solid, for phones without the blur.
   Color bar(Color page) => Color.alphaBlend(nav, page);
 
   static const light = PatientGlass(
     page: Color(0xFFE9F1ED),
-    ring: Color(0x21009A73),
+    // Half as strong as before: it stays behind the page (product owner,
+    // 2026-12-26).
+    ring: Color(0x10009A73),
     card: Color(0x75FFFFFF),
     cardHighlight: Color(0x99FFFFFF),
     cardLine: Color(0x24009A73),
@@ -68,6 +79,8 @@ class PatientGlass extends ThemeExtension<PatientGlass> {
     nav: Color(0x8CFFFFFF),
     navLine: Color(0x26009A73),
     navText: Color(0xFF3C505F),
+    frost: Color(0x70D8F1E6),
+    frostLine: Color(0xCCFFFFFF),
     iconFrom: Color(0xFF0B8F67),
     iconTo: Color(0xFF1B6C90),
     shadow: Color(0x170F3D2E),
@@ -87,6 +100,8 @@ class PatientGlass extends ThemeExtension<PatientGlass> {
     Color? nav,
     Color? navLine,
     Color? navText,
+    Color? frost,
+    Color? frostLine,
     Color? iconFrom,
     Color? iconTo,
     Color? shadow,
@@ -104,6 +119,8 @@ class PatientGlass extends ThemeExtension<PatientGlass> {
         nav: nav ?? this.nav,
         navLine: navLine ?? this.navLine,
         navText: navText ?? this.navText,
+        frost: frost ?? this.frost,
+        frostLine: frostLine ?? this.frostLine,
         iconFrom: iconFrom ?? this.iconFrom,
         iconTo: iconTo ?? this.iconTo,
         shadow: shadow ?? this.shadow,
@@ -126,6 +143,8 @@ class PatientGlass extends ThemeExtension<PatientGlass> {
       nav: c(nav, other.nav),
       navLine: c(navLine, other.navLine),
       navText: c(navText, other.navText),
+      frost: c(frost, other.frost),
+      frostLine: c(frostLine, other.frostLine),
       iconFrom: c(iconFrom, other.iconFrom),
       iconTo: c(iconTo, other.iconTo),
       shadow: c(shadow, other.shadow),

@@ -11,6 +11,7 @@ import 'package:hellodoctor_mobile/features/doctor/doctor_cubit.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_models.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_repository.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_pages.dart';
+import 'package:hellodoctor_mobile/features/home/home_pages.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_cubit.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_repository.dart';
 
@@ -231,6 +232,52 @@ void main() {
     expect(find.text('server'), findsOneWidget);
     expect(find.text('Server patient'), findsOneWidget);
   });
+
+  // These pages never say when they were updated. The line kept free for that
+  // came and went with every refresh, and the page moved (2026-12-26).
+  for (final (name, page, below) in [
+    ('Home', HomePage(onOpenTab: (_) {}), 'Quick Actions'),
+    (
+      'My Appointments',
+      AppointmentsPage(onBack: () {}, onOpenSchedule: () {}),
+      'Server patient'
+    ),
+    ('the schedule', const SchedulePage(), 'Select Date'),
+  ]) {
+    testWidgets('$name stays where it is during a refresh', (tester) async {
+      tester.view.physicalSize = const Size(1080, 4800);
+      tester.view.devicePixelRatio = 2.6;
+      addTearDown(tester.view.reset);
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+      final appointment = AppointmentDto.fromJson({
+        'id': 'a',
+        'patient_id': 'p',
+        'patient_display_name': 'Server patient',
+        'status': 'CONFIRMED',
+        'start_time': DateTime.now()
+            .toUtc()
+            .add(const Duration(minutes: 5))
+            .toIso8601String(),
+      });
+      await tester.pumpWidget(
+          harness(page, DoctorState(queue: [appointment], duty: true)));
+      Future<double> top() async {
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        return tester.getTopLeft(find.text(below).first).dy;
+      }
+
+      final cubit = tester.element(find.byWidget(page)).read<DoctorCubit>();
+      cubit.emit(cubit.state.copyWith(refreshing: false));
+      final still = await top();
+      cubit.emit(cubit.state.copyWith(refreshing: true));
+      expect(await top(), still);
+      cubit.emit(cubit.state
+          .copyWith(refreshing: false, lastUpdatedAt: DateTime.now().toUtc()));
+      expect(await top(), still);
+    });
+  }
 
   testWidgets('queue action toolbar stays on one line at common Android widths',
       (tester) async {

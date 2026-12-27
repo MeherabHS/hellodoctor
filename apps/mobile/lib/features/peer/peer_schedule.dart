@@ -161,8 +161,10 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
         Appear(index: 1, child: _dateHeader()),
         _weekStrip(),
         PeerLoader<(List<PeerSlot>, List<PeerInboxItem>)>(
-            // One day's slots never show under another day.
-            key: ValueKey(day),
+            // One day's slots never show under another day. Not the bare date:
+            // on a Sunday that is the week strip's key too, and the page then
+            // jumped to its top at every tap.
+            key: ValueKey('slots-$day'),
             future: _load,
             keepShown: true,
             last: _saved,
@@ -285,7 +287,8 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
 
     // Another week comes in as new; picking a day in it only moves the fill.
     return Appear(
-        key: ValueKey(week.first),
+        key: ValueKey('week-${week.first}'),
+        always: true,
         index: 1,
         child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -301,6 +304,10 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
   // -------------------------------------------------------------------------
   // Create Slots
   // -------------------------------------------------------------------------
+
+  Widget _time(int minutes) => Text(_clock(minutes),
+      style: TextStyle(
+          fontSize: 16, fontWeight: FontWeight.w800, color: context.care.navy));
 
   Widget _timeCard(String label, int value, List<int> options,
           ValueChanged<int> onChanged, String key) =>
@@ -330,15 +337,18 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                           isDense: true,
                           menuMaxHeight: 320,
                           underline: const SizedBox(),
+                          // Closed, only the chosen time is laid out.
+                          // All of them (up to 230 on this page) took two
+                          // thirds of the time the page needs to open.
+                          selectedItemBuilder: (_) => [
+                                for (final o in options)
+                                  o == value
+                                      ? _time(o)
+                                      : const SizedBox.shrink(),
+                              ],
                           items: [
                             for (final o in options)
-                              DropdownMenuItem(
-                                  value: o,
-                                  child: Text(_clock(o),
-                                      style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w800,
-                                          color: context.care.navy))),
+                              DropdownMenuItem(value: o, child: _time(o)),
                           ],
                           onChanged: (v) {
                             if (v != null) onChanged(v);

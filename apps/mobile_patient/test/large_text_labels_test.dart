@@ -109,23 +109,29 @@ void main() {
         l.moduleReminders,
         l.moduleHealthRecords,
       ];
+      // As the grid on Home: every tile a third of the width less the gaps.
+      const width = (353 - 2 * PatientTokens.cardGap) / 3;
+      final height = AfyaServiceTile.restFor(context, labels, width) +
+          AfyaServiceTile.minIcon;
       return Column(children: [
         for (var row = 0; row < 2; row++)
           Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: IntrinsicHeight(
+            padding: const EdgeInsets.only(bottom: PatientTokens.cardGap),
+            child: SizedBox(
+              height: height,
               child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     for (var col = 0; col < 3; col++) ...[
-                      if (col > 0) const SizedBox(width: 10),
-                      Expanded(
+                      if (col > 0) const SizedBox(width: PatientTokens.cardGap),
+                      SizedBox(
+                          width: width,
                           child: AfyaServiceTile(
-                              icon: Icons.favorite_outline,
-                              color: PatientTokens.primary,
-                              background: PatientTokens.tileGreenBg,
+                              art: 'more',
+                              tint: PatientTokens.tileGreenBg,
                               label: labels[row * 3 + col],
-                              labelWidth: (353 - 20) / 3 - 8,
+                              width: width,
+                              iconSize: AfyaServiceTile.minIcon,
                               onTap: () {})),
                     ],
                   ]),

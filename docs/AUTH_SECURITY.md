@@ -72,13 +72,37 @@ sequenceDiagram
 
 ### 2.2 Auth Sessions & Refresh Tokens
 - **Type:** Opaque 64-byte cryptographically secure random hex string.
-- **Lifespan:** 7 days.
+- **Lifespan:** 7 days in the phone apps; 6 hours for website sessions (every Admin, and doctors on Doctor Web), counted from the sign-in. Renewing keeps the end, so nothing stretches it.
 - **Session Table:** Refresh tokens are bound to a session record in the database, establishing a "token family" concept.
 - **Storage:** Only the cryptographic hash of the refresh token is stored in the database, never plaintext.
 - **Rotation & Reuse Detection:**
   - Refresh tokens are strictly single-use.
   - Under a family lock, consume the old row and insert a valid successor in the same transaction. Preserve consumed token hashes to detect replay; successor insertion failure rolls back consumption.
   - **Security Rule:** If a previously used (rotated) refresh token is presented, this triggers reuse detection. The system will immediately revoke the entire token family, terminating all active sessions for that device and forcing a re-authentication.
+
+#### How the mobile apps open (2026-12-26)
+
+Both apps used to stay on the logo until the server had renewed the session. They now open on the session kept on the phone and renew it at the same moment, behind the page.
+
+- **When:** only with a readable access token and a sign-in on this phone less than 7 days ago (`signed_in_at`, written with the tokens). A clock set before the sign-in, or no known sign-in time, means asking first, as before.
+- **Nothing is sent with a run-out token:** requests wait for the renewal, 8 seconds at most, and the server checks every one of them as always.
+- **A refusal ends it:** when the server rejects the renewal (4xx, except 408 and 429) the app signs out and wipes what it kept. No answer, a timeout or a 5xx keeps the session. An answer that belongs to an earlier session is ignored.
+- **What remains:** a session ended elsewhere shows the saved Home until the server's answer arrives. The same pages could already be seen without a connection.
+- **Peer Navigators:** the app opens with the kept profile only if it was approved; the server's answer replaces it, and a paused or refused account is closed.
+
+**Request signatures.** The phone signs one request at a time and refuses the tenth in line (`PROOF_BUSY`), which the app reported as "Unable to reach AfyaMkononi". `DeviceProofSigner` now lines the requests up. The phone's own limit is unchanged.
+
+#### How the websites keep a session (product owner, 2026-12-27)
+
+Admin Web and Doctor Web share `session-seal.ts` (server), `session-key.ts` (browser) and `open-page.ts`; a test fails when the copies differ. The rules:
+
+- **A copied cookie opens nothing.** Signing in makes a P-256 key in the browser that no script can read out (WebCrypto, not extractable, kept in IndexedDB). Every `/api` request is signed with it in `X-Session-Proof`: method, address, time and a random number. The website's server accepts a signature for one minute (five for a write, which is checked after its last byte arrived), once, and only together with the cookies that were sealed for that key. Otherwise it answers 428; the page then takes the server's clock and its newest key and signs once more, and a second 428 counts as signed out. A write that was already received is answered 409 and never repeated.
+- **A cookie holds no usable token.** Access token, refresh token, the doctor's sign-in challenge and the doctor's reset right are sealed with AES-256-GCM; the key comes from `WEB_PROXY_SECRET`, and the cookie's name and browser key are part of the seal. Changing that secret signs everybody out on the websites. Locally, without the secret, sessions last until the server restarts.
+- **The session ends with the browser.** The cookies have no lifetime of their own, so a closed browser drops them. A browser that brings back its last session brings the cookies back too, so an open page also reports every 10 seconds (`POST /api/alive`, `POST /api/auth/alive`) and that report counts for 45 seconds, 75 for a hidden tab. A visit without a fresh report ends the session here and on the backend, and starts at the sign-in page. Only opening the website checks this: a page that stays open keeps working through an outage or a sleeping laptop.
+- **Six hours at most,** checked by the website and by the backend. The last 15 minutes show a notice with the time.
+- **Signing out** deletes the browser key first and tells the other tabs, so it also works offline: the cookies are worthless at once.
+- **Files that open in their own tab** (verification documents) carry the signature in the address, good for one minute and one visit. Pictures are fetched by a signed request, because an `<img>` address cannot be signed.
+- **What remains.** Malware that controls the computer can act as the user while they are signed in, and a copy of the whole browser profile can include the key; the 6 hours limit both. A browser that restores its tabs within about a minute may still be signed in. Reloading right after an outage of 35 seconds or more, or a hidden tab that the browser unloaded to save memory, starts at the sign-in page.
 
 ### 2.3 Password Security (Physicians & Administrators)
 - **Algorithm:** Argon2id (`argon2` crate in Rust).

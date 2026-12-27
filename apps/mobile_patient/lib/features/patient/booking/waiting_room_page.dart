@@ -28,8 +28,11 @@ import 'booking_repository.dart';
 import 'join_eligibility.dart';
 import 'pre_consult_intake_modal.dart';
 import 'waiting_room_cubit.dart';
+import '../../../core/widgets/appear.dart';
 
 /// `docs/design/prototype/index.html` view-10 — "Scheduled Consultation" / Waiting Room.
+/// Video consultations only: a chat consultation opens its chat directly
+/// (product owner, 2026-12-26).
 ///
 /// Deliberately does NOT reproduce the prototype's "Attached Prescriptions &
 /// Records" gallery card: no backend endpoint lists the documents already
@@ -82,7 +85,7 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
       appointmentId: widget.appointment.id,
       initialStatus: widget.appointment.status,
       initialJoin: widget.appointment.join,
-      trackJoin: widget.appointment.modality == 'VIDEO',
+      trackJoin: true,
     );
     // Drives the countdown and, the moment the window opens, re-validates with
     // the server instead of trusting the local clock alone.
@@ -204,7 +207,6 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
   @override
   Widget build(BuildContext context) {
     final appointment = widget.appointment;
-    final isVideo = appointment.modality == 'VIDEO';
     final l10n = AppLocalizations.of(context);
     return BlocProvider.value(
       value: _cubit,
@@ -217,12 +219,12 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
             Expanded(
               child: BlocBuilder<WaitingRoomCubit, WaitingRoomState>(
                 builder: (context, state) {
-                  return ListView(
+                  return Appear(
+                      child: ListView(
                     padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
                     children: [
-                      if (isVideo &&
-                          const ['CONFIRMED', 'WAITING']
-                              .contains(state.status)) ...[
+                      if (const ['CONFIRMED', 'WAITING']
+                          .contains(state.status)) ...[
                         Row(children: [
                           const SizedBox(
                               width: 34,
@@ -252,10 +254,7 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
                         ]),
                         const SizedBox(height: 14),
                       ] else ...[
-                        Text(
-                            isVideo
-                                ? l10n.waitingRoomVideoTitle
-                                : l10n.waitingRoomChatTitle,
+                        Text(l10n.waitingRoomVideoTitle,
                             style: const TextStyle(
                                 fontSize: 19,
                                 fontWeight: FontWeight.w800,
@@ -319,24 +318,21 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
                             padding: const EdgeInsets.all(14),
                             child: Text(l10n.waitingRoomNotActive))
                       else ...[
-                        if (isVideo) ...[
-                          Text(l10n.waitingConnectionTitle,
-                              style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                  color: PatientTokens.navy)),
-                          const SizedBox(height: 10),
-                          _ConnectionTiles(
-                              permissions: _permissionResult,
-                              checking: _checkingPermissions,
-                              online:
-                                  widget.repo.connectivity?.isOffline != true,
-                              onCheck: _testPermissions),
-                          const SizedBox(height: 14),
-                        ],
+                        Text(l10n.waitingConnectionTitle,
+                            style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: PatientTokens.navy)),
+                        const SizedBox(height: 10),
+                        _ConnectionTiles(
+                            permissions: _permissionResult,
+                            checking: _checkingPermissions,
+                            online: widget.repo.connectivity?.isOffline != true,
+                            onCheck: _testPermissions),
+                        const SizedBox(height: 14),
                         // Pre-consultation documents (product owner,
                         // 2026-11-13): saved to Health Records under this
-                        // consultation, for both video and chat.
+                        // consultation.
                         AfyaInfoCard(
                             icon: Icons.upload_file_rounded,
                             title: l10n.waitingRoomUploadTitle,
@@ -374,21 +370,13 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
                               child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                        isVideo
-                                            ? l10n.waitingRoomVideoCallsYou
-                                            : l10n
-                                                .waitingRoomChatMessageAnytime,
+                                    Text(l10n.waitingRoomVideoCallsYou,
                                         style: const TextStyle(
                                             fontSize: 11.5,
                                             fontWeight: FontWeight.w800,
                                             color: Color(0xFF065F46))),
                                     const SizedBox(height: 2),
-                                    Text(
-                                        isVideo
-                                            ? l10n
-                                                .waitingRoomVideoCallsYouDetail
-                                            : l10n.waitingRoomChatWindowDetail,
+                                    Text(l10n.waitingRoomVideoCallsYouDetail,
                                         style: const TextStyle(
                                             fontSize: 10,
                                             color: Color(0xFF047857))),
@@ -397,62 +385,44 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
                           ]),
                         ),
                         const SizedBox(height: 14),
-                        if (isVideo && state.join != null)
+                        if (state.join != null)
                           _JoinGateNotice(join: state.join!, l10n: l10n),
                         SizedBox(
                           width: double.infinity,
                           child: FilledButton.icon(
-                            onPressed: isVideo
-                                ? (joinIsOpen(state.join) ? _joinCall : null)
-                                : _openChat,
+                            onPressed:
+                                joinIsOpen(state.join) ? _joinCall : null,
                             style: FilledButton.styleFrom(
                                 backgroundColor: PatientTokens.primary,
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 13)),
-                            icon: _openingChat && !isVideo
+                            icon: const Icon(Icons.videocam),
+                            label: Text(l10n.waitingRoomJoinVideoCall),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        // The follow-up chat comes with every confirmed
+                        // video consultation.
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: _openingChat ? null : _openChat,
+                            icon: _openingChat
                                 ? const SizedBox(
                                     width: 14,
                                     height: 14,
                                     child: CircularProgressIndicator(
-                                        strokeWidth: 2, color: Colors.white))
-                                : Icon(isVideo
-                                    ? Icons.videocam
-                                    : Icons.chat_bubble_outline),
-                            label: Text(isVideo
-                                ? l10n.waitingRoomJoinVideoCall
-                                : l10n.waitingRoomOpenChat),
+                                        strokeWidth: 2))
+                                : const Icon(Icons.chat_bubble_outline,
+                                    size: 16),
+                            label: Text(l10n.waitingRoomOpen24hChat),
                           ),
                         ),
-                        if (isVideo) ...[
-                          const SizedBox(height: 10),
-                          // 24-hour chat is included with every CONFIRMED
-                          // appointment regardless of modality (confirmed
-                          // directly in `process_payment_webhook`) — the
-                          // prototype shows this entry point in the Video
-                          // waiting room too, not only the Chat one.
-                          SizedBox(
-                            width: double.infinity,
-                            child: OutlinedButton.icon(
-                              onPressed: _openingChat ? null : _openChat,
-                              icon: _openingChat
-                                  ? const SizedBox(
-                                      width: 14,
-                                      height: 14,
-                                      child: CircularProgressIndicator(
-                                          strokeWidth: 2))
-                                  : const Icon(Icons.chat_bubble_outline,
-                                      size: 16),
-                              label: Text(l10n.waitingRoomOpen24hChat),
-                            ),
-                          ),
-                        ],
-                        if (isVideo) ...[
-                          const SizedBox(height: 14),
-                          AfyaInfoCard(
-                              icon: Icons.info_outline_rounded,
-                              title: l10n.waitingKeepOpenTitle,
-                              body: l10n.waitingKeepOpenBody),
-                        ],
+                        const SizedBox(height: 14),
+                        AfyaInfoCard(
+                            icon: Icons.info_outline_rounded,
+                            title: l10n.waitingKeepOpenTitle,
+                            body: l10n.waitingKeepOpenBody),
                         const SizedBox(height: 14),
                         OutlinedButton.icon(
                             onPressed: () => Navigator.of(context).maybePop(),
@@ -483,7 +453,7 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
                         ),
                       ],
                     ],
-                  );
+                  ));
                 },
               ),
             ),

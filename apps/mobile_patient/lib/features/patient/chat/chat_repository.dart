@@ -151,6 +151,7 @@ class ChatRepository {
       requireOnline();
       final raw =
           _data(await api.get('/appointments/$appointmentId/conversation'));
+      SavedContent.write(_conversationKey(appointmentId), raw);
       return ChatConversationDto.fromJson(
           Map<String, dynamic>.from(raw as Map));
     } catch (error, stack) {
@@ -159,6 +160,14 @@ class ChatRepository {
       rethrow;
     }
   }
+
+  static String _conversationKey(String appointment) =>
+      '/appointments/$appointment/conversation';
+
+  /// The chat as last loaded, so that it opens at once.
+  ChatConversationDto? savedConversation(String appointment) =>
+      SavedContent.one(
+          _conversationKey(appointment), ChatConversationDto.fromJson);
 
   static Map<String, dynamic> _pageQuery(String? profileId, int offset) => {
         'limit': 100,

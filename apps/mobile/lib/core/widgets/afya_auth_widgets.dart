@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import '../theme/care_colors.dart';
+import 'motion.dart';
 
 /// Presentation pieces for the signed-out and approval screens, measured
 /// from the Doctor reference board (panel 1 "Login & Access" and panel 12
@@ -73,7 +74,9 @@ class AfyaAuthField extends StatelessWidget {
       this.autofillHints,
       this.maxLength,
       this.textInputAction,
-      this.onSubmitted});
+      this.onSubmitted,
+      this.onTap,
+      this.semanticLabel});
   final TextEditingController controller;
   final String hint;
   final IconData? icon;
@@ -85,14 +88,25 @@ class AfyaAuthField extends StatelessWidget {
   final TextInputAction? textInputAction;
   final ValueChanged<String>? onSubmitted;
 
+  /// Makes this a field that is chosen, not typed (a date): a tap calls this
+  /// and the keyboard never opens. A screen reader hears a button named
+  /// [semanticLabel] with the chosen text.
+  final VoidCallback? onTap;
+  final String? semanticLabel;
+
   @override
   Widget build(BuildContext context) {
     OutlineInputBorder border(Color color, [double width = 1]) =>
         OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
             borderSide: BorderSide(color: color, width: width));
-    return TextField(
+    final field = TextField(
         controller: controller,
+        readOnly: onTap != null,
+        enableInteractiveSelection: onTap == null,
+        // Large letters go on to a second line; it cannot be scrolled.
+        maxLines: onTap == null ? 1 : null,
+        onTap: onTap,
         obscureText: obscure,
         keyboardType: keyboardType,
         autofillHints: autofillHints,
@@ -142,6 +156,15 @@ class AfyaAuthField extends StatelessWidget {
             border: border(context.care.fieldBorder),
             enabledBorder: border(context.care.fieldBorder),
             focusedBorder: border(context.care.primaryInk, 1.5)));
+    if (onTap == null) return field;
+    return Semantics(
+        button: true,
+        label: semanticLabel ?? hint,
+        value: controller.text,
+        hint: controller.text.isEmpty ? hint : null,
+        onTap: onTap,
+        excludeSemantics: true,
+        child: field);
   }
 }
 
@@ -270,7 +293,8 @@ class AfyaReviewStatusView extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(28, 24, 28, 24),
               child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 420),
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  child: Appear(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
                     Icon(icon,
                         size: 104, color: iconColor ?? context.care.primaryInk),
                     const SizedBox(height: 14),
@@ -357,7 +381,7 @@ class AfyaReviewStatusView extends StatelessWidget {
                           child: TextButton(
                               onPressed: onSecondary,
                               child: Text(secondaryLabel!)))
-                  ])))));
+                  ]))))));
 }
 
 /// Shell for the short signed-out forms (password reset): back bar, logo,
@@ -383,7 +407,8 @@ class AfyaAuthFormPage extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(28, 8, 28, 28),
                   child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 420),
-                      child: Column(children: [
+                      child: Appear(
+                          child: Column(children: [
                         const AfyaLogoMark(size: 62),
                         const SizedBox(height: 10),
                         Text(heading,
@@ -401,5 +426,5 @@ class AfyaAuthFormPage extends StatelessWidget {
                                 color: context.care.slate)),
                         const SizedBox(height: 22),
                         ...children
-                      ]))))));
+                      ])))))));
 }

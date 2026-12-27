@@ -11,6 +11,7 @@ import 'package:hellodoctor_mobile/core/network/api_client.dart';
 import 'package:hellodoctor_mobile/features/auth/auth_cubit.dart';
 import 'package:hellodoctor_mobile/features/auth/doctor_registration_page.dart'
     show requiredDoctorDocuments;
+import 'birth_date_picker_test.dart' show birthDateField, chooseBirthDate;
 
 class _MemoryTokenStore implements TokenStore {
   final values = <String, String>{};
@@ -136,9 +137,13 @@ const _accountHints = [
   'Full Name',
   'Email Address',
   'Phone Number',
+  _birthHint,
   'Password',
   'Confirm Password',
 ];
+
+/// Chosen in the calendar, not typed.
+const _birthHint = 'Select your date of birth';
 const _practiceHints = [
   'KMPDC Registration Number',
   'Medical Specialty',
@@ -174,6 +179,10 @@ Future<void> _fill(WidgetTester tester,
   };
   for (final hint in _accountHints) {
     if (skip.contains(hint)) continue;
+    if (hint == _birthHint) {
+      await chooseBirthDate(tester);
+      continue;
+    }
     await tester.enterText(_field(hint).first, values[hint]!);
   }
   await tester.tap(find.text('Continue'));
@@ -206,6 +215,10 @@ Future<void> _toPractice(WidgetTester tester) async {
     'Confirm Password': 'Abcdefg1!',
   };
   for (final hint in _accountHints) {
+    if (hint == _birthHint) {
+      await chooseBirthDate(tester);
+      continue;
+    }
     await tester.enterText(_field(hint).first, values[hint]!);
   }
   await tester.tap(find.text('Continue'));
@@ -273,6 +286,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Step 1 of 2'), findsOneWidget);
     expect(find.text('Dr Jane Doe'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: birthDateField, matching: find.textContaining(' 2001')),
+        findsOneWidget);
   });
 
   testWidgets('specialty is free text, not a picker', (tester) async {
@@ -361,6 +378,9 @@ void main() {
     expect(body['full_name'], 'Dr Jane Doe');
     expect(body['email'], 'jane.doe@example.com');
     expect(body['phone_number'], '+254712345678');
+    // 15 of this month, 2001: what chooseBirthDate chose.
+    expect(body['date_of_birth'],
+        '2001-${'${DateTime.now().month}'.padLeft(2, '0')}-15');
     expect(body['license_number'], 'A12345');
     expect(body['primary_specialty'], 'Adolescent HIV Care');
     expect(body['experience_years'], 7);
@@ -407,6 +427,11 @@ void main() {
     testWidgets('missing name', (tester) async {
       await expectBlocked(tester, () => _fill(tester, skip: {'Full Name'}),
           'Full name is required.');
+    });
+
+    testWidgets('no date of birth', (tester) async {
+      await expectBlocked(tester, () => _fill(tester, skip: {_birthHint}),
+          'Select your date of birth.');
     });
 
     testWidgets('passwords that do not match', (tester) async {

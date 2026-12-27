@@ -8,13 +8,19 @@ export interface DoctorHistoryItem {
   key: string;
   name: string;
   registrationNumber: string;
-  professionalVerificationStatus?: "PENDING" | "VERIFIED" | "REJECTED";
+  professionalVerificationStatus?: "PENDING" | "VERIFIED" | "REJECTED" | "REVOKED";
   phone: string;
   residence: string;
   email: string;
+  /** Only while this doctor's record is open; null = never given, undefined = not loaded. */
+  dateOfBirth?: string | null;
   avatar: string;
   bgColor: string;
   meta: string;
+  specialty?: string;
+  hospital?: string;
+  experienceYears?: number;
+  onDuty?: boolean;
   kpiVisits: string;
   kpiChats: string;
   encounters: {
