@@ -122,20 +122,13 @@ Website: https://afyamkononi.app
 
 ## Graphics
 
-**Patient screenshots** (`patient-phone-1…6.png`) are the illustrated set
-made on 2026-12-11: Kenyan illustrated scenes with the real app screens, using
-the sample people Amina and Dr. Grace, inside the phone. They were copied as
-they are from `Downloads\AfyaMkononi Play Store screenshots`. The 2026-12-10
-ChatGPT drafts of the same scenes must not be used, because their phone
-screens are invented (a different logo, star ratings, "Find Nearby Services"
-with distances, a community feed).
-
-**Everything else** is made by `tools/make_play_graphics.py` (in this folder)
-from the app's launcher artwork and font, and the sample-content captures that
-afyamkononi.app also uses (`apps/afyamkononi-website/assets/app`: fictional
-people such as Dr. Grace, Amina Wanjiru and Neema K.). To rebuild them, run
-`python docs/play-store/tools/make_play_graphics.py` from the repo root. It
-needs Pillow, and it does not touch the patient screenshots.
+**The screenshots and feature graphics** are made by `tools/store_pictures.py`
+(new set, 2026-12-27). The phones show the apps' real screens with invented
+people (Amina Wanjiru, Dr. Grace Otieno), drawn by
+`.github/workflows/website-screenshots.yml`; the characters, icons and font are
+the apps' own. How to run it is at the top of the script. **The icons** come
+from `tools/make_play_graphics.py`, whose own screenshots and feature graphics
+are the older design and are no longer used.
 
 | File | Size | Use |
 |---|---|---|
@@ -143,7 +136,7 @@ needs Pillow, and it does not touch the patient screenshots.
 | `graphics/care-icon-512.png` | 512 × 512 | Care app icon |
 | `graphics/patient-feature-1024x500.png` | 1024 × 500 | Patient feature graphic |
 | `graphics/care-feature-1024x500.png` | 1024 × 500 | Care feature graphic |
-| `graphics/patient-phone-1…6.png` | 1080 × 1920 | Patient phone screenshots: Healthcare in your hands, Find trusted doctors, Peer support that cares, Private support chat, Learn about your health, Stay on track |
+| `graphics/patient-phone-1…8.png` | 1080 × 1920 | Patient phone screenshots: Healthcare in your hands, Learn about HIV and sexual health, Ask without your name, Someone on your side, See a doctor by video or chat, Message your doctor in private, Find a clinic you can trust, Never miss what matters |
 | `graphics/care-phone-1…8-*.png` | 1080 × 1920 | Care phone screenshots: doctor home, appointments, patient details, availability, Q&A; peer navigator home, schedule, chat |
 
 Upload the screenshots in the numbered order. Play shows the first three or
@@ -154,20 +147,10 @@ Captures left out of the Care set on purpose:
 - `peer-02-requests`: shows patients aged "15–19", which contradicts the 18+
   target audience declared for the patient app.
 
-Open points on the patient set before uploading:
+Keep to this in the captions: the first Patient picture says "for young adults"
+(the listing is declared 18+), and no picture makes a "best", ranking, price or
+medical-result claim.
 
-1. **Screenshot 1, "Safe, friendly and easy support for young people".**
-   Together with the teenage-looking characters, this can make Google treat
-   the listing as aimed at children, which conflicts with the 18+ declaration
-   (Families policy). Suggested change: "for young adults".
-2. **Screenshot 4** shows "WhatsApp number coming soon" at the bottom of the
-   support chat screen, a feature that is not live. Crop it out, or recapture
-   once WhatsApp is live or removed.
-3. Screenshot 2's caption ("compare options") is more general than the screen
-   shown ("Consult a Doctor"). It is acceptable as is; "Book a video or chat
-   consultation" would match the screen better.
-
-The captures date from mid-November 2026. Before uploading, check each one
-against the release build, and recapture any screen that has changed (same
-file name, then run the script again). `docs/screenshots` is not used: those
+Before uploading, check each screen against the release build, and redraw the
+set when a screen has changed. `docs/screenshots` is not used: those
 captures show a team member's real name and photo and test data.
