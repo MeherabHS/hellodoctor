@@ -179,6 +179,9 @@ async fn change_doctor_standing(
     };
     let reason =
         crate::domain::validation::validate_admin_text_field(&payload.reason, field, 1000)?;
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation(format!("{field} is required.")));
+    }
     let mut tx = state.begin_authed(&ctx).await?;
     let doc = doctor_repo::find_by_id(&mut *tx, id)
         .await?
