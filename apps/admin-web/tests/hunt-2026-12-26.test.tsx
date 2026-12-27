@@ -84,7 +84,7 @@ test('a doctor whose verification was withdrawn is listed, not a crash',async()=
     const v=await render(<DoctorVerification queue={[]} busy={false} onDecide={async()=>true}/>);
     const all=v.root.findAllByProps({role:'tab'}).find(t=>/^All/.test(words(t as unknown as Node)))!;
     await act(async()=>all.props.onClick());
-    assert.match(text(v),/Dr\. Number 3.*Revoked/);
+    assert.match(text(v),/Dr\. Number 3.*Withdrawn/);
     await act(async()=>v.unmount());
   });
 });

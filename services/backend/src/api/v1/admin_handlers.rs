@@ -119,65 +119,124 @@ pub struct ProfessionalReviewRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RevokeDoctorRequest {
+pub struct StandingChangeRequest {
     pub reason: String,
 }
 
 /// POST /api/v1/admin/doctors/:id/revoke
 ///
 /// h22 remediation: the only code path that can ever move a VERIFIED Doctor
-/// out of VERIFIED. Mirrors verify/reject's shape and audit discipline; the
-/// DB trigger (guard_professional_verification) independently re-enforces
-/// VERIFIED->REVOKED as the only allowed transition here, so this handler
-/// cannot be used to reach any other target status even if misused.
+/// out of VERIFIED. Booked consultations stay as they are; the answer and the
+/// dossier list them as `open_bookings` so an Admin can contact the patients.
 pub async fn revoke_doctor_professional_registration(
-    State(state): State<AppState>,
+    state: State<AppState>,
     ctx: AuthContext,
     Path(id): Path<Uuid>,
-    Json(payload): Json<RevokeDoctorRequest>,
-) -> Result<impl IntoResponse, AppError> {
+    Json(payload): Json<StandingChangeRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, AppError> {
+    let to = ProfessionalVerificationStatus::Revoked;
+    change_doctor_standing(state, ctx, DoctorProfileId::from(id), payload, to).await
+}
+
+/// POST /api/v1/admin/doctors/:id/reinstate
+///
+/// Puts a withdrawn Doctor back (product owner, 2026-12-27). They stay off
+/// duty until they turn it on themselves.
+pub async fn reinstate_doctor_professional_registration(
+    state: State<AppState>,
+    ctx: AuthContext,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<StandingChangeRequest>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, AppError> {
+    let to = ProfessionalVerificationStatus::Verified;
+    change_doctor_standing(state, ctx, DoctorProfileId::from(id), payload, to).await
+}
+
+/// VERIFIED -> REVOKED and back: password, required reason, the decision, the
+/// Doctor's notification and the audit entry, in one transaction. The DB
+/// trigger (guard_professional_verification) independently re-enforces these
+/// two transitions, so no other target status can be reached from here.
+async fn change_doctor_standing(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    id: DoctorProfileId,
+    payload: StandingChangeRequest,
+    to: ProfessionalVerificationStatus,
+) -> Result<Json<ApiResponse<serde_json::Value>>, AppError> {
     abac::authorize(&ctx, Action::ManageProfessionalVerification)?;
     crate::services::admin_step_up::require(&state, &ctx).await?;
-    let id = DoctorProfileId::from(id);
-    let reason = crate::domain::validation::validate_admin_text_field(
-        &payload.reason,
-        "Revocation reason",
-        1000,
-    )?;
+    let revoking = to == ProfessionalVerificationStatus::Revoked;
+    let (field, wrong_state) = if revoking {
+        (
+            "Revocation reason",
+            "Only a currently verified Doctor can be revoked.",
+        )
+    } else {
+        (
+            "Reinstatement reason",
+            "Only a Doctor whose verification was revoked can be reinstated.",
+        )
+    };
+    let reason =
+        crate::domain::validation::validate_admin_text_field(&payload.reason, field, 1000)?;
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation(format!("{field} is required.")));
+    }
     let mut tx = state.begin_authed(&ctx).await?;
     let doc = doctor_repo::find_by_id(&mut *tx, id)
         .await?
         .ok_or_else(|| AppError::NotFound("Doctor profile not found.".into()))?;
-    if !doctor_repo::revoke_professional_registration(&mut *tx, id, ctx.user_id, &reason).await? {
-        return Err(AppError::Conflict(
-            "Only a currently verified Doctor can be revoked.".into(),
-        ));
+    let changed = if revoking {
+        doctor_repo::revoke_professional_registration(&mut *tx, id, ctx.user_id, &reason).await?
+    } else {
+        doctor_repo::reinstate_professional_registration(&mut *tx, id, ctx.user_id, &reason).await?
+    };
+    if !changed {
+        return Err(AppError::Conflict(wrong_state.into()));
     }
-    crate::services::NotificationService::notify_professional_verification_revoked(
-        &mut tx,
-        doc.user_id,
-        id.into_inner(),
-    )
-    .await?;
+    let decision_id = Uuid::new_v4();
+    let profile_id = id.into_inner();
+    let action = if revoking {
+        crate::services::NotificationService::notify_professional_verification_revoked(
+            &mut tx,
+            doc.user_id,
+            profile_id,
+            decision_id,
+        )
+        .await?;
+        "DOCTOR_PROFESSIONAL_REVOKE"
+    } else {
+        crate::services::NotificationService::notify_professional_verification_restored(
+            &mut tx,
+            doc.user_id,
+            profile_id,
+            decision_id,
+        )
+        .await?;
+        "DOCTOR_PROFESSIONAL_REINSTATE"
+    };
+    let open_bookings =
+        doctor_repo::list_open_bookings(&mut *tx, id, state.config.agora_token_window_after_mins)
+            .await?;
     AuditService::log_in_tx(
         &mut *tx,
         AuditLogEntry::new(
             Some(ctx.user_id),
             ctx.role,
-            "DOCTOR_PROFESSIONAL_REVOKE",
+            action,
             "DOCTOR_PROFILE",
-            Some(id.into_inner()),
+            Some(profile_id),
             "SUCCESS",
         )
         .with_reason(Some(reason))
         .with_before(serde_json::json!({"professional_verification_status": doc.professional_verification_status}))
-        .with_after(serde_json::json!({"professional_verification_status": ProfessionalVerificationStatus::Revoked})),
+        .with_after(serde_json::json!({"professional_verification_status": to})),
     )
     .await?;
     tx.commit().await?;
     Ok(Json(ApiResponse {
         success: true,
-        data: serde_json::json!({"doctor_id": id, "professional_verification_status": ProfessionalVerificationStatus::Revoked, "is_verified": false}),
+        data: serde_json::json!({"doctor_id": id, "professional_verification_status": to, "is_verified": !revoking, "open_bookings": open_bookings}),
     }))
 }
 
@@ -866,6 +925,10 @@ pub async fn get_doctor_dossier(
         }));
     }
 
+    let open_bookings =
+        doctor_repo::list_open_bookings(&mut *tx, id, state.config.agora_token_window_after_mins)
+            .await?;
+
     tx.commit().await?;
 
     Ok(Json(ApiResponse {
@@ -887,6 +950,7 @@ pub async fn get_doctor_dossier(
             "is_verified": doc.is_professionally_verified(),
             "professional_verification_status": doc.professional_verification_status,
             "encounters": doctor_appts,
+            "open_bookings": open_bookings,
             "disciplinary_warnings": []
         }),
     }))

@@ -78,6 +78,8 @@ mod doctor_legal_website;
 mod doctor_queue_nairobi_day;
 #[path = "cases/doctor_web_redesign.rs"]
 mod doctor_web_redesign;
+#[path = "cases/doctor_withdrawal.rs"]
+mod doctor_withdrawal;
 #[path = "cases/email_outbox_delivery.rs"]
 mod email_outbox_delivery;
 #[path = "cases/engagement_and_holiday_notifications.rs"]

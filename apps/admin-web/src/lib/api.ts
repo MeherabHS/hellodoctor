@@ -80,6 +80,19 @@ export interface DoctorDossier {
   disciplinary_warnings: string[];
   /** "YYYY-MM-DD"; null when never given. An older server leaves it out. Never in a list. */
   date_of_birth?: string | null;
+  /** Booked consultations still ahead, soonest first. An older server leaves it out. */
+  open_bookings?: OpenBooking[];
+}
+
+export interface OpenBooking {
+  appointment_id: string;
+  appointment_number: string;
+  patient_id: string;
+  patient_name: string;
+  modality: string;
+  status: string;
+  start_time: string;
+  end_time: string;
 }
 
 export interface CommandTelemetry {
@@ -506,6 +519,11 @@ export async function rejectDoctorProfessionalRegistration(id: string, note?: st
     method: "POST",
     body: JSON.stringify({ note: note || "Rejected by medical administrator" }),
   });
+}
+
+/** Withdraws a verified doctor ("revoke") or puts a withdrawn one back. The reason is required. */
+export async function changeDoctorStanding(id: string, action: 'revoke' | 'reinstate', reason: string): Promise<{ professional_verification_status: AdminDoctor['professional_verification_status'] }> {
+  return request(`/admin/doctors/${id}/${action}`, { method: "POST", body: JSON.stringify({ reason }) });
 }
 
 export async function getComplianceAlerts(): Promise<ComplianceAlert[]> {

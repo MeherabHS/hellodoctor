@@ -820,6 +820,10 @@ fn protected_routes() -> Router<AppState> {
             axum::routing::post(admin_handlers::revoke_doctor_professional_registration),
         )
         .route(
+            "/admin/doctors/:id/reinstate",
+            axum::routing::post(admin_handlers::reinstate_doctor_professional_registration),
+        )
+        .route(
             "/admin/compliance/alerts",
             get(admin_handlers::get_compliance_alerts),
         )

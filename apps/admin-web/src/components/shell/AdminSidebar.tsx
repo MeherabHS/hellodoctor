@@ -1,9 +1,9 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 'use client';
-import {useState} from 'react';
+import {useEffect, useRef, useState, type ReactNode} from 'react';
 import type {LucideIcon} from 'lucide-react';
-import {ChevronDown, FileText, LayoutDashboard, Megaphone, ShieldCheck, UserCog, Users} from 'lucide-react';
+import {ChevronDown, FileText, LayoutDashboard, Megaphone, ShieldCheck, UserCog, Users, X} from 'lucide-react';
 import {tr, useT, type MessageKey} from '@/lib/i18n';
 
 /** Every page the Admin shell can show. Ids are unchanged from the old shell. */
@@ -97,20 +97,52 @@ export function AdminSidebar({
   onNavigate,
   badges,
   groupBadges,
+  menuOpen = false,
+  onCloseMenu,
+  footer,
 }: {
   active: AdminPageId;
   onNavigate: (page: AdminPageId) => void;
   badges?: Partial<Record<AdminPageId, NavBadge>>;
   groupBadges?: Partial<Record<string, NavBadge>>;
+  /** On a phone the sidebar is a menu over the page; it does nothing on a wide screen. */
+  menuOpen?: boolean;
+  onCloseMenu?: () => void;
+  /** Shown at the end of the phone menu only. */
+  footer?: ReactNode;
 }) {
   const {t} = useT();
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const close = useRef(onCloseMenu);
+  useEffect(() => { close.current = onCloseMenu; });
+  // While the menu is open the page behind it cannot be reached; closing gives the focus back.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const before = document.activeElement as HTMLElement | null;
+    const page = document.getElementById('adminMain');
+    const wide = window.matchMedia('(min-width: 901px)');
+    const shut = () => close.current?.();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') shut(); };
+    page?.setAttribute('inert', '');
+    closeButton.current?.focus();
+    document.addEventListener('keydown', onKey);
+    wide.addEventListener('change', shut);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      wide.removeEventListener('change', shut);
+      page?.removeAttribute('inert');
+      before?.focus();
+    };
+  }, [menuOpen]);
   const activeGroup = groupOf(active);
   // The active page's group is always open; others open on demand.
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const isOpen = (key: string) => key === activeGroup || open[key] === true;
 
   return (
-    <aside className="admin-sidebar" aria-label={t('common.adminNavigation')}>
+    <>
+    {menuOpen && <div className="admin-menu-backdrop" onClick={onCloseMenu} />}
+    <aside id="adminMenu" className={`admin-sidebar ${menuOpen ? 'open' : ''}`} aria-label={t('common.adminNavigation')}>
       <div className="admin-sidebar-header">
         {/* eslint-disable-next-line @next/next/no-img-element -- static same-origin asset */}
         <img src="/brand/afya_logo_white.png" alt="" />
@@ -118,6 +150,7 @@ export function AdminSidebar({
           <span className="admin-brand-name">AfyaMkononi</span>
           <span className="admin-brand-role">{t('common.admin')}</span>
         </div>
+        <button ref={closeButton} type="button" className="admin-menu-close" aria-label={t('common.closeMenu')} onClick={onCloseMenu}><X size={20} aria-hidden /></button>
       </div>
 
       <nav className="admin-sidebar-nav">
@@ -181,6 +214,8 @@ export function AdminSidebar({
           );
         })}
       </nav>
+      {footer && <div className="admin-menu-footer">{footer}</div>}
     </aside>
+    </>
   );
 }

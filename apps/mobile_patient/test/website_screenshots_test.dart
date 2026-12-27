@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile_patient/app.dart';
 import 'package:hellodoctor_mobile_patient/core/cache/patient_cache_store.dart';
@@ -33,6 +34,7 @@ import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profi
 import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_repository.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/profile/profile_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/profile/profile_repository.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/reminders/reminder_models.dart';
 import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -79,6 +81,37 @@ const _profile = {
   'gender': 'FEMALE',
 };
 
+/// Everyday reminders that say nothing about anyone's health.
+List<Reminder> _reminders() {
+  DateTime at(int days, int hour, [int minute = 0]) {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day + days, hour, minute);
+  }
+
+  return [
+    Reminder(
+        id: 'r1',
+        category: ReminderCategory.medication,
+        title: 'Take my medicine',
+        note: 'With a glass of water',
+        at: at(-20, 20),
+        repeat: ReminderRepeat.daily),
+    Reminder(
+        id: 'r2',
+        category: ReminderCategory.appointment,
+        title: 'Video call with Dr. Grace',
+        at: at(1, 10, 30),
+        repeat: ReminderRepeat.once),
+    Reminder(
+        id: 'r3',
+        category: ReminderCategory.testing,
+        title: 'Health check-up',
+        note: 'Youth clinic, Kilimani',
+        at: at(4, 9),
+        repeat: ReminderRepeat.monthly),
+  ];
+}
+
 /// One finished visit and nothing due, so Home shows its nine modules
 /// without a "next step" card.
 Map<String, Object?> _pastVisit() => {
@@ -95,6 +128,170 @@ Map<String, Object?> _pastVisit() => {
       'chat_locked': true,
     };
 
+/// A time in Kenya, [days] from today.
+String _kenya(int days, int hour, [int minute = 0]) {
+  final now = DateTime.now().toUtc().add(const Duration(hours: 3));
+  return DateTime.utc(now.year, now.month, now.day + days, hour - 3, minute)
+      .toIso8601String();
+}
+
+Map<String, Object?> _doctor(String id, String name, String specialty,
+        int years, String hospital, String number) =>
+    {
+      'id': id,
+      'full_name': name,
+      'license_number': number,
+      'license_authority': 'KMPDC',
+      'license_country': 'KE',
+      'primary_specialty': specialty,
+      'experience_years': years,
+      'current_hospital': hospital,
+      'qualifications': const ['MBChB'],
+      'is_on_duty': true,
+    };
+
+Map<String, Object?> _facility(
+        String id, String name, String county, String place, String closes) =>
+    {
+      'id': id,
+      'name': name,
+      'description': 'Youth-friendly testing, PrEP and treatment.',
+      'county': county,
+      'location_text': place,
+      'contact_phone': '+254700000000',
+      // Only the enlarged one: the page also writes the link out.
+      if (id.endsWith('1')) 'google_maps_url': 'https://maps.app.goo.gl/sample',
+      'services': const [
+        {'code': 'TESTING', 'name_en': 'Testing', 'icon_key': 'testing'},
+        {'code': 'PREP', 'name_en': 'PrEP', 'icon_key': 'prep'},
+        {'code': 'ART', 'name_en': 'ART (Treatment)', 'icon_key': 'art'},
+      ],
+      'youth_friendly': true,
+      'opening_hours': const {},
+      'status': {
+        'state': 'OPEN',
+        'today': 'MON',
+        'next_change_at': '2099-01-01T14:00:00Z',
+        'next_change_local_time': closes,
+        'next_change_day_offset': 0,
+        'next_change_weekday': 'MON',
+      },
+      'image_url': '/facilities/$id/image',
+    };
+
+Map<String, Object?> _openChat() => {
+      'id': 'chat-visit',
+      'appointment_number': 'AFY-104',
+      'doctor_id': 'doctor-1',
+      'doctor_display_name': 'Grace Otieno',
+      'primary_specialty': 'General Practice',
+      'modality': 'CHAT',
+      'status': 'CONFIRMED',
+      'start_time': _at(const Duration(minutes: -5)),
+      'end_time': _at(const Duration(minutes: 5)),
+      'join': {
+        'eligible': false,
+        'reason': 'NOT_VIDEO',
+        'join_open_at': _at(const Duration(minutes: -20)),
+        'join_close_at': _at(const Duration(hours: 1)),
+        'server_time': _at(Duration.zero),
+      },
+    };
+
+/// Further answers, for the store pictures only: the pictures of the website
+/// stay as they are.
+Map<String, Object> _storeAnswers() => {
+      '/doctors': [
+        _doctor('doctor-1', 'Grace Otieno', 'General Practice', 9,
+            'Jacaranda Clinic', 'A12345'),
+        _doctor('doctor-2', 'Brian Kiptoo', 'Sexual & Reproductive Health', 7,
+            'Lakeview Hospital', 'A12346'),
+        _doctor('doctor-3', 'Halima Yusuf', 'Internal Medicine', 12,
+            'Coast Health Centre', 'A12347'),
+        _doctor('doctor-4', 'Peter Mwangi', 'Family Medicine', 6,
+            'Acacia Medical Centre', 'A12348'),
+      ],
+      '/doctors/doctor-1/slots': [
+        for (final day in const [1, 2, 3, 4])
+          for (final (h, m) in const [
+            (9, 0),
+            (9, 10),
+            (9, 20),
+            (10, 30),
+            (10, 40),
+            (11, 0),
+            (14, 0),
+            (14, 10),
+          ])
+            {
+              'id': 'slot-$day-$h-$m',
+              'doctor_id': 'doctor-1',
+              'start_time': _kenya(day, h, m),
+              'end_time': _kenya(day, h, m + 10),
+            }
+      ],
+      '/peers': [
+        for (final (i, (name, county, bio, hour)) in const [
+          ('Wanjiku M.', 'Nairobi', 'I listen first. No judgement.', 11),
+          ('Otieno K.', 'Kisumu', 'Ask me about testing and PrEP.', 14),
+          ('Amani S.', 'Mombasa', 'Here for the everyday questions.', 15),
+          ('Chebet R.', 'Nakuru', 'Let us talk it through together.', 16),
+          ('Baraka N.', 'Kisii', 'I have time for you.', 17),
+          ('Zawadi T.', 'Mombasa', 'Every question is welcome.', 18),
+        ].indexed)
+          {
+            'id': 'peer-$i',
+            'full_name': name,
+            'county': county,
+            'bio': bio,
+            'next_available': _kenya(1, hour),
+          }
+      ],
+      '/facilities': [
+        _facility('00000000-0000-4000-8000-000000000001',
+            'Jacaranda Youth Clinic', 'Nairobi', 'Kilimani', '17:00'),
+        _facility('00000000-0000-4000-8000-000000000002',
+            'Lakeview Health Centre', 'Kisumu', 'Milimani', '18:00'),
+        _facility('00000000-0000-4000-8000-000000000003',
+            'Acacia Wellness Centre', 'Nakuru', 'Town centre', '17:00'),
+      ],
+      '/patients/me/appointments': [_openChat()],
+      '/appointments/chat-visit': _openChat(),
+      '/appointments/chat-visit/conversation': {
+        'id': 'chat-1',
+        'appointment_id': 'chat-visit',
+        'is_locked': false,
+        'expires_at': _at(const Duration(hours: 6)),
+      },
+      '/chat/chat-1/messages': [
+        for (final (i, (mine, text)) in const [
+          (false, 'Hello Amina, this is Dr. Grace. How can I help you today?'),
+          (true, 'Hi doctor! I would like to start PrEP. How does it work?'),
+          (
+            false,
+            'Good question. PrEP is medicine that helps protect you from HIV. '
+                'You take a test first.'
+          ),
+          (true, 'Where can I do the test?'),
+          (
+            false,
+            'At any clinic in the Facilities list. I will explain the next '
+                'steps here.'
+          ),
+          (true, 'Asante sana!'),
+        ].indexed)
+          {
+            'id': 'm$i',
+            'conversation_id': 'chat-1',
+            'sender_id': mine ? 'sample-user' : 'doctor-user',
+            'content': text,
+            'sent_at': _at(Duration(minutes: i ~/ 2 - 4)),
+          }
+      ],
+    };
+
+var _extra = const <String, Object>{};
+
 class _SampleAdapter implements HttpClientAdapter {
   @override
   Future<ResponseBody> fetch(RequestOptions options,
@@ -102,16 +299,25 @@ class _SampleAdapter implements HttpClientAdapter {
     final path = options.uri.path.replaceFirst('/api/v1', '');
     // No profile photo: the header shows initials, never a person's picture.
     if (path.endsWith('photo')) return _json(404, const {});
-    final Object body = switch (path) {
-      '/patients/me' => _profile,
-      '/patients/me/profiles' => [_profile],
-      '/patients/me/appointments' =>
-        options.uri.queryParameters['status'] == 'upcoming'
-            ? const <Object>[]
-            : [_pastVisit()],
-      '/notifications/unread-count' => const {'unread_count': 0},
-      _ => options.method == 'GET' ? const <Object>[] : const {},
-    };
+    // The clinics' photos: the app's own clinic drawing.
+    if (path.endsWith('/image')) {
+      return ResponseBody.fromBytes(
+          File('assets/tiles/facilities.webp').readAsBytesSync(), 200,
+          headers: {
+            Headers.contentTypeHeader: ['image/webp']
+          });
+    }
+    final Object body = _extra[path] ??
+        switch (path) {
+          '/patients/me' => _profile,
+          '/patients/me/profiles' => [_profile],
+          '/patients/me/appointments' =>
+            options.uri.queryParameters['status'] == 'upcoming'
+                ? const <Object>[]
+                : [_pastVisit()],
+          '/notifications/unread-count' => const {'unread_count': 0},
+          _ => options.method == 'GET' ? const <Object>[] : const {},
+        };
     return _json(200, {'success': true, 'data': body});
   }
 
@@ -271,6 +477,58 @@ void main() {
         await _shot(tester, name);
         await _back(tester);
       }
+      // For the store pictures only (docs/play-store). Added after Home, which
+      // would show the next one.
+      FlutterSecureStorage.setMockInitialValues(
+          {'reminders_sample-user': Reminder.encodeList(_reminders())});
+      await tester.tap(find.byType(AfyaServiceTile).at(4));
+      await _shot(tester, 'patient-06-reminders');
+      await _back(tester);
+      await _finish(tester);
+    });
+  }, skip: _out == null);
+
+  testWidgets('Patient app store screens', (tester) async {
+    // Without the open chat: Home would show it above the tiles.
+    _extra = _storeAnswers()..remove('/patients/me/appointments');
+    addTearDown(() => _extra = const {});
+    await _withShadows(() async {
+      await _open(tester, const Size(1080, 2400), 411, top: 28, bottom: 16);
+      await _settle(tester);
+      await tester.tap(find.byType(AfyaServiceTile).at(6));
+      await _settle(tester);
+      // The clinics' photos come through the phone's storage.
+      await tester.runAsync(() => Future.delayed(const Duration(seconds: 1)));
+      await _shot(tester, 'patient-07-facilities');
+      await _back(tester);
+      await tester.tap(find.byType(AfyaServiceTile).at(2));
+      await _settle(tester);
+      await tester.tap(find.text('Start Chat'));
+      await _shot(tester, 'patient-11-peers');
+      await _back(tester);
+      await _back(tester);
+      await tester.tap(find.byType(AfyaServiceTile).at(3));
+      await _settle(tester);
+      await tester.tap(find.text('Book a Video Consultation'));
+      await _shot(tester, 'patient-08-doctors');
+      await tester.tap(find.text('Consult').first);
+      await _settle(tester);
+      await tester.tap(find.text('Book video'));
+      await _settle(tester);
+      await tester.tap(find.text('10:30 AM'));
+      await _shot(tester, 'patient-09-booking');
+      await _finish(tester);
+    });
+  }, skip: _out == null);
+
+  testWidgets('Patient chat for the store', (tester) async {
+    _extra = _storeAnswers();
+    addTearDown(() => _extra = const {});
+    await _withShadows(() async {
+      await _open(tester, const Size(1080, 2400), 411, top: 28, bottom: 16);
+      await _settle(tester);
+      await tester.tap(find.text('Open Consultation'));
+      await _shot(tester, 'patient-10-chat');
       await _finish(tester);
     });
   }, skip: _out == null);
