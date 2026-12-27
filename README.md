@@ -40,7 +40,7 @@
 
 AfyaMkononi lets patients in Kenya book and hold chat and video consultations with KMPDC-verified
 doctors, keep their records and reminders, and reach trained peer navigators. Doctors run their
-queue, consultations, prescriptions and earnings from a mobile app or a web workstation, and
+queue, consultations and prescriptions from a mobile app or a web workstation, and
 administrators verify clinicians, publish health content and handle grievances.
 
 > AfyaMkononi is the Kenyan patient and doctor mobile application operated by Global Health
@@ -258,31 +258,30 @@ passwords.**
 
 ## Screenshots
 
-Captured from current Android builds with test accounts (no real patient data). Click an image for
+The current apps and websites (December 2026), shown with invented people and figures. Click an image for
 full size. How to add or replace captures: [`docs/screenshots/README.md`](docs/screenshots/README.md).
 
 ### Patient app
 
-| Home | HIV prevention | Find a doctor | Health Vault |
+| Home | Health education | Find a doctor | Chat with a doctor |
 |:---:|:---:|:---:|:---:|
-| <a href="docs/screenshots/patient-home.jpg"><img src="docs/screenshots/patient-home.jpg" alt="Patient Home" width="180"></a> | <a href="docs/screenshots/patient-prevention.jpg"><img src="docs/screenshots/patient-prevention.jpg" alt="HIV Prevention and Sexual Health" width="180"></a> | <a href="docs/screenshots/patient-find-doctor.jpg"><img src="docs/screenshots/patient-find-doctor.jpg" alt="Find a Doctor" width="180"></a> | <a href="docs/screenshots/patient-health-vault.jpg"><img src="docs/screenshots/patient-health-vault.jpg" alt="Health Vault" width="180"></a> |
+| <a href="docs/screenshots/patient-home.jpg"><img src="docs/screenshots/patient-home.jpg" alt="Patient Home" width="180"></a> | <a href="docs/screenshots/patient-prevention.jpg"><img src="docs/screenshots/patient-prevention.jpg" alt="HIV Prevention and Sexual Health" width="180"></a> | <a href="docs/screenshots/patient-find-doctor.jpg"><img src="docs/screenshots/patient-find-doctor.jpg" alt="Find a Doctor" width="180"></a> | <a href="docs/screenshots/patient-chat.jpg"><img src="docs/screenshots/patient-chat.jpg" alt="Chat with a doctor" width="180"></a> |
 
 ### Care app (doctors and peer navigators)
 
-| Home dashboard | Consultation schedule | Appointments | Consultation chats |
+| Doctor home | Consultation schedule | Appointments | Peer navigator home |
 |:---:|:---:|:---:|:---:|
-| <a href="docs/screenshots/care-home.jpg"><img src="docs/screenshots/care-home.jpg" alt="Care app Home dashboard" width="180"></a> | <a href="docs/screenshots/care-schedule.jpg"><img src="docs/screenshots/care-schedule.jpg" alt="Consultation schedule" width="180"></a> | <a href="docs/screenshots/care-appointments.jpg"><img src="docs/screenshots/care-appointments.jpg" alt="Appointments" width="180"></a> | <a href="docs/screenshots/care-chats.jpg"><img src="docs/screenshots/care-chats.jpg" alt="Consultation chats" width="180"></a> |
+| <a href="docs/screenshots/care-home.jpg"><img src="docs/screenshots/care-home.jpg" alt="Care app Home dashboard" width="180"></a> | <a href="docs/screenshots/care-schedule.jpg"><img src="docs/screenshots/care-schedule.jpg" alt="Consultation schedule" width="180"></a> | <a href="docs/screenshots/care-appointments.jpg"><img src="docs/screenshots/care-appointments.jpg" alt="Appointments" width="180"></a> | <a href="docs/screenshots/care-peer-home.jpg"><img src="docs/screenshots/care-peer-home.jpg" alt="Peer navigator home" width="180"></a> |
 
 ### Doctor Web and Admin Web
 
 | Doctor Web dashboard | Doctor Web chat |
 |:---:|:---:|
 | <a href="docs/screenshots/doctor-web-dashboard.jpg"><img src="docs/screenshots/doctor-web-dashboard.jpg" alt="Doctor Web dashboard" width="400"></a> | <a href="docs/screenshots/doctor-web-chat.jpg"><img src="docs/screenshots/doctor-web-chat.jpg" alt="Doctor Web patient chat" width="400"></a> |
-| **Admin overview** | **Admin doctor verification** |
-| <a href="docs/screenshots/admin-overview.jpg"><img src="docs/screenshots/admin-overview.jpg" alt="Admin real-time operations overview" width="400"></a> | <a href="docs/screenshots/admin-verification.jpg"><img src="docs/screenshots/admin-verification.jpg" alt="Admin doctor verification queue" width="400"></a> |
+| **Admin programme dashboard** | **Admin doctor verification** |
+| <a href="docs/screenshots/admin-overview.jpg"><img src="docs/screenshots/admin-overview.jpg" alt="Admin programme dashboard" width="400"></a> | <a href="docs/screenshots/admin-verification.jpg"><img src="docs/screenshots/admin-verification.jpg" alt="Admin doctor verification queue" width="400"></a> |
 
-Doctor Web captures use the labelled design-preview fixtures (sample patients, not real people);
-Admin captures come from the local development stack.
+Both websites were run locally with invented data; no real patient, doctor or programme figure is shown.
 
 ### Design references
 
