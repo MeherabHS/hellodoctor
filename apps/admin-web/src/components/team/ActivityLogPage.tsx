@@ -44,6 +44,10 @@ const ACTION_LABEL: Record<string, string> = {
   get PEER_DIRECTORY_EXPORTED(){return tr('directoryPdf.peersDownloaded')},
   get PATIENT_RECORD_EXPORTED(){return tr('directoryPdf.patientRecordDownloaded')},
   get DOCTOR_RECORD_EXPORTED(){return tr('directoryPdf.doctorRecordDownloaded')},
+  get DOCTOR_PROFESSIONAL_VERIFY(){return tr('activity.doctorVerified')},
+  get DOCTOR_PROFESSIONAL_REJECT(){return tr('activity.doctorRejected')},
+  get DOCTOR_PROFESSIONAL_REVOKE(){return tr('activity.doctorWithdrawn')},
+  get DOCTOR_PROFESSIONAL_REINSTATE(){return tr('activity.doctorReinstated')},
   get SYSTEM_ERROR_RESOLVED(){return tr('activity.incidentResolved')},
   get SYSTEM_ERROR_ACKNOWLEDGED(){return tr('activity.incidentInvestigating')},
 };

@@ -286,7 +286,9 @@ button, input, select, textarea { font-family: inherit; }
 
 .afya-stack { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .afya-two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 380px); gap: 20px; align-items: start; }
-@media (max-width: 1100px) { .afya-two-col { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .afya-two-col { grid-template-columns: minmax(0, 1fr); } }
+/* A person's record: the facts at the left, everything else beside them. */
+.afya-two-col.afya-record { grid-template-columns: minmax(260px, 320px) minmax(0, 1fr); }
 .afya-form { display: flex; flex-direction: column; gap: 6px; }
 .afya-form label, .afya-field-label { font-size: 13px; font-weight: 650; color: var(--afya-ink-2); margin-top: 8px; }
 .afya-form input:not([type=checkbox]):not([type=radio]), .afya-form select, .afya-form textarea, .afya-input {
@@ -845,3 +847,90 @@ button.admin-user-pill:focus-visible { outline: 2px solid var(--afya-green); out
 .afya-trace-rule dl { display: grid; gap: 10px; margin: 10px 0 0; }
 .afya-trace-rule dt { font-weight: 700; color: var(--afya-ink); font-size: 13px; }
 .afya-trace-rule dd { margin: 2px 0 0; color: var(--afya-ink-2); font-size: 13px; line-height: 1.5; }
+
+/* ── Phone and small tablet: the sidebar is a menu over the page ── */
+.admin-menu-button, .admin-menu-close, .admin-menu-backdrop, .admin-menu-footer { display: none; }
+@media (max-width: 900px) {
+  .admin-portal-shell { height: 100dvh; }
+  .admin-sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(300px, 84vw);
+    z-index: 9500;
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform 0.2s ease, visibility 0s linear 0.2s;
+  }
+  .admin-sidebar.open { transform: none; visibility: visible; transition: transform 0.2s ease; box-shadow: 0 0 40px rgba(1, 46, 43, 0.35); }
+  .admin-menu-backdrop { display: block; position: fixed; inset: 0; z-index: 9400; background: rgba(1, 46, 43, 0.5); }
+  .admin-menu-close { display: grid; place-items: center; width: 44px; height: 44px; margin: -6px -10px -6px auto; border: 0; border-radius: 10px; background: transparent; color: #fff; cursor: pointer; }
+  .admin-menu-close:focus-visible, .admin-sidebar .admin-nav-item:focus-visible, .admin-sidebar .admin-nav-subitem:focus-visible { outline-color: #fff; outline-offset: -2px; }
+  .admin-menu-footer { display: flex; padding: 14px 20px max(16px, env(safe-area-inset-bottom)); border-top: 1px solid rgba(255, 255, 255, 0.12); }
+  .admin-nav-item { min-height: 46px; font-size: 15px; }
+  .admin-nav-subitem { min-height: 44px; font-size: 14.5px; }
+
+  .admin-topbar { height: 60px; padding: 0 12px; gap: 8px; }
+  .admin-topbar-left { flex: 1; }
+  .admin-menu-button { display: grid; flex-shrink: 0; }
+  .admin-trail-part, .admin-topbar .afya-lang-switch { display: none; }
+  .admin-user-pill > div:last-child { display: none !important; }
+  .admin-trail .admin-page-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .admin-topbar-right { gap: 6px; }
+  .admin-user-pill { padding: 0; border: 0; }
+
+  .admin-content-area { padding: 18px 14px 56px; }
+  .admin-page-view { gap: 16px; }
+  .admin-card { padding: 16px; }
+  .afya-two-col, .afya-profile-grid { gap: 16px; }
+  .afya-two-col.afya-record { grid-template-columns: minmax(0, 1fr); }
+  .app-toast-container { right: 14px !important; width: min(360px, calc(100vw - 28px)) !important; }
+
+  .admin-modal-backdrop { height: 100dvh !important; padding: 10px !important; }
+  .admin-modal-card { max-height: calc(100dvh - 20px); border-radius: 16px; }
+  .afya-notify-panel { position: fixed; top: 66px; left: 14px; right: 14px; width: auto; max-width: 420px; margin-left: auto; }
+}
+@media (prefers-reduced-motion: reduce) { .admin-sidebar, .admin-sidebar.open { transition: none; } }
+
+/* ── Phone: a table row becomes a card, each value beside the name of its column (TableLabels) ── */
+@media (max-width: 640px) {
+  .afya-stat-grid, .admin-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .afya-stat { flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px; }
+  .afya-stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .afya-stat-icon { width: 38px; height: 38px; border-radius: 10px; }
+  .afya-stat-value { font-size: 21px; }
+
+  /* 16px keeps a phone from zooming in when a field is tapped. */
+  .admin-portal-shell input:not([type=checkbox]):not([type=radio]), .admin-portal-shell select, .admin-portal-shell textarea { font-size: 16px !important; }
+  /* A person's name keeps its own line; the buttons go below it. */
+  .afya-profile-head > div:nth-child(2) { flex: 1 1 200px !important; }
+
+  .admin-modal-cols { grid-template-columns: minmax(0, 1fr) !important; }
+  .admin-modal-foot { flex-wrap: wrap; gap: 8px; padding: 12px 14px !important; }
+  .admin-modal-foot > div { flex: 1 1 100%; flex-wrap: wrap; }
+  .admin-modal-foot button { flex: 1 1 auto; }
+
+  .afya-filter-bar > * { flex: 1 1 100% !important; min-width: 0 !important; max-width: none !important; }
+  .admin-portal-shell :not(.afya-search) > input:not([type=checkbox]):not([type=radio]), .admin-portal-shell select, .afya-search { min-height: 44px; }
+  .admin-card-header { flex-wrap: wrap; }
+  .admin-card-header > * { min-width: 0 !important; max-width: 100% !important; }
+  .admin-card-header > div:has(input, select) { flex: 1 1 100%; }
+
+  .admin-table, .admin-table tbody, .admin-table tr { display: block; }
+  .admin-table thead { display: none; }
+  .admin-table tr { padding: 12px 14px; border-bottom: 1px solid var(--afya-line); }
+  .admin-table tr:last-child { border-bottom: 0; }
+  /* The name spans every row of the grid, so all parts of the value stay together at the right. */
+  .admin-table td { display: grid; grid-template-columns: minmax(84px, 36%) minmax(0, 1fr); column-gap: 14px; justify-items: end; align-items: center; padding: 5px 0; border: 0; width: auto !important; max-width: none !important; text-align: right !important; white-space: normal !important; overflow-wrap: break-word; }
+  .admin-table td::before { content: attr(data-label); grid-row: 1 / span 12; justify-self: start; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--afya-muted); }
+  .admin-table td > * { max-width: 100% !important; white-space: normal !important; }
+  .admin-table td:first-child, .admin-table td[colspan] { display: block; justify-items: normal; text-align: left !important; }
+  .admin-table td:first-child { font-size: 14.5px; padding-bottom: 8px; overflow-wrap: anywhere; }
+  .admin-table td:first-child * { min-width: 0; white-space: normal !important; }
+  .admin-table td:first-child .afya-chip, .admin-table td:first-child .afya-avatar { flex-shrink: 0; overflow-wrap: normal; }
+  /* Several buttons stand side by side. */
+  .admin-table td:has(> button + button) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .admin-table td:has(> button + button)::before { margin-right: auto; }
+  .admin-table td:first-child::before, .admin-table td[colspan]::before { display: none; }
+  .admin-table td:empty { display: none; }
+  .admin-table tr:hover td, .admin-clickable-row:hover td { background: transparent !important; }
+}

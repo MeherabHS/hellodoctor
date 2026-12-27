@@ -67,7 +67,7 @@ export function patientsReport(rows: readonly PatientReportRow[], filters: reado
 
 const DOCTOR_STATUS: Record<string, { tone: ChipTone; key: MessageKey }> = {
   VERIFIED: { tone: 'success', key: 'ui.verified' }, PENDING: { tone: 'warn', key: 'ui.pendingReview' }, REJECTED: { tone: 'danger', key: 'ui.rejected' },
-  REVOKED: { tone: 'danger', key: 'ui.revoked' },
+  REVOKED: { tone: 'danger', key: 'withdrawal.status' },
 };
 export function doctorsReport(doctors: readonly DoctorHistoryItem[], filters: readonly ReportFilter[]): DirectoryReport {
   const status = (d: DoctorHistoryItem) => DOCTOR_STATUS[d.professionalVerificationStatus ?? ''];

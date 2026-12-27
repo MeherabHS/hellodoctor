@@ -1,0 +1,58 @@
+// Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
+
+'use client';
+import {tr} from '@/lib/i18n';
+import {useState} from 'react';
+import {Ban,RotateCcw} from 'lucide-react';
+import {changeDoctorStanding,type AdminDoctor,type OpenBooking} from '../../lib/api';
+import {blogErrorMessage} from '../../lib/blogErrors';
+import {Card,Chip} from '../ui/afya';
+import {eatDateTime} from './PeerDirectory';
+
+export type Standing='VERIFIED'|'REVOKED';
+const REASON_MAX=1000;
+
+/**
+ * Withdraws a verified doctor or puts a withdrawn one back (product owner,
+ * 2026-12-27). Booked consultations stay and nobody tells the patients, so the
+ * Admin sees who they are before deciding. `bookings` is undefined while they
+ * load and null when they could not be loaded.
+ */
+export function StandingForm({doctor,status,bookings,onOpenPatient,onCancel,onChanged}:{doctor:{id:string;name:string};status:Standing;bookings:OpenBooking[]|null|undefined;onOpenPatient?:(id:string)=>void;onCancel:()=>void;onChanged:(status:AdminDoctor['professional_verification_status'])=>void}){
+  const [reason,setReason]=useState('');const [busy,setBusy]=useState(false);const [error,setError]=useState<string|null>(null);
+  const withdrawing=status==='VERIFIED';
+  async function confirm(){
+    if(!reason.trim()){setError(tr('withdrawal.reasonNeeded'));return;}
+    setBusy(true);setError(null);
+    try{onChanged((await changeDoctorStanding(doctor.id,withdrawing?'revoke':'reinstate',reason.trim())).professional_verification_status);}
+    catch(e){setError(blogErrorMessage(e));setBusy(false);}
+  }
+  return <Card title={tr(withdrawing?'withdrawal.withdrawTitle':'withdrawal.reinstateTitle',{name:doctor.name})} subtitle={tr(withdrawing?'withdrawal.withdrawEffects':'withdrawal.reinstateEffects')}>
+    {withdrawing&&<BookedPatients bookings={bookings} onOpenPatient={onOpenPatient}/>}
+    <div className="afya-form">
+      <label htmlFor="standing-reason">{tr('withdrawal.reason')}</label>
+      <textarea id="standing-reason" rows={3} maxLength={REASON_MAX} value={reason} disabled={busy} aria-describedby="standing-hint" onChange={e=>setReason(e.target.value)}/>
+      <span id="standing-hint" className="afya-stat-note">{tr(withdrawing?'withdrawal.withdrawHint':'withdrawal.reinstateHint')}</span>
+    </div>
+    {error&&<div className="afya-login-error" role="alert" style={{marginTop:10}}>{error}</div>}
+    <div style={{display:'flex',justifyContent:'flex-end',gap:10,flexWrap:'wrap',marginTop:14}}>
+      <button type="button" className="afya-btn-secondary" disabled={busy} onClick={onCancel}>{tr('common.cancel')}</button>
+      <button type="button" className={withdrawing?'afya-btn-danger':'afya-btn-primary'} disabled={busy} onClick={()=>void confirm()}>{withdrawing?<Ban size={16} aria-hidden/>:<RotateCcw size={16} aria-hidden/>}{busy?tr('ui2.working'):tr(withdrawing?'withdrawal.withdraw':'withdrawal.reinstate')}</button>
+    </div>
+  </Card>;
+}
+
+/** The patients still waiting for this doctor, soonest first. */
+export function BookedPatients({bookings,onOpenPatient}:{bookings:OpenBooking[]|null|undefined;onOpenPatient?:(id:string)=>void}){
+  if(bookings===undefined)return <p className="afya-stat-note">{tr('ui.loading')}</p>;
+  if(bookings===null)return <div className="afya-login-error" role="alert">{tr('withdrawal.bookingsUnknown')}</div>;
+  if(!bookings.length)return <p className="afya-stat-note" style={{margin:0}}>{tr('withdrawal.bookingsNone')}</p>;
+  return <>
+    <p style={{margin:'0 0 10px',fontSize:13.5}}><strong>{bookings.length===1?tr('withdrawal.bookingsOne'):tr('withdrawal.bookingsMany',{count:bookings.length})}</strong> {tr('withdrawal.bookingsStay')}</p>
+    <ul className="afya-timeline-list">{bookings.map(b=><li key={b.appointment_id}>
+      <span className="afya-timeline-time">{eatDateTime(b.start_time)}</span>
+      <span>{onOpenPatient?<button type="button" className="afya-link-btn" onClick={()=>onOpenPatient(b.patient_id)}>{b.patient_name}</button>:b.patient_name}<span className="afya-stat-note" style={{display:'block'}}>{b.appointment_number}</span></span>
+      <Chip tone="neutral">{tr(b.modality==='VIDEO'?'withdrawal.video':'withdrawal.chat')}</Chip>
+    </li>)}</ul>
+  </>;
+}

@@ -159,7 +159,7 @@ export function PeerRecord({peer,onBack,onOpenPatient,load=getAdminPeerHistory}:
       <StatTile icon={XCircle} tone="amber" value={history?outcomes.cancelled:'—'} label={tr('peerStats.cancelled')}/>
       <StatTile icon={CheckCircle2} tone="purple" value={history?outcomes.completed:'—'} label={tr('peerStats.completed')}/>
     </div>
-    <div className="afya-two-col" style={{gridTemplateColumns:'minmax(260px,320px) minmax(0,1fr)'}}>
+    <div className="afya-two-col afya-record">
       <Card title={tr('ui.peerSummary')}>
         <dl className="afya-dl">{summary.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
         {peer.approval_note&&<p className="afya-stat-note" style={{marginBottom:0}}>{tr('mix.reviewNote')}{peer.approval_note}</p>}

@@ -25,10 +25,12 @@ async function prepare(file: File): Promise<Prepared> {
   return { name: file.name, mime_type: 'image/jpeg', base64_content: data, bytes: Math.round(data.length * 0.75) };
 }
 
-/** Shown while professional verification is PENDING or REJECTED. Clinical access stays closed.
- * Doctors can add documents, and a rejected application can be resubmitted for review. */
+/** Shown while professional verification is PENDING, REJECTED or withdrawn (REVOKED). Clinical access stays closed.
+ * Doctors can add documents, and a rejected application can be resubmitted for review; only an Admin can
+ * put a withdrawn doctor back, so there is nothing to send then. */
 export function Verification({ profile, onRefresh, onSubmitted, onLogout }: { profile: Profile; onRefresh: () => void; onSubmitted: () => void; onLogout: () => void; onUpdated?: (profile: Profile) => void }) {
   const rejected = profile.professional_verification_status === 'REJECTED';
+  const withdrawn = profile.professional_verification_status === 'REVOKED';
   const history = useResource<RecordDto[]>('doctor/verification/submissions');
   const [files, setFiles] = useState<Prepared[]>([]); const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [done, setDone] = useState(false); const [open, setOpen] = useState(rejected);
@@ -38,7 +40,7 @@ export function Verification({ profile, onRefresh, onSubmitted, onLogout }: { pr
     ['Personal & professional details', 'Name, specialty and experience', 'done'],
     ['Professional registration', `KMPDC ${profile.license_number}`, 'done'],
     ['Supporting documents', submissions.length ? `${submissions.length} submission${submissions.length === 1 ? '' : 's'} sent` : 'Licence, ID or certificates (recommended)', submissions.length ? 'done' : ''],
-    ['Review & verification', rejected ? 'Not approved' : 'AfyaMkononi is reviewing your application', rejected ? 'failed' : 'current'],
+    ['Review & verification', withdrawn ? 'Withdrawn' : rejected ? 'Not approved' : 'AfyaMkononi is reviewing your application', withdrawn || rejected ? 'failed' : 'current'],
   ];
   async function add(list: File[]) {
     setError('');
@@ -65,6 +67,10 @@ export function Verification({ profile, onRefresh, onSubmitted, onLogout }: { pr
           <span className="am-success-mark" style={{ width: 60, height: 60 }}><Icon name="check" size={30} stroke={2.6}/></span>
           <h1 style={{ fontSize: 24 }}>Documents submitted</h1>
           <p className="am-muted">Thank you. Your application is back in the review queue. We will notify you once it has been reviewed, usually within one to two business days.</p>
+        </div> : withdrawn ? <div className="am-success" style={{ alignItems: 'flex-start', textAlign: 'left' }}>
+          <span className="am-success-mark red" style={{ width: 60, height: 60 }}><Icon name="x" size={30} stroke={2.6}/></span>
+          <h1 style={{ fontSize: 24 }}>Verification withdrawn</h1>
+          <p className="am-muted">AfyaMkononi has withdrawn your professional verification, so consultations and patient records are closed. If you think this is a mistake, please contact AfyaMkononi.</p>
         </div> : rejected ? <div className="am-success" style={{ alignItems: 'flex-start', textAlign: 'left' }}>
           <span className="am-success-mark red" style={{ width: 60, height: 60 }}><Icon name="x" size={30} stroke={2.6}/></span>
           <h1 style={{ fontSize: 24 }}>Verification not approved</h1>
@@ -74,10 +80,10 @@ export function Verification({ profile, onRefresh, onSubmitted, onLogout }: { pr
           <p className="am-muted" style={{ marginTop: 6 }}>Thank you, Dr. {profile.full_name}. We verify every practitioner before consultations open.</p>
         </div>}
         <div className="am-steps">{steps.map(([title, sub, state], i) => <div key={title} className={`am-step ${state}`}><span className="am-step-num">{state === 'done' ? <Icon name="check" size={17} stroke={2.6}/> : state === 'failed' ? <Icon name="x" size={17} stroke={2.6}/> : i + 1}</span><div><strong>{title}</strong><span>{sub}</span></div></div>)}</div>
-        {rejected && !done && profile.professional_verification_note && <div className="am-callout red"><Icon name="alert"/><div><strong className="am-strong">Reason from the reviewer</strong><p className="am-pre" style={{ marginTop: 4 }}>{profile.professional_verification_note}</p></div></div>}
-        {!rejected && !done && <div className="am-callout"><Icon name="clock"/><span><strong>Verification under review.</strong> We will notify you once your account is verified, usually within one to two business days.</span></div>}
+        {(rejected || withdrawn) && !done && profile.professional_verification_note && <div className="am-callout red"><Icon name="alert"/><div><strong className="am-strong">Reason from the reviewer</strong><p className="am-pre" style={{ marginTop: 4 }}>{profile.professional_verification_note}</p></div></div>}
+        {!rejected && !withdrawn && !done && <div className="am-callout"><Icon name="clock"/><span><strong>Verification under review.</strong> We will notify you once your account is verified, usually within one to two business days.</span></div>}
 
-        {!done && (open ? <section className="am-stack" style={{ gap: 12, padding: 18, border: '1px solid var(--am-line)', borderRadius: 16 }}>
+        {!done && !withdrawn && (open ? <section className="am-stack" style={{ gap: 12, padding: 18, border: '1px solid var(--am-line)', borderRadius: 16 }}>
           <div><strong className="am-strong">{rejected ? 'Resubmit documents' : 'Add supporting documents'}</strong><p className="am-faint">KMPDC licence, national ID or qualification certificates. PDF, JPEG or PNG, up to 5 files.</p></div>
           <input ref={picker} type="file" hidden multiple accept="application/pdf,image/jpeg,image/png,image/webp" aria-label="Verification documents" onChange={e => { const list = Array.from(e.target.files ?? []); e.target.value = ''; void add(list); }}/>
           {files.map((f, i) => <div key={i} className="am-file"><span className="am-file-icon"><Icon name={f.mime_type === 'application/pdf' ? 'file' : 'image'} size={19}/></span><div className="am-grow" style={{ minWidth: 0 }}><strong className="am-strong" style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</strong><span className="am-faint">{Math.ceil(f.bytes / 1024)} KB</span></div><button className="am-btn ghost sm" aria-label={`Remove ${f.name}`} disabled={busy} onClick={() => setFiles(files.filter((_, j) => j !== i))}><Icon name="trash" size={14}/></button></div>)}

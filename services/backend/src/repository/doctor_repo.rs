@@ -284,6 +284,64 @@ pub async fn revoke_professional_registration<'e, E: PgExecutor<'e>>(
     Ok(result.rows_affected() == 1)
 }
 
+/// The way back from a withdrawal: REVOKED->VERIFIED, with the Admin and the
+/// reason in the same columns as every other decision. Two Admins at once:
+/// exactly one request consumes REVOKED.
+pub async fn reinstate_professional_registration<'e, E: PgExecutor<'e>>(
+    executor: E,
+    id: DoctorProfileId,
+    reviewer: UserId,
+    reason: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE doctor_profiles SET professional_verification_status='VERIFIED', professional_verification_reviewed_at=NOW(), professional_verification_reviewed_by=$2, professional_verification_note=$3, updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL AND professional_verification_status='REVOKED'",
+    )
+    .bind(id).bind(reviewer).bind(reason).execute(executor).await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// A booked consultation that has not happened yet.
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct OpenBooking {
+    pub appointment_id: Uuid,
+    pub appointment_number: String,
+    pub patient_id: Uuid,
+    pub patient_name: String,
+    pub modality: String,
+    pub status: String,
+    pub start_time: chrono::DateTime<chrono::Utc>,
+    pub end_time: chrono::DateTime<chrono::Utc>,
+}
+
+/// The patients still waiting for this doctor, soonest first. A withdrawal
+/// leaves their bookings as they are (product owner, 2026-12-27), so an Admin
+/// needs to see who to contact. A booking whose time passed is not one of them
+/// (`join_window::lapsed_sql`); `after_mins` is that window.
+pub async fn list_open_bookings<'e, E: PgExecutor<'e>>(
+    executor: E,
+    id: DoctorProfileId,
+    after_mins: i64,
+) -> Result<Vec<OpenBooking>, sqlx::Error> {
+    let lapsed = crate::domain::join_window::lapsed_sql("$2");
+    sqlx::query_as::<_, OpenBooking>(&format!(
+        "SELECT a.id AS appointment_id, a.appointment_number, a.patient_id, \
+                p.full_name AS patient_name, a.modality::text AS modality, \
+                a.status::text AS status, s.start_time, s.end_time \
+           FROM appointments a \
+           JOIN doctor_schedule_slots s ON s.id = a.slot_id \
+           JOIN patient_profiles p ON p.id = a.patient_id \
+           LEFT JOIN chat_conversations c ON c.appointment_id = a.id \
+          WHERE a.doctor_id = $1 \
+            AND a.status::text IN ('CONFIRMED','WAITING','IN_CONSULTATION') \
+            AND NOT {lapsed} \
+          ORDER BY s.start_time, a.id"
+    ))
+    .bind(id)
+    .bind(after_mins)
+    .fetch_all(executor)
+    .await
+}
+
 pub async fn list_pending_verifications<'e, E: PgExecutor<'e>>(
     executor: E,
 ) -> Result<Vec<DoctorProfile>, sqlx::Error> {

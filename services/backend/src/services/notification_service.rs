@@ -491,10 +491,13 @@ impl NotificationService {
     /// deliberately no PHI/reason text in the push payload body (CLAUDE.md
     /// Sec.1.7) — the reason lives only in the audit trail and the admin
     /// portal, which the Doctor can view via their own account status.
+    /// `decision_id` is this withdrawal's own: a doctor can be put back and
+    /// withdrawn again, and is told each time.
     pub async fn notify_professional_verification_revoked(
         conn: &mut sqlx::PgConnection,
         doctor_user_id: UserId,
         doctor_profile_id: Uuid,
+        decision_id: Uuid,
     ) -> Result<(), sqlx::Error> {
         let language = Self::user_language(&mut *conn, doctor_user_id).await?;
         let (title, body) = Self::render(
@@ -516,7 +519,42 @@ impl NotificationService {
             Some("DOCTOR_PROFILE"),
             Some(doctor_profile_id),
             None,
-            &format!("professional-verification-revoked:{doctor_profile_id}"),
+            &format!("professional-verification-revoked:{doctor_profile_id}:{decision_id}"),
+            None,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// The other direction: an Admin put a withdrawn Doctor back. The reason
+    /// stays in the audit trail, as for the withdrawal.
+    pub async fn notify_professional_verification_restored(
+        conn: &mut sqlx::PgConnection,
+        doctor_user_id: UserId,
+        doctor_profile_id: Uuid,
+        decision_id: Uuid,
+    ) -> Result<(), sqlx::Error> {
+        let language = Self::user_language(&mut *conn, doctor_user_id).await?;
+        let (title, body) = Self::render(
+            &mut *conn,
+            "professional_verification_restored",
+            &language,
+            &[],
+            "Professional verification restored",
+            "AfyaMkononi has restored your professional verification. You can see patients again.",
+        )
+        .await?;
+        notification_repo::insert_if_new(
+            &mut *conn,
+            Uuid::new_v4(),
+            doctor_user_id,
+            "REGISTRATION_VERIFIED",
+            &title,
+            &body,
+            Some("DOCTOR_PROFILE"),
+            Some(doctor_profile_id),
+            None,
+            &format!("professional-verification-restored:{doctor_profile_id}:{decision_id}"),
             None,
         )
         .await?;

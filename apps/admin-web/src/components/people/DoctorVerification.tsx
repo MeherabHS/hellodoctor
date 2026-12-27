@@ -3,24 +3,26 @@
 'use client';
 import { tr } from '@/lib/i18n';
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
-import {ArrowLeft,BadgeCheck,Building2,Clock,Eye,FileText,MapPin,Stethoscope,UserCheck,Users,XCircle} from 'lucide-react';
-import {getAdminDoctors,getDoctorDossier,getVerificationSubmissions,type AdminDoctor,type PendingDoctorVerification,type VerificationSubmission} from '../../lib/api';
+import {ArrowLeft,BadgeCheck,Ban,Building2,Clock,Eye,FileText,MapPin,RotateCcw,Stethoscope,UserCheck,Users,XCircle} from 'lucide-react';
+import {getAdminDoctors,getDoctorDossier,getVerificationSubmissions,type AdminDoctor,type OpenBooking,type PendingDoctorVerification,type VerificationSubmission} from '../../lib/api';
 import {buildSearchIndex,searchIndex} from '../../lib/searchIndex';
 import {signedAddress} from '../../lib/session-key';
 import {Card,Chip,EmptyState,LoadFailed,PageHead,Pagination,SearchField,StatTile,Tabs,eatDate,type ChipTone} from '../ui/afya';
 import {initialsOf} from './PatientsDirectory';
 import {birthDateText,useBirthDate} from './birthDate';
+import {BookedPatients,StandingForm} from './DoctorStanding';
 
 /**
  * People & Care → Doctor Verification (People & Care board, panels 3–5):
  * queue, application review and clinician detail. Approval and rejection use
  * the existing handlers and endpoints. Doctors may upload supporting documents
  * and resubmit after a rejection (Doctor Web redesign, 2026-11-14); those are
- * shown read-only here. No Request Changes, messaging or photos exist.
+ * shown read-only here. A verified doctor can be withdrawn and put back
+ * (DoctorStanding). No Request Changes, messaging or photos exist.
  */
 type Status=AdminDoctor['professional_verification_status'];
-type TabId=Exclude<Status,'REVOKED'>|'ALL';
-const STATUS:Record<Status,{tone:ChipTone;label:string}>={PENDING:{tone:'warn',get label(){return tr('ui.pendingReview')}},VERIFIED:{tone:'success',get label(){return tr('ui.verified')}},REJECTED:{tone:'danger',get label(){return tr('ui.rejected')}},REVOKED:{tone:'danger',get label(){return tr('ui.revoked')}}};
+type TabId=Status|'ALL';
+const STATUS:Record<Status,{tone:ChipTone;label:string}>={PENDING:{tone:'warn',get label(){return tr('ui.pendingReview')}},VERIFIED:{tone:'success',get label(){return tr('ui.verified')}},REJECTED:{tone:'danger',get label(){return tr('ui.rejected')}},REVOKED:{tone:'danger',get label(){return tr('withdrawal.status')}}};
 const PAGE=20;
 interface Row{id:string;name:string;license:string;authority:string;country:string;specialty:string;hospital:string;years:number;phone:string;qualifications:string[];status:Status;submitted:string|null;doctor?:AdminDoctor}
 interface Encounter{appointment_id:string;appointment_number:string;patient_name:string;modality:string;status:string;created_at:string;clinical_outcome:string|null}
@@ -31,11 +33,13 @@ const title=(s:string)=>s?s.charAt(0)+s.slice(1).toLowerCase().replaceAll('_',' 
 
 function Field({label,children}:{label:string;children:ReactNode}){return <div><dt>{label}</dt><dd>{children||'—'}</dd></div>;}
 
-/** `onDecide` gets the id of the application on screen and answers whether the server accepted the decision. */
-export function DoctorVerification({queue,busy,failed=false,onRetry,onDecide}:{queue:PendingDoctorVerification[];busy:boolean;failed?:boolean;onRetry?:()=>void;onDecide:(action:'approve'|'reject',id:string)=>Promise<boolean>}){
+/** `onDecide` gets the id of the application on screen and answers whether the server accepted the decision.
+ * `focusId` is a doctor to open straight away (`onFocused`: it was taken over); `onStandingChanged` follows a withdrawal or reinstatement. */
+export function DoctorVerification({queue,busy,failed=false,onRetry,onDecide,focusId=null,onFocused,onOpenPatient,onStandingChanged}:{focusId?:string|null;onFocused?:()=>void;onOpenPatient?:(id:string)=>void;onStandingChanged?:()=>void;queue:PendingDoctorVerification[];busy:boolean;failed?:boolean;onRetry?:()=>void;onDecide:(action:'approve'|'reject',id:string)=>Promise<boolean>}){
   const [doctors,setDoctors]=useState<AdminDoctor[]|null>(null);const [loadError,setLoadError]=useState(false);const [revision,setRevision]=useState(0);
   const [tab,setTab]=useState<TabId>('PENDING');const [search,setSearch]=useState('');const [offset,setOffset]=useState(0);
-  const [openId,setOpenId]=useState<string|null>(null);
+  const [openId,setOpenId]=useState<string|null>(focusId);
+  useEffect(()=>{if(focusId)onFocused?.();},[focusId,onFocused]);
   useEffect(()=>{let active=true;getAdminDoctors().then(d=>{if(active){setDoctors(d);setLoadError(false);}}).catch(()=>{if(active)setLoadError(true);});return()=>{active=false;};},[revision,queue.length]);
 
   // Pending applications come from the live queue; decided ones from the doctors list.
@@ -54,9 +58,15 @@ export function DoctorVerification({queue,busy,failed=false,onRetry,onDecide}:{q
     if(await onDecide(action,id)){setOpenId(null);setRevision(v=>v+1);}
   }
 
+  function standingChanged(id:string,status:Status){
+    setDoctors(list=>list&&list.map(d=>d.id===id?{...d,professional_verification_status:status,is_verified:status==='VERIFIED',is_on_duty:false}:d));
+    setRevision(v=>v+1);onStandingChanged?.();
+  }
+
+  if(openId&&!open&&!doctors&&!loadError)return <EmptyState title={tr('ui.loading')}/>;
   if(open)return open.status==='PENDING'
     ?<ApplicationReview row={open} busy={busy} onBack={()=>setOpenId(null)} onDecide={action=>void decide(action,open.id)}/>
-    :<ClinicianDetail key={open.id} row={open} onBack={()=>setOpenId(null)}/>;
+    :<ClinicianDetail key={`${open.id}:${open.status}`} row={open} onBack={()=>setOpenId(null)} onOpenPatient={onOpenPatient} onChanged={status=>standingChanged(open.id,status)}/>;
 
   return <div className="afya-stack">
     <PageHead title={tr('tpl.verificationQueue', { count: queue.length })} subtitle={tr('ui4.reviewKmpdcProfessionalRegistrationsBeforeDoctors')}/>
@@ -67,7 +77,7 @@ export function DoctorVerification({queue,busy,failed=false,onRetry,onDecide}:{q
       <StatTile icon={XCircle} tone="red" value={doctors?count('REJECTED'):'—'} label={tr('ui.rejected')}/>
     </div>
     <section className="admin-card">
-      <Tabs label={tr('ui.verificationStatus')} value={tab} onChange={v=>{setTab(v);setOffset(0);}} items={[{id:'PENDING',label:tr('ui.pendingReview'),count:queue.length},{id:'VERIFIED',label:tr('ui.verified'),count:doctors?count('VERIFIED'):undefined},{id:'REJECTED',label:tr('ui.rejected'),count:doctors?count('REJECTED'):undefined},{id:'ALL',label:tr('ui.all'),count:doctors?rows.length:undefined}]}/>
+      <Tabs label={tr('ui.verificationStatus')} value={tab} onChange={v=>{setTab(v);setOffset(0);}} items={[{id:'PENDING',label:tr('ui.pendingReview'),count:queue.length},{id:'VERIFIED',label:tr('ui.verified'),count:doctors?count('VERIFIED'):undefined},{id:'REJECTED',label:tr('ui.rejected'),count:doctors?count('REJECTED'):undefined},{id:'REVOKED',label:tr('withdrawal.status'),count:doctors?count('REVOKED'):undefined},{id:'ALL',label:tr('ui.all'),count:doctors?rows.length:undefined}]}/>
       <div className="afya-filter-bar"><SearchField label={tr('ui.searchDoctors')} placeholder={tr('ui.searchByNameKmpdcNumberSpecialty')} value={search} onChange={v=>{setSearch(v);setOffset(0);}}/></div>
       {failed&&<LoadFailed onRetry={onRetry}>{tr('ui.applicationsCouldNotBeLoaded')}</LoadFailed>}
       {loadError&&<div className="afya-login-error" role="alert" style={{marginBottom:12}}>{tr('ui.verifiedAndRejectedDoctorsCouldNot')} <button type="button" className="afya-btn-secondary" onClick={()=>setRevision(v=>v+1)}>{tr('ui.retry')}</button></div>}
@@ -133,14 +143,18 @@ function ApplicationReview({row,busy,onBack,onDecide}:{row:Row;busy:boolean;onBa
   </div>;
 }
 
-function ClinicianDetail({row,onBack}:{row:Row;onBack:()=>void}){
+function ClinicianDetail({row,onBack,onOpenPatient,onChanged}:{row:Row;onBack:()=>void;onOpenPatient?:(id:string)=>void;onChanged:(status:Status)=>void}){
   const [tab,setTab]=useState<'overview'|'history'>('overview');
   const [history,setHistory]=useState<Encounter[]|null>(null);const [failed,setFailed]=useState(false);const [dob,setDob]=useState<string|null|undefined>(undefined);
-  useEffect(()=>{let active=true;getDoctorDossier(row.id).then(d=>{if(!active)return;setDob(d.date_of_birth??null);setHistory(((d as unknown as {encounters?:Encounter[]}).encounters??[]).slice().sort((a,b)=>b.created_at.localeCompare(a.created_at)));}).catch(()=>{if(active)setFailed(true);});return()=>{active=false;};},[row.id]);
+  const [bookings,setBookings]=useState<OpenBooking[]|null|undefined>(undefined);const [deciding,setDeciding]=useState(false);
+  useEffect(()=>{let active=true;getDoctorDossier(row.id).then(d=>{if(!active)return;setDob(d.date_of_birth??null);setBookings(d.open_bookings??null);setHistory(((d as unknown as {encounters?:Encounter[]}).encounters??[]).slice().sort((a,b)=>b.created_at.localeCompare(a.created_at)));}).catch(()=>{if(active){setFailed(true);setBookings(null);}});return()=>{active=false;};},[row.id]);
   const d=row.doctor;
   return <div className="afya-stack">
     <button type="button" className="afya-back-link" onClick={onBack}><ArrowLeft size={16} aria-hidden/>{tr('ui.backToDoctorVerification')}</button>
-    <ProfileHead row={row}/>
+    <ProfileHead row={row} actions={deciding?undefined:row.status==='VERIFIED'?<button type="button" className="afya-btn-danger" onClick={()=>setDeciding(true)}><Ban size={16} aria-hidden/>{tr('withdrawal.withdraw')}</button>
+      :row.status==='REVOKED'?<button type="button" className="afya-btn-primary" onClick={()=>setDeciding(true)}><RotateCcw size={16} aria-hidden/>{tr('withdrawal.reinstate')}</button>:undefined}/>
+    {deciding&&(row.status==='VERIFIED'||row.status==='REVOKED')&&<StandingForm doctor={row} status={row.status} bookings={bookings} onOpenPatient={onOpenPatient} onCancel={()=>setDeciding(false)} onChanged={onChanged}/>}
+    {row.status==='REVOKED'&&(bookings===null||!!bookings?.length)&&<Card title={tr('withdrawal.contactTitle')}><BookedPatients bookings={bookings} onOpenPatient={onOpenPatient}/></Card>}
     <section className="admin-card">
       <Tabs label={tr('ui.clinician')} value={tab} onChange={setTab} items={[{id:'overview',label:tr('ui.overview')},{id:'history',label:tr('ui.consultationHistory'),count:history?.length}]}/>
       {tab==='overview'&&<><div className="afya-stat-grid" style={{marginBottom:16}}>

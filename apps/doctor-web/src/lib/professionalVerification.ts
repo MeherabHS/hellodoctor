@@ -11,6 +11,7 @@ export function professionalVerificationLabel(profile: Pick<Profile, 'profession
     case 'VERIFIED': return 'Professionally verified';
     case 'REJECTED': return 'Professional registration rejected';
     case 'PENDING': return 'Pending review';
+    case 'REVOKED': return 'Professional verification withdrawn';
     default: return 'Professional verification unavailable';
   }
 }

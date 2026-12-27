@@ -35,8 +35,8 @@ export function PublishCard({article,noun,busy,canSave,problems,onSave,onPublish
       {!live&&!archived&&onSchedule&&<details className="cms-later">
         <summary>{waiting?tr('ui2.reschedule'):tr('ui.publishLater')}</summary>
         <label htmlFor="publish-later" className="afya-field-label">{tr('ui.dateAndTimeAfricaNairobi')}</label>
-        <div style={{display:'flex',gap:8}}>
-          <input id="publish-later" className="afya-input" type="datetime-local" value={later} onChange={e=>setLater(e.target.value)} style={{flex:1}}/>
+        <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+          <input id="publish-later" className="afya-input" type="datetime-local" value={later} onChange={e=>setLater(e.target.value)} style={{flex:'1 1 170px',minWidth:0}}/>
           <button type="button" className="afya-btn-secondary" disabled={busy||!later||problems.length>0} onClick={()=>onSchedule(later)}>{tr('ui.schedule')}</button>
         </div>
       </details>}

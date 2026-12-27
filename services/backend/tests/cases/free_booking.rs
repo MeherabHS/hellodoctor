@@ -215,7 +215,7 @@ async fn test_free_booking_can_join_agora_and_complete(pool: PgPool) {
     assert_eq!(res_retry.status(), StatusCode::OK);
 }
 
-async fn first_bookable_slot(app: &axum::Router, token: &str) -> Uuid {
+pub(super) async fn first_bookable_slot(app: &axum::Router, token: &str) -> Uuid {
     let res = get(
         app,
         &format!("/api/v1/doctors/{DOCTOR1_PROFILE_ID}/slots"),

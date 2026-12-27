@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile_patient/app.dart';
 import 'package:hellodoctor_mobile_patient/core/cache/patient_cache_store.dart';
@@ -33,6 +34,7 @@ import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profi
 import 'package:hellodoctor_mobile_patient/features/patient/profile/family_profiles_repository.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/profile/profile_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/profile/profile_repository.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/reminders/reminder_models.dart';
 import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -78,6 +80,37 @@ const _profile = {
   'date_of_birth': '2002-03-14',
   'gender': 'FEMALE',
 };
+
+/// Everyday reminders that say nothing about anyone's health.
+List<Reminder> _reminders() {
+  DateTime at(int days, int hour, [int minute = 0]) {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day + days, hour, minute);
+  }
+
+  return [
+    Reminder(
+        id: 'r1',
+        category: ReminderCategory.medication,
+        title: 'Take my medicine',
+        note: 'With a glass of water',
+        at: at(-20, 20),
+        repeat: ReminderRepeat.daily),
+    Reminder(
+        id: 'r2',
+        category: ReminderCategory.appointment,
+        title: 'Video call with Dr. Grace',
+        at: at(1, 10, 30),
+        repeat: ReminderRepeat.once),
+    Reminder(
+        id: 'r3',
+        category: ReminderCategory.testing,
+        title: 'Health check-up',
+        note: 'Youth clinic, Kilimani',
+        at: at(4, 9),
+        repeat: ReminderRepeat.monthly),
+  ];
+}
 
 /// One finished visit and nothing due, so Home shows its nine modules
 /// without a "next step" card.
@@ -271,6 +304,13 @@ void main() {
         await _shot(tester, name);
         await _back(tester);
       }
+      // For the store pictures only (docs/play-store). Added after Home, which
+      // would show the next one.
+      FlutterSecureStorage.setMockInitialValues(
+          {'reminders_sample-user': Reminder.encodeList(_reminders())});
+      await tester.tap(find.byType(AfyaServiceTile).at(4));
+      await _shot(tester, 'patient-06-reminders');
+      await _back(tester);
       await _finish(tester);
     });
   }, skip: _out == null);

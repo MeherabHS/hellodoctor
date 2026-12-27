@@ -36,8 +36,9 @@ import { FacilityManager } from '@/components/facilities/FacilityManager';
 import { QuizManager } from '@/components/blogs/QuizManager';
 import { VideoManager } from '@/components/blogs/VideoManager';
 import {NavigationGuard,useAdminNavigation} from '@/components/navigation/NavigationGuard';
+import { TableLabels } from '@/components/ui/TableLabels';
 import { AdminSidebar, pageTrail, type AdminPageId } from '@/components/shell/AdminSidebar';
-import { ChevronRight, LogOut, Search } from 'lucide-react';
+import { ChevronRight, LogOut, Menu, Search } from 'lucide-react';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useBackendSync, type LoadState, type ModalitySplit, type SyncedList } from '@/lib/useBackendSync';
@@ -104,6 +105,10 @@ function AdminPortalContent() {
     return () => { active = false; };
   }, [photoRevision]);
   const {requestNavigation}=useAdminNavigation();
+  // The menu of a phone; a wide screen always shows the sidebar.
+  const [menuOpen, setMenuOpen] = useState(false);
+  // A doctor opened from the directory to withdraw or reinstate; used once.
+  const [verificationFocus, setVerificationFocus] = useState<string | null>(null);
   function navigateAdmin(page:AdminPageId){if(page!==activeAdminPage)requestNavigation(()=>setActiveAdminPage(page));}
 
   // Interactive Data Stores
@@ -541,7 +546,10 @@ function AdminPortalContent() {
       <StepUpDialog /><StepUpTimer /><SessionTime />
       <AdminSidebar
         active={activeAdminPage}
-        onNavigate={navigateAdmin}
+        onNavigate={(page) => { setMenuOpen(false); navigateAdmin(page); }}
+        menuOpen={menuOpen}
+        onCloseMenu={() => setMenuOpen(false)}
+        footer={<LanguageSwitch />}
         badges={{
           verification: verificationQueue.length > 0 ? { label: String(verificationQueue.length), tone: 'blue' } : undefined,
           logs: unresolvedLogsCount > 0 ? { label: tr('ui4.newCount', { count: unresolvedLogsCount }), tone: 'red' } : undefined,
@@ -554,8 +562,13 @@ function AdminPortalContent() {
       />
 
       {/* Main Wrapper (Topbar + Content Area) */}
-      <div className="admin-main-wrapper">
+      <div className="admin-main-wrapper" id="adminMain">
+        <TableLabels />
         <header className="admin-topbar">
+          <button type="button" className="admin-top-icon-btn admin-menu-button" aria-label={tr('common.openMenu')} aria-expanded={menuOpen} aria-controls="adminMenu" onClick={() => setMenuOpen(true)}>
+            <Menu size={20} aria-hidden />
+            {verificationQueue.length + unresolvedLogsCount + pendingGrievancesCount > 0 && <span className="badge-dot" />}
+          </button>
           <nav className="admin-topbar-left admin-trail" aria-label={tr('ui.breadcrumb')}>
             {pageTrail(activeAdminPage).slice(0, -1).map(part => (
               <span key={part} className="admin-trail-part">{part}<ChevronRight size={14} aria-hidden /></span>
@@ -737,7 +750,7 @@ function AdminPortalContent() {
           {/* PAGE 5: DOCTOR VERIFICATION — People & Care board, panels 3 to 5 */}
           {activeAdminPage === 'verification' && (
             <div className="admin-page-view active" id="adminPage_verification">
-              <DoctorVerification queue={verificationQueue} busy={verificationBusy} failed={failedLists.verification} onRetry={retryLists} onDecide={handleVerificationAction} />
+              <DoctorVerification queue={verificationQueue} busy={verificationBusy} failed={failedLists.verification} onRetry={retryLists} onDecide={handleVerificationAction} focusId={verificationFocus} onFocused={() => setVerificationFocus(null)} onStandingChanged={retryLists} onOpenPatient={(id) => requestNavigation(() => { setSelectedPatientKey(id); setActiveAdminPage('patients'); })} />
             </div>
           )}
 
@@ -817,7 +830,7 @@ function AdminPortalContent() {
                     </>}
                     {selectedDocObj.professionalVerificationStatus === 'PENDING' && <span className="badge badge-amber">{tr('ui.pendingReview')}</span>}
                     {selectedDocObj.professionalVerificationStatus === 'REJECTED' && <span className="badge badge-rose">{tr('ui.rejected')}</span>}
-                    {selectedDocObj.professionalVerificationStatus === 'REVOKED' && <span className="badge badge-rose">{tr('ui.revoked')}</span>}
+                    {selectedDocObj.professionalVerificationStatus === 'REVOKED' && <span className="badge badge-rose">{tr('withdrawal.status')}</span>}
                   </div>
                   <div style={{ fontSize: '11.5px', color: '#CFE6DC', marginTop: '2px' }}>{selectedDocObj.meta}</div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginTop: '6px', fontSize: '11px', flexWrap: 'wrap' }}>
@@ -885,7 +898,7 @@ function AdminPortalContent() {
 
             </div>
 
-            <div style={{ padding: '14px 22px', background: '#F8FAFC', borderTop: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="admin-modal-foot" style={{ padding: '14px 22px', background: '#F8FAFC', borderTop: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontSize: '11px', color: '#64748B' }}>{selectedDocObj.professionalVerificationStatus === 'VERIFIED' ? tr('ui.professionalRegistrationVerifiedCredenti') : ''}</span>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button
@@ -903,6 +916,14 @@ function AdminPortalContent() {
                 >
                   {tr('ui.eraseAnonymizeData')}
                 </button>
+                {(selectedDocObj.professionalVerificationStatus === 'VERIFIED' || selectedDocObj.professionalVerificationStatus === 'REVOKED') && (
+                  <button
+                    className="admin-btn-sec"
+                    onClick={() => requestNavigation(() => { setVerificationFocus(selectedDoctorKey); setSelectedDoctorKey(null); setActiveAdminPage('verification'); })}
+                  >
+                    {tr(selectedDocObj.professionalVerificationStatus === 'VERIFIED' ? 'withdrawal.withdraw' : 'withdrawal.reinstate')}
+                  </button>
+                )}
                 <button className="admin-btn-sec" onClick={() => setSelectedDoctorKey(null)}>{tr('ui.closeDossier')}</button>
               </div>
             </div>
@@ -919,11 +940,11 @@ function AdminPortalContent() {
           <div className="admin-modal-card" style={{ maxWidth: '920px' }}>
             <div style={{ background: 'linear-gradient(90deg, var(--afya-sidebar-top), #0b6b55)', color: '#fff', padding: '18px 22px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div style={{ width: '42px', height: '42px', borderRadius: '12px', background: '#DC2626', color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: '18px' }}>
+                <div style={{ width: '42px', height: '42px', flexShrink: 0, borderRadius: '12px', background: '#DC2626', color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: '18px' }}>
                   ⚠️
                 </div>
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <span style={{ fontSize: '16px', fontWeight: 800, letterSpacing: '0.5px', fontFamily: 'monospace' }}>{selectedLogObj.traceId}</span>
                     <span className="badge" style={{ background: '#FEE2E2', color: '#991B1B', fontWeight: 800 }}>{selectedLogObj.severity}</span>
                     <span className="badge" style={{ background: selectedLogObj.status === 'RESOLVED' ? '#DCFCE7' : '#FEF3C7', color: selectedLogObj.status === 'RESOLVED' ? '#166534' : '#D97706', fontWeight: 800 }}>
@@ -933,7 +954,7 @@ function AdminPortalContent() {
                   <div style={{ fontSize: '11.5px', color: '#94A3B8', marginTop: '3px' }}>{tr('extra.loggedAt', { time: selectedLogObj.timeFormatted, relative: selectedLogObj.relativeTime })}</div>
                 </div>
               </div>
-              <button onClick={() => setSelectedLogId(null)} style={{ background: 'transparent', border: 'none', color: '#94A3B8', fontSize: '20px', cursor: 'pointer' }}>✕</button>
+              <button aria-label={tr('common.close')} onClick={() => setSelectedLogId(null)} style={{ background: 'transparent', border: 'none', color: '#94A3B8', fontSize: '20px', cursor: 'pointer' }}>✕</button>
             </div>
 
             <div style={{ padding: '22px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '18px' }}>
@@ -942,9 +963,9 @@ function AdminPortalContent() {
                   <span>{tr('extra.impactedUser')}</span>
                   <span className="badge badge-green">{tr('extra.roleAccount', { role: selectedLogObj.user.role })}</span>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+                <div className="admin-modal-cols" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <div style={{ width: '42px', height: '42px', borderRadius: '50%', background: selectedLogObj.user.avatarBg, color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: '14px' }}>
+                    <div style={{ width: '42px', height: '42px', flexShrink: 0, borderRadius: '50%', background: selectedLogObj.user.avatarBg, color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: '14px' }}>
                       {selectedLogObj.user.avatar}
                     </div>
                     <div>
@@ -964,7 +985,7 @@ function AdminPortalContent() {
                 <div style={{ fontSize: '11px', fontWeight: 800, color: '#9F1239', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '10px' }}>
                   {tr('extra.rootCause')}
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
+                <div className="admin-modal-cols" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
                   <div>
                     <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>{tr('extra.subsystemCodename')}</div>
                     <div style={{ fontSize: '13px', fontWeight: 800, color: '#9F1239', marginTop: '2px', fontFamily: 'monospace' }}>{selectedLogObj.subsystem}</div>
@@ -1002,7 +1023,7 @@ function AdminPortalContent() {
               </div>
             </div>
 
-            <div style={{ padding: '14px 22px', background: '#F8FAFC', borderTop: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="admin-modal-foot" style={{ padding: '14px 22px', background: '#F8FAFC', borderTop: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <button className="admin-btn-sec" onClick={() => setSelectedLogId(null)}>{tr('ui.closeDossier')}</button>
               <div style={{ display: 'flex', gap: '8px' }}>
                 {selectedLogObj.status === 'UNRESOLVED' && (
@@ -1029,9 +1050,9 @@ function AdminPortalContent() {
           <div className="admin-modal-card" style={{ maxWidth: '840px', width: '95%' }}>
             <div style={{ padding: '16px 20px', borderBottom: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#FAFAFA' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: '#FEE2E2', color: '#DC2626', display: 'grid', placeItems: 'center', fontSize: '18px' }}>⚖️</div>
+                <div style={{ width: '36px', height: '36px', flexShrink: 0, borderRadius: '10px', background: '#FEE2E2', color: '#DC2626', display: 'grid', placeItems: 'center', fontSize: '18px' }}>⚖️</div>
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <span style={{ fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>{selectedGrvObj.id}</span>
                     <span className={`badge ${selectedGrvObj.target === 'DOCTOR' ? 'badge-rose' : 'badge-blue'}`}>{selectedGrvObj.target === 'DOCTOR' ? tr('ui2.againstDoctor') : tr('ui2.againstSystem')}</span>
                     <span className="badge badge-amber">{selectedGrvObj.status.replace(/_/g, ' ')}</span>
@@ -1039,11 +1060,11 @@ function AdminPortalContent() {
                   <div style={{ fontSize: '11px', color: '#64748B', marginTop: '2px' }}>{tr('mix.filedRef', { time: selectedGrvObj.timeFormatted, ref: selectedGrvObj.consultationId })}</div>
                 </div>
               </div>
-              <button onClick={() => setSelectedGrievanceId(null)} style={{ background: 'transparent', border: 'none', color: '#94A3B8', fontSize: '20px', cursor: 'pointer' }}>✕</button>
+              <button aria-label={tr('common.close')} onClick={() => setSelectedGrievanceId(null)} style={{ background: 'transparent', border: 'none', color: '#94A3B8', fontSize: '20px', cursor: 'pointer' }}>✕</button>
             </div>
 
             <div style={{ padding: '20px', maxHeight: 'calc(85vh - 130px)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+              <div className="admin-modal-cols" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
                 <div style={{ border: '1px solid #E2E8F0', borderRadius: '10px', padding: '12px 14px', background: '#F8FAFC' }}>
                   <div style={{ fontSize: '10.5px', fontWeight: 750, color: '#475569', textTransform: 'uppercase', marginBottom: '6px' }}>{tr('ui.complainantPatient')}</div>
                   <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>{selectedGrvObj.patient.name} ({selectedGrvObj.patient.ageGender})</div>
@@ -1066,7 +1087,7 @@ function AdminPortalContent() {
 
               <div style={{ border: '1px solid #CBD5E1', borderRadius: '10px', padding: '14px 16px', background: '#F8FAFC' }}>
                 <div style={{ fontSize: '11px', fontWeight: 800, color: '#1E293B', textTransform: 'uppercase', marginBottom: '10px' }}>{tr('ui.forensicTelemetrySystemAudit')}</div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', marginBottom: '12px' }}>
+                <div className="admin-modal-cols" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', marginBottom: '12px' }}>
                   <div style={{ background: '#fff', border: '1px solid #E2E8F0', padding: '8px 10px', borderRadius: '8px', textAlign: 'center' }}>
                     <div style={{ fontSize: '10px', color: '#64748B' }}>{tr('ui.callDuration')}</div>
                     <div style={{ fontSize: '12px', fontWeight: 800, color: '#DC2626' }}>{selectedGrvObj.telemetryEvidence.callDuration}</div>
@@ -1096,7 +1117,7 @@ function AdminPortalContent() {
               )}
             </div>
 
-            <div style={{ padding: '14px 20px', background: '#F8FAFC', borderTop: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="admin-modal-foot" style={{ padding: '14px 20px', background: '#F8FAFC', borderTop: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <button className="admin-btn-sec" onClick={() => setSelectedGrievanceId(null)}>{tr('ui.close')}</button>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button disabled={adjudicationBusy || !selectedGrvObj.backendId || adjudicationNotes.trim().length < 8} className="admin-btn-pri" onClick={() => handleAdjudicateGrievance(selectedGrvObj.backendId!, 'WARN')} style={{ background: '#DC2626', borderColor: '#DC2626' }}>

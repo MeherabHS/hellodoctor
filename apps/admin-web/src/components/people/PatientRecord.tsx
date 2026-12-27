@@ -69,7 +69,7 @@ export function PatientRecord({patient,onBack,onExport,onErase,busy,load='ready'
       </div>
     </section>
 
-    <div className="afya-two-col" style={{gridTemplateColumns:'minmax(260px,320px) minmax(0,1fr)'}}>
+    <div className="afya-two-col afya-record">
       <Card title={tr('ui.patientSummary')}>
         <dl className="afya-dl">{summary.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       </Card>

@@ -569,6 +569,15 @@ All routes require JWT authentication except public registration/login:
 | `GET /api/v1/admin/doctors/pending-verification` | ClinicalAdmin, PlatformAdmin | Only PENDING profiles; VERIFIED and REJECTED excluded |
 | `POST /api/v1/admin/doctors/{doctor_id}/verify` | Same | Optional note; PENDING → VERIFIED |
 | `POST /api/v1/admin/doctors/{doctor_id}/reject` | Same | Optional note; PENDING → REJECTED |
+| `POST /api/v1/admin/doctors/{doctor_id}/revoke` | Same | Required `reason` (1–1000 characters, shown to the Doctor); VERIFIED → REVOKED |
+| `POST /api/v1/admin/doctors/{doctor_id}/reinstate` | Same | Required `reason`; REVOKED → VERIFIED, off duty |
+
+Revoke and reinstate (2026-12-27) need the Admin's password (step-up), notify the
+Doctor each time and are audited as `DOCTOR_PROFESSIONAL_REVOKE` and
+`DOCTOR_PROFESSIONAL_REINSTATE`. A withdrawal never changes booked consultations and
+does not tell the patients: the answer and the dossier list the ones still ahead as
+`open_bookings` (appointment, patient, type, status, start and end), so an Admin can
+contact them.
 
 Mutation response: `{ "success": true, "data": { "doctor_id": "...",
 "professional_verification_status": "VERIFIED", "status": "VERIFIED",
