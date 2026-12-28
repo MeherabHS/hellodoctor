@@ -586,6 +586,7 @@ impl ConsultationService {
         appointment_id: Uuid,
         outcome: ClinicalOutcome,
     ) -> Result<(), AppError> {
+        super::consultation_presence_service::end_dropped_call(state, ctx, appointment_id).await?;
         let mut tx = state.begin_authed(ctx).await?;
         // The same per-consultation lock Rx uploads take, so a page upload
         // and completion serialize: no page can land after COMPLETED.

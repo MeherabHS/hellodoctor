@@ -676,6 +676,7 @@ No new booking, payment or messaging endpoint is introduced. Existing response p
 
 - `GET /appointments/:id`: nullable transaction `payment_status`, under the same authenticated role/ownership context as the appointment.
 - `GET /appointments/:id`: `doctor_in_call`, display only: the doctor's own app last reported being in the call, at most 30 minutes ago and after any End call. The waiting room shows it as "Your doctor has joined"; `doctor_present` stays the signed provider presence that the recovery rules use.
+- A video call both people have left for 3 minutes ends like `POST /consultations/:appointment_id/end-call`: the consultation stays open, so the Doctor can still send the prescription and complete it, and both can rejoin within the joining window. An appointment becomes `IN_CONSULTATION` once both are in the call.
 - `GET /patients/me/appointments`: `chat_has_messages`, true when the consultation's chat holds at least one message. Messages keeps a finished video consultation listed while it is true.
 - `GET /patients/me/appointments`: nullable `chat_expires_at` and `chat_locked`, scoped to the requested authorized self/dependent profile; existing `consultation_fee`, Doctor identity and modality remain authoritative.
 - `GET /doctor/appointments`: nullable `conversation_id`, `chat_expires_at` and `chat_locked`; Patient name and modality are still joined from authorized backend records.

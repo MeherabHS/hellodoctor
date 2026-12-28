@@ -1677,7 +1677,7 @@ async fn open_clinical_window(pool: &PgPool, appointment: Uuid) {
 }
 
 /// The consultation has started: what the signed Agora presence callback
-/// does when someone joins a video call (CONFIRMED -> IN_CONSULTATION).
+/// does when both have joined a video call (CONFIRMED -> IN_CONSULTATION).
 /// A doctor prescription, and completing with one, needs a started
 /// consultation (product owner, 2026-11-24).
 async fn start_consultation(pool: &PgPool, appointment: Uuid) {
