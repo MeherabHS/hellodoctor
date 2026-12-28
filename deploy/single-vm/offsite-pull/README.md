@@ -15,6 +15,22 @@ VM, 03:00 Nairobi                                   Operator's PC (Windows)
                                                             only the encrypted copy is kept
 ```
 
+## Uploaded files (since 2026-12-28)
+
+`hellodoctor-files-offsite.sh` runs at the end of every nightly dump.
+
+- **One copy of each file.** Clinical files are already encrypted by the backend, so compressing them makes them
+  slightly bigger. They are written once and never changed, so the PC fetches each file once into `files\`, and the VM
+  shares it by hard link: no extra disk space there.
+- **Deleted files** leave the VM's copy the next night. The PC moves them to `files-removed\<date>\` and deletes them
+  after 30 days, like the database backups.
+- **The keys** that open the files, and the record of deleted ones, travel in `hellodoctor-<night>.recovery.tar.xz.enc`,
+  encrypted for the operator's certificate. The VM's other settings are not in any backup.
+- Every file is checked against the VM's SHA-256 before it is kept.
+
+A NetGuard-style firewall that allows this download by exact command must also allow `files`, `files-after <number>`
+and `get …recovery.tar.xz.enc`.
+
 ## What protects what
 
 | Piece | Where | Why it is safe |
@@ -64,6 +80,16 @@ K='C:/Users/<you>/.afyamkononi'; B='E:/AfyaMkononi-Backups'; N=hellodoctor-2026-
 openssl cms -decrypt -binary -inform DER -in "$B/$N.dump.enc" -inkey "$K/backup-key.pem" -recip "$K/backup-cert.pem" -out "$N.dump"
 openssl cms -decrypt -binary -inform DER -in "$B/$N.globals.sql.enc" -inkey "$K/backup-key.pem" -recip "$K/backup-cert.pem" -out "$N.globals.sql"
 ```
+
+The uploaded files: copy `files\clinical` and `files\article-media` back to `/srv/hellodoctor/storage` (owner
+`10001:10001`). The keys and the record of deleted files:
+
+```bash
+openssl cms -decrypt -binary -inform DER -in "$B/$N.recovery.tar.xz.enc" -inkey "$K/backup-key.pem" -recip "$K/backup-cert.pem" | xz -d | tar -xf -
+```
+
+`keys.txt` holds the four settings the new backend needs, and `erasure/` goes to `/srv/hellodoctor/erasure`. Put that
+back **before** the backend starts, so that erased patients stay erased. Delete `keys.txt` afterwards.
 
 Then restore `$N.globals.sql` (roles) and `$N.dump` (`pg_restore`) as in
 [`../nightly-dump/README.md`](../nightly-dump/README.md). Delete the decrypted files afterwards: they contain the

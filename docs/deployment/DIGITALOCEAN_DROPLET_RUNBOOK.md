@@ -139,6 +139,11 @@ check the key and the domain verification.
 `A` records for `API_HOST`, `ADMIN_HOST` and `DOCTOR_HOST` point to the droplet's IPv4. If
 Cloudflare proxies them, use SSL mode **Full (strict)**. Caddy obtains its own certificates.
 
+**The live droplet differs (checked 2026-12-28).** Visitors arrive through a Cloudflare Tunnel, and Caddy
+runs with `/etc/hellodoctor/Caddyfile.digitalocean`, not the Caddyfile in this repository. That file
+already gives the backend each visitor's own address and refuses anything that did not come through the
+tunnel. Never replace it with the repository's Caddyfile: that one passes on the address that connected.
+
 ## 6. Images
 
 Dispatch **AMD64 GHCR digest publish** (`.github/workflows/amd64-ghcr-publish.yml`) with a SHA that

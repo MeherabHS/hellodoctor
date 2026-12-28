@@ -7,15 +7,19 @@
 #
 #   list         names of the encrypted backups available, oldest first
 #   get <name>   the bytes of one of those files on stdout
+#   files        the list of uploaded files (checksum, size, time, path)
+#   files-after <time>   a tar of the uploaded files saved at or after that time
 #
 # Only files whose names match the nightly backup pattern exactly can be
 # listed or read: no paths, no wildcards, nothing outside BACKUP_OFFSITE_DIR.
+# Clinical files are the backend's own AES-256 ciphertext; their key is not
+# readable here.
 # The files are encrypted for the operator's certificate; this VM cannot
 # decrypt them.
 set -euo pipefail
 
 DIR="${BACKUP_OFFSITE_DIR:-/var/backups/hellodoctor-offsite}"
-NAME_RE='^hellodoctor-[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}\.(dump\.enc|globals\.sql\.enc|dump\.sha256)$'
+NAME_RE='^hellodoctor-[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}\.(dump\.enc|globals\.sql\.enc|recovery\.tar\.xz\.enc|dump\.sha256)$'
 request="${SSH_ORIGINAL_COMMAND:-}"
 
 case "$request" in
@@ -33,6 +37,16 @@ case "$request" in
     [[ "$name" =~ $NAME_RE ]] || { echo "refused: not a backup file name" >&2; exit 2; }
     [ -f "$DIR/$name" ] || { echo "no such backup: $name" >&2; exit 3; }
     exec cat -- "$DIR/$name"
+    ;;
+  files)
+    exec cat -- "$DIR/files.manifest"
+    ;;
+  "files-after "*)
+    since="${request#files-after }"
+    [[ "$since" =~ ^[0-9]{1,11}$ ]] || { echo "refused: not a time" >&2; exit 2; }
+    cd "$DIR/files"
+    find . -type f -newermt "@$((10#$since - 1))" -print0 | tar --null --no-recursion -T - -cf -
+    exit 0
     ;;
   *)
     echo "This key can only list and download encrypted AfyaMkononi backups." >&2

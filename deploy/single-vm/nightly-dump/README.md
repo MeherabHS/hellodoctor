@@ -18,7 +18,8 @@ disk use stays bounded.
 | Guards | readable by root only; refuses to run with under 2 GB free; verified with `pg_restore --list` before it counts; no overlapping runs; failed runs leave no partial file |
 
 This protects against a damaged database, a bad migration or a mistaken delete. It does
-**not** protect against losing the VM's disk, because the dumps live on the same VM. The full
+**not** protect against losing the VM's disk, because the dumps live on the same VM: the encrypted
+copy on the operator's PC does, and it also holds the uploaded files (`../offsite-pull`). The full
 off-VM backup design (pgBackRest to Azure) is in `../compose.backup.yml` and is not enabled.
 
 ## See it in Admin Web
