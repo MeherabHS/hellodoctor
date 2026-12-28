@@ -150,7 +150,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn connect_role(max_connections: u32, dsn: String) -> Result<sqlx::PgPool, sqlx::Error> {
-    connect(max_connections, dsn.parse()?).await
+    let options = repository::with_request_limits(dsn.parse()?);
+    connect(max_connections, options).await
 }
 
 /// The pool of the background jobs (`services::background`).

@@ -67,6 +67,18 @@ pub async fn apply_provider_event(
     }
     let ctx = AuthContext::system();
     let mut tx = state.begin_authed_as(&ctx, DbRole::SystemWorker).await?;
+    // Completing a consultation locks the appointment and then the session;
+    // this locks them the other way round. The lock both take first keeps one
+    // from waiting for the other in a circle.
+    let appointment: Option<Uuid> = sqlx::query_scalar(
+        "SELECT appointment_id FROM consultation_sessions WHERE agora_channel_name=$1",
+    )
+    .bind(&event.channel_name)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(id) = appointment {
+        crate::repository::appointment_repo::lock_for_document_upload(&mut *tx, id).await?;
+    }
     let session = sqlx::query(
         "SELECT cs.id, cs.appointment_id, cs.recovery_state,
                 cs.patient_present, cs.doctor_present, cs.connected_at,

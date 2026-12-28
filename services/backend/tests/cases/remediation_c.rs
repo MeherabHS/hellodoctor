@@ -441,12 +441,14 @@ async fn test_a_message_that_waited_past_its_use_is_not_sent(pool: PgPool) {
         fixture(pool, transport.clone(), "CONSULTATION_REMINDER_15M").await;
     let in_time = add_message(&pool, "CONSULTATION_REMINDER_15M").await;
     for (id, minutes) in [(late, 16), (in_time, 5)] {
-        sqlx::query("UPDATE notifications SET created_at=now()-make_interval(mins=>$2) WHERE id=$1")
-            .bind(id)
-            .bind(minutes)
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE notifications SET created_at=now()-make_interval(mins=>$2) WHERE id=$1",
+        )
+        .bind(id)
+        .bind(minutes)
+        .execute(&pool)
+        .await
+        .unwrap();
     }
     run_push_delivery_pass(&state).await.unwrap();
     assert_eq!(delivery(&pool, late).await.0, "SUPPRESSED");

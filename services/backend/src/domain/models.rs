@@ -468,8 +468,12 @@ pub struct Prescription {
     pub doctor_id: DoctorProfileId,
     pub patient_id: PatientProfileId,
     pub rx_number: String,
+    // Where the image is kept is nobody's business outside the server.
+    #[serde(skip_serializing, default)]
     pub integrity_verification_hash: Option<String>,
+    #[serde(skip_serializing, default)]
     pub rx_image_object_bucket: Option<String>,
+    #[serde(skip_serializing, default)]
     pub rx_image_object_key: Option<String>,
     pub doctor_notes: Option<String>,
     pub is_no_rx_required: bool,

@@ -1,7 +1,8 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-use crate::domain::models::{Appointment, AppointmentClinicalIntake, AppointmentStatus};
-use chrono::Utc;
+use crate::domain::ids::{DoctorProfileId, PatientProfileId};
+use crate::domain::models::{Appointment, AppointmentClinicalIntake, AppointmentStatus, Modality};
+use chrono::{DateTime, Utc};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
@@ -111,16 +112,51 @@ pub async fn intake_upload_allowed<'e, E: PgExecutor<'e>>(
     .await
 }
 
-pub async fn list_all<'e, E: PgExecutor<'e>>(executor: E) -> Result<Vec<Appointment>, sqlx::Error> {
-    sqlx::query_as::<_, Appointment>(
-        "SELECT id, appointment_number, patient_id, doctor_id, slot_id, modality, status, clinical_outcome, completed_at, created_at, updated_at \
-         FROM appointments ORDER BY created_at DESC",
+/// One consultation in the record of a patient or a doctor.
+#[derive(Debug, sqlx::FromRow)]
+pub struct Encounter {
+    pub id: Uuid,
+    pub appointment_number: String,
+    /// The other person: the doctor in a patient's record, and the reverse.
+    pub with_name: Option<String>,
+    pub modality: Modality,
+    pub status: AppointmentStatus,
+    pub created_at: DateTime<Utc>,
+    pub clinical_outcome: Option<String>,
+}
+
+pub async fn list_of_patient<'e, E: PgExecutor<'e>>(
+    executor: E,
+    patient: PatientProfileId,
+) -> Result<Vec<Encounter>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT a.id, a.appointment_number, d.full_name AS with_name, a.modality, a.status, \
+                a.created_at, a.clinical_outcome \
+         FROM appointments a \
+         LEFT JOIN doctor_profiles d ON d.id = a.doctor_id AND d.deleted_at IS NULL \
+         WHERE a.patient_id = $1 ORDER BY a.created_at DESC",
     )
+    .bind(patient)
     .fetch_all(executor)
     .await
 }
 
-/// Scoped alternative to `list_all` for handlers that only need a known,
+pub async fn list_of_doctor<'e, E: PgExecutor<'e>>(
+    executor: E,
+    doctor: DoctorProfileId,
+) -> Result<Vec<Encounter>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT a.id, a.appointment_number, p.full_name AS with_name, a.modality, a.status, \
+                a.created_at, a.clinical_outcome \
+         FROM appointments a LEFT JOIN patient_profiles p ON p.id = a.patient_id \
+         WHERE a.doctor_id = $1 ORDER BY a.created_at DESC",
+    )
+    .bind(doctor)
+    .fetch_all(executor)
+    .await
+}
+
+/// For handlers that only need a known,
 /// typically-small set of appointments (e.g. the ones behind a handful of
 /// *active* consultation sessions) — a whole-table fetch here scales with
 /// total appointment history, not with the small amount of data actually

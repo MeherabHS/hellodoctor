@@ -71,8 +71,8 @@ export function backendPatientToStoreItem(pt: any, idx: number): PatientRecordIt
     chatActive: (pt.chat_count ?? chatSessions) > 0,
     avatar: initials,
     bgColor: AVATAR_COLORS[(idx + 2) % AVATAR_COLORS.length],
-    meta: `${pt.date_of_birth || '30'} • ${pt.gender || 'F'} • ${pt.emergency_contact_phone || 'Kenya'}`,
-    cohort: pt.blood_group ? `Blood ${pt.blood_group}` : tr('lib.generalPatient'),
+    meta: `${pt.date_of_birth || '30'} • ${pt.gender || 'F'}`,
+    cohort: tr('lib.generalPatient'),
     labs: tr('lib.documentsInVault', { count: (pt.vault_records || []).length }),
     vaultRecords: (pt.vault_records || []).map((v: any) => ({
       id: v.id,

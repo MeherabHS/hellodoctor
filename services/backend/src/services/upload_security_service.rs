@@ -825,7 +825,7 @@ mod tests {
 
         let small = pdf_with("/Filter /FlateDecode", b"x");
         assert!(accepted(&small.repeat(20)));
-        assert!(!accepted(&small.repeat(MAX_PDF_STREAMS + 1)));
+        assert!(!accepted(&small.repeat(crate::services::pdf_streams::MAX_PDF_STREAMS + 1)));
     }
 
     #[test]

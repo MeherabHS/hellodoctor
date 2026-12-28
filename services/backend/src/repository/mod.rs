@@ -65,6 +65,15 @@ pub fn with_statement_timeout(options: PgConnectOptions, limit: Duration) -> PgC
     options.options([("statement_timeout", limit.as_millis().to_string())])
 }
 
+/// The limits of the pools that answer requests. A request ends after 10
+/// seconds (`router.rs`), so a statement still running then only keeps a
+/// connection from the next person; two seconds earlier the answer is still a
+/// clear "try again" (`error.rs`). A transaction nobody continues is closed.
+pub fn with_request_limits(options: PgConnectOptions) -> PgConnectOptions {
+    with_statement_timeout(options, Duration::from_secs(8))
+        .options([("idle_in_transaction_session_timeout", "30s")])
+}
+
 /// Which of the five least-privilege capability-role pools a transaction should
 /// run against. Chosen by the service/handler code based on *what operation is
 /// being performed*, never by the caller's JWT role — an ADMIN's request

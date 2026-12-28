@@ -578,6 +578,27 @@ pub async fn admin_create(
     let codes: Vec<String> = cats.iter().map(|c| c.code.clone()).collect();
     p.content.validate(&codes)?;
     let c = &p.content;
+    // One at a time for each Admin, so the same facility sent twice (a lost
+    // reply, a double tap) is found here and not added again.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('facility-create:'||$1::text,0))")
+        .bind(ctx.user_id)
+        .execute(&mut *tx)
+        .await?;
+    let sent: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM health_facilities \
+         WHERE created_by=$1 AND created_at > now() - interval '1 hour' AND name=$2 \
+           AND county=$3 AND location_text=$4 AND publication_status <> 'ARCHIVED' LIMIT 1",
+    )
+    .bind(ctx.user_id)
+    .bind(&c.name)
+    .bind(&c.county)
+    .bind(&c.location_text)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(id) = sent {
+        let row = find(&mut *tx, id).await?.ok_or_else(conflict)?;
+        return Ok(ok(row.admin_json(&cats, Utc::now())));
+    }
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO health_facilities(id,name,description,county,location_text,contact_phone,google_maps_url,services,youth_friendly,opening_hours,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)")
         .bind(id).bind(&c.name).bind(&c.description).bind(&c.county).bind(&c.location_text)

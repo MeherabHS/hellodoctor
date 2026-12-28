@@ -340,3 +340,25 @@ async fn a_photo_stays_while_its_message_may_exist(pool: PgPool) {
     assert!(unknown.status().is_server_error());
     assert_eq!(stored().await, 1, "no answer: the photo stays");
 }
+
+/// Two taps on "Create", and the same facility after it was changed.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_facility_sent_twice_is_one_facility(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let content = super::facilities::complete("Siaya County Hospital", "Siaya", &["PREP"]);
+    let mut body = json!({"content": content});
+    let uri = "/api/v1/admin/facilities";
+    let (one, two) = tokio::join!(
+        post(&app, uri, Some(&admin), &body),
+        post(&app, uri, Some(&admin), &body)
+    );
+    let (one, two) = (json_body(one).await, json_body(two).await);
+    assert_eq!(one["data"]["id"], two["data"]["id"], "{one} {two}");
+    let made = "SELECT count(*) FROM health_facilities WHERE name LIKE 'Siaya County%'";
+    let before = count(&pool, made).await;
+    body["content"]["location_text"] = json!("Another street, Siaya");
+    let other = post(&app, uri, Some(&admin), &body).await;
+    assert_eq!(other.status(), StatusCode::OK);
+    assert_eq!(count(&pool, made).await, before + 1);
+}

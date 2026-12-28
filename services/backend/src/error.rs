@@ -312,6 +312,13 @@ fn is_lock_conflict(e: &sqlx::Error) -> bool {
     has_code(e, &["40P01", "55P03"])
 }
 
+/// PostgreSQL ended a statement at `statement_timeout`
+/// (`repository::with_request_limits`). Also rolled back whole; reported, as a
+/// query this slow needs a look.
+fn is_too_slow(e: &sqlx::Error) -> bool {
+    has_code(e, &["57014"])
+}
+
 impl From<sqlx::Error> for AppError {
     #[track_caller]
     fn from(e: sqlx::Error) -> Self {
@@ -665,24 +672,39 @@ impl IntoResponse for AppError {
                     "Database error: {}",
                     crate::system_error::redact(&e.to_string())
                 );
+                let (incident, answer) = if is_too_slow(e) {
+                    (
+                        "DB_QUERY_TOO_SLOW",
+                        (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "SERVICE_UNAVAILABLE",
+                            "The service is busy. Please try again.".to_string(),
+                        ),
+                    )
+                } else {
+                    (
+                        "DB_QUERY_FAILED",
+                        (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "INTERNAL_SERVER_ERROR",
+                            "An unexpected error occurred.".to_string(),
+                        ),
+                    )
+                };
                 let mut event = crate::system_error::ErrorEvent::new(
                     crate::domain::models::ErrorSeverity::Error,
                     "DATABASE",
                     "AppError::Database",
-                    "DB_QUERY_FAILED",
+                    incident,
                     e.to_string(),
                     request_id.clone(),
                 )
-                .with_http_status(500);
+                .with_http_status(answer.0.as_u16());
                 if let Some(loc) = take_last_error_location() {
                     event = event.with_stack_trace(loc);
                 }
                 crate::system_error::report(event);
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "INTERNAL_SERVER_ERROR",
-                    "An unexpected error occurred.".into(),
-                )
+                answer
             }
         };
 

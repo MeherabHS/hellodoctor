@@ -645,6 +645,8 @@ pub async fn list_own_documents(
     let id = ctx.acting_patient_profile_id(&state, q.profile_id).await?;
     let limit = q.limit.unwrap_or(50).clamp(1, 100) as usize;
     let offset = q.offset.unwrap_or(0).max(0) as usize;
+    // Whatever this page shows is among this many of each kind.
+    let newest = offset.saturating_add(limit) as i64;
 
     let mut tx = state.begin_authed(&ctx).await?;
     let prescription_rows = sqlx::query(
@@ -659,9 +661,10 @@ pub async fn list_own_documents(
          JOIN doctor_schedule_slots s ON s.id = a.slot_id \
          WHERE p.patient_id = $1 AND p.security_status = 'CLEAN' \
            AND p.rx_image_object_key IS NOT NULL \
-         ORDER BY p.created_at DESC",
+         ORDER BY p.created_at DESC LIMIT $2",
     )
     .bind(id)
+    .bind(newest)
     .fetch_all(&mut *tx)
     .await?;
     let intake_rows = sqlx::query(
@@ -673,9 +676,10 @@ pub async fn list_own_documents(
          JOIN doctor_schedule_slots s ON s.id = a.slot_id \
          JOIN doctor_public_directory d ON d.id = a.doctor_id \
          WHERE i.patient_id = $1 AND i.security_status = 'CLEAN' \
-         ORDER BY i.created_at DESC",
+         ORDER BY i.created_at DESC LIMIT $2",
     )
     .bind(id)
+    .bind(newest)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;

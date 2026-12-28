@@ -95,12 +95,21 @@ pub fn notification_sound(notification_type: &str) -> &'static str {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PushOutcome {
-    SentToProvider { provider_message_id: Option<String> },
-    Retryable { reason: String },
+    SentToProvider {
+        provider_message_id: Option<String>,
+    },
+    Retryable {
+        reason: String,
+    },
     /// The provider is overloaded or its quota is used up: nothing more is
     /// sent before `wait_seconds` have passed.
-    Busy { reason: String, wait_seconds: i64 },
-    Permanent { reason: String },
+    Busy {
+        reason: String,
+        wait_seconds: i64,
+    },
+    Permanent {
+        reason: String,
+    },
     NoProviderConfigured,
 }
 

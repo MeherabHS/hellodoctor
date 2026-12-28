@@ -194,6 +194,32 @@ pub async fn review_answer(
             .fetch_optional(&mut *tx)
             .await?;
     let previous = previous.ok_or_else(|| AppError::NotFound("Answer not found.".into()))?;
+    let answer = |review_id: Uuid| {
+        Json(ApiResponse {
+            success: true,
+            data: serde_json::json!({
+                "answer_id": id,
+                "review_id": review_id,
+                "audit_status": decision,
+                "hidden_from_patients": decision == "FLAGGED",
+            }),
+        })
+    };
+    // The newest review already says exactly this: sent twice.
+    if previous == decision {
+        let newest: Option<(Uuid, String, Uuid)> = sqlx::query_as(
+            "SELECT id, note, reviewed_by FROM health_answer_reviews \
+             WHERE answer_id=$1 ORDER BY reviewed_at DESC LIMIT 1",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((review_id, _, _)) =
+            newest.filter(|(_, text, by)| *text == note && *by == ctx.user_id.into_inner())
+        {
+            return Ok(answer(review_id));
+        }
+    }
     sqlx::query("UPDATE health_answers SET audit_status=$2, audit_updated_at=now() WHERE id=$1")
         .bind(id)
         .bind(decision)
@@ -229,13 +255,5 @@ pub async fn review_answer(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(ApiResponse {
-        success: true,
-        data: serde_json::json!({
-            "answer_id": id,
-            "review_id": review_id,
-            "audit_status": decision,
-            "hidden_from_patients": decision == "FLAGGED",
-        }),
-    }))
+    Ok(answer(review_id))
 }

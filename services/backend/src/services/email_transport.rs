@@ -11,12 +11,20 @@ use async_trait::async_trait;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EmailOutcome {
-    SentToProvider { provider_message_id: Option<String> },
-    Retryable { reason: String },
-    Permanent { reason: String },
+    SentToProvider {
+        provider_message_id: Option<String>,
+    },
+    Retryable {
+        reason: String,
+    },
+    Permanent {
+        reason: String,
+    },
     /// The provider's daily or monthly number of emails is used up. Trying
     /// again within minutes is useless; the next day it may work.
-    QuotaReached { reason: String },
+    QuotaReached {
+        reason: String,
+    },
     NoProviderConfigured,
 }
 

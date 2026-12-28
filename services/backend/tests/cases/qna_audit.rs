@@ -74,9 +74,12 @@ async fn test_flagged_answer_is_hidden_from_patients_until_approved(pool: PgPool
     assert_eq!(list["data"]["counts"]["UNREVIEWED"], 1);
 
     let reviews = format!("/api/v1/admin/qna/answers/{answer}/reviews");
-    let res = post(&app, &reviews, Some(&admin), &json!({"decision": "FLAGGED", "note": "Advice is too general; ask the doctor to add danger signs."})).await;
-    assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(json_body(res).await["data"]["hidden_from_patients"], true);
+    // Sent twice: one review.
+    for _ in 0..2 {
+        let res = post(&app, &reviews, Some(&admin), &json!({"decision": "FLAGGED", "note": "Advice is too general; ask the doctor to add danger signs."})).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(json_body(res).await["data"]["hidden_from_patients"], true);
+    }
     assert!(
         !feed_has(&app, &patient, question).await,
         "a flagged answer is hidden from patients"

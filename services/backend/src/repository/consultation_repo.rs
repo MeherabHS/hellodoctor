@@ -60,16 +60,6 @@ pub async fn find_by_id<'e, E: PgExecutor<'e>>(
     .await
 }
 
-pub async fn list_active<'e, E: PgExecutor<'e>>(
-    executor: E,
-) -> Result<Vec<ConsultationSession>, sqlx::Error> {
-    sqlx::query_as::<_, ConsultationSession>(
-        "SELECT id, appointment_id, agora_channel_name, started_at, ended_at, status, created_at, recovery_state, empty_room_deadline, patient_present, doctor_present, patient_presence_sequence, doctor_presence_sequence FROM consultation_sessions WHERE status IN ('ACTIVE', 'INITIALIZED')",
-    )
-    .fetch_all(executor)
-    .await
-}
-
 /// Sessions visible in the Admin command monitor. Interrupted sessions stay
 /// discoverable until their review decision is recorded; they must not be
 /// hidden just because the RTC channel is no longer active.

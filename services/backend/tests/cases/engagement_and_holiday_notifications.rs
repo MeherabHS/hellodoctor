@@ -779,6 +779,7 @@ async fn test_first_consultation_milestone_fires_once(pool: PgPool) {
     let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
 
     let (apt_id_1, _) = book_and_confirm(&app, &patient_token).await;
+    start_consultation(&pool, apt_id_1).await;
     let complete_1 = post(
         &app,
         &format!("/api/v1/consultations/{apt_id_1}/complete"),
@@ -798,6 +799,7 @@ async fn test_first_consultation_milestone_fires_once(pool: PgPool) {
     assert_eq!(count_after_first, 1);
 
     let (apt_id_2, _) = book_and_confirm(&app, &patient_token).await;
+    start_consultation(&pool, apt_id_2).await;
     let complete_2 = post(
         &app,
         &format!("/api/v1/consultations/{apt_id_2}/complete"),

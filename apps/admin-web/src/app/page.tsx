@@ -147,8 +147,8 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
   const [verificationQueue, setVerificationQueue] = useState<PendingDoctorVerification[]>([]);
   const [modalitySplit, setModalitySplit] = useState<ModalitySplit>({ videoCount: 0, chatCount: 0 });
   const [adminSlots, setAdminSlots] = useState<AdminSlot[]>([]);
-  const slotSync = useSlotSync(setAdminSlots,activeAdminPage==='slots');
   const [slotDate, setSlotDate] = useState(() => scheduleDay(new Date().toISOString()));
+  const slotSync = useSlotSync(setAdminSlots,slotDate,activeAdminPage==='slots');
   const visibleSlots = adminSlots.filter(slot => !slotDate || scheduleDay(slot.start_time) === slotDate);
   const [complianceAlerts, setComplianceAlerts] = useState<ComplianceAlert[]>([]);
   const [verificationBusy, setVerificationBusy] = useState(false);

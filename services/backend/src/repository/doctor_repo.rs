@@ -393,12 +393,38 @@ pub async fn list_slots_for_doctor<'e, E: PgExecutor<'e>>(
     .await
 }
 
-pub async fn list_all_slots<'e, E: PgExecutor<'e>>(
+/// One slot as the Admin's schedule shows it.
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct AdminSlot {
+    pub id: Uuid,
+    pub doctor_id: DoctorProfileId,
+    pub doctor_name: String,
+    pub start_time: chrono::DateTime<chrono::Utc>,
+    pub end_time: chrono::DateTime<chrono::Utc>,
+    pub status: SlotStatus,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// More slots than this do not fit one page of the Admin's schedule.
+const ADMIN_SLOTS_MAX: i64 = 20_000;
+
+/// Slots starting at or after `from` and before `to` (`None`: without end).
+pub async fn list_admin_slots<'e, E: PgExecutor<'e>>(
     executor: E,
-) -> Result<Vec<ScheduleSlot>, sqlx::Error> {
-    sqlx::query_as::<_, ScheduleSlot>(
-        "SELECT id, doctor_id, start_time, end_time, status, created_at FROM doctor_schedule_slots ORDER BY start_time",
+    from: chrono::DateTime<chrono::Utc>,
+    to: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<Vec<AdminSlot>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT s.id, s.doctor_id, COALESCE(d.full_name, 'Doctor') AS doctor_name, \
+                s.start_time, s.end_time, s.status, s.created_at \
+         FROM doctor_schedule_slots s \
+         LEFT JOIN doctor_profiles d ON d.id = s.doctor_id AND d.deleted_at IS NULL \
+         WHERE s.start_time >= $1 AND ($2::timestamptz IS NULL OR s.start_time < $2) \
+         ORDER BY s.start_time LIMIT $3",
     )
+    .bind(from)
+    .bind(to)
+    .bind(ADMIN_SLOTS_MAX)
     .fetch_all(executor)
     .await
 }

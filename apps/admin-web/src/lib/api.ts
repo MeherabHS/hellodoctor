@@ -187,9 +187,6 @@ export interface AdminPatient {
   full_name: string;
   date_of_birth: string;
   gender: string;
-  blood_group: string | null;
-  weight_kg: string | null;
-  emergency_contact_phone: string | null;
   consultations_count: number;
   last_consult_at: string | null;
   created_at: string;
@@ -452,8 +449,9 @@ export async function resolveConsultationRecovery(
   });
 }
 
-export async function getAdminSlots(): Promise<AdminSlot[]> {
-  return request<AdminSlot[]>("/admin/slots");
+/** One day (`YYYY-MM-DD`, Kenya), or the last 30 days and everything after. */
+export async function getAdminSlots(date: string): Promise<AdminSlot[]> {
+  return request<AdminSlot[]>(`/admin/slots${date ? `?date=${encodeURIComponent(date)}` : ''}`);
 }
 
 export async function toggleSlot(slot_id: string, action: "BLOCK" | "UNBLOCK"): Promise<{ slot_id: string; status: AdminSlot['status'] }> {

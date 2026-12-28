@@ -308,6 +308,25 @@ pub async fn reschedule(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Appointment not found.".into()))?;
+    if old.0 == body.slot_id {
+        // The first attempt worked and its reply was lost.
+        let moved: Option<(Uuid, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+            "SELECT id, new_start FROM appointment_reschedules \
+             WHERE appointment_id=$1 AND new_slot_id=$2 AND actor_user_id=$3 AND reason=$4 \
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(id)
+        .bind(body.slot_id)
+        .bind(ctx.user_id)
+        .bind(&reason)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((change, start)) = moved {
+            return Ok(Json(
+                json!({"success":true,"data":{"appointment_id":id,"reschedule_id":change,"start_time":start}}),
+            ));
+        }
+    }
     if !["CONFIRMED", "WAITING"].contains(&old.2.as_str()) || old.0 == body.slot_id {
         return Err(AppError::Conflict(
             "This consultation cannot be rescheduled.".into(),
