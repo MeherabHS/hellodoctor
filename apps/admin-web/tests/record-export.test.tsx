@@ -65,7 +65,7 @@ async function go(v:ReactTestRenderer,label:string){
   await press(v,label);
 }
 const dialog=(v:ReactTestRenderer)=>v.root.findAllByProps({'aria-labelledby':'export-password-title'}).filter(n=>n.type==='section')[0];
-const field=(v:ReactTestRenderer)=>dialog(v).findAllByType('input')[0];
+const field=(v:ReactTestRenderer)=>dialog(v).findAllByType('input').filter(n=>n.props.type==='password')[0];
 async function send(v:ReactTestRenderer,password=PASSWORD){
   await act(async()=>{field(v).props.onChange({target:{value:password}});});
   await act(async()=>{await dialog(v).findByType('form').props.onSubmit({preventDefault(){}});});
@@ -157,7 +157,7 @@ test('the Doctors page downloads its own list, with the search and the signed-in
     p.requests.length=0;await press(v,'Download PDF');await send(v);
     assert.deepEqual(p.requests.filter(r=>r.method==='POST').map(r=>[r.path,r.body]),[['/admin/audit/exports',{directory:'DOCTORS',rows:1,current_password:PASSWORD}]]);
     const all=allText(readPdf(new Uint8Array(await p.saved[0].blob.arrayBuffer())));
-    for(const shown of ['Search: kamau','Dr. David Kamau','KMPDC/2','4 years','Made by admin@example.test'])assert.ok(all.includes(shown),shown);
+    for(const shown of ['Search: kamau','Dr. David Kamau','KMPDC/2','4 years','Downloaded by admin@example.test'])assert.ok(all.includes(shown),shown);
     assert.ok(!all.includes('Cate')&&!all.includes('SECRET'));
   }finally{await p.close();}
 });

@@ -105,11 +105,13 @@ async fn the_activity_log_shows_every_saved_directory(pool: PgPool) {
 
     let log = get(&app, "/api/v1/admin/activity?limit=100", Some(&admin)).await;
     let log = json_body(log).await["data"]["items"].clone();
-    let (saved, other): (Vec<&Value>, Vec<&Value>) = log
-        .as_array()
-        .unwrap()
-        .iter()
-        .partition(|i| i["action"].as_str().unwrap().ends_with("DIRECTORY_EXPORTED"));
+    let (saved, other): (Vec<&Value>, Vec<&Value>) =
+        log.as_array().unwrap().iter().partition(|i| {
+            i["action"]
+                .as_str()
+                .unwrap()
+                .ends_with("DIRECTORY_EXPORTED")
+        });
     let files: Vec<&Value> = saved.iter().map(|i| &i["file"]).collect();
     let letters = json!({"rows": 134, "names": ["A", "F"]});
     assert_eq!(files, [&json!({"rows": 134}), &letters, &letters, &letters]);
