@@ -179,8 +179,7 @@ async fn a_deleted_patients_name_leaves_their_peer_requests(pool: PgPool) {
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let someone = fresh_patient_token(&pool).await;
     let address = "names.peer@example.test";
-    let (peer, _, slots) =
-        approved_peer_with_slots(&app, &pool, address, "+254712000913", 3).await;
+    let (peer, _, slots) = approved_peer_with_slots(&app, &pool, address, "+254712000913", 3).await;
     let ask = |slot: &str| json!({"slot_id": slot, "support_type": "CHAT", "topic": "Synthetic"});
     let uri = "/api/v1/peer-requests";
     for (token, slot) in [(&patient, &slots[0]), (&someone, &slots[1])] {

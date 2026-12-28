@@ -284,7 +284,11 @@ async fn a_sign_up_does_not_say_who_has_an_account(pool: PgPool) {
     let refused = post(&app, "/api/v1/auth/patient/verify-otp", None, &guess).await;
     assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(accounts_with(&pool, known).await, 1);
-    for address in [other, "other.peer@example.test", "other.doctor@example.test"] {
+    for address in [
+        other,
+        "other.peer@example.test",
+        "other.doctor@example.test",
+    ] {
         assert_eq!(accounts_with(&pool, address).await, 0);
     }
 }
