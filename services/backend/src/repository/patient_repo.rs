@@ -2,6 +2,7 @@
 
 use crate::domain::ids::{PatientProfileId, UserId};
 use crate::domain::models::{Gender, PatientProfile};
+use crate::repository::directory_search;
 use bigdecimal::BigDecimal;
 use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::PgExecutor;
@@ -82,13 +83,8 @@ pub struct PatientDirectoryTotals {
     pub matching: i64,
 }
 
-/// `people`: every patient with their visits. `asked`: the words searched for.
-/// Letters are compared without case and accents; a name also without its
-/// spaces, an ID also as shown on the page ("#PT-1A2B3").
-const PATIENT_DIRECTORY: &str = "WITH asked AS ( \
-         SELECT regexp_split_to_array(btrim(regexp_replace(lower(regexp_replace( \
-                    normalize($1::text, NFKD), '[\\u0300-\\u036f]', '', 'g')), '[^a-z0-9]+', ' ', 'g')), ' ') AS words), \
-     people AS ( \
+/// Every patient with their visits.
+const DIRECTORY_PEOPLE: &str = "people AS ( \
          SELECT p.id, p.user_id, p.full_name, p.date_of_birth, p.gender, p.created_at, \
                 COALESCE(a.total, 0) AS consultations_count, \
                 COALESCE(a.video, 0) AS video_count, COALESCE(a.chat, 0) AS chat_count, \
@@ -103,30 +99,32 @@ const PATIENT_DIRECTORY: &str = "WITH asked AS ( \
                              MAX(created_at) AS newest \
                         FROM appointments GROUP BY patient_id) a ON a.patient_id = p.id)";
 
-const PATIENT_DIRECTORY_FILTER: &str = "($2::gender_enum IS NULL OR gender = $2) \
-     AND ($3::int IS NULL OR date_part('year', age(CURRENT_DATE, date_of_birth)) >= $3) \
-     AND ($4::int IS NULL OR date_part('year', age(CURRENT_DATE, date_of_birth)) <= $4) \
-     AND ($5::text IS NULL OR activity = $5) \
-     AND (btrim($1::text) = '' OR NOT EXISTS ( \
-         SELECT 1 \
-           FROM (SELECT regexp_replace(lower(regexp_replace( \
-                            normalize(full_name, NFKD), '[\\u0300-\\u036f]', '', 'g')), '[^a-z0-9]+', ' ', 'g') AS name, \
-                        replace(id::text, '-', '') AS plain_id) t, \
-                unnest((SELECT words FROM asked)) w \
-          WHERE strpos(concat_ws(' ', t.name, replace(t.name, ' ', ''), 'pt' || t.plain_id), w) = 0))";
+/// The rows a [`PatientDirectoryFilter`] leaves. An ID is found as it is
+/// shown on the page ("#PT-1A2B3").
+fn directory_filter() -> String {
+    format!(
+        "($2::gender_enum IS NULL OR gender = $2) \
+         AND ($3::int IS NULL OR date_part('year', age(CURRENT_DATE, date_of_birth)) >= $3) \
+         AND ($4::int IS NULL OR date_part('year', age(CURRENT_DATE, date_of_birth)) <= $4) \
+         AND ($5::text IS NULL OR activity = $5) AND {}",
+        directory_search::matches(&["full_name", "'pt' || id::text"])
+    )
+}
 
 pub async fn directory_totals<'e, E: PgExecutor<'e>>(
     executor: E,
     filter: &PatientDirectoryFilter,
 ) -> Result<PatientDirectoryTotals, sqlx::Error> {
     sqlx::query_as(&format!(
-        "{PATIENT_DIRECTORY} \
+        "WITH {}, {DIRECTORY_PEOPLE} \
          SELECT COUNT(*) AS patients, COUNT(*) FILTER(WHERE activity = 'active') AS active, \
                 COALESCE(SUM(video_count), 0)::bigint AS video, \
                 COALESCE(SUM(chat_count), 0)::bigint AS chat, \
                 COALESCE(ARRAY_AGG(DISTINCT gender::text), '{{}}') AS genders, \
-                COUNT(*) FILTER(WHERE {PATIENT_DIRECTORY_FILTER}) AS matching \
-           FROM people"
+                COUNT(*) FILTER(WHERE {}) AS matching \
+           FROM people",
+        directory_search::asked(),
+        directory_filter()
     ))
     .bind(&filter.search)
     .bind(filter.gender)
@@ -145,11 +143,13 @@ pub async fn directory_page<'e, E: PgExecutor<'e>>(
     offset: i64,
 ) -> Result<Vec<AdminPatient>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "{PATIENT_DIRECTORY} \
+        "WITH {}, {DIRECTORY_PEOPLE} \
          SELECT id, user_id, full_name, date_of_birth, gender, consultations_count, video_count, \
                 chat_count, last_consult_at, created_at \
-           FROM people WHERE {PATIENT_DIRECTORY_FILTER} \
-          ORDER BY last_consult_at DESC NULLS LAST, lower(full_name), id LIMIT $6 OFFSET $7"
+           FROM people WHERE {} \
+          ORDER BY last_consult_at DESC NULLS LAST, lower(full_name), id LIMIT $6 OFFSET $7",
+        directory_search::asked(),
+        directory_filter()
     ))
     .bind(&filter.search)
     .bind(filter.gender)
@@ -176,28 +176,6 @@ pub struct AdminPatient {
     pub chat_count: i64,
     pub last_consult_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
-}
-
-/// Every patient at once: only for an Admin website from before
-/// [`directory_page`]. Can go one release later.
-pub async fn list_for_admin<'e, E: PgExecutor<'e>>(
-    executor: E,
-) -> Result<Vec<AdminPatient>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT p.id, p.user_id, p.full_name, p.date_of_birth, p.gender, p.created_at, \
-                COALESCE(a.total, 0) AS consultations_count, \
-                COALESCE(a.video, 0) AS video_count, COALESCE(a.chat, 0) AS chat_count, \
-                a.newest AS last_consult_at \
-         FROM patient_profiles p \
-         LEFT JOIN (SELECT patient_id, COUNT(*) AS total, \
-                           COUNT(*) FILTER(WHERE modality='VIDEO') AS video, \
-                           COUNT(*) FILTER(WHERE modality='CHAT') AS chat, \
-                           MAX(created_at) AS newest \
-                      FROM appointments GROUP BY patient_id) a ON a.patient_id = p.id \
-         ORDER BY p.created_at DESC",
-    )
-    .fetch_all(executor)
-    .await
 }
 
 pub async fn find_by_id<'e, E: PgExecutor<'e>>(

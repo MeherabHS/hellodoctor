@@ -4,6 +4,7 @@ use crate::domain::ids::{DoctorProfileId, UserId};
 use crate::domain::models::{
     DoctorProfile, ProfessionalVerificationStatus, ScheduleSlot, SlotStatus,
 };
+use crate::repository::directory_search;
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
@@ -127,6 +128,54 @@ pub async fn list<'e, E: PgExecutor<'e>>(executor: E) -> Result<Vec<DoctorProfil
     .await
 }
 
+/// The search of the Admin's doctors directory: name, registration number,
+/// specialty and hospital.
+fn directory_filter() -> String {
+    directory_search::matches(&[
+        "full_name",
+        "license_number",
+        "primary_specialty",
+        "current_hospital",
+    ])
+}
+
+/// How many doctors there are, and how many the search leaves.
+pub async fn directory_totals<'e, E: PgExecutor<'e>>(
+    executor: E,
+    search: &str,
+) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as(&format!(
+        "WITH {} SELECT COUNT(*), COUNT(*) FILTER(WHERE {}) \
+           FROM doctor_profiles WHERE deleted_at IS NULL",
+        directory_search::asked(),
+        directory_filter()
+    ))
+    .bind(search)
+    .fetch_one(executor)
+    .await
+}
+
+/// One page of the doctors that [`list`] lists.
+pub async fn directory_page<'e, E: PgExecutor<'e>>(
+    executor: E,
+    search: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<DoctorProfile>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "WITH {} SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
+           FROM doctor_profiles WHERE deleted_at IS NULL AND {} \
+          ORDER BY full_name, id LIMIT $2 OFFSET $3",
+        directory_search::asked(),
+        directory_filter()
+    ))
+    .bind(search)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(executor)
+    .await
+}
+
 /// M8-G-20: scoped alternative to `list` for handlers that only need the
 /// doctors actually referenced by an already-fetched, typically-small set of
 /// rows (e.g. the grievances or transactions currently being displayed) —
@@ -161,14 +210,16 @@ pub async fn find_by_ids<'e, E: PgExecutor<'e>>(
 /// in this file — logically it is still a query over `appointments`.
 pub async fn count_appointments_by_doctor<'e, E: PgExecutor<'e>>(
     executor: E,
+    doctors: &[DoctorProfileId],
 ) -> Result<std::collections::HashMap<DoctorProfileId, (i64, i64, i64)>, sqlx::Error> {
     let rows: Vec<(DoctorProfileId, i64, i64, i64)> = sqlx::query_as(
         "SELECT doctor_id, \
                 COUNT(*) FILTER (WHERE status = 'COMPLETED') AS completed, \
                 COUNT(*) FILTER (WHERE modality = 'VIDEO') AS video, \
                 COUNT(*) FILTER (WHERE modality = 'CHAT') AS chat \
-           FROM appointments GROUP BY doctor_id",
+           FROM appointments WHERE doctor_id = ANY($1) GROUP BY doctor_id",
     )
+    .bind(doctors)
     .fetch_all(executor)
     .await?;
     Ok(rows

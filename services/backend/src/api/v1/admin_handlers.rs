@@ -671,13 +671,28 @@ pub async fn list_admin_doctors(
     let mut tx = state.begin_authed(&ctx).await?;
 
     let docs = doctor_repo::list(&mut *tx).await?;
+    let list = admin_doctor_rows(&mut tx, docs).await?;
+    tx.commit().await?;
+
+    Ok(Json(ApiResponse {
+        success: true,
+        data: list,
+    }))
+}
+
+/// Doctors as the Admin's lists show them, each with their visits counted.
+async fn admin_doctor_rows(
+    conn: &mut sqlx::PgConnection,
+    docs: Vec<DoctorProfile>,
+) -> Result<Vec<serde_json::Value>, sqlx::Error> {
     // M8-G-20: was `appointment_repo::list_all()` + three
     // `Vec::iter().filter().count()` passes per doctor — measured at ~147ms
     // just to deserialize 10,000 appointment rows before any counting began.
     // A single `GROUP BY doctor_id` aggregate (one row per doctor) measured
     // ~2.6ms for the identical result. See
     // docs/archive/MILESTONE_8_G20_ADMIN_QUERY_VERIFICATION.md.
-    let appt_counts_by_doctor = doctor_repo::count_appointments_by_doctor(&mut *tx).await?;
+    let ids: Vec<DoctorProfileId> = docs.iter().map(|d| d.id).collect();
+    let appt_counts_by_doctor = doctor_repo::count_appointments_by_doctor(conn, &ids).await?;
     let mut list = Vec::new();
     for doc in docs {
         let (completed_count, video_count, chat_count) = appt_counts_by_doctor
@@ -706,11 +721,58 @@ pub async fn list_admin_doctors(
             "chat_count": chat_count,
         }));
     }
+    Ok(list)
+}
+
+/// Which part of a directory is asked for: at most 1,000 people at a time.
+pub(super) fn directory_part(
+    search: &str,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<(i64, i64), AppError> {
+    let (limit, offset) = (limit.unwrap_or(20), offset.unwrap_or(0));
+    // The search at the top of the website and the page's own, 150 letters each.
+    if !(1..=1000).contains(&limit) || offset < 0 || search.chars().count() > 320 {
+        return Err(no_such_part());
+    }
+    Ok((limit, offset))
+}
+
+pub(super) fn no_such_part() -> AppError {
+    AppError::Validation("This part of the directory does not exist.".into())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DoctorDirectoryQuery {
+    #[serde(default)]
+    pub q: String,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+/// GET /api/v1/admin/doctor-directory
+///
+/// One page of the doctors directory, searched by the server.
+pub async fn get_doctor_directory(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Query(q): Query<DoctorDirectoryQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::ManageDoctorCredentialing)?;
+    let (limit, offset) = directory_part(&q.q, q.limit, q.offset)?;
+    let mut tx = state.begin_authed(&ctx).await?;
+    let (all, matching) = doctor_repo::directory_totals(&mut *tx, &q.q).await?;
+    let docs = doctor_repo::directory_page(&mut *tx, &q.q, limit, offset).await?;
+    let doctors = admin_doctor_rows(&mut tx, docs).await?;
     tx.commit().await?;
 
     Ok(Json(ApiResponse {
         success: true,
-        data: list,
+        data: serde_json::json!({
+            "totals": { "doctors": all, "matching": matching },
+            "doctors": doctors,
+        }),
     }))
 }
 
@@ -1330,6 +1392,9 @@ pub async fn create_or_toggle_slot(
 }
 
 /// GET /api/v1/admin/patients
+///
+/// Every patient at once, for an Admin website from before
+/// [`get_patient_directory`]. Can go one release later.
 pub async fn list_admin_patients(
     State(state): State<AppState>,
     ctx: AuthContext,
@@ -1337,7 +1402,8 @@ pub async fn list_admin_patients(
     abac::authorize(&ctx, Action::ViewPatientDirectory)?;
     let mut tx = state.begin_authed(&ctx).await?;
 
-    let list = patient_repo::list_for_admin(&mut *tx).await?;
+    let everyone = patient_repo::PatientDirectoryFilter::default();
+    let list = patient_repo::directory_page(&mut *tx, &everyone, i64::MAX, 0).await?;
     tx.commit().await?;
 
     Ok(Json(ApiResponse {
@@ -1369,15 +1435,12 @@ pub async fn get_patient_directory(
     Query(q): Query<PatientDirectoryQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ViewPatientDirectory)?;
-    let (limit, offset) = (q.limit.unwrap_or(20), q.offset.unwrap_or(0));
-    let known = matches!(
+    let (limit, offset) = directory_part(&q.q, q.limit, q.offset)?;
+    if !matches!(
         q.activity.as_deref(),
         None | Some("active" | "inactive" | "none")
-    );
-    if !known || !(1..=500).contains(&limit) || offset < 0 || q.q.chars().count() > 300 {
-        return Err(AppError::Validation(
-            "This page of the directory does not exist.".into(),
-        ));
+    ) {
+        return Err(no_such_part());
     }
     let filter = patient_repo::PatientDirectoryFilter {
         search: q.q,

@@ -802,6 +802,7 @@ fn protected_routes() -> Router<AppState> {
         .route("/admin/programme-kpis/history", get(admin_handlers::get_programme_history))
         .route("/admin/peers", get(crate::api::v1::peer_handlers::admin_list))
         .route("/admin/peer-directory", get(crate::api::v1::peer_handlers::admin_directory))
+        .route("/admin/peer-directory/page", get(crate::api::v1::peer_handlers::admin_directory_page))
         .route("/admin/patients/:id/peer-sessions", get(crate::api::v1::peer_handlers::admin_patient_sessions))
         .route("/admin/peers/:peer_id/history", get(crate::api::v1::peer_handlers::admin_history))
         .route("/admin/peer-sessions/:request_id/timeline", get(crate::api::v1::peer_handlers::admin_peer_session_timeline))
@@ -826,6 +827,7 @@ fn protected_routes() -> Router<AppState> {
         )
         .route("/admin/patients", get(admin_handlers::list_admin_patients))
         .route("/admin/patient-directory", get(admin_handlers::get_patient_directory))
+        .route("/admin/doctor-directory", get(admin_handlers::get_doctor_directory))
         .route(
             "/admin/patients/:id/dossier",
             get(admin_handlers::get_patient_dossier),

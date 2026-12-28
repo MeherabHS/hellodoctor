@@ -763,53 +763,51 @@ pub async fn referral_doctors(
     Ok(ok(doctors))
 }
 
-#[derive(serde::Serialize, sqlx::FromRow)]
-struct PeerDirectoryStats {
-    peer_id: Uuid,
-    requests: i64,
-    sessions_completed: i64,
-    sessions_upcoming: i64,
-    patients_supported: i64,
-    chat_sessions: i64,
-    call_sessions: i64,
-    messages: i64,
-    last_session_at: Option<DateTime<Utc>>,
-}
-
-/// `GET /admin/peer-directory` — every Peer Navigator with activity counts.
-/// Counts only: no topics, no chat content.
+/// `GET /admin/peer-directory` — Peer Navigators with activity counts, for an
+/// Admin website from before [`admin_directory_page`]. Can go one release later.
 pub async fn admin_directory(
     State(state): State<AppState>,
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ManagePeerNavigators)?;
     let mut tx = state.begin_authed(&ctx).await?;
-    let peers = peer_repo::admin_list(&mut *tx, None).await?;
-    let stats: Vec<PeerDirectoryStats> = sqlx::query_as("SELECT * FROM fn_admin_peer_directory()")
-        .fetch_all(&mut *tx)
-        .await?;
+    let peers = peer_repo::directory_page(&mut *tx, "", None, 500, 0).await?;
     tx.commit().await?;
-    let rows: Vec<serde_json::Value> = peers
-        .into_iter()
-        .map(|peer| {
-            let mut row = serde_json::to_value(&peer).unwrap_or_else(|_| json!({}));
-            let id = row.get("id").and_then(|v| v.as_str()).map(str::to_owned);
-            let stat = stats
-                .iter()
-                .find(|s| Some(s.peer_id.to_string()) == id)
-                .map(|s| serde_json::to_value(s).unwrap_or_default())
-                .unwrap_or_else(|| json!({}));
-            if let (Some(obj), Some(extra)) = (row.as_object_mut(), stat.as_object()) {
-                for (k, v) in extra {
-                    if k != "peer_id" {
-                        obj.insert(k.clone(), v.clone());
-                    }
-                }
-            }
-            row
-        })
-        .collect();
-    Ok(ok(rows))
+    Ok(ok(peers))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerDirectoryQuery {
+    #[serde(default)]
+    pub q: String,
+    pub status: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+/// `GET /admin/peer-directory/page` — one page of the Peer Navigators with
+/// activity counts, searched and filtered by the server. Counts only: no
+/// topics, no chat content.
+pub async fn admin_directory_page(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Query(q): Query<PeerDirectoryQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::ManagePeerNavigators)?;
+    let (limit, offset) = super::admin_handlers::directory_part(&q.q, q.limit, q.offset)?;
+    let status = q.status.as_deref();
+    if !matches!(
+        status,
+        None | Some("PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED")
+    ) {
+        return Err(super::admin_handlers::no_such_part());
+    }
+    let mut tx = state.begin_authed(&ctx).await?;
+    let totals = peer_repo::directory_totals(&mut *tx, &q.q, status).await?;
+    let peers = peer_repo::directory_page(&mut *tx, &q.q, status, limit, offset).await?;
+    tx.commit().await?;
+    Ok(ok(json!({ "totals": totals, "peers": peers })))
 }
 
 #[derive(serde::Serialize, sqlx::FromRow)]

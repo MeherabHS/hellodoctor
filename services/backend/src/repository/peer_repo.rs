@@ -5,6 +5,7 @@
 //! see docs/peer-navigator/PEER_NAVIGATOR_PLAN.md.
 
 use crate::domain::ids::UserId;
+use crate::repository::directory_search;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::PgExecutor;
@@ -197,6 +198,111 @@ pub async fn admin_list<'e, E: PgExecutor<'e>>(
          ORDER BY (p.approval_status = 'PENDING') DESC, p.created_at DESC LIMIT 500",
     )
     .bind(status)
+    .fetch_all(executor)
+    .await
+}
+
+/// What a Peer Navigator did (`fn_admin_peer_directory`).
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct PeerActivity {
+    #[serde(skip_serializing)]
+    pub peer_id: Uuid,
+    pub requests: i64,
+    pub sessions_completed: i64,
+    pub sessions_upcoming: i64,
+    pub patients_supported: i64,
+    pub chat_sessions: i64,
+    pub call_sessions: i64,
+    pub messages: i64,
+    pub last_session_at: Option<DateTime<Utc>>,
+}
+
+/// One row of the Admin's Peer Navigator directory.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct PeerDirectoryRow {
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub peer: PeerAdminEntry,
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub activity: PeerActivity,
+}
+
+/// The numbers above the directory (every Peer Navigator, whatever is
+/// searched for) and how many the search and the status leave.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct PeerDirectoryTotals {
+    pub peers: i64,
+    pub approved: i64,
+    pub sessions_completed: i64,
+    pub patients_supported: i64,
+    pub matching: i64,
+}
+
+/// Every Peer Navigator with their activity. A Kenyan number is also found
+/// as it is dialled in Kenya (0712 ...).
+const DIRECTORY_PEOPLE: &str = "people AS ( \
+         SELECT p.id, p.full_name, u.email, u.phone_number, p.county, p.organization, \
+                p.approval_status, p.approval_note, p.reviewed_at, p.created_at, a.*, \
+                regexp_replace(u.phone_number, '^[+]?254', '0') AS local_phone \
+           FROM peer_profiles p JOIN users u ON u.id = p.user_id \
+           JOIN fn_admin_peer_directory() a ON a.peer_id = p.id)";
+
+fn directory_filter() -> String {
+    format!(
+        "($2::text IS NULL OR approval_status = $2) AND {}",
+        directory_search::matches(&[
+            "full_name",
+            "county",
+            "organization",
+            "email",
+            "phone_number",
+            "local_phone",
+        ])
+    )
+}
+
+pub async fn directory_totals<'e, E: PgExecutor<'e>>(
+    executor: E,
+    search: &str,
+    status: Option<&str>,
+) -> Result<PeerDirectoryTotals, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "WITH {}, {DIRECTORY_PEOPLE} \
+         SELECT COUNT(*) AS peers, \
+                COUNT(*) FILTER(WHERE approval_status = 'APPROVED') AS approved, \
+                COALESCE(SUM(sessions_completed), 0)::bigint AS sessions_completed, \
+                COALESCE(SUM(patients_supported), 0)::bigint AS patients_supported, \
+                COUNT(*) FILTER(WHERE {}) AS matching \
+           FROM people",
+        directory_search::asked(),
+        directory_filter()
+    ))
+    .bind(search)
+    .bind(status)
+    .fetch_one(executor)
+    .await
+}
+
+/// One page, the Peer Navigators with the newest session first.
+pub async fn directory_page<'e, E: PgExecutor<'e>>(
+    executor: E,
+    search: &str,
+    status: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<PeerDirectoryRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "WITH {}, {DIRECTORY_PEOPLE} \
+         SELECT * FROM people WHERE {} \
+          ORDER BY last_session_at DESC NULLS LAST, lower(full_name), id LIMIT $3 OFFSET $4",
+        directory_search::asked(),
+        directory_filter()
+    ))
+    .bind(search)
+    .bind(status)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(executor)
     .await
 }

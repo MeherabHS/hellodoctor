@@ -78,16 +78,28 @@ async fn add_visit(pool: &PgPool, patient: Uuid, days_ago: i32, modality: &str) 
     .unwrap();
 }
 
-async fn directory(app: &axum::Router, query: &str) -> Value {
+/// An Admin asks for a part of `patient-directory`, `doctor-directory` or
+/// `peer-directory/page`.
+async fn part(app: &axum::Router, asked: &str) -> axum::response::Response {
     let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let page = format!("/api/v1/admin/patient-directory{query}");
-    let page = get(app, &page, Some(&admin)).await;
-    assert_eq!(page.status(), StatusCode::OK, "{query}");
-    json_body(page).await["data"].clone()
+    get(app, &format!("/api/v1/admin/{asked}"), Some(&admin)).await
+}
+
+async fn shown(app: &axum::Router, asked: &str) -> Value {
+    let answer = part(app, asked).await;
+    assert_eq!(answer.status(), StatusCode::OK, "{asked}");
+    json_body(answer).await["data"].clone()
+}
+
+async fn directory(app: &axum::Router, query: &str) -> Value {
+    shown(app, &format!("patient-directory{query}")).await
 }
 
 fn names(answer: &Value) -> Vec<&str> {
-    let people = answer["patients"].as_array().unwrap();
+    let list = ["patients", "doctors", "peers"]
+        .iter()
+        .find_map(|people| answer[people].as_array());
+    let people = list.unwrap();
     people
         .iter()
         .map(|p| p["full_name"].as_str().unwrap())
@@ -134,10 +146,12 @@ async fn the_patient_directory_is_searched_and_filtered_by_the_server(pool: PgPo
         assert_eq!(names(&answer), [found], "{query}");
         assert_eq!(answer["totals"]["matching"], 1, "{query}");
     }
-    // Signs that mean something to a database mean nothing here.
-    for query in ["?q=zed%20nobody", "?q=z_d", "?q=zed%25&gender=OTHER"] {
+    for query in ["?q=zed%20nobody", "?q=zed&gender=OTHER"] {
         assert!(names(&directory(&app, query).await).is_empty(), "{query}");
     }
+    // Signs that mean something to a database mean nothing here.
+    let signs = directory(&app, "?q=%25_%27--").await["totals"].clone();
+    assert_eq!(signs["matching"], signs["patients"]);
 
     // The numbers above the list count everybody, whatever is searched for.
     let now = &zed["totals"];
@@ -147,11 +161,176 @@ async fn the_patient_directory_is_searched_and_filtered_by_the_server(pool: PgPo
     }
     assert_eq!(now["matching"], 3);
 
-    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    for query in ["limit=0", "limit=501", "offset=-1", "activity=ill"] {
-        let page = format!("/api/v1/admin/patient-directory?{query}");
-        let status = get(&app, &page, Some(&admin)).await.status();
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{query}");
+    // An Admin website from before the pages still gets everybody.
+    let old = shown(&app, "patients").await;
+    assert_eq!(old.as_array().unwrap().len(), now["patients"]);
+
+    let long = format!("doctor-directory?q={}", "a".repeat(321));
+    for asked in [
+        "patient-directory?limit=0",
+        "patient-directory?limit=1001",
+        "patient-directory?offset=-1",
+        "patient-directory?activity=ill",
+        "peer-directory/page?status=ILL",
+        long.as_str(),
+    ] {
+        let status = part(&app, asked).await.status();
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{asked}");
+    }
+}
+
+/// Accounts with a doctor or Peer Navigator profile each: "Staff 01 Zed" ...
+async fn add_staff(pool: &PgPool, role: &str, number: i32) {
+    let profile = if role == "DOCTOR" {
+        "INSERT INTO doctor_profiles(user_id,full_name,license_number,license_authority, \
+                license_country,primary_specialty,experience_years,current_hospital, \
+                residential_address,verified_phone,is_verified, \
+                professional_verification_status) \
+         SELECT id,'Staff '||right(phone_number,2)||' Zed','ZD/'||right(phone_number,4),'KMPDC','KE', \
+                'Family Medicine',5,'Lakeside Hospital','Plot 1','+254700000000',true,'VERIFIED' \
+           FROM users WHERE phone_number LIKE '+2547650%'"
+    } else {
+        "INSERT INTO peer_profiles(user_id,full_name,county,organization,approval_status) \
+         SELECT id,'Staff '||right(phone_number,2)||' Zed','Kisumu','Youth Centre', \
+                CASE WHEN right(phone_number,2)='07' THEN 'SUSPENDED' ELSE 'APPROVED' END \
+           FROM users WHERE phone_number LIKE '+2547650%'"
+    };
+    sqlx::query(
+        "INSERT INTO users(phone_number,email,role,is_active,is_verified) \
+         SELECT '+2547650'||lpad(n::text,5,'0'),'staff'||n||'@example.test', \
+                $1::user_role_enum,true,true \
+           FROM generate_series(1,$2) n",
+    )
+    .bind(role)
+    .bind(number)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(profile).execute(pool).await.unwrap();
+}
+
+/// Every page of 20 together shows everybody once.
+async fn everybody_once(app: &axum::Router, asked: &str, people: usize) {
+    let mut seen = std::collections::HashSet::new();
+    for offset in (0..people).step_by(20) {
+        let page = shown(app, &format!("{asked}&offset={offset}")).await;
+        assert_eq!(page["totals"]["matching"], people);
+        assert_eq!(names(&page).len(), (people - offset).min(20));
+        for name in names(&page) {
+            assert!(seen.insert(name.to_owned()), "{name} twice");
+        }
+    }
+    assert_eq!(seen.len(), people);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn the_doctors_directory_is_searched_page_by_page(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let before = shown(&app, "doctors").await.as_array().unwrap().len();
+    add_staff(&pool, "DOCTOR", 45).await;
+    // The oldest slot of all, which is the one that `add_visit` takes.
+    sqlx::query(
+        "INSERT INTO doctor_schedule_slots(doctor_id,start_time,end_time,status) \
+         SELECT id,'2020-01-06T08:00Z','2020-01-06T08:15Z','AVAILABLE' \
+           FROM doctor_profiles WHERE full_name='Staff 03 Zed'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for modality in ["VIDEO", "CHAT", "CHAT"] {
+        add_visit(&pool, uid(PATIENT_PROFILE_ID), 1, modality).await;
+    }
+
+    everybody_once(&app, "doctor-directory?q=zed", 45).await;
+    let first = shown(&app, "doctor-directory?q=zed").await;
+    assert_eq!(first["totals"]["doctors"], before + 45);
+    assert_eq!(names(&first)[..2], ["Staff 01 Zed", "Staff 02 Zed"]);
+    let third = &first["doctors"][2];
+    assert_eq!(third["video_count"], 1);
+    assert_eq!(third["chat_count"], 2);
+    // The rows are the ones of the whole list.
+    let whole = shown(&app, "doctors").await;
+    let whole = whole.as_array().unwrap();
+    assert_eq!(whole.iter().find(|d| d["id"] == third["id"]), Some(third));
+
+    // Name, registration number, specialty and hospital.
+    for query in [
+        "zed%20staff03",
+        "ZD%2F0003",
+        "zd0003",
+        "staff03%20family%20lakeside",
+    ] {
+        let found = shown(&app, &format!("doctor-directory?q={query}")).await;
+        assert_eq!(names(&found), ["Staff 03 Zed"], "{query}");
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn the_peer_directory_is_searched_and_filtered_by_the_server(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let before = shown(&app, "peer-directory/page").await["totals"].clone();
+    add_staff(&pool, "PEER", 45).await;
+    // Two of them have helped the seeded Patient, number 9 last.
+    for (name, days_ago) in [("Staff 05 Zed", 2), ("Staff 09 Zed", 1)] {
+        let slot: Uuid = sqlx::query_scalar(
+            "INSERT INTO peer_slots(peer_id,start_time,end_time,status) \
+             SELECT id,t,t+interval '10 minutes','BOOKED' \
+               FROM peer_profiles, LATERAL (SELECT now()-$2*interval '1 day' AS t) day \
+              WHERE full_name=$1 RETURNING id",
+        )
+        .bind(name)
+        .bind(days_ago)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO peer_requests(patient_id,patient_user_id,peer_id,peer_user_id,slot_id, \
+                    support_type,topic,patient_display_name,status,decided_at,completed_at) \
+             SELECT $1,$2,p.id,p.user_id,$3,'CHAT','A topic','A.','COMPLETED',now(),now() \
+               FROM peer_profiles p WHERE p.full_name=$4",
+        )
+        .bind(uid(PATIENT_PROFILE_ID))
+        .bind(uid(PATIENT_USER_ID))
+        .bind(slot)
+        .bind(name)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    everybody_once(&app, "peer-directory/page?q=zed", 45).await;
+    let first = shown(&app, "peer-directory/page?q=zed").await;
+    let newest = ["Staff 09 Zed", "Staff 05 Zed", "Staff 01 Zed"];
+    assert_eq!(names(&first)[..3], newest);
+    for (number, more) in [
+        ("peers", 45),
+        ("approved", 44),
+        ("sessions_completed", 2),
+        ("patients_supported", 2),
+    ] {
+        let was = before[number].as_i64().unwrap();
+        assert_eq!(first["totals"][number], was + more, "{number}");
+    }
+    // Counts only: nothing a patient wrote.
+    assert_eq!(first["peers"][0]["chat_sessions"], 1);
+    assert!(!first.to_string().contains("topic"));
+    // The whole list, for an older Admin website, has the same rows.
+    let whole = shown(&app, "peer-directory").await;
+    let whole = whole.as_array().unwrap();
+    assert!(whole.contains(&first["peers"][0]));
+
+    // Name, county, organisation, email and phone, as it is written or dialled.
+    for (query, name) in [
+        ("?q=zed%2012", "Staff 12 Zed"),
+        ("?q=staff12%40example.test", "Staff 12 Zed"),
+        ("?q=0765%20000%20012", "Staff 12 Zed"),
+        ("?q=%2B254765000012", "Staff 12 Zed"),
+        ("?q=kisumu%20youth%2012", "Staff 12 Zed"),
+        ("?q=zed&status=SUSPENDED", "Staff 07 Zed"),
+    ] {
+        let found = shown(&app, &format!("peer-directory/page{query}")).await;
+        assert_eq!(names(&found), [name], "{query}");
+        assert_eq!(found["totals"]["matching"], 1, "{query}");
     }
 }
 
