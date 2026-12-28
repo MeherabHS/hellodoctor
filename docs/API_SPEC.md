@@ -563,6 +563,8 @@ address or phone number that already has an account exactly like a new one: same
 No account is made, and the patient's code never matches. The address gets an email instead: it
 already has an account, or the phone number does. Doctors and Peer Navigators hear it at most three
 times a day. A licence number already in use stays 409, since the register of licences is public.
+The first sign-in with an emailed code confirms the address of a Doctor or Peer Navigator. A sign-up
+that nobody confirmed or approved within 7 days gives way when the same address or number signs up again.
 `POST /api/v1/auth/password-reset/request` looks the account up and sends the code after it answered,
 and `/verify-otp` has one refusal for a wrong, expired or used-up code and for an unknown address.
 
@@ -746,7 +748,7 @@ No new booking, payment or messaging endpoint is introduced. Existing response p
 - **Approved Peer Navigators only:** the inbox, messages, photos, read marks, calls and a Patient's picture answer 403 to one who is suspended or rejected. The profile, which shows why, stays open.
 - `GET /chat/unread` (2026-12-26): how many consultation messages wait for the caller, as `{total, conversations: [{conversation_id, appointment_id, unread_count}]}`. Verified Doctor: their own consultations. Patient: the profile in the optional `profile_id` (their own, or a dependant's they are the guardian of; otherwise 404). Other roles: 403. Counts what somebody else sent after the caller's read marker, in conversations with a message in the last 30 days. No message text; nothing is marked read. Peer support chats keep their number in `GET /peer-chats`.
 - `POST /chat/:conversation_id/attachments`: verified Doctor, authorized active clinical context, JPEG/PNG `{mime_type, base64_content}` and required `Idempotency-Key`. Existing normalization guarantees at most 40 KiB per stored image. Same scoped key/image is concurrency-safe. Returns the authoritative chat message and safe attachment metadata, without private storage keys.
-- `GET /chat/:conversation_id/messages/:message_id/attachment`: authenticated conversation/document authorization on every view, including Doctor clinical-window check; returns `{mime_type, base64_content}` with no-store/private/nosniff headers. No public or bearer document URL is issued. Existing encrypted DocumentStorageService remains the only byte-storage path; unconfigured live storage fails honestly.
+- `GET /chat/:conversation_id/messages/:message_id/attachment`: authenticated conversation/document authorization on every view, including the Doctor's 20-day window, which for a missed consultation counts from the booked end; returns `{mime_type, base64_content}` with no-store/private/nosniff headers. No public or bearer document URL is issued. Existing encrypted DocumentStorageService remains the only byte-storage path; unconfigured live storage fails honestly.
 
 No database migration or new business enum was introduced. Video/Agora media remains deferred.
 

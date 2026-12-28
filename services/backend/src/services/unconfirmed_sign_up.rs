@@ -71,7 +71,10 @@ pub async fn give_way(
     }
     let mut jobs = Vec::new();
     for (user, _) in &holders {
-        jobs.extend(data_rights_service::queue_abandoned_sign_up(&mut jobs_tx, *user).await?);
+        let queued =
+            data_rights_service::queue_abandoned_sign_up(&mut jobs_tx, &mut accounts_tx, *user)
+                .await?;
+        jobs.extend(queued);
     }
     jobs_tx.commit().await?;
     accounts_tx.commit().await?;

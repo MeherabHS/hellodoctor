@@ -167,15 +167,18 @@ async fn queue_profiles_of(conn: &mut PgConnection, user: UserId) -> Result<Vec<
 
 /// Queues the deletion of a sign-up that nobody ever confirmed; see
 /// [`super::unconfirmed_sign_up`]. The caller commits, then runs the jobs.
+/// `accounts` belongs to the sign-in worker: the API's own role may write an
+/// audit row only for somebody who is signed in, and here nobody is.
 pub(crate) async fn queue_abandoned_sign_up(
     conn: &mut PgConnection,
+    accounts: &mut PgConnection,
     user: UserId,
 ) -> Result<Vec<Uuid>, AppError> {
     lock_account_registration(conn, user).await?;
     let jobs = queue_profiles_of(conn, user).await?;
     for job in &jobs {
         AuditService::log_in_tx(
-            &mut *conn,
+            &mut *accounts,
             AuditLogEntry::new(
                 None,
                 AuthContext::system().role,

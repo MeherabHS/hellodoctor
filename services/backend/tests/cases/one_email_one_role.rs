@@ -437,6 +437,15 @@ async fn a_sign_up_nobody_confirmed_gives_way_after_a_week(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(jobs, ["COMPLETED"]);
+    let notes: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_events a JOIN account_erasure_jobs j ON j.id=a.resource_id \
+          WHERE j.user_id=$1 AND a.action='DATA_RIGHTS_ERASURE_REQUESTED' AND a.actor_id IS NULL",
+    )
+    .bind(first)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(notes, 1);
 
     // A Peer Navigator's phone number, wanted by a patient.
     let form = peer_payload(&pool, "never.confirmed.peer@example.test", "0719999503").await;

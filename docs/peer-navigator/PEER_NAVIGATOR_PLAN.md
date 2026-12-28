@@ -304,9 +304,10 @@ legal text before acceptance can be recorded like the doctor agreements.
   sanitising as patient and doctor photos); the Care Home header shows it.
   The other person's photo in a session comes from
   `GET /peer-requests/:id/counterpart-photo` (the peer gets the patient's
-  photo, the patient the peer's; anyone else, Admins included, gets 404),
+  photo while the session is accepted, the patient the peer's; anyone else,
+  Admins included, gets 404),
   shown on the request card, the chat list, the chat header and message
   avatars in both apps. Consultations use the same shape:
   `GET /appointments/:id/counterpart-photo` (the doctor gets the patient's
-  photo, the patient the doctor's). Photos are held in memory only and
+  photo unless the booking is cancelled, the patient the doctor's). Photos are held in memory only and
   cleared on sign-out; initials remain the fallback.
