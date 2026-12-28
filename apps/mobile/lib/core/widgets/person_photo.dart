@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../device/picture_memory.dart';
 import '../cache/saved_photos.dart';
 import '../network/api_client.dart';
 
@@ -125,7 +126,10 @@ class _PersonPhotoState extends State<PersonPhoto> {
             shape: radius == null ? BoxShape.circle : BoxShape.rectangle,
             borderRadius: radius,
             border: widget.border),
-        child: Image.memory(bytes,
+        child: Image(
+            image: SmallPhoto(bytes,
+                size: widget.size,
+                density: MediaQuery.devicePixelRatioOf(context)),
             fit: BoxFit.cover,
             gaplessPlayback: true,
             width: widget.size,

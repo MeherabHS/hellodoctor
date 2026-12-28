@@ -7,6 +7,7 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 
+import '../device/light_mode.dart';
 import '../network/api_client.dart';
 import 'encrypted_file_store.dart';
 
@@ -81,7 +82,7 @@ class SavedPhotos {
   /// "No photo" is asked again sooner: the answer is tiny.
   static const _noneFor = Duration(minutes: 10);
 
-  static const _maxInMemory = 24 * 1024 * 1024;
+  static int get _maxInMemory => (LightMode.on ? 8 : 24) * 1024 * 1024;
   static const _atOnce = 4;
 
   static final _seen = <String, ({Uint8List? bytes, DateTime at})>{};

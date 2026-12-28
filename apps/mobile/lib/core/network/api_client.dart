@@ -586,6 +586,19 @@ class ApiClient {
     } catch (_) {/* the request finds out for itself */}
   }
 
+  /// Renews the session if its access token has run out or soon will. For
+  /// the return to the app: the server checks every request anyway, so a
+  /// session ended elsewhere shows at the next one, and each renewal that is
+  /// not needed is one more reply a weak network can lose.
+  Future<void> renewIfDue() async {
+    final ends = tokenClaims(await read('access_token'))?['exp'];
+    if (ends is num &&
+        ends * 1000 > DateTime.now().millisecondsSinceEpoch + 120000) {
+      return;
+    }
+    return refreshSession();
+  }
+
   Future<void> refreshSession() async {
     final pending = _refresh;
     if (pending != null) return pending;
@@ -612,8 +625,10 @@ class ApiClient {
         if (_sessionGeneration != generation) {
           throw const ApiException(401, 'The account session changed.');
         }
-        await _storage.write('access_token', data['access_token'] as String);
+        // The one the server will ask for next goes first: if the app is
+        // closed between the two, the old access token still finds its way.
         await _storage.write('refresh_token', data['refresh_token'] as String);
+        await _storage.write('access_token', data['access_token'] as String);
       });
     } on DioException catch (e) {
       if (generation == _sessionGeneration) _observeUnexpectedTransport(e);
@@ -664,19 +679,29 @@ class ApiClient {
   /// creation, chat send, prescription upload, consultation completion);
   /// skip it for naturally idempotent "set to this value" calls (duty,
   /// profile) and reads.
+  /// How long an upload may take each way. Every other request keeps the
+  /// shorter limits below, so a dead connection still shows quickly. The
+  /// server waits 75 seconds for an upload to arrive
+  /// (`admission::receive_upload`) and answers within 10 more.
+  static const uploadTimeout = Duration(seconds: 90);
+
   Future<Response<dynamic>> post(
     String path, {
     Object? data,
     ProgressCallback? onSendProgress,
     bool idempotent = false,
     String? idempotencyKey,
+    bool upload = false,
   }) =>
       _request(
         (options) => _dio.post(
           path,
           data: data,
           onSendProgress: onSendProgress,
-          options: options,
+          options: upload
+              ? options.copyWith(
+                  sendTimeout: uploadTimeout, receiveTimeout: uploadTimeout)
+              : options,
         ),
         idempotencyKey:
             idempotencyKey ?? (idempotent ? _generateIdempotencyKey() : null),

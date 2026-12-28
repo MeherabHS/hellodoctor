@@ -12,6 +12,7 @@ import '../../core/cache/saved_photos.dart';
 import '../../core/network/connectivity_service.dart';
 import '../../core/notifications/unread_chats.dart';
 import '../../core/video/join_eligibility.dart';
+import 'call_files.dart';
 import 'doctor_models.dart';
 
 class CachedDoctorSnapshot {
@@ -337,6 +338,7 @@ class DoctorRepository {
     requireOnline();
     final raw = data(await api.post('/chat/$conversationId/attachments',
         idempotencyKey: requestKey,
+        upload: true,
         data: {'mime_type': mime, 'base64_content': base64Encode(bytes)}));
     _keepNew(conversationId, [raw]);
     return MessageDto.fromJson(mapData(raw));
@@ -621,7 +623,7 @@ class DoctorRepository {
   }) async {
     try {
       requireOnline();
-      await api.post('/doctor/profile/photo', data: {
+      await api.post('/doctor/profile/photo', upload: true, data: {
         'mime_type': mimeType,
         'base64_content': base64Encode(bytes),
       });
@@ -690,6 +692,24 @@ class DoctorRepository {
           screen: 'SmartRx', operation: 'load_consultation');
       rethrow;
     }
+  }
+
+  /// Which of a patient's files this doctor has seen in a call since signing
+  /// in: ids only, and gone with the session.
+  final seenCallFiles = <String>{};
+
+  /// The patient's own files of a consultation, for the call screen. Never
+  /// kept on the phone; one that failed the security check is left out.
+  Future<List<CallFile>> callFiles(String id) async {
+    requireOnline();
+    final raw =
+        mapData(data(await api.get('/doctor/consultations/$id/summary')));
+    if (raw['files_access_ended'] == true) return const [];
+    return [
+      for (final d in listData(raw['documents']))
+        if (d is Map && d['id'] != null && d['security_status'] != 'INFECTED')
+          (id: '${d['id']}', mimeType: d['mime_type']?.toString())
+    ];
   }
 
   static Json _safeSummary(Json raw) => {
@@ -801,6 +821,7 @@ class DoctorRepository {
             if (mimeType != null) 'mime_type': mimeType
           },
           onSendProgress: onSendProgress,
+          upload: true,
           idempotent: true)));
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,

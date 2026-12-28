@@ -150,8 +150,12 @@ class RealAgoraEngine implements AgoraEngineAdapter {
       _requireEngine.muteLocalAudioStream(muted);
 
   @override
-  Future<void> muteLocalVideo(bool muted) =>
-      _requireEngine.muteLocalVideoStream(muted);
+  Future<void> muteLocalVideo(bool muted) async {
+    // Lets go of the camera too: another app may need it, and Android takes
+    // it from an app that is not on screen.
+    await _requireEngine.enableLocalVideo(!muted);
+    await _requireEngine.muteLocalVideoStream(muted);
+  }
 
   @override
   Future<void> switchCamera() => _requireEngine.switchCamera();

@@ -23,7 +23,8 @@ class _Tokens implements TokenStore {
 class FakeServer {
   FakeServer({Map<String, String> tokens = const {}}) {
     final dio = Dio();
-    api = ApiClient(dio: dio, tokenStore: _Tokens({...tokens}));
+    store = _Tokens({...tokens});
+    api = ApiClient(dio: dio, tokenStore: store);
     dio.interceptors.clear();
     dio.interceptors.add(InterceptorsWrapper(onRequest: (o, h) async {
       final path = o.path.replaceFirst(RegExp('^.*/api/v1'), '');
@@ -66,6 +67,7 @@ class FakeServer {
   }
 
   late final ApiClient api;
+  late final TokenStore store;
 
   /// By path, or by method and path. A number answers with that error; a
   /// function gets the query.

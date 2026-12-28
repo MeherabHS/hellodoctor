@@ -24,6 +24,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         DeviceProof.register(flutterEngine, this)
         BatteryOptimization.register(flutterEngine, this)
+        CallService.register(flutterEngine, this)
         // Weak phones get no decorative motion (lib/core/device/light_mode.dart).
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hellodoctor/device_class")
             .setMethodCallHandler { call, result ->

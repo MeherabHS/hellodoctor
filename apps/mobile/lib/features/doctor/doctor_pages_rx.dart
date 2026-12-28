@@ -474,8 +474,9 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     final repo = context.read<DoctorCubit>().repo;
     try {
       final bytes = await File(page.file.path).readAsBytes();
-      if (bytes.length > 10 * 1024 * 1024) {
-        throw const ApiException(413, 'This page exceeds the 10 MB limit.');
+      // Base64 adds a third, and one request holds 10 MB.
+      if (bytes.length > 7 * 1024 * 1024) {
+        throw const ApiException(422, 'This page is larger than 7 MB.');
       }
       await repo.uploadPrescription(appointmentId, base64Encode(bytes),
           doctorNotes.isEmpty ? null : doctorNotes,
@@ -2035,6 +2036,10 @@ class _RxCapsuleButton extends StatelessWidget {
 /// The size of a page's thumbnail and of the tile that adds one.
 const _rxPageSize = Size(104, 138);
 
+/// Sharp in its tile, also when a wide photo is cut to fill it.
+int _rxPagePixels(BuildContext c) =>
+    (_rxPageSize.height * MediaQuery.devicePixelRatioOf(c) * 2).ceil();
+
 /// An empty place for a photo: see-through, with a dashed edge.
 class _RxDashedArea extends StatelessWidget {
   const _RxDashedArea(
@@ -2229,7 +2234,14 @@ class _RxPageSlot extends StatelessWidget {
                                       color: c.care.surfaceSubtle,
                                       child: Icon(Icons.picture_as_pdf,
                                           size: 34, color: c.care.muted))
-                                  : Image.file(File(page.file.path),
+                                  : Image(
+                                      // Twenty photographed pages opened
+                                      // whole would take over 200 MB.
+                                      image: ResizeImage(
+                                          FileImage(File(page.file.path)),
+                                          width: _rxPagePixels(c),
+                                          height: _rxPagePixels(c),
+                                          policy: ResizeImagePolicy.fit),
                                       fit: BoxFit.cover,
                                       // A sent page's file is deleted right
                                       // after upload (PHI clean-up); show a

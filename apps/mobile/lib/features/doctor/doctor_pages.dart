@@ -5,6 +5,7 @@ import '../../core/theme/care_glass.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'dart:math';
 import 'dart:typed_data';
+import 'call_files.dart';
 import 'clinical_image_viewer.dart';
 import 'clinical_pdf_viewer.dart';
 import 'clinical_message_bubble.dart';
@@ -59,9 +60,12 @@ final _callScreenGuard = CallScreenGuard();
 
 /// Opens the video call for [appointmentId] through the same single guard as
 /// every other entry point in this file, for screens that live elsewhere.
-void openConsultationCall(BuildContext context, String appointmentId) =>
+void openConsultationCall(BuildContext context, String appointmentId,
+        {bool closeOutOnExit = false}) =>
     _callScreenGuard.push(
-        context, (_) => AgoraPage(appointmentId: appointmentId));
+        context,
+        (_) => AgoraPage(
+            appointmentId: appointmentId, closeOutOnExit: closeOutOnExit));
 
 /// Shared bell builder so every tab constructs the same `onTap` navigation
 /// and reads the same live `NotificationCubit` unread count, without

@@ -56,14 +56,15 @@ PeerInboxItem _item(String id, String status,
         {String name = 'Amina M.',
         String? chat,
         String type = 'CHAT',
+        DateTime? start,
         DateTime? missedAt,
         DateTime? referredAt}) =>
     PeerInboxItem(
         id: id,
         patientName: name,
         ageRange: '15-19',
-        start: _soon,
-        end: _soon.add(const Duration(minutes: 10)),
+        start: start ?? _soon,
+        end: (start ?? _soon).add(const Duration(minutes: 10)),
         supportType: type,
         topic: 'Staying on track',
         status: status,
@@ -958,6 +959,37 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('peer-slots-clear')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('peer-no-slots-hint')), findsOneWidget);
+  });
+
+  testWidgets('a request says how long is left, then that it was not answered',
+      (tester) async {
+    _phone(tester, height: 3400);
+    final now = DateTime.now();
+    final repo = _FakeRepo(items: [
+      _item('r1', 'PENDING',
+          start: now.add(const Duration(hours: 3, minutes: 5, seconds: 30))),
+      _item('r2', 'EXPIRED',
+          name: 'Neema K.', start: now.subtract(const Duration(hours: 1))),
+      // The list is older than its start time.
+      _item('r3', 'PENDING',
+          name: 'Zuri O.', start: now.subtract(const Duration(minutes: 1))),
+    ]);
+    await tester.pumpWidget(_app(repo));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('peer-tab-Requests')));
+    await tester.pumpAndSettle();
+    expect(find.text('3 h 5 min left to reply'), findsOneWidget);
+    expect(find.text('Neema K.'), findsNothing);
+    expect(find.text('Zuri O.'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('peer-pill-All Requests')));
+    await tester.pumpAndSettle();
+    expect(find.text('Not answered'), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('accept-r2')), findsNothing);
+    expect(find.byKey(const ValueKey('accept-r3')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('peer-request-r2')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('start time came before a reply'), findsOne);
+    expect(find.byKey(const ValueKey('peer-detail-accept')), findsNothing);
   });
 
   testWidgets('my schedule lists slots with names and a summary',

@@ -28,6 +28,18 @@ class _ClinicalImageViewerState extends State<ClinicalImageViewer> {
     _image = widget.load();
   }
 
+  Widget _failed() => Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('Unable to open this image.'),
+        TextButton(
+            onPressed: () => setState(() {
+                  _provider?.evict();
+                  _provider = null;
+                  _image = widget.load();
+                }),
+            child: const Text('Retry'))
+      ]));
+
   @override
   Widget build(BuildContext context) => Scaffold(
       // Solid, so the Kenyan ring never shows behind a clinical picture.
@@ -37,17 +49,7 @@ class _ClinicalImageViewerState extends State<ClinicalImageViewer> {
           child: FutureBuilder<Uint8List>(
               future: _image,
               builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Center(
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    const Text('Unable to open this image.'),
-                    TextButton(
-                        onPressed: () => setState(() {
-                              _image = widget.load();
-                            }),
-                        child: const Text('Retry'))
-                  ]));
-                }
+                if (snapshot.hasError) return _failed();
                 if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
@@ -57,7 +59,11 @@ class _ClinicalImageViewerState extends State<ClinicalImageViewer> {
                 }
                 return InteractiveViewer(
                     child: Center(
-                        child:
-                            Image(image: _provider!, gaplessPlayback: false)));
+                        child: Image(
+                            image: _provider!,
+                            gaplessPlayback: false,
+                            // Not a blank page when the phone could not
+                            // draw it, for example for lack of memory.
+                            errorBuilder: (_, __, ___) => _failed())));
               })));
 }

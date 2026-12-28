@@ -622,8 +622,14 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
                     _Stat(Icons.event_available_outlined, count('BOOKED'),
                         'Booked', context.care.blueText),
                     VerticalDivider(color: context.care.line),
-                    _Stat(Icons.people_outline_rounded, count('REQUESTED'),
-                        'Requested', context.care.amberText),
+                    _Stat(
+                        Icons.people_outline_rounded,
+                        slots
+                            .where((s) =>
+                                s.status == 'REQUESTED' && !s.isUnanswered)
+                            .length,
+                        'Requested',
+                        context.care.amberText),
                   ]))))),
     ]);
   }
@@ -704,6 +710,14 @@ class _SlotRow extends StatelessWidget {
           'Booked',
           Icons.event_available_outlined,
           request == null ? 'Booked' : 'Booked by ${request!.patientName}'
+        ),
+      'REQUESTED' when slot.isUnanswered => (
+          Colors.white,
+          context.care.field,
+          context.care.grey,
+          'Not answered',
+          Icons.hourglass_disabled_rounded,
+          'Closed at its start time'
         ),
       'REQUESTED' => (
           Colors.white,

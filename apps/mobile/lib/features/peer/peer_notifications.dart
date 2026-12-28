@@ -115,7 +115,7 @@ class _PeerNotificationsPageState extends State<PeerNotificationsPage> {
   PeerInboxItem? _pending(NotificationDto n, List<PeerInboxItem> requests) =>
       n.type == 'PEER_REQUEST_NEW'
           ? requests
-              .where((r) => r.id == n.relatedEntityId && r.status == 'PENDING')
+              .where((r) => r.id == n.relatedEntityId && r.isPending)
               .firstOrNull
           : null;
 

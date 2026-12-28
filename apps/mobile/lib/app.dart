@@ -44,6 +44,7 @@ import 'features/auth/welcome_pages.dart';
 export 'features/auth/doctor_registration_page.dart' show RegistrationPage;
 import 'features/doctor/doctor_cubit.dart';
 import 'features/doctor/doctor_models.dart';
+import 'features/doctor/call_again.dart';
 import 'features/doctor/doctor_pages.dart';
 import 'features/doctor/doctor_repository.dart';
 import 'features/notifications/notification_cubit.dart';
@@ -84,13 +85,12 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
     _initializeServices();
   }
 
-  /// Revalidates the session whenever the app returns to the foreground,
-  /// instead of silently trusting whatever was last loaded while
-  /// backgrounded — the device could have been offline for hours, or the
-  /// refresh token could have been revoked (logout elsewhere, MFA reset,
-  /// admin action) while this app sat suspended. Deliberately lightweight:
-  /// reuses the same `refreshSession()` the API client already calls on an
-  /// ordinary 401, which on genuine failure invokes the already-wired
+  /// Renews a session that ran out, or is about to, while the app was in the
+  /// background, so the first screen does not start with a refused request.
+  /// One ended elsewhere (logout, admin action) is noticed by the next
+  /// request, which the server refuses. Deliberately lightweight: it is the
+  /// same `refreshSession()` the API client already calls on an ordinary
+  /// 401, which on genuine failure invokes the already-wired
   /// `onSessionExpired` callback (see `_initializeServices` -> `AuthCubit`)
   /// to sign the doctor out — no new state-transition path is introduced.
   /// Errors are swallowed here because this is a background correctness
@@ -100,7 +100,7 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && auth?.state is SignedIn) {
       api
-          ?.refreshSession()
+          ?.renewIfDue()
           .then((_) => ClientErrorReporter.current?.flushStartup())
           .catchError((_) {});
     }
@@ -668,6 +668,7 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(_makeReady(context.read<DoctorCubit>().loadAll()));
+      unawaited(offerCallAgain(context));
       unawaited(
           checkDoctorAppUpdate(context, context.read<DoctorCubit>().repo.api));
       context.read<NotificationCubit>().load();

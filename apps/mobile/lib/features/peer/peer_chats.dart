@@ -27,12 +27,13 @@ import '../../core/widgets/photo_review.dart';
 /// peer join-window and token endpoints (no doctor close-out). [chat] is the
 /// session chat shown from the in-call chat button; null hides the button.
 void openPeerCall(BuildContext context, PeerRepository repo, String requestId,
-        {Widget Function()? chat}) =>
+        {Widget Function()? chat, String? chatId}) =>
     Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => AgoraPage(
             appointmentId: requestId,
             loadJoin: () => repo.joinEligibility(requestId),
             loadToken: () => repo.rtcToken(requestId),
+            peerChatId: chatId,
             loadChat: chat == null ? null : () async => chat())));
 
 // ---------------------------------------------------------------------------
@@ -750,6 +751,7 @@ class _PeerChatPageState extends State<PeerChatPage> {
                                 fontWeight: FontWeight.w800)),
                         onPressed: () => openPeerCall(
                             context, widget.repo, widget.requestId,
+                            chatId: widget.chatId,
                             // The same chat over the call, without its own
                             // call button.
                             chat: () => PeerChatPage(

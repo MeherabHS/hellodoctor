@@ -69,9 +69,21 @@ class PeerInboxItem {
   /// When this peer referred the patient to a doctor from this session.
   final DateTime? referredAt;
 
+  /// Nobody answered before its start time. The server says so too, but the
+  /// list on the screen can be older than that moment.
+  bool get isExpired =>
+      status == 'EXPIRED' ||
+      (status == 'PENDING' && !start.isAfter(DateTime.now()));
+
+  /// Still waiting for this peer's answer.
+  bool get isPending => status == 'PENDING' && !isExpired;
+
   /// The status to show: an accepted session that was missed reads MISSED.
-  String get displayStatus =>
-      status == 'ACCEPTED' && missedAt != null ? 'MISSED' : status;
+  String get displayStatus => isExpired
+      ? 'EXPIRED'
+      : status == 'ACCEPTED' && missedAt != null
+          ? 'MISSED'
+          : status;
 
   /// Server-decided: the session's call window has passed or the call was
   /// hung up, so no call can be started for it.
@@ -102,6 +114,10 @@ class PeerSlot {
       required this.status});
   final String id, status;
   final DateTime start, end;
+
+  /// Asked for, but nobody answered before it began.
+  bool get isUnanswered =>
+      status == 'REQUESTED' && !start.isAfter(DateTime.now());
   factory PeerSlot.fromJson(Json j) => PeerSlot(
       id: _text(j['id']),
       start: _time(j['start_time']) ?? DateTime.now(),
@@ -274,6 +290,7 @@ class PeerRepository {
   /// compresses it and stores it encrypted.
   Future<void> uploadPhoto(Uint8List bytes, String mime) async =>
       api.post('/peer/profile/photo',
+          upload: true,
           data: {'mime_type': mime, 'base64_content': base64Encode(bytes)});
 
   Future<void> removePhoto() async => api.delete('/peer/profile/photo');
@@ -439,6 +456,7 @@ class PeerRepository {
           chatId,
           await api.post('/peer-chats/$chatId/attachments',
               idempotencyKey: key,
+              upload: true,
               data: {
                 'mime_type': mime,
                 'base64_content': base64Encode(bytes)

@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/device/picture_memory.dart';
 import '../../core/theme/care_colors.dart';
 import 'dart:io';
 import 'dart:typed_data';
@@ -164,7 +165,9 @@ class _ProfilePhotoAvatarState extends State<ProfilePhotoAvatar> {
                   radius: widget.radius,
                   backgroundColor: context.care.primaryLight,
                   backgroundImage: state.photoBytes != null
-                      ? MemoryImage(state.photoBytes!)
+                      ? SmallPhoto(state.photoBytes!,
+                          size: widget.radius * 2,
+                          density: MediaQuery.devicePixelRatioOf(context))
                       : null,
                   child: state.photoBytes != null
                       ? null
@@ -261,7 +264,10 @@ class _DoctorOwnPhotoState extends State<DoctorOwnPhoto> {
             shape: radius == null ? BoxShape.circle : BoxShape.rectangle,
             borderRadius: radius,
             border: widget.border),
-        child: Image.memory(bytes,
+        child: Image(
+            image: SmallPhoto(bytes,
+                size: widget.size,
+                density: MediaQuery.devicePixelRatioOf(context)),
             fit: BoxFit.cover,
             gaplessPlayback: true,
             errorBuilder: (_, __, ___) => widget.fallback));

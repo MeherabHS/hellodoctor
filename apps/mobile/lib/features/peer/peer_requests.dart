@@ -17,6 +17,17 @@ import 'peer_ui.dart';
 String _when(DateTime t) => '${peerDayLabel(t)}, ${peerTime(t)}';
 String _mode(PeerInboxItem r) => r.isCall ? 'Call' : 'Chat';
 
+/// "3 h 5 min left to reply": a request closes by itself at its start time.
+String _replyLeft(PeerInboxItem r) {
+  final left = r.start.difference(DateTime.now());
+  final time = left.inHours >= 24
+      ? (left.inDays == 1 ? '1 day' : '${left.inDays} days')
+      : left.inMinutes >= 60
+          ? '${left.inHours} h ${left.inMinutes % 60} min'
+          : '${left.inMinutes < 1 ? 1 : left.inMinutes} min';
+  return '$time left to reply';
+}
+
 /// Asks for an optional note, then declines. Returns true when declined.
 Future<bool> peerDecline(
     BuildContext context, PeerRepository repo, PeerInboxItem r) async {
@@ -220,8 +231,7 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
                   gap: 14,
                   padding: EdgeInsets.fromLTRB(16, 126, 16, 0)),
               builder: (items) {
-                final pending =
-                    items.where((r) => r.status == 'PENDING').toList();
+                final pending = items.where((r) => r.isPending).toList();
                 final accepted = items
                     .where((r) =>
                         r.status == 'ACCEPTED' || r.status == 'COMPLETED')
@@ -457,7 +467,19 @@ class _RequestCard extends StatelessWidget {
                 _when(r.start)),
           ])),
           const SizedBox(height: 12),
-          if (r.status == 'PENDING')
+          if (r.isPending) ...[
+            Row(children: [
+              Icon(Icons.hourglass_top_rounded,
+                  size: 17, color: context.care.amberText),
+              const SizedBox(width: 6),
+              Expanded(
+                  child: Text(_replyLeft(r),
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: context.care.amberText))),
+            ]),
+            const SizedBox(height: 10),
             Row(children: [
               Expanded(
                   flex: 11,
@@ -475,8 +497,8 @@ class _RequestCard extends StatelessWidget {
                       height: 44,
                       label: 'Decline',
                       onPressed: busy ? null : onDecline)),
-            ])
-          else if (onChat != null)
+            ]),
+          ] else if (onChat != null)
             OutlinedButton(
                 key: ValueKey('open-conversation-${r.id}'),
                 style: OutlinedButton.styleFrom(
@@ -613,7 +635,7 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                           fontWeight: FontWeight.w600,
                           color: context.care.navy))),
             ]));
-    final pending = r.status == 'PENDING';
+    final pending = r.isPending;
     final accepted = r.status == 'ACCEPTED';
     final age = r.ageRange?.replaceAll('-', '–');
     return Scaffold(
@@ -726,7 +748,9 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                                         'MISSED' =>
                                           'This session was missed: its time passed without a call or chat. You can still message them.',
                                         'PENDING' =>
-                                          'The user has requested a peer support ${r.isCall ? 'call' : 'chat'} session on the topic above. You can accept to start a conversation or decline if you\'re not available.',
+                                          '${_replyLeft(r)}. Accept to start a peer support ${r.isCall ? 'call' : 'chat'} on the topic above, or decline if you\'re not available. At the start time the request closes by itself.',
+                                        'EXPIRED' =>
+                                          'This request closed because its start time came before a reply. We let them know, and they can pick another time.',
                                         'ACCEPTED' =>
                                           'Support session accepted and ready. After your conversation, mark the session as complete. The chat stays open.',
                                         'COMPLETED' =>
@@ -742,7 +766,7 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                           ])))),
           Appear(
               // The buttons of a new status come in again.
-              key: ValueKey(r.status),
+              key: ValueKey(r.displayStatus),
               index: 2,
               child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
@@ -775,6 +799,7 @@ class _PeerRequestDetailPageState extends State<PeerRequestDetailPage> {
                                     icon: Icons.call_rounded,
                                     onPressed: () => openPeerCall(
                                         context, widget.repo, r.id,
+                                        chatId: r.conversationId,
                                         chat: r.conversationId == null
                                             ? null
                                             : () => PeerChatPage(
