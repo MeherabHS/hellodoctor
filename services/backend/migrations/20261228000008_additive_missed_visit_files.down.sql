@@ -1,0 +1,3 @@
+DROP POLICY intake_documents_missed_window ON prescription_intake_documents;
+DROP POLICY prescriptions_missed_window ON prescriptions;
+DROP FUNCTION doctor_missed_files_open(uuid);

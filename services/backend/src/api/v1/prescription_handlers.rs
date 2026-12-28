@@ -341,14 +341,16 @@ async fn authorized_document(
     }
     let mut tx = state.begin_authed(ctx).await?;
     let found = if ctx.role == UserRole::Doctor {
-        let location: Option<serde_json::Value> =
-            sqlx::query_scalar("SELECT doctor_authorized_document($1,$2,$3,$4)")
-                .bind(current_appointment_id)
-                .bind(appointment_id)
-                .bind(document_id)
-                .bind(ctx.user_id)
-                .fetch_one(&mut *tx)
-                .await?;
+        let location: Option<serde_json::Value> = sqlx::query_scalar(
+            "SELECT CASE WHEN doctor_missed_files_open($2) \
+                         THEN doctor_authorized_document($1,$2,$3,$4) END",
+        )
+        .bind(current_appointment_id)
+        .bind(appointment_id)
+        .bind(document_id)
+        .bind(ctx.user_id)
+        .fetch_one(&mut *tx)
+        .await?;
         location
             .map(serde_json::from_value::<DocumentLocation>)
             .transpose()

@@ -1851,7 +1851,17 @@ async fn peer_photo_and_request_counterpart_photos(pool: PgPool) {
         .to_string();
     let url = format!("/api/v1/peer-requests/{request}/counterpart-photo");
 
-    // Pending already: the peer sees the patient's photo, the patient the peer's.
+    // Only asked for: the patient sees the peer's photo, the peer none.
+    assert_eq!(
+        photo_bytes(&app, &url, &peer).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(photo_bytes(&app, &url, &patient).await.0, StatusCode::OK);
+
+    // Accepted: both see each other.
+    let accept = format!("/api/v1/peer/requests/{request}/accept");
+    let accepted = post(&app, &accept, Some(&peer), &serde_json::json!({})).await;
+    assert_eq!(accepted.status(), StatusCode::OK);
     let (status, bytes) = photo_bytes(&app, &url, &peer).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bytes, patient_photo);
@@ -1873,6 +1883,23 @@ async fn peer_photo_and_request_counterpart_photos(pool: PgPool) {
         photo_bytes(&app, &url, &admin).await.0,
         StatusCode::NOT_FOUND
     );
+
+    // Any other state hides the patient's photo from the peer again.
+    for state in ["DECLINED", "CANCELLED", "COMPLETED", "EXPIRED"] {
+        let mut changed = pool.begin().await.unwrap();
+        for sql in [
+            "SET LOCAL session_replication_role = replica".to_string(),
+            format!("UPDATE peer_requests SET status='{state}' WHERE id='{request}'"),
+        ] {
+            sqlx::query(&sql).execute(&mut *changed).await.unwrap();
+        }
+        changed.commit().await.unwrap();
+        assert_eq!(
+            photo_bytes(&app, &url, &peer).await.0,
+            StatusCode::NOT_FOUND,
+            "{state}"
+        );
+    }
 
     // Removing the peer photo turns the patient's view back into a 404.
     let removed = send(&app, "DELETE", own, Some(&peer), None, None).await;

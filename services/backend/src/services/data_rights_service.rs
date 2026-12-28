@@ -140,21 +140,68 @@ pub(crate) async fn queue_erasure_of_resurrected_account(
     user: UserId,
 ) -> Result<(), AppError> {
     let mut tx = state.begin_authed(&AuthContext::system()).await?;
+    queue_profiles_of(&mut tx, user).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// One job for the profile of this account; the person counts as the requester.
+async fn queue_profiles_of(conn: &mut PgConnection, user: UserId) -> Result<Vec<Uuid>, AppError> {
+    let mut jobs = Vec::new();
     for kind in ["PATIENT", "DOCTOR", "PEER"] {
         let sql = format!(
             "INSERT INTO account_erasure_jobs(id,profile_kind,profile_id,user_id,requested_by,photo_key,photo_bucket) \
              SELECT gen_random_uuid(),$2,id,user_id,user_id,profile_picture_object_key,profile_picture_bucket \
-               FROM {} WHERE user_id=$1 ON CONFLICT (profile_kind,profile_id) DO NOTHING",
+               FROM {} WHERE user_id=$1 ON CONFLICT (profile_kind,profile_id) DO NOTHING RETURNING id",
             table(kind)?
         );
-        sqlx::query(&sql)
+        let queued: Vec<Uuid> = sqlx::query_scalar(&sql)
             .bind(user)
             .bind(kind)
-            .execute(&mut *tx)
+            .fetch_all(&mut *conn)
             .await?;
+        jobs.extend(queued);
     }
-    tx.commit().await?;
-    Ok(())
+    Ok(jobs)
+}
+
+/// Queues the deletion of a sign-up that nobody ever confirmed; see
+/// [`super::unconfirmed_sign_up`]. The caller commits, then runs the jobs.
+pub(crate) async fn queue_abandoned_sign_up(
+    conn: &mut PgConnection,
+    user: UserId,
+) -> Result<Vec<Uuid>, AppError> {
+    lock_account_registration(conn, user).await?;
+    let jobs = queue_profiles_of(conn, user).await?;
+    for job in &jobs {
+        AuditService::log_in_tx(
+            &mut *conn,
+            AuditLogEntry::new(
+                None,
+                AuthContext::system().role,
+                "DATA_RIGHTS_ERASURE_REQUESTED",
+                "ERASURE_JOB",
+                Some(*job),
+                "SUCCESS",
+            )
+            .with_reason(Some(
+                "A sign-up that was never confirmed made room for a new one.".into(),
+            )),
+        )
+        .await?;
+    }
+    Ok(jobs)
+}
+
+/// Runs a queued deletion now. What fails is tried again by the scheduler.
+pub(crate) async fn run_job(state: &AppState, id: Uuid) {
+    match claim_job(state, Some(id)).await {
+        Ok(Some(claim)) => process_claim(state, id, claim).await,
+        Ok(None) => {}
+        Err(_) => {
+            metrics::counter!("account_erasure_retry_total").increment(1);
+        }
+    }
 }
 
 /// Disables any still-enabled device/push tokens of an account that is
@@ -303,13 +350,7 @@ async fn request(
         id
     };
     tx.commit().await?;
-    match claim_job(state, Some(id)).await {
-        Ok(Some(claim)) => process_claim(state, id, claim).await,
-        Ok(None) => {}
-        Err(_) => {
-            metrics::counter!("account_erasure_retry_total").increment(1);
-        }
-    }
+    run_job(state, id).await;
     let mut tx = state.begin_authed(ctx).await?;
     // The family's jobs carry the same account.
     let jobs: Vec<Job> = sqlx::query_as(

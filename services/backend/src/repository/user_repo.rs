@@ -28,6 +28,18 @@ pub async fn anonymize_and_deactivate<'e, E: PgExecutor<'e>>(
     Ok(())
 }
 
+/// Signing in with the code from an email proves the address on the account.
+pub async fn confirm_email<'e, E: PgExecutor<'e>>(
+    executor: E,
+    id: UserId,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET is_verified=TRUE WHERE id=$1 AND NOT is_verified")
+        .bind(id)
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
 /// Stores the date of birth a Doctor or Peer Navigator gave at sign-up. Only
 /// `DbRole::AuthWorker` may, in the transaction that creates the account.
 /// It is deliberately not a field of [`User`], so nothing that loads an account

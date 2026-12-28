@@ -12,6 +12,7 @@ use crate::ip_jail;
 use crate::rate_limit;
 use crate::repository::{doctor_repo, legal_repo, AppState, DbRole};
 use crate::services::email_templates::AlreadyTaken;
+use crate::services::unconfirmed_sign_up;
 use crate::services::AuthService;
 use axum::{
     extract::{ConnectInfo, OriginalUri, State},
@@ -464,22 +465,12 @@ pub async fn doctor_register(
     let license = payload.license_number.trim().to_string();
     let email = crate::domain::validation::normalize_email(&payload.email);
 
-    let duplicate_license = doctor_repo::find_by_license(&state.auth_db, &license)
+    let mut duplicate_phone = crate::repository::user_repo::find_by_phone(&state.auth_db, &phone)
         .await?
         .is_some();
-    let duplicate_phone = crate::repository::user_repo::find_by_phone(&state.auth_db, &phone)
+    let mut duplicate_email = crate::repository::user_repo::find_by_email(&state.auth_db, &email)
         .await?
         .is_some();
-    let duplicate_email = crate::repository::user_repo::find_by_email(&state.auth_db, &email)
-        .await?
-        .is_some();
-    // A licence number is public (the KMPDC register), so this answer may say
-    // it. An email address or phone number may not: see below.
-    if duplicate_license {
-        return Err(AppError::Conflict(
-            "Registration details are already in use.".into(),
-        ));
-    }
 
     let active_count = crate::repository::user_repo::count_active(&state.auth_db).await?;
     if active_count as u32 >= state.config.max_active_users {
@@ -509,6 +500,24 @@ pub async fn doctor_register(
     if missing_required || any_stale_or_unknown {
         return Err(AppError::Validation(
             "All current required legal and professional agreements must be accepted, and only the current version of any document may be accepted.".into(),
+        ));
+    }
+
+    if (duplicate_email || duplicate_phone)
+        && unconfirmed_sign_up::give_way(&state, &email, Some(&phone)).await?
+    {
+        duplicate_email = false;
+        duplicate_phone = false;
+    }
+    // A licence number is public (the KMPDC register), so this answer may say
+    // it. An email address or phone number may not: see below. Asked after an
+    // abandoned sign-up made room, for it may hold the same licence.
+    if doctor_repo::find_by_license(&state.auth_db, &license)
+        .await?
+        .is_some()
+    {
+        return Err(AppError::Conflict(
+            "Registration details are already in use.".into(),
         ));
     }
 

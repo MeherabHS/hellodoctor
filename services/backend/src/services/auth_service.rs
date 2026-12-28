@@ -11,6 +11,7 @@ use crate::repository::{
     session_repo, user_repo, AppState,
 };
 use crate::services::email_templates::{render_sign_up_not_finished, AlreadyTaken};
+use crate::services::unconfirmed_sign_up;
 use chrono::{Duration, Utc};
 use rand::RngCore;
 use serde::Serialize;
@@ -208,6 +209,9 @@ impl AuthService {
         }
         if register {
             abuse::registration_otp_delivery(state, &email).await?;
+            if taken.is_some() && unconfirmed_sign_up::give_way(state, &email, phone).await? {
+                taken = None;
+            }
         } else {
             abuse::otp_delivery(state, &email).await?;
         }
@@ -862,6 +866,7 @@ impl AuthService {
         }
 
         session_repo::delete_pending_challenge(&mut *tx, session_token).await?;
+        user_repo::confirm_email(&mut *tx, user.id).await?;
         tx.commit().await?;
         ip_jail::record_success(&state.redis, &account_key).await?;
 

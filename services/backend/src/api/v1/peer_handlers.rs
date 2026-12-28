@@ -18,6 +18,7 @@ use crate::services::auth_service::AuthService;
 use crate::services::email_templates::AlreadyTaken;
 use crate::services::name_change::{self, Person};
 use crate::services::qna::{self, QnaChannel};
+use crate::services::unconfirmed_sign_up;
 use crate::{crypto, ip_jail, rate_limit};
 use axum::{
     extract::{ConnectInfo, OriginalUri, Path, Query, State},
@@ -138,10 +139,10 @@ pub async fn register(
     validation::validate_password_strength(&payload.password)?;
     let email = validation::normalize_email(&payload.email);
 
-    let email_taken = user_repo::find_by_email(&state.auth_db, &email)
+    let mut email_taken = user_repo::find_by_email(&state.auth_db, &email)
         .await?
         .is_some();
-    let phone_taken = user_repo::find_by_phone(&state.auth_db, &phone)
+    let mut phone_taken = user_repo::find_by_phone(&state.auth_db, &phone)
         .await?
         .is_some();
     // The current version of each Peer document must be accepted; the hash is
@@ -171,6 +172,13 @@ pub async fn register(
         return Err(AppError::CapacityLimitReached(
             "AfyaMkononi is at its current controlled pilot capacity.".into(),
         ));
+    }
+
+    if (email_taken || phone_taken)
+        && unconfirmed_sign_up::give_way(&state, &email, Some(&phone)).await?
+    {
+        email_taken = false;
+        phone_taken = false;
     }
 
     let user_id = UserId::new();

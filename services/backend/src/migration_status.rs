@@ -68,6 +68,8 @@ use std::collections::BTreeSet;
 // Re-expand for cancelled bookings, the reader check on questions, reviewed
 // name changes and the deletion of Peer Navigators (20261228000002-5).
 // Re-expand for what an Admin may do to a peer request (20261228000006-7).
+// Re-expand for the files of a missed visit and for old technical rows
+// (20261228000008-9).
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 /// How a migration says that the release before it can go on working with the

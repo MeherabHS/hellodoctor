@@ -369,3 +369,157 @@ async fn the_database_refuses_the_same_email_in_another_case(pool: PgPool) {
         Some("23505")
     );
 }
+
+/// The account that holds this email address or phone number now.
+async fn holder(pool: &PgPool, email_or_phone: &str) -> Uuid {
+    sqlx::query_scalar(
+        "SELECT id FROM users WHERE deleted_at IS NULL AND (email=$1 OR phone_number=$1)",
+    )
+    .bind(email_or_phone)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn signed_up_days_ago(pool: &PgPool, user: Uuid, days: i32) {
+    sqlx::query("UPDATE users SET created_at=NOW()-make_interval(days=>$2) WHERE id=$1")
+        .bind(user)
+        .bind(days)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn register_doctor(app: &axum::Router, email: &str, phone: &str, licence: &str) {
+    let form = doctor_payload(email, phone, licence);
+    let answer = post(app, "/api/v1/auth/doctor/register", None, &form).await;
+    assert_eq!(answer.status(), StatusCode::CREATED);
+}
+
+/// Nobody proved the address of this sign-up, so after a week it no longer
+/// keeps the person who owns it, or their phone number or licence, out.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_sign_up_nobody_confirmed_gives_way_after_a_week(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let (email, phone) = ("never.confirmed@example.test", "0719999501");
+    register_doctor(&app, email, phone, "SYNTH-KE-1501").await;
+    let first = holder(&pool, email).await;
+
+    // Within the week it stays, whatever the new form says.
+    signed_up_days_ago(&pool, first, 6).await;
+    register_doctor(&app, email, "0719999502", "SYNTH-KE-1502").await;
+    assert_eq!(holder(&pool, email).await, first);
+
+    // Afterwards the same email, phone and licence make a new account.
+    signed_up_days_ago(&pool, first, 8).await;
+    register_doctor(&app, email, phone, "SYNTH-KE-1501").await;
+    let second = holder(&pool, email).await;
+    assert_ne!(second, first);
+    let owners: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT user_id FROM doctor_profiles WHERE license_number='SYNTH-KE-1501'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(owners, [second]);
+    let old: (bool, bool, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT is_active, deleted_at IS NOT NULL, email, password_hash FROM users WHERE id=$1",
+    )
+    .bind(first)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(old, (false, true, None, None));
+    let jobs: Vec<String> =
+        sqlx::query_scalar("SELECT state FROM account_erasure_jobs WHERE user_id=$1")
+            .bind(first)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(jobs, ["COMPLETED"]);
+
+    // A Peer Navigator's phone number, wanted by a patient.
+    let form = peer_payload(&pool, "never.confirmed.peer@example.test", "0719999503").await;
+    let peer = post(&app, "/api/v1/auth/peer/register", None, &form).await;
+    assert_eq!(peer.status(), StatusCode::CREATED);
+    let peer = holder(&pool, "+254719999503").await;
+    signed_up_days_ago(&pool, peer, 8).await;
+    let patient = "patient.with.that.phone@example.test";
+    let started = json_body(patient_email_registration(&app, patient, "+254719999503").await).await;
+    assert_eq!(
+        finish_patient_signup(&app, &pool, &started).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        holder(&pool, "+254719999503").await,
+        holder(&pool, patient).await
+    );
+}
+
+/// Whoever signed in once, or was approved by an Admin, keeps the account
+/// however old it is. So does an account that may have signed in before first
+/// sign-ins were marked.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_confirmed_or_approved_account_never_gives_way(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+
+    // Signed in with the emailed code; the sessions are long cleared away.
+    let (email, phone) = ("signed.in.once@example.test", "0719999601");
+    register_doctor(&app, email, phone, "SYNTH-KE-1601").await;
+    let signed_in = holder(&pool, email).await;
+    let password = serde_json::json!({"email": email, "password": "Str0ng!Passw0rd9"});
+    let started = post(&app, "/api/v1/auth/doctor/login", None, &password).await;
+    let started = json_body(started).await;
+    let code = serde_json::json!({
+        "session_token": started["data"]["session_token"],
+        "otp_code": started["data"]["debug_otp_code"]
+    });
+    let done = post(&app, "/api/v1/auth/doctor/verify-otp", None, &code).await;
+    assert_eq!(done.status(), StatusCode::OK);
+    let confirmed: bool = sqlx::query_scalar("SELECT is_verified FROM users WHERE id=$1")
+        .bind(signed_in)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(confirmed);
+    sqlx::query("DELETE FROM auth_sessions WHERE user_id=$1")
+        .bind(signed_in)
+        .execute(&pool)
+        .await
+        .unwrap();
+    signed_up_days_ago(&pool, signed_in, 30).await;
+    register_doctor(&app, "someone.else@example.test", phone, "SYNTH-KE-1602").await;
+    assert_eq!(holder(&pool, email).await, signed_in);
+
+    // Approved before the first sign-in.
+    let approved_email = "approved.peer@example.test";
+    let form = peer_payload(&pool, approved_email, "0719999603").await;
+    let created = post(&app, "/api/v1/auth/peer/register", None, &form).await;
+    let peer_id = json_body(created).await["data"]["peer_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let admin = token_for_real_role(&pool, "ADMIN").await;
+    let approve = format!("/api/v1/admin/peers/{peer_id}/approve");
+    let answer = post(&app, &approve, Some(&admin), &serde_json::json!({})).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    let approved = holder(&pool, approved_email).await;
+    signed_up_days_ago(&pool, approved, 30).await;
+
+    // Never confirmed, but the new form also names the approved one's phone:
+    // it would be refused anyway, so nothing is deleted.
+    let abandoned_email = "abandoned@example.test";
+    register_doctor(&app, abandoned_email, "0719999604", "SYNTH-KE-1604").await;
+    let abandoned = holder(&pool, abandoned_email).await;
+    signed_up_days_ago(&pool, abandoned, 30).await;
+    register_doctor(&app, abandoned_email, "0719999603", "SYNTH-KE-1605").await;
+    assert_eq!(holder(&pool, abandoned_email).await, abandoned);
+    assert_eq!(holder(&pool, approved_email).await, approved);
+
+    // Older than the sessions are kept, and older than the marking: it cannot
+    // be told whether they ever signed in, so it stays.
+    signed_up_days_ago(&pool, abandoned, 120).await;
+    let patient = patient_email_registration(&app, abandoned_email, "+254719999606").await;
+    assert_eq!(patient.status(), StatusCode::OK);
+    assert_eq!(holder(&pool, abandoned_email).await, abandoned);
+}

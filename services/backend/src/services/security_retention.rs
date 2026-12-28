@@ -1,7 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-//! Security-data retention purge (product owner, 2026-11-21: "security data
-//! only"; `docs/DATA_RETENTION_POLICY_TEMPLATE.md`).
+//! Retention purge of security data and old technical rows (product owner,
+//! 2026-11-21 and 2026-12-28; `docs/DATA_RETENTION_POLICY_TEMPLATE.md`).
 //!
 //! Approved periods:
 //! - expired sign-in / OTP / MFA / password-reset codes: deleted
@@ -9,7 +9,10 @@
 //! - ended sessions (revoked, rotated or expired) and their device keys:
 //!   deleted [`SESSION_RETENTION_DAYS`] days after they ended, unless a
 //!   permanent record (audit log, consultation trace, reschedule) still points
-//!   at the session — those are kept as security evidence.
+//!   at the session — those are kept as security evidence;
+//! - since 2026-12-28 rows only the machinery needed: kept answers to repeated
+//!   requests, emails that are done, daily greetings and closed error reports.
+//!   Their periods stand in the database (migration 20261228000009).
 //!
 //! Nothing clinical, financial, chat, grievance or audit is ever deleted here.
 //! Runs from the notification scheduler at most once per [`RUN_EVERY`], in
@@ -34,6 +37,22 @@ pub struct PurgeCounts {
     pub pending_mfa_challenges: u64,
     pub password_reset_requests: u64,
     pub auth_sessions: u64,
+    pub technical: TechnicalRows,
+}
+
+/// Rows [`purge_technical_rows`] removed, named as the database answers them.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+pub struct TechnicalRows {
+    pub answers: u64,
+    pub emails: u64,
+    pub greetings: u64,
+    pub incidents: u64,
+}
+
+impl TechnicalRows {
+    pub fn total(&self) -> u64 {
+        self.answers + self.emails + self.greetings + self.incidents
+    }
 }
 
 impl PurgeCounts {
@@ -43,6 +62,7 @@ impl PurgeCounts {
             + self.pending_mfa_challenges
             + self.password_reset_requests
             + self.auth_sessions
+            + self.technical.total()
     }
 }
 
@@ -95,6 +115,26 @@ async fn purge_sessions(state: &AppState) -> Result<u64, AppError> {
     Ok(removed)
 }
 
+async fn purge_technical_rows(state: &AppState) -> Result<TechnicalRows, AppError> {
+    let mut removed = TechnicalRows::default();
+    for _ in 0..MAX_BATCHES {
+        let sqlx::types::Json(n): sqlx::types::Json<TechnicalRows> =
+            sqlx::query_scalar("SELECT purge_old_technical_rows($1)")
+                .bind(BATCH as i32)
+                .fetch_one(&state.auth_db)
+                .await?;
+        removed.answers += n.answers;
+        removed.emails += n.emails;
+        removed.greetings += n.greetings;
+        removed.incidents += n.incidents;
+        let most = n.answers.max(n.emails).max(n.greetings).max(n.incidents);
+        if most < BATCH as u64 {
+            break;
+        }
+    }
+    Ok(removed)
+}
+
 /// One full purge pass, regardless of when the last one ran.
 pub async fn run_security_retention_purge(state: &AppState) -> Result<PurgeCounts, AppError> {
     let mut counts = PurgeCounts::default();
@@ -108,6 +148,7 @@ pub async fn run_security_retention_purge(state: &AppState) -> Result<PurgeCount
         }
     }
     counts.auth_sessions = purge_sessions(state).await?;
+    counts.technical = purge_technical_rows(state).await?;
     if counts.total() > 0 {
         tracing::info!(
             phone_otps = counts.phone_otps,
@@ -115,7 +156,11 @@ pub async fn run_security_retention_purge(state: &AppState) -> Result<PurgeCount
             pending_mfa_challenges = counts.pending_mfa_challenges,
             password_reset_requests = counts.password_reset_requests,
             auth_sessions = counts.auth_sessions,
-            "security retention purge removed expired records"
+            kept_answers = counts.technical.answers,
+            done_emails = counts.technical.emails,
+            daily_greetings = counts.technical.greetings,
+            closed_error_reports = counts.technical.incidents,
+            "retention purge removed expired records"
         );
     }
     Ok(counts)

@@ -208,6 +208,8 @@ For an update that went wrong on a running system. The previous image digests ar
    deletion of a Peer Navigator waits, too. Both go on after the next update.
    Past `additive peer request admin`, an Admin cannot cancel a support session, and a Patient deleted
    meanwhile keeps their first name in old support requests: open their deletion again after the next update.
+   Past `additive missed visit files`, a doctor's lists go on leaving out the files of a missed visit after
+   20 days. Past `additive old technical rows`, old rows just stay.
 4. **Any other new line:** the previous version refuses to start, on purpose. Fix the new version and
    release again. Restore the dump from before the update only when that cannot wait: everything
    entered since then is lost.

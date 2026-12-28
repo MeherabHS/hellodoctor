@@ -1,6 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-use crate::domain::ids::PatientProfileId;
+use crate::domain::ids::{PatientProfileId, UserId};
 use crate::domain::models::{Prescription, PrescriptionIntakeDocument};
 use sqlx::PgExecutor;
 use uuid::Uuid;
@@ -197,6 +197,23 @@ pub async fn list_intake_documents_for_patient<'e, E: PgExecutor<'e>>(
 /// RLS (which already restricts visible rows to the owning patient/assigned
 /// doctor/admin roles): a caller who somehow guessed a real document id
 /// still can't pull it under the wrong `appointment_id` path parameter.
+/// Whether the doctor may still open the files and pictures of one of their own
+/// consultations: until 20 days after it ended or, if it was missed, after the
+/// booked time ended.
+pub async fn doctor_files_open<'e, E: PgExecutor<'e>>(
+    executor: E,
+    appointment: Uuid,
+    doctor: UserId,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT doctor_document_window_allowed($1,$2) AND doctor_missed_files_open($1)",
+    )
+    .bind(appointment)
+    .bind(doctor)
+    .fetch_one(executor)
+    .await
+}
+
 pub async fn find_intake_document<'e, E: PgExecutor<'e>>(
     executor: E,
     id: Uuid,

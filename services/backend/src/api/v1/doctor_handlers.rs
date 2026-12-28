@@ -7,7 +7,7 @@ use crate::domain::models::DoctorProfile;
 use crate::domain::validation::validate_text_field;
 use crate::error::AppError;
 use crate::rate_limit;
-use crate::repository::{doctor_repo, AppState};
+use crate::repository::{doctor_repo, prescription_repo, AppState};
 use crate::services::audit_service::{AuditLogEntry, AuditService};
 use crate::services::name_change::{self, Person};
 use crate::services::qna::{self, QnaChannel};
@@ -537,8 +537,11 @@ pub async fn list_patient_history(
             "Authorized current appointment not found.".into(),
         ));
     }
+    // A missed visit never ended, so the function itself does not close it.
     let rows = sqlx::query_scalar::<_, serde_json::Value>(
-        "SELECT * FROM doctor_patient_history($1,$2,$3,$4)",
+        "SELECT CASE WHEN doctor_missed_files_open((h->>'historical_appointment_id')::uuid) \
+                     THEN h ELSE h || '{\"files_access_ended\":true}'::jsonb END \
+           FROM doctor_patient_history($1,$2,$3,$4) h",
     )
     .bind(current_appointment_id)
     .bind(ctx.user_id)
@@ -574,7 +577,9 @@ pub async fn get_patient_history_detail(
     abac::authorize(&ctx, Action::DoctorRead)?;
     let mut tx = state.begin_authed(&ctx).await?;
     let row = sqlx::query_scalar::<_, Option<serde_json::Value>>(
-        "SELECT doctor_patient_history_detail($1,$2,$3)",
+        "SELECT CASE WHEN doctor_missed_files_open((h->>'historical_appointment_id')::uuid) \
+                     THEN h ELSE h || '{\"files_access_ended\":true}'::jsonb END \
+           FROM doctor_patient_history_detail($1,$2,$3) h",
     )
     .bind(current_appointment_id)
     .bind(ctx.user_id)
@@ -705,15 +710,11 @@ pub async fn consultation_summary(
             "This encounter is not available to this account.".into(),
         ));
     }
-    // Files stay listed only inside the doctor's 20-day window (migration
-    // 20261221000002); after it the client says access ended instead of
-    // implying the consultation never had files.
-    let files_access_ended: bool =
-        sqlx::query_scalar("SELECT NOT doctor_document_window_allowed($1,$2)")
-            .bind(appointment_id)
-            .bind(ctx.user_id)
-            .fetch_one(&mut *tx)
-            .await?;
+    // Files stay listed only inside the doctor's 20-day window (migrations
+    // 20261221000002 and 20261228000008); after it the client says access ended
+    // instead of implying the consultation never had files.
+    let files_access_ended =
+        !prescription_repo::doctor_files_open(&mut *tx, appointment_id, ctx.user_id).await?;
     crate::api::middleware::request_context::bind_consultation(appointment_id, None);
     let row = sqlx::query("SELECT a.id, a.patient_id, a.status::text AS status, a.clinical_outcome, a.completed_at, i.chief_complaint, i.clinical_notes, cs.id AS consultation_id, cs.started_at, cs.ended_at FROM appointments a LEFT JOIN appointment_clinical_intake i ON i.appointment_id=a.id LEFT JOIN consultation_sessions cs ON cs.appointment_id=a.id WHERE a.id=$1 AND a.doctor_id=$2")
         .bind(appointment_id).bind(doctor_id).fetch_optional(&mut *tx).await?;
