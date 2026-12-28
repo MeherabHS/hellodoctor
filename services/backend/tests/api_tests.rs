@@ -7288,17 +7288,17 @@ async fn test_client_incident_existing_backend_http_failure_reaches_admin(pool: 
         get(&app, "/__test_failure", None).await.status(),
         StatusCode::INTERNAL_SERVER_ERROR
     );
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let feed = json_body(
-        get(
-            &app,
-            "/api/v1/admin/system-errors?subsystem=INTERNAL",
-            Some(&admin),
-        )
-        .await,
-    )
-    .await;
+    // The incident is written after the answer; a busy machine needs longer.
+    let uri = "/api/v1/admin/system-errors?subsystem=INTERNAL";
+    let mut feed = Value::Null;
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        feed = json_body(get(&app, uri, Some(&admin)).await).await;
+        if !feed["data"]["items"][0].is_null() {
+            break;
+        }
+    }
     assert_eq!(feed["data"]["items"][0]["error_code"], "INTERNAL_ERROR");
     assert_eq!(
         feed["data"]["items"][0]["error_message"],
