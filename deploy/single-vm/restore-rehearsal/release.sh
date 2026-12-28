@@ -11,8 +11,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 . ./server.sh
 
-# One code a minute per person.
-everybody() { sleep 61; people present "$@"; }
+# A person gets one sign-in code a minute and three in 15 minutes. The people
+# here come back sooner than real ones, so those counts start afresh each time.
+everybody() {
+  docker exec "$REDIS" sh -c "redis-cli --scan --pattern 'ratelimit:*' | xargs -r redis-cli del" > /dev/null
+  people present "$@"
+}
 rows() {
   sql "SELECT format('SELECT %L, count(*) FROM %I', tablename, tablename)
        FROM pg_tables WHERE schemaname = 'public' ORDER BY 1 \gexec" > "$W/rows-$1"
