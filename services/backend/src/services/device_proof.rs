@@ -30,6 +30,8 @@ struct Proof {
 /// 75 s an upload may take to arrive.
 const REPLAY_KEPT_SECS: i64 = 180;
 
+/// The apps recognise this wording: they correct their time from the `Date`
+/// of this answer, sign again and send the request once more.
 fn denied() -> AppError {
     metrics::counter!("device_proof_denied_total").increment(1);
     AppError::Unauthorized("Session proof is invalid. Please sign in again.".into())
@@ -206,6 +208,14 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("x-device-proof", token.parse().unwrap());
         headers
+    }
+
+    #[test]
+    fn the_apps_recognise_a_refused_signature() {
+        let AppError::Unauthorized(message) = denied() else {
+            panic!("a refused signature is a 401");
+        };
+        assert!(message.starts_with("Session proof is invalid"));
     }
 
     #[test]

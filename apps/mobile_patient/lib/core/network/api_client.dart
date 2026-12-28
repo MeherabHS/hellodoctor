@@ -11,6 +11,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../time/server_clock.dart';
 import 'device_proof.dart';
 
 /// Generates a token for the `Idempotency-Key` header (see
@@ -406,6 +407,20 @@ class ApiClient {
             handler.reject(DioException(requestOptions: options, error: error));
           }
         },
+        onResponse: (response, handler) {
+          _learnTime(response);
+          handler.next(response);
+        },
+        onError: (error, handler) async {
+          _learnTime(error.response);
+          final again = _signAgain(_refreshDio, error);
+          if (again == null) return handler.next(error);
+          try {
+            handler.resolve(await again);
+          } on DioException catch (second) {
+            handler.next(second);
+          }
+        },
       ),
     );
     _dio.interceptors.add(
@@ -488,6 +503,7 @@ class ApiClient {
           handler.next(options);
         },
         onResponse: (response, handler) {
+          _learnTime(response);
           if (_proofSigner.enabled &&
               _isSessionEstablishment(response.requestOptions.path)) {
             final body = response.data;
@@ -506,12 +522,21 @@ class ApiClient {
           handler.next(response);
         },
         onError: (error, handler) async {
+          _learnTime(error.response);
           final options = error.requestOptions;
           if (options.extra['client_incident'] == true) {
             return handler.next(error);
           }
           if (options.extra['session_generation'] != _sessionGeneration) {
             return handler.next(error);
+          }
+          final again = _signAgain(_dio, error);
+          if (again != null) {
+            try {
+              return handler.resolve(await again);
+            } on DioException catch (second) {
+              return handler.next(second);
+            }
           }
           if (error.response?.statusCode != 401 ||
               options.path.startsWith('/auth/')) {
@@ -588,7 +613,43 @@ class ApiClient {
 
   bool _isSessionEstablishment(String path) => path.endsWith('/verify-otp');
 
+  /// Learns the server's time from its answer. A copy kept by a cache, which
+  /// says so with `Age`, carries an old time. A refused signature means the
+  /// time known so far is wrong, so the answer's own time replaces it.
+  void _learnTime(Response<dynamic>? answer) {
+    if (answer == null || answer.headers.value('age') != null) return;
+    ServerClock.observe(
+      answer.headers.value('date'),
+      sentAt: _signatureRefused(answer)
+          ? null
+          : answer.requestOptions.extra['sent_at'] as DateTime?,
+    );
+  }
+
+  bool _signatureRefused(Response<dynamic>? answer) {
+    final body = answer?.data;
+    final error = body is Map ? body['error'] : null;
+    final message = error is Map ? error['message'] : null;
+    return answer?.statusCode == 401 &&
+        '$message'.startsWith('Session proof is invalid');
+  }
+
+  /// Sends a request once more when the server refused nothing but its
+  /// signature (`device_proof.rs`). The usual reason is a phone set to the
+  /// wrong time, and the refusal has just corrected [ServerClock]. The server
+  /// did nothing with the first one. Null when that was not the reason.
+  Future<Response<dynamic>>? _signAgain(Dio dio, DioException refused) {
+    final options = refused.requestOptions;
+    if (!_signatureRefused(refused.response) ||
+        options.extra['signed_again'] == true) {
+      return null;
+    }
+    options.extra['signed_again'] = true;
+    return dio.fetch<dynamic>(options);
+  }
+
   Future<void> _attachDeviceProof(RequestOptions options) async {
+    options.extra['sent_at'] = DateTime.now();
     if (!_proofSigner.enabled) return;
     String? binding;
     final body = options.data;
@@ -705,7 +766,7 @@ class ApiClient {
     if (renewal == null) return;
     final ends = tokenClaims(await read('access_token'))?['exp'];
     if (ends is num &&
-        ends * 1000 > DateTime.now().millisecondsSinceEpoch + 30000) {
+        ends * 1000 > ServerClock.now().millisecondsSinceEpoch + 30000) {
       return;
     }
     try {
@@ -720,7 +781,7 @@ class ApiClient {
   Future<void> renewIfDue() async {
     final ends = tokenClaims(await read('access_token'))?['exp'];
     if (ends is num &&
-        ends * 1000 > DateTime.now().millisecondsSinceEpoch + 120000) {
+        ends * 1000 > ServerClock.now().millisecondsSinceEpoch + 120000) {
       return;
     }
     return refreshSession();

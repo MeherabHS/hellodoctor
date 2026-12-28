@@ -180,7 +180,9 @@ async fn device_proof_real_redis_concurrent_replay_reserves_once(pool: PgPool) {
         .query_async(&mut connection)
         .await
         .unwrap();
-    assert!((1..=120).contains(&ttl));
+    // A proof counts for up to 140 s (65 s, and 75 s for a slow upload): it is
+    // remembered for longer than that, and not for ever.
+    assert!((141..=180).contains(&ttl), "{ttl}");
 }
 
 #[sqlx::test(migrations = "./migrations")]
