@@ -108,8 +108,10 @@ install_backups() {
 
 # One night: the backup on the server, then the download by the PC. Sets NIGHT.
 night() {
-  # A backup is named after its minute.
-  while sudo test -e "$DUMPS/hellodoctor-$(TZ=Africa/Nairobi date +%Y-%m-%d_%H%M).dump"; do sleep 5; done
+  # A backup is named after its minute: wait for one that neither the server nor the PC has.
+  local name
+  while name="hellodoctor-$(TZ=Africa/Nairobi date +%Y-%m-%d_%H%M).dump"
+    sudo test -e "$DUMPS/$name" || [ -e "$PC/$name.enc" ]; do sleep 5; done
   sudo systemctl start hellodoctor-db-dump.service \
     || { sudo journalctl -u hellodoctor-db-dump.service -n 40 --no-pager; die "the nightly backup"; }
   sudo journalctl -u hellodoctor-db-dump.service -n 12 --no-pager -o cat
@@ -221,6 +223,7 @@ people refused 401 ben
 say "The new server makes backups again"
 install_backups
 night
+[ "$NIGHT" != "$second" ] || die "the PC did not fetch the new server's backup"
 
 say "Lost again, and only the database of the first night is usable"
 lose_server
