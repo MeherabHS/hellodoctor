@@ -1812,7 +1812,7 @@ async fn through_tls_proxy(
 
 async fn token_for_real_role(pool: &PgPool, role: &str) -> String {
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO users(id,phone_number,role,is_active,is_verified,created_at,updated_at) VALUES($1,$2,$3::user_role_enum,true,true,NOW(),NOW())")
+    sqlx::query("INSERT INTO users(id,phone_number,role,is_active,is_verified,created_at,updated_at,admin_level) VALUES($1,$2,$3::user_role_enum,true,true,NOW(),NOW(),CASE WHEN $3='ADMIN' THEN 'FOUNDING' END)")
         .bind(id).bind(format!("+2547{:08}", rand::thread_rng().gen_range(0..100_000_000)))
         .bind(role).execute(pool).await.unwrap();
     fixture_session(pool, id).await;
