@@ -166,8 +166,8 @@ class ChatRepository {
 
   /// The chat as last loaded, so that it opens at once.
   ChatConversationDto? savedConversation(String appointment) =>
-      SavedContent.one(
-          _conversationKey(appointment), ChatConversationDto.fromJson);
+      SavedContent.one(_conversationKey(appointment),
+          (j) => ChatConversationDto.fromJson(j, saved: true));
 
   static Map<String, dynamic> _pageQuery(String? profileId, int offset) => {
         'limit': 100,
@@ -247,6 +247,7 @@ class ChatRepository {
       requireOnline();
       final raw = _data(await api.post('/chat/$conversationId/attachments',
           idempotencyKey: key,
+          upload: true,
           data: {
             'mime_type': mimeType,
             'base64_content': base64Encode(bytes)

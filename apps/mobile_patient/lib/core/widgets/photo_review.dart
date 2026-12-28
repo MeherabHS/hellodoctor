@@ -32,18 +32,57 @@ Future<ReviewedPhoto?> reviewPhoto(
           bytes: bytes, mimeType: mimeType, position: position, total: total),
     ));
 
+/// The most the server keeps of a photo (`MAX_PRESCRIPTION_IMAGE_BYTES` and
+/// `MAX_IMAGE_DIMENSION`). Anything above that is thrown away on arrival, so
+/// it is not sent: on a slow connection it only makes the photo fail.
+const int kPhotoSendBytes = 600 * 1024;
+const int kPhotoSendSide = 2000;
+
 /// [bytes] made upright (its EXIF orientation applied), turned
-/// [quarterTurns] times clockwise and saved as JPEG, off the UI thread.
+/// [quarterTurns] times clockwise and saved as a JPEG that fits
+/// [kPhotoSendBytes] unless that would make it hard to read, off the UI
+/// thread.
 Future<Uint8List> turnPhoto(Uint8List bytes, int quarterTurns) =>
     compute(_turn, (bytes, quarterTurns));
+
+/// [photo] as it is sent: unchanged when it is small enough already, or when
+/// this phone cannot read it (the server then decides).
+Future<ReviewedPhoto> photoToSend(ReviewedPhoto photo) async {
+  if (photo.bytes.length <= kPhotoSendBytes) return photo;
+  try {
+    final smaller = await turnPhoto(photo.bytes, 0);
+    return smaller.length < photo.bytes.length
+        ? ReviewedPhoto(smaller, 'image/jpeg')
+        : photo;
+  } catch (_) {
+    return photo;
+  }
+}
 
 Uint8List _turn((Uint8List, int) job) {
   final (bytes, quarterTurns) = job;
   final decoded = img.decodeImage(bytes);
   if (decoded == null) throw const FormatException('Not an image.');
-  final turned =
-      img.copyRotate(img.bakeOrientation(decoded), angle: 90 * quarterTurns);
-  return img.encodeJpg(turned, quality: 90);
+  var photo = img.bakeOrientation(decoded);
+  if (photo.width > kPhotoSendSide || photo.height > kPhotoSendSide) {
+    final wide = photo.width >= photo.height;
+    photo = img.copyResize(photo,
+        width: wide ? kPhotoSendSide : null,
+        height: wide ? null : kPhotoSendSide,
+        interpolation: img.Interpolation.average);
+  }
+  if (quarterTurns % 4 != 0) {
+    photo = img.copyRotate(photo, angle: 90 * quarterTurns);
+  }
+  // Never below 60: handwriting has to stay readable. The server makes the
+  // rare photo that is still larger fit.
+  var saved = img.encodeJpg(photo, quality: 90);
+  for (var quality = 80;
+      saved.length > kPhotoSendBytes && quality >= 60;
+      quality -= 10) {
+    saved = img.encodeJpg(photo, quality: quality);
+  }
+  return saved;
 }
 
 class PhotoReviewPage extends StatefulWidget {
@@ -71,8 +110,9 @@ class _PhotoReviewPageState extends State<PhotoReviewPage> {
 
   Future<void> _use() async {
     if (_busy) return;
-    if (_turns == 0) {
-      Navigator.of(context).pop(ReviewedPhoto(widget.bytes, widget.mimeType));
+    final asPicked = ReviewedPhoto(widget.bytes, widget.mimeType);
+    if (_turns == 0 && widget.bytes.length <= kPhotoSendBytes) {
+      Navigator.of(context).pop(asPicked);
       return;
     }
     setState(() {
@@ -80,9 +120,11 @@ class _PhotoReviewPageState extends State<PhotoReviewPage> {
       _error = null;
     });
     try {
-      final turned = await turnPhoto(widget.bytes, _turns);
+      final photo = _turns == 0
+          ? await photoToSend(asPicked)
+          : ReviewedPhoto(await turnPhoto(widget.bytes, _turns), 'image/jpeg');
       if (!mounted) return;
-      Navigator.of(context).pop(ReviewedPhoto(turned, 'image/jpeg'));
+      Navigator.of(context).pop(photo);
     } catch (_) {
       if (!mounted) return;
       setState(() {

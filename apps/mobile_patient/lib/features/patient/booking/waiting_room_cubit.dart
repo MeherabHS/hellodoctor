@@ -22,6 +22,7 @@ class WaitingRoomState {
     this.clinicalOutcome,
     this.completedAt,
     this.join,
+    this.doctorInCall = false,
   });
   final String status;
   final bool terminal;
@@ -32,12 +33,19 @@ class WaitingRoomState {
   /// client-side and the server decides at token time.
   final JoinEligibility? join;
 
+  /// The doctor is in the call, waiting for the patient.
+  final bool doctorInCall;
+
+  /// The moment to say "join now": the doctor is in and the room is open.
+  bool get doctorIsWaiting => doctorInCall && !terminal && joinIsOpen(join);
+
   WaitingRoomState copyWith({
     String? status,
     bool? terminal,
     String? clinicalOutcome,
     String? completedAt,
     JoinEligibility? join,
+    bool? doctorInCall,
   }) =>
       WaitingRoomState(
         status: status ?? this.status,
@@ -45,6 +53,7 @@ class WaitingRoomState {
         clinicalOutcome: clinicalOutcome ?? this.clinicalOutcome,
         completedAt: completedAt ?? this.completedAt,
         join: join ?? this.join,
+        doctorInCall: doctorInCall ?? this.doctorInCall,
       );
 }
 
@@ -97,6 +106,7 @@ class WaitingRoomCubit extends Cubit<WaitingRoomState> {
         clinicalOutcome: detail.clinicalOutcome,
         completedAt: detail.completedAt,
         join: join,
+        doctorInCall: detail.doctorInCall,
       ));
     } catch (_) {
       // Intentionally silent — see doc comment above.

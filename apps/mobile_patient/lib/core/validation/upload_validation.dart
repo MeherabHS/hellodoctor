@@ -59,6 +59,20 @@ int intakeBatchLength(Iterable<int> rawSizes,
   return count;
 }
 
+/// The first request is small, so one slow phone does not lose a big one: how
+/// long it takes decides the size of the next ([nextIntakeLimit]).
+const int kIntakeFirstRequestBytes = 1024 * 1024;
+
+/// Largest PDF that fits one request once base64-encoded.
+const int kIntakePdfBytes = 7 * 1024 * 1024;
+
+/// How much the next request may carry after [sent] base64 bytes took [took]:
+/// what this connection sends in about 35 seconds, half of what the server
+/// waits for, and never more than [kIntakeRequestBytes].
+int nextIntakeLimit(int sent, Duration took) =>
+    (sent * 35000 ~/ (took.inMilliseconds < 1 ? 1 : took.inMilliseconds))
+        .clamp(1, kIntakeRequestBytes);
+
 /// Builds one `{mime_type, base64_content}` entry for
 /// `POST /appointments/:id/prescriptions`'s JSON body (NOT multipart — see
 /// `services/backend/src/api/v1/prescription_handlers.rs`'s

@@ -43,13 +43,14 @@ final _tomorrow10 = () {
 const _peer =
     PeerNavigatorDto(id: 'p1', fullName: 'Neema K.', county: 'Nairobi');
 
-PatientPeerRequestDto _req(String id, String status, {String? chat}) =>
+PatientPeerRequestDto _req(String id, String status,
+        {String? chat, DateTime? start}) =>
     PatientPeerRequestDto(
         id: id,
         peerId: 'p1',
         peerName: 'Neema K.',
-        start: _tomorrow10,
-        end: _tomorrow10.add(const Duration(minutes: 10)),
+        start: start ?? _tomorrow10,
+        end: (start ?? _tomorrow10).add(const Duration(minutes: 10)),
         supportType: 'CHAT',
         topic: 'Staying on track',
         status: status,
@@ -59,7 +60,7 @@ class _Repo extends PatientPeerRepository {
   _Repo({this.peerList = const [_peer], this.requests = const [], this.slots})
       : super(_api());
   final List<PeerOpenSlotDto>? slots;
-  Object? slotsError;
+  Object? slotsError, requestError;
   final List<PeerNavigatorDto> peerList;
   List<PatientPeerRequestDto> requests;
   final created = <Map<String, String>>[];
@@ -90,6 +91,7 @@ class _Repo extends PatientPeerRepository {
       required String supportType,
       required String topic}) async {
     created.add({'slot': slotId, 'type': supportType, 'topic': topic});
+    if (requestError != null) throw requestError!;
     return _req('r-new', 'PENDING');
   }
 
@@ -203,6 +205,36 @@ void main() {
     expect(find.text('Support Request Sent!'), findsOneWidget);
     expect(find.text('Waiting for peer acceptance'), findsOneWidget);
     expect(find.textContaining('as soon as Neema K. accepts'), findsOneWidget);
+  });
+
+  testWidgets('a request whose answer was lost is found, not sent again',
+      (tester) async {
+    _tall(tester);
+    final repo = _Repo()
+      ..requestError =
+          const ApiException(null, 'timed out', clientKind: 'TIMEOUT');
+    Future<void> ask() async {
+      await tester.tap(find.byKey(const ValueKey('peer-request-support')));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(_host(BookPeerSupportPage(
+        repo: repo,
+        bookingRepo: BookingRepository(_api()),
+        nav: _nav,
+        peer: _peer)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('slot-s1')));
+    await tester.enterText(
+        find.byKey(const ValueKey('peer-topic')), 'Sticking to my PrEP');
+    // It never arrived: the time stays chosen for another try.
+    await ask();
+    expect(find.text('Support Request Sent!'), findsNothing);
+    // This time it did, and only the answer was lost.
+    repo.requests = [_req('r1', 'PENDING')];
+    await ask();
+    expect(find.text('Support Request Sent!'), findsOneWidget);
+    expect(repo.created, hasLength(2));
   });
 
   // Each day's times reserved the room of the bottom bar below them, which
@@ -358,6 +390,39 @@ void main() {
     await holdToConfirm(tester);
     expect(repo.cancelled, ['r1']);
     expect(find.text('My support requests'), findsNothing);
+  });
+
+  testWidgets('a request shows the time left, then closes with a kind word',
+      (tester) async {
+    _tall(tester);
+    final now = DateTime.now();
+    var again = 0;
+    final repo = _Repo(requests: [
+      _req('r1', 'PENDING',
+          start: now.add(const Duration(hours: 3, minutes: 5, seconds: 30))),
+      // The server says so, or the list is older than the start time.
+      _req('r2', 'EXPIRED', start: now.subtract(const Duration(hours: 1))),
+      _req('r3', 'PENDING', start: now.subtract(const Duration(minutes: 1))),
+      _req('r4', 'EXPIRED', start: now.subtract(const Duration(days: 3))),
+    ]);
+    await tester.pumpWidget(_host(Scaffold(
+        body: ListView(children: [
+      PatientPeerRequestsSection(
+          repo: repo,
+          bookingRepo: BookingRepository(_api()),
+          myUserId: 'me',
+          onChooseAgain: () => again++),
+    ]))));
+    await tester.pumpAndSettle();
+    expect(
+        find.textContaining('Neema K. has 3 h 5 min left to reply'), findsOne);
+    expect(find.text('No reply'), findsNWidgets(2));
+    expect(find.textContaining('this request has closed'), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('peer-cancel-r1')), findsOne);
+    expect(find.byKey(const ValueKey('peer-cancel-r3')), findsNothing);
+    expect(find.byKey(const ValueKey('peer-choose-again-r4')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('peer-choose-again-r2')));
+    expect(again, 1);
   });
 
   // F10 (bug audit 2026-12-22): My requests sits on a pushed page outside

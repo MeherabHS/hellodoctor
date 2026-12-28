@@ -20,6 +20,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         DeviceProof.register(flutterEngine, this)
         BatteryOptimization.register(flutterEngine, this)
+        CallService.register(flutterEngine, this)
         DeviceSettings.register(flutterEngine, this)
     }
 }

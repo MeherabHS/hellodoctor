@@ -13,6 +13,7 @@ import '../profile/family_profiles_cubit.dart';
 import 'booking_cubit.dart';
 
 import 'booking_repository.dart';
+import 'slot_hold_notice.dart';
 import 'slot_picker.dart';
 
 import '../chat/consultation_status_page.dart';
@@ -222,24 +223,35 @@ class _PatientBookingPageState extends State<PatientBookingPage> {
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: BlocBuilder<BookingCubit, BookingState>(
-                builder: (context, state) => SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: state.canProceed ? _submit : null,
-                    style: FilledButton.styleFrom(
-                        backgroundColor: PatientTokens.primary,
-                        padding: const EdgeInsets.symmetric(vertical: 14)),
-                    child: state.submitting
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2))
-                        : Text(l10n.bookingConfirm,
-                            textAlign: TextAlign.center,
-                            style:
-                                const TextStyle(fontWeight: FontWeight.w800)),
-                  ),
-                ),
+                builder: (context, state) => Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Here rather than by the times: it stays in view while
+                      // the reason is typed.
+                      if (state.result == null)
+                        SlotHoldNotice(
+                            holdUntil: state.selectedSlotId == null
+                                ? null
+                                : state.holdUntil,
+                            note: state.slotNote),
+                      FilledButton(
+                        onPressed: state.canProceed ? _submit : null,
+                        style: FilledButton.styleFrom(
+                            backgroundColor: PatientTokens.primary,
+                            padding: const EdgeInsets.symmetric(vertical: 14)),
+                        child: state.submitting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2))
+                            : Text(l10n.bookingConfirm,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w800)),
+                      ),
+                    ]),
               ),
             ),
           ),

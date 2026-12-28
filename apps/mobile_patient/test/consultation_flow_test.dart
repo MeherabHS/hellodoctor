@@ -63,6 +63,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final bookings = <Map<String, dynamic>>[];
+      final holds = <String>[];
       final messages = <Map<String, dynamic>>[];
       final unexpected = <String>[];
       final dio = Dio();
@@ -79,6 +80,10 @@ void main() {
           ];
         } else if (r.path.endsWith('/trace-ack')) {
           data = {}; // observational acknowledgement only
+        } else if (r.method == 'POST' &&
+            r.path == '/doctors/doctor-test/slots/slot/hold') {
+          holds.add(r.path);
+          data = {'status': 'HELD', 'seconds_left': 120};
         } else if (r.path == '/appointments/book') {
           bookings.add(Map<String, dynamic>.from(r.data as Map));
           data = {
@@ -172,6 +177,7 @@ void main() {
       await capture(tester, 'chat_slot_booking_${width.toInt()}');
       await tester.tap(find.widgetWithText(FilledButton, 'Confirm Booking →'));
       await tester.pumpAndSettle();
+      expect(holds, hasLength(1));
       expect(bookings, hasLength(1));
       expect(bookings.single['modality'], 'CHAT');
       expect(bookings.single['slot_id'], 'slot');

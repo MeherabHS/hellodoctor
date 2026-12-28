@@ -57,6 +57,37 @@ class BookingRepository {
     }
   }
 
+  /// Keeps a time for this patient while they confirm, two minutes at most.
+  /// Null when the server could not be asked (or is older than this app):
+  /// booking works without it.
+  Future<SlotHold?> holdSlot(String doctorId, String slotId) async {
+    try {
+      final raw = _data(await api.post('/doctors/$doctorId/slots/$slotId/hold'))
+          as Map<dynamic, dynamic>;
+      final status = switch (raw['status']) {
+        'HELD' => SlotHoldStatus.held,
+        'BUSY' => SlotHoldStatus.busy,
+        'TAKEN' => SlotHoldStatus.taken,
+        _ => null,
+      };
+      if (status == null) return null;
+      return (
+        status: status,
+        left: Duration(seconds: (raw['seconds_left'] as num?)?.toInt() ?? 0)
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Opens the time to everyone again at once. If this fails it opens by
+  /// itself when the two minutes are over.
+  Future<void> releaseSlot(String doctorId, String slotId) async {
+    try {
+      await api.delete('/doctors/$doctorId/slots/$slotId/hold');
+    } catch (_) {/* it ends by itself */}
+  }
+
   /// [modality]: `'VIDEO'` or `'CHAT'`. [profileId]: `null` books for the
   /// caller's own self profile; a dependent's id scopes the appointment to
   /// that dependent instead (§5b — `AuthContext::acting_patient_profile_id`).
@@ -89,15 +120,18 @@ class BookingRepository {
   /// `POST /appointments/:id/prescriptions` — `idempotent: true` since a
   /// retried double-submit of the same file batch must not create duplicate
   /// documents. [files] must already satisfy [isValidIntakeImageCount] and
-  /// use only [kAllowedIntakeMimeTypes]; size is the server's sole concern
+  /// use only [kAllowedIntakeMimeTypes]; their sizes are up to the caller
   /// (see `core/validation/upload_validation.dart`).
   Future<int> uploadIntake(
-      String appointmentId, List<Map<String, String>> files) async {
+      String appointmentId, List<Map<String, String>> files,
+      {void Function(int sent, int total)? onSendProgress}) async {
     try {
       requireOnline();
       final raw = _data(await api.post(
           '/appointments/$appointmentId/prescriptions',
           idempotent: true,
+          upload: true,
+          onSendProgress: onSendProgress,
           data: {'files': files}));
       final map = Map<String, dynamic>.from(raw as Map);
       return int.tryParse(map['uploaded_count']?.toString() ?? '') ??

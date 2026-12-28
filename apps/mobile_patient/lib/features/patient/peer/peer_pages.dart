@@ -57,6 +57,7 @@ String peerStatusLabel(AppLocalizations l, String status) => switch (status) {
       'CANCELLED' => l.peerStatusCancelled,
       'COMPLETED' => l.peerStatusCompleted,
       'MISSED' => l.peerStatusMissed,
+      'EXPIRED' => l.peerStatusExpired,
       _ => status.toLowerCase(),
     };
 
@@ -75,6 +76,16 @@ String _dayLabel(AppLocalizations l, DateTime instant) {
     1 => '${l.peerTomorrow}, $date',
     _ => date,
   };
+}
+
+/// How long the peer still has to answer: "2 days", "3 h 5 min", "12 min".
+String _timeLeft(AppLocalizations l, DateTime start) {
+  final left = start.difference(DateTime.now());
+  if (left.inHours >= 24) return l.peerLeftDays(left.inDays);
+  if (left.inMinutes >= 60) {
+    return l.peerLeftHours(left.inHours, left.inMinutes % 60);
+  }
+  return l.peerLeftMinutes(left.inMinutes < 1 ? 1 : left.inMinutes);
 }
 
 String _slotTime(DateTime t) => formatTime12h(kenyaTime(t));
@@ -320,6 +331,22 @@ class _BookPeerSupportPageState extends State<BookPeerSupportPage> {
     }
   }
 
+  /// The request for [slot], if it reached the server although its answer was
+  /// lost. Its time is then no longer on the page, so it can't be sent again.
+  Future<PatientPeerRequestDto?> _arrived(PeerOpenSlotDto? slot) async {
+    if (slot == null) return null;
+    try {
+      for (final r in await widget.repo.myRequests()) {
+        if (r.isPending &&
+            r.peerId == widget.peer.id &&
+            r.start.isAtSameMomentAs(slot.start)) {
+          return r;
+        }
+      }
+    } catch (_) {/* still not known */}
+    return null;
+  }
+
   Future<void> _submit() async {
     final l = AppLocalizations.of(context);
     final problem = slotId == null
@@ -331,8 +358,16 @@ class _BookPeerSupportPageState extends State<BookPeerSupportPage> {
     if (problem != null || busy) return;
     setState(() => busy = true);
     try {
-      final created = await widget.repo.request(
-          slotId: slotId!, supportType: supportType, topic: topic.text);
+      final wanted = slots?.where((s) => s.id == slotId).firstOrNull;
+      PatientPeerRequestDto created;
+      try {
+        created = await widget.repo.request(
+            slotId: slotId!, supportType: supportType, topic: topic.text);
+      } on ApiException catch (e) {
+        final arrived = e.outcomeUnknown ? await _arrived(wanted) : null;
+        if (arrived == null) rethrow;
+        created = arrived;
+      }
       if (!mounted) return;
       await Navigator.of(context).pushReplacement(MaterialPageRoute(
           builder: (_) => PeerRequestSentPage(
@@ -614,6 +649,15 @@ class PeerRequestSentPage extends StatelessWidget {
                     Text(l.peerWaitingBody(peerName),
                         style: const TextStyle(
                             fontSize: 12.5, color: PatientTokens.ink)),
+                    if (request.isPending) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                          l.peerReplyLeft(
+                              peerName, _timeLeft(l, request.start)),
+                          key: const ValueKey('peer-reply-left'),
+                          style: const TextStyle(
+                              fontSize: 12.5, color: PatientTokens.ink)),
+                    ],
                   ]),
             ),
           ]),
@@ -712,6 +756,7 @@ class PatientPeerRequestsSection extends StatefulWidget {
       required this.bookingRepo,
       this.myUserId,
       this.familyProfilesCubit,
+      this.onChooseAgain,
       this.refreshToken = 0});
   final PatientPeerRepository repo;
   final BookingRepository bookingRepo;
@@ -721,6 +766,9 @@ class PatientPeerRequestsSection extends StatefulWidget {
   /// signed-in session's providers; without it a referral card in the chat
   /// had no Book button (bug audit F10).
   final FamilyProfilesCubit? familyProfilesCubit;
+
+  /// Opens the Peer Navigators, from a request nobody answered.
+  final VoidCallback? onChooseAgain;
 
   /// Bumped by the parent to reload (e.g. after a new request).
   final int refreshToken;
@@ -737,8 +785,12 @@ class _PatientPeerRequestsSectionState
   static List<PatientPeerRequestDto>? _shown(
           List<PatientPeerRequestDto>? all) =>
       all
-          ?.where((r) => const {'PENDING', 'ACCEPTED', 'COMPLETED', 'DECLINED'}
-              .contains(r.status))
+          ?.where((r) => r.isExpired
+              // Said for two days, then it is history.
+              ? r.start
+                  .isAfter(DateTime.now().subtract(const Duration(days: 2)))
+              : const {'PENDING', 'ACCEPTED', 'COMPLETED', 'DECLINED'}
+                  .contains(r.status))
           .take(10)
           .toList();
 
@@ -856,6 +908,40 @@ class _PatientPeerRequestsSectionState
                   child: Text(r.declineNote!,
                       style: const TextStyle(
                           fontSize: 12.5, color: PatientTokens.textSub)),
+                ),
+              if (r.isPending || r.isExpired)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                            r.isPending
+                                ? Icons.hourglass_top_rounded
+                                : Icons.info_outline_rounded,
+                            size: 16,
+                            color: PatientTokens.primaryDark),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                              r.isPending
+                                  ? l.peerReplyLeft(
+                                      r.peerName, _timeLeft(l, r.start))
+                                  : l.peerExpiredBody(r.peerName),
+                              style: const TextStyle(
+                                  fontSize: 12.5,
+                                  height: 1.35,
+                                  color: PatientTokens.textSub)),
+                        ),
+                      ]),
+                ),
+              if (r.isExpired && widget.onChooseAgain != null)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                      key: ValueKey('peer-choose-again-${r.id}'),
+                      onPressed: widget.onChooseAgain,
+                      child: Text(l.peerChooseAgain)),
                 ),
               if (r.isPending || r.conversationId != null)
                 Align(
@@ -1230,6 +1316,7 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
           repo: widget.bookingRepo,
           loadToken: () => widget.repo.rtcToken(widget.requestId),
           loadOpenAt: () => widget.repo.callOpensAt(widget.requestId),
+          peerChatId: widget.chatId,
           // The same chat over the call, without its own call button.
           loadChat: () async => PatientPeerChatPage(
               repo: widget.repo,

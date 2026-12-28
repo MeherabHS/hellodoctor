@@ -2128,6 +2128,22 @@
   "consultBefore3": "Keep any relevant test results or reports handy.",
   "waitingTitle": "Waiting for doctor to join",
   "waitingBody": "The doctor is preparing and will join the video consultation shortly.",
+  "callRunningTitle": "Call in progress",
+  "callRunningBody": "Tap to return to your call",
+  "callAgainTitle": "Your call is still open",
+  "callAgainBody": "The app was closed during your consultation. You can go back to it now.",
+  "callAgainLater": "Not now",
+  "callAgainJoin": "Return to call",
+  "waitingDoctorInTitle": "Your doctor has joined",
+  "waitingDoctorInBody": "{doctor} is in the call. You can join now.",
+  "@waitingDoctorInBody": {
+    "description": "Waiting room, shown while the doctor is in the video call.",
+    "placeholders": {
+      "doctor": {
+        "type": "String"
+      }
+    }
+  },
   "waitingVerifiedDoctor": "Verified Doctor",
   "waitingConnectionTitle": "Your connection",
   "waitingCamera": "Camera",
@@ -2549,6 +2565,15 @@
         "type": "String"
       }
     }
+  },
+  "chatClosedAt": "Consultation time is over. This chat was open until {time}.",
+  "@chatClosedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    },
+    "description": "Chat bar once the time is over: until when messages could be sent."
   },
   "chatTimeOver": "Consultation time is over.",
   "@chatTimeOver": {
@@ -3227,7 +3252,35 @@
   "dataRightsTellUs": "Tell us what you need.",
   "dataRightsSent": "Request sent. You can follow it below.",
   "dataRightsYourRequests": "Your requests",
+  "dataRightsOurAnswer": "Our answer: {answer}",
+  "@dataRightsOurAnswer": {
+    "placeholders": {
+      "answer": {
+        "type": "String"
+      }
+    }
+  },
   "apiNeedsInternet": "Internet connection is required for this action.",
+  "apiUploadNotReceived": "Your connection is weak right now, so this was not sent. Please try again.",
+  "intakeSending": "Sending file {current} of {total}. Please keep this open.",
+  "@intakeSending": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "intakePdfTooLarge": "This PDF is too large. Choose one smaller than {size} MB.",
+  "@intakePdfTooLarge": {
+    "placeholders": {
+      "size": {
+        "type": "int"
+      }
+    }
+  },
   "errNotificationsLoad": "Unable to load notifications.",
   "errNotificationsLoadOlder": "Unable to load earlier notifications.",
   "errNotificationsMarkAll": "Could not mark all notifications as read.",
@@ -3410,5 +3463,42 @@
   "unreadMessages": "{count, plural, =1{1 unread message} other{{count} unread messages}}",
   "@unreadMessages": {
     "placeholders": {"count": {"type": "int"}}
-  }
+  },
+  "slotHoldTitle": "This time is saved for you",
+  "slotHoldBody": "Please confirm within {time}.",
+  "@slotHoldBody": {
+    "placeholders": {"time": {"type": "String"}}
+  },
+  "slotHoldSoon": "Only {time} left. Confirm now to keep it.",
+  "@slotHoldSoon": {
+    "placeholders": {"time": {"type": "String"}}
+  },
+  "slotBusyTitle": "Someone else is confirming this time",
+  "slotBusyBody": "Please pick another time, or check back in a minute or two.",
+  "slotTakenTitle": "That time is no longer open",
+  "slotTakenBody": "Sorry about that! Please pick another time.",
+  "slotOverTitle": "Your 2 minutes are up",
+  "slotOverBody": "This time is open to everyone again. Still want it? Just tap it again.",
+  "peerStatusExpired": "No reply",
+  "peerLeftDays": "{count, plural, =1{1 day} other{{count} days}}",
+  "@peerLeftDays": {
+    "placeholders": {"count": {"type": "int"}}
+  },
+  "peerLeftHours": "{hours} h {minutes} min",
+  "@peerLeftHours": {
+    "placeholders": {"hours": {"type": "int"}, "minutes": {"type": "int"}}
+  },
+  "peerLeftMinutes": "{minutes} min",
+  "@peerLeftMinutes": {
+    "placeholders": {"minutes": {"type": "int"}}
+  },
+  "peerReplyLeft": "{name} has {left} left to reply. If there's no reply by then, we'll close the request and let you know.",
+  "@peerReplyLeft": {
+    "placeholders": {"name": {"type": "String"}, "left": {"type": "String"}}
+  },
+  "peerExpiredBody": "Sorry, {name} couldn't reply in time, so this request has closed. Pick another time whenever you're ready.",
+  "@peerExpiredBody": {
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "peerChooseAgain": "Choose another time"
 }

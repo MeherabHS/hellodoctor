@@ -28,6 +28,7 @@ class AppointmentSummaryDto {
     this.completedAt,
     this.chatExpiresAt,
     this.chatLocked,
+    this.chatHasMessages = false,
     this.consultationSessionStatus,
     this.consultationRecoveryState,
     this.emptyRoomDeadline,
@@ -48,6 +49,9 @@ class AppointmentSummaryDto {
   final DateTime startTime, endTime;
   final DateTime? chatExpiresAt;
   final bool? chatLocked;
+
+  /// Somebody wrote in this consultation's chat.
+  final bool chatHasMessages;
   final String? consultationSessionStatus, consultationRecoveryState;
   final DateTime? emptyRoomDeadline;
   final bool? patientPresent, doctorPresent;
@@ -131,6 +135,7 @@ class AppointmentSummaryDto {
         status: _textOf(j['status']),
         chatExpiresAt: DateTime.tryParse(_textOf(j['chat_expires_at'])),
         chatLocked: j['chat_locked'] as bool?,
+        chatHasMessages: j['chat_has_messages'] == true,
         consultationSessionStatus:
             _optionalText(j['consultation_session_status']),
         consultationRecoveryState:

@@ -1,5 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
+
 import '../../../core/l10n/app_words.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/network/api_client.dart';
@@ -7,6 +9,10 @@ import 'booking_models.dart';
 import 'booking_repository.dart';
 
 const _unset = Object();
+
+/// Why a chosen time was unchosen: someone else is confirming it ([busy]), it
+/// was booked or closed ([taken]), or the patient's two minutes ended ([over]).
+enum SlotNote { busy, taken, over }
 
 class BookingState {
   const BookingState({
@@ -18,6 +24,8 @@ class BookingState {
     this.chiefComplaint = '',
     this.submitting = false,
     this.submitError,
+    this.holdUntil,
+    this.slotNote,
     this.result,
     this.uploading = false,
     this.uploadError,
@@ -30,6 +38,12 @@ class BookingState {
   final String chiefComplaint;
   final BookingResultDto? result;
   final int? uploadedCount;
+
+  /// The chosen time is kept for this patient until then.
+  final DateTime? holdUntil;
+
+  /// Why the time they chose is no longer chosen.
+  final SlotNote? slotNote;
 
   /// Slots grouped by calendar day — the prototype's date-slider cards
   /// (`view-4`'s `.date-slider`), but built from real distinct dates present
@@ -73,6 +87,8 @@ class BookingState {
     String? chiefComplaint,
     bool? submitting,
     Object? submitError = _unset,
+    Object? holdUntil = _unset,
+    Object? slotNote = _unset,
     Object? result = _unset,
     bool? uploading,
     Object? uploadError = _unset,
@@ -95,6 +111,11 @@ class BookingState {
         submitError: identical(submitError, _unset)
             ? this.submitError
             : submitError as String?,
+        holdUntil: identical(holdUntil, _unset)
+            ? this.holdUntil
+            : holdUntil as DateTime?,
+        slotNote:
+            identical(slotNote, _unset) ? this.slotNote : slotNote as SlotNote?,
         result: identical(result, _unset)
             ? this.result
             : result as BookingResultDto?,
@@ -120,6 +141,98 @@ class BookingCubit extends Cubit<BookingState> {
 
   int _slotsGeneration = 0;
 
+  /// The time last asked for, while it is not known whether it was booked. It
+  /// stays on offer although the server may no longer list it (it may be this
+  /// patient's own by now): choosing it again finds out.
+  DoctorSlotDto? _unanswered;
+
+  /// The time the server was last asked to keep, until that is over.
+  String? _asked;
+  bool _asking = false;
+  Timer? _holdTimer;
+
+  /// Asks the server to keep the chosen time. One request at a time, ending
+  /// with the time chosen last: overtaking answers would keep the wrong one.
+  Future<void> _hold() async {
+    if (_asking) return;
+    _asking = true;
+    try {
+      while (!isClosed && !state.submitting && state.result == null) {
+        final slotId = state.selectedSlotId;
+        // A time that may already be booked by them can't be kept.
+        if (slotId == null || slotId == _asked || slotId == _unanswered?.id) {
+          return;
+        }
+        _asked = slotId;
+        final hold = await repo.holdSlot(doctorId, slotId);
+        final chosen = state.selectedSlotId == slotId;
+        final booking = state.submitting || state.result != null;
+        if (chosen && !isClosed) {
+          _show(hold);
+        } else if (hold?.status == SlotHoldStatus.held &&
+            !(chosen && booking)) {
+          // They left or chose otherwise before the answer came.
+          await repo.releaseSlot(doctorId, slotId);
+        }
+      }
+    } finally {
+      _asking = false;
+    }
+  }
+
+  void _show(SlotHold? hold) {
+    // Confirmed already: the server's answer to that decides.
+    if (hold == null || state.submitting || state.result != null) return;
+    if (hold.status == SlotHoldStatus.held) {
+      _holdTimer?.cancel();
+      _holdTimer = Timer(hold.left, _holdOver);
+      emit(state.copyWith(holdUntil: DateTime.now().add(hold.left)));
+      return;
+    }
+    _loseChoice(
+        hold.status == SlotHoldStatus.busy ? SlotNote.busy : SlotNote.taken);
+  }
+
+  void _holdOver() {
+    if (isClosed || state.result != null) return;
+    if (state.submitting || state.selectedSlotId == null) {
+      _forgetHold();
+      emit(state.copyWith(holdUntil: null));
+    } else {
+      _loseChoice(SlotNote.over);
+    }
+  }
+
+  void _loseChoice(SlotNote note) {
+    _forgetHold();
+    emit(state.copyWith(selectedSlotId: null, holdUntil: null, slotNote: note));
+    unawaited(loadSlots(quiet: true));
+  }
+
+  void _forgetHold() {
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    _asked = null;
+  }
+
+  /// Gives a time that is not going to be booked back to everyone.
+  void _letGo() {
+    final slotId = _asked;
+    final held = state.holdUntil != null;
+    _forgetHold();
+    if (slotId != null && held && !state.submitting && state.result == null) {
+      unawaited(repo.releaseSlot(doctorId, slotId));
+    }
+  }
+
+  @override
+  Future<void> close() {
+    // Still being asked for: [_hold] gives it back when the answer comes.
+    if (!_asking) _letGo();
+    _holdTimer?.cancel();
+    return super.close();
+  }
+
   /// [quiet]: the times on the page are brought up to date where they are.
   /// Taken ones leave, new ones appear, and the chosen day and time stay. (The
   /// page went back to a loading box and the first day every 30 seconds.)
@@ -135,8 +248,14 @@ class BookingCubit extends Cubit<BookingState> {
           selectedSlotId: null));
     }
     try {
-      final slots = await repo.slots(doctorId);
+      final listed = await repo.slots(doctorId);
       if (isClosed || generation != _slotsGeneration) return;
+      final unanswered = _unanswered;
+      final slots =
+          unanswered == null || listed.any((slot) => slot.id == unanswered.id)
+              ? listed
+              : ([...listed, unanswered]
+                ..sort((a, b) => a.startTime.compareTo(b.startTime)));
       final dates = <DateTime>{};
       for (final s in slots) {
         dates.add(
@@ -158,12 +277,17 @@ class BookingCubit extends Cubit<BookingState> {
               : firstDate)
           : DateTime(preserved.startTime.year, preserved.startTime.month,
               preserved.startTime.day);
+      // The chosen time left the list: say so instead of just unchoosing it.
+      final gone = previousId != null && preserved == null;
+      if (gone) _forgetHold();
       emit(state.copyWith(
         loadingSlots: false,
         slots: slots,
         selectedDate: selectedDate,
-        selectedSlotId:
-            slots.any((s) => s.id == previousId) ? previousId : null,
+        selectedSlotId: preserved?.id,
+        holdUntil: gone ? null : state.holdUntil,
+        slotNote:
+            gone && state.submitError == null ? SlotNote.taken : state.slotNote,
       ));
     } catch (e) {
       if (isClosed || generation != _slotsGeneration || quiet) return;
@@ -180,12 +304,25 @@ class BookingCubit extends Cubit<BookingState> {
   // a tap mid-confirm changed or cleared the slot being booked).
   void selectDate(DateTime date) {
     if (state.submitting || state.selectedDate == date) return;
-    emit(state.copyWith(selectedDate: date, selectedSlotId: null));
+    _letGo();
+    emit(state.copyWith(
+        selectedDate: date,
+        selectedSlotId: null,
+        holdUntil: null,
+        slotNote: null));
   }
 
   void selectSlot(String slotId) {
-    if (state.submitting) return;
-    emit(state.copyWith(selectedSlotId: slotId));
+    if (state.submitting || slotId == state.selectedSlotId) return;
+    // The server lets go of the time kept before when it is asked for this.
+    _holdTimer?.cancel();
+    if (!_asking) _asked = null;
+    emit(state.copyWith(
+        selectedSlotId: slotId,
+        holdUntil: null,
+        slotNote: null,
+        submitError: null));
+    unawaited(_hold());
   }
 
   void setChiefComplaint(String value) =>
@@ -197,27 +334,39 @@ class BookingCubit extends Cubit<BookingState> {
   /// `FamilyProfilesCubit`.
   Future<bool> submit({String? profileId}) async {
     if (!state.canProceed) return false;
-    emit(state.copyWith(submitting: true, submitError: null));
+    final slotId = state.selectedSlotId!;
+    emit(state.copyWith(submitting: true, submitError: null, slotNote: null));
     try {
       final result = await repo.book(
         doctorId: doctorId,
-        slotId: state.selectedSlotId!,
+        slotId: slotId,
         modality: modality,
         chiefComplaint: state.chiefComplaint,
         profileId: profileId,
       );
+      _unanswered = null;
+      _forgetHold();
       if (isClosed) return true;
       emit(state.copyWith(submitting: false, result: result));
       return true;
     } catch (e) {
+      _unanswered = e is ApiException && e.outcomeUnknown
+          ? state.slots.where((slot) => slot.id == slotId).firstOrNull
+          : null;
+      final refused = e is ApiException && e.status == 409 && !e.outcomeUnknown;
+      // Taken, or perhaps booked: either way no longer a time that is kept.
+      if (refused || _unanswered != null) _forgetHold();
       if (isClosed) return false;
       emit(state.copyWith(
         submitting: false,
+        holdUntil: _asked == null ? null : state.holdUntil,
         submitError: e is ApiException
             ? e.userMessage
             : say((t) => t.errBookingComplete,
                 'Unable to complete this booking.'),
       ));
+      // A time that was just taken leaves the page at once.
+      if (refused) unawaited(loadSlots(quiet: true));
       return false;
     }
   }

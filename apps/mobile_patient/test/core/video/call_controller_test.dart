@@ -532,4 +532,110 @@ void main() {
               'foregrounding must respect the user\'s own choice, not override it');
     });
   });
+
+  group('leaving the app during a call and coming back', () {
+    late FakeAgoraEngine engine;
+    late CallController controller;
+    var mints = 0;
+    var allowed = true;
+
+    setUp(() {
+      engine = FakeAgoraEngine();
+      mints = 0;
+      allowed = true;
+      controller = CallController(
+        engine: engine,
+        mintToken: () async {
+          mints++;
+          return _session();
+        },
+        requestPermissions: () async => allowed,
+      );
+    });
+
+    Future<void> connect() async {
+      await controller.start();
+      engine.simulateJoinSuccess();
+      expect(controller.state, CallScreenState.connected);
+    }
+
+    test('the call and the voice go on; only the camera rests', () async {
+      await connect();
+      await controller.handleAppBackgrounded();
+      await controller.handleAppBackgrounded(); // hidden, then paused
+      expect(controller.state, CallScreenState.connected);
+      expect(engine.joined, isTrue);
+      expect(engine.lastAudioMuted, isNull);
+      expect(engine.lastVideoMuted, isTrue);
+      await controller.handleAppForegrounded();
+      expect(engine.lastVideoMuted, isFalse);
+      expect(mints, 1, reason: 'the same call, not a new one');
+    });
+
+    test('a call that connects while away keeps the camera off until then',
+        () async {
+      await controller.start();
+      await controller.handleAppBackgrounded();
+      engine.simulateJoinSuccess();
+      await Future<void>.delayed(Duration.zero);
+      expect(engine.lastVideoMuted, isTrue);
+      await controller.handleAppForegrounded();
+      expect(engine.lastVideoMuted, isFalse);
+    });
+
+    test('a connection lost meanwhile is made again on return', () async {
+      await connect();
+      await controller.handleAppBackgrounded();
+      engine.simulateConnectionState(CallConnectionState.failed);
+      expect(controller.state, CallScreenState.failed);
+      await controller.handleAppForegrounded();
+      expect(mints, 2);
+      engine.simulateJoinSuccess();
+      expect(controller.state, CallScreenState.connected);
+    });
+
+    test('a failure on screen still waits for the person', () async {
+      await connect();
+      engine.simulateConnectionState(CallConnectionState.failed);
+      await controller.handleAppForegrounded();
+      expect(controller.state, CallScreenState.failed);
+      expect(mints, 1);
+    });
+
+    test('a permission given in Settings starts the waiting call', () async {
+      allowed = false;
+      await controller.start();
+      expect(controller.state, CallScreenState.permissionDenied);
+      await controller.handleAppForegrounded();
+      expect(controller.state, CallScreenState.permissionDenied,
+          reason: 'the permission question itself is not another app');
+      await controller.handleAppBackgrounded();
+      allowed = true;
+      await controller.handleAppForegrounded();
+      expect(controller.state, CallScreenState.connecting);
+    });
+
+    test('a rejoined call stays muted and without video', () async {
+      await connect();
+      await controller.toggleMute();
+      await controller.toggleVideo();
+      await controller.handleAppBackgrounded();
+      engine
+        ..simulateConnectionState(CallConnectionState.failed)
+        ..lastAudioMuted = null // a new engine starts with both on
+        ..lastVideoMuted = null;
+      await controller.handleAppForegrounded();
+      expect(engine.lastAudioMuted, isTrue);
+      expect(engine.lastVideoMuted, isTrue);
+      expect(controller.audioMuted, isTrue);
+    });
+
+    test('a video error does not close a call that is up', () async {
+      await connect();
+      engine.simulateError('camera taken by another app');
+      expect(controller.state, CallScreenState.connected);
+      engine.simulateConnectionState(CallConnectionState.failed);
+      expect(controller.state, CallScreenState.failed);
+    });
+  });
 }

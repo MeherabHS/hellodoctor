@@ -119,7 +119,7 @@ class ProfileRepository {
   }) async {
     try {
       requireOnline();
-      await api.post('/patients/me/photo', data: {
+      await api.post('/patients/me/photo', upload: true, data: {
         'mime_type': mimeType,
         'base64_content': base64Encode(bytes),
         if (profileId != null) 'profile_id': profileId,

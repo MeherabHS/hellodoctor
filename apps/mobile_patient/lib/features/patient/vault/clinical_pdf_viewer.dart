@@ -2,6 +2,8 @@
 
 import '../../../core/widgets/black_app_bar.dart';
 import '../../../l10n/app_localizations.dart';
+import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:pdfx/pdfx.dart';
@@ -18,7 +20,9 @@ import 'package:pdfx/pdfx.dart';
 /// writes a temporary file to disk; the rendered page image is just another
 /// `ImageProvider` held in Flutter's own in-memory image cache for this
 /// route's lifetime, the same category of in-memory-only caching already
-/// accepted for this app's existing `Image.network`-based image viewer. The
+/// accepted for this app's existing `Image.network`-based image viewer. Only
+/// the page on screen and its neighbours are kept there, and none after
+/// closing, so a long document does not use up the phone's memory. The
 /// resolved native document handle is explicitly closed in [dispose] (and
 /// before retrying), since `PdfController.dispose()` alone does not release
 /// it.
@@ -30,6 +34,14 @@ class ClinicalPdfViewer extends StatefulWidget {
   /// since the underlying grant is one-time.
   final Future<Uint8List> Function() load;
   final String title;
+
+  /// Sharp when zoomed, but never larger than a stored photo (2000 px): a
+  /// scanned poster-size page would otherwise take over 100 MB.
+  static const _longestSide = 2000.0;
+
+  @visibleForTesting
+  static double scaleFor(double width, double height) =>
+      min(2, _longestSide / max(width, height));
 
   @override
   State<ClinicalPdfViewer> createState() => _ClinicalPdfViewerState();
@@ -69,7 +81,29 @@ class _ClinicalPdfViewerState extends State<ClinicalPdfViewer> {
     return PdfController(document: documentFuture);
   }
 
+  static Future<PdfPageImage?> _render(PdfPage page) {
+    final scale = ClinicalPdfViewer.scaleFor(page.width, page.height);
+    return page.render(
+        width: page.width * scale,
+        height: page.height * scale,
+        format: PdfPageImageFormat.jpeg,
+        backgroundColor: '#ffffff');
+  }
+
+  /// Drops the pictures of all pages except [shown] and the ones beside it.
+  void _forgetPages({int? shown}) {
+    final document = _openDocument;
+    if (document == null) return;
+    for (var i = 0; i < document.pagesCount; i++) {
+      if (shown != null && (i - shown).abs() <= 1) continue;
+      // Found by document and page number; the picture itself is not used.
+      PdfPageImageProvider(Completer<PdfPageImage>().future, i, document.id)
+          .evict();
+    }
+  }
+
   void _retry() {
+    _forgetPages();
     _openDocument?.close();
     _openDocument = null;
     _controller.dispose();
@@ -81,6 +115,7 @@ class _ClinicalPdfViewerState extends State<ClinicalPdfViewer> {
 
   @override
   void dispose() {
+    _forgetPages();
     _openDocument?.close();
     _controller.dispose();
     super.dispose();
@@ -110,6 +145,8 @@ class _ClinicalPdfViewerState extends State<ClinicalPdfViewer> {
               : PdfView(
                   key: ValueKey(_controller),
                   controller: _controller,
+                  renderer: _render,
+                  onPageChanged: (page) => _forgetPages(shown: page - 1),
                   onDocumentError: (_) {
                     if (!mounted) return;
                     setState(() => _documentError =
