@@ -66,6 +66,74 @@ use std::collections::BTreeSet;
 // Re-expand for the website Doctor legal documents (20261222000026).
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
+/// How a migration says that the release before it can go on working with the
+/// changed database: its file name starts with it, for example
+/// `20270101000001_additive_admin_levels.up.sql` (sqlx stores the name with
+/// spaces). The rule is in docs/deployment/DIGITALOCEAN_DROPLET_RUNBOOK.md,
+/// "Going back to the previous version".
+const ADDITIVE: &str = "additive ";
+
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error(
+        "the database holds changes {0:?} that this version does not know and that are not \
+         marked as additive. Start the newer version, or restore the backup taken before it."
+    )]
+    TooNew(Vec<i64>),
+    #[error(transparent)]
+    Migration(#[from] sqlx::migrate::MigrateError),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// Of the applied migrations this version does not know, those it must not
+/// run with: not marked as additive, or not newer than its own latest (then
+/// the histories differ, which is not a step back).
+fn not_tolerated(own_latest: i64, unknown: &[(i64, String)]) -> Vec<i64> {
+    unknown
+        .iter()
+        .filter(|(version, name)| *version <= own_latest || !name.starts_with(ADDITIVE))
+        .map(|(version, _)| *version)
+        .collect()
+}
+
+/// Applies this version's migrations at start-up. Going back one release must
+/// work: a database that a newer release has only added to is accepted. For
+/// anything else this refuses to start, as sqlx does by default. Changed or
+/// half-applied migrations are refused by sqlx in both cases.
+pub async fn migrate(pool: &PgPool, migrator: &Migrator) -> Result<(), StartError> {
+    let known: BTreeSet<i64> = migrator.migrations.iter().map(|m| m.version).collect();
+    let own_latest = known.last().copied().unwrap_or(0);
+    let tracked: bool = sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
+        .fetch_one(pool)
+        .await?;
+    let mut unknown: Vec<(i64, String)> = Vec::new();
+    if tracked {
+        unknown = sqlx::query_as("SELECT version, description FROM _sqlx_migrations ORDER BY 1")
+            .fetch_all(pool)
+            .await?;
+        unknown.retain(|(version, _)| !known.contains(version));
+    }
+    let refused = not_tolerated(own_latest, &unknown);
+    if !refused.is_empty() {
+        return Err(StartError::TooNew(refused));
+    }
+    if unknown.is_empty() {
+        return Ok(migrator.run(pool).await?);
+    }
+    tracing::warn!(
+        newer_changes = unknown.len(),
+        "this version is older than the database; the newer changes only add to it"
+    );
+    let tolerant = Migrator {
+        migrations: migrator.migrations.clone(),
+        ignore_missing: true,
+        locking: migrator.locking,
+        no_tx: migrator.no_tx,
+    };
+    Ok(tolerant.run(pool).await?)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MigrationStatus {
     /// True iff every migration this binary's embedded `MIGRATOR` expects is
@@ -143,6 +211,88 @@ mod tests {
         let expected: BTreeSet<i64> = [1, 2].into_iter().collect();
         let applied: BTreeSet<i64> = [1, 2, 3, 4].into_iter().collect();
         assert!(schema_ready(&expected, &applied));
+    }
+
+    #[test]
+    fn only_newer_changes_that_say_they_add_are_tolerated() {
+        let change = |version, name: &str| (version, name.to_string());
+        assert!(not_tolerated(5, &[]).is_empty());
+        let added = not_tolerated(5, &[change(6, "additive admin levels")]);
+        assert!(added.is_empty());
+        assert_eq!(not_tolerated(5, &[change(6, "drop old column")]), [6]);
+        assert_eq!(not_tolerated(5, &[change(6, "not additive really")]), [6]);
+        assert_eq!(
+            not_tolerated(5, &[change(4, "additive but older")]),
+            [4],
+            "a gap in the past is another history, not a step back"
+        );
+    }
+
+    /// What the previous version cannot live with, as far as the text of a
+    /// migration shows it. The reviewer checks the rest (runbook, section 9).
+    fn breaks_the_previous_version(sql: &str) -> bool {
+        let code: Vec<&str> = sql
+            .lines()
+            .map(|line| line.split("--").next().unwrap_or(""))
+            .collect();
+        let code = code.join(" ").to_uppercase();
+        let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
+        let forbidden = [
+            "RENAME ",
+            "TRUNCATE ",
+            "REVOKE ",
+            "SET NOT NULL",
+            "SET DATA TYPE",
+            "ADD VALUE",
+            "CREATE OR REPLACE",
+        ];
+        let changes_type = regex::Regex::new(r"ALTER (COLUMN )?\w+ TYPE ").unwrap();
+        // Replacing a check with a wider one is the only reason to drop anything.
+        let drops = code
+            .split("DROP ")
+            .skip(1)
+            .any(|dropped| !dropped.starts_with("CONSTRAINT "));
+        let needs_a_value = code.split(';').any(|statement| {
+            statement
+                .split("ADD COLUMN ")
+                .skip(1)
+                .any(|column| column.contains("NOT NULL") && !column.contains("DEFAULT "))
+        });
+        drops
+            || needs_a_value
+            || changes_type.is_match(&code)
+            || forbidden.iter().any(|word| code.contains(word))
+    }
+
+    #[test]
+    fn additive_migrations_leave_the_previous_version_working() {
+        for bad in [
+            "ALTER TABLE users DROP COLUMN phone;",
+            "ALTER TABLE users DROP phone;",
+            "drop function f();",
+            "ALTER TABLE users ADD COLUMN level TEXT NOT NULL;",
+            "ALTER TABLE users ALTER COLUMN level TYPE INT;",
+            "ALTER TABLE users ALTER level SET NOT NULL;",
+            "ALTER TABLE users RENAME TO people;",
+            "REVOKE SELECT ON users FROM api;",
+            "ALTER TYPE status ADD VALUE 'NEW';",
+            "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1';",
+        ] {
+            assert!(breaks_the_previous_version(bad), "{bad}");
+        }
+        for good in [
+            "ALTER TABLE users ADD COLUMN level TEXT; -- drop it later",
+            "ALTER TABLE users ADD COLUMN a INT NOT NULL DEFAULT 0, ADD COLUMN b TEXT;",
+            "ALTER TABLE t DROP CONSTRAINT c; ALTER TABLE t ADD CONSTRAINT c CHECK (x > 0);",
+            "CREATE TABLE t (id UUID PRIMARY KEY, name TEXT NOT NULL);",
+        ] {
+            assert!(!breaks_the_previous_version(good), "{good}");
+        }
+        for m in MIGRATOR.iter() {
+            if m.migration_type.is_up_migration() && m.description.starts_with(ADDITIVE) {
+                assert!(!breaks_the_previous_version(&m.sql), "{}", m.version);
+            }
+        }
     }
 
     #[test]

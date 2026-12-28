@@ -68,7 +68,7 @@ pub async fn apply_provider_event(
     let ctx = AuthContext::system();
     let mut tx = state.begin_authed_as(&ctx, DbRole::SystemWorker).await?;
     let session = sqlx::query(
-        "SELECT cs.id, cs.appointment_id, cs.recovery_state, cs.empty_room_deadline,
+        "SELECT cs.id, cs.appointment_id, cs.recovery_state,
                 cs.patient_present, cs.doctor_present, cs.connected_at,
                 cs.status IN ('INITIALIZED','ACTIVE') AS session_live,
                 cs.call_ended_at IS NULL AS call_open,
@@ -145,51 +145,6 @@ pub async fn apply_provider_event(
 
     let recovery_state: String = session.get("recovery_state");
     if recovery_state == "NEEDS_REVIEW" {
-        tx.commit().await?;
-        return Ok(false);
-    }
-    if matches!(event.kind, ProviderPresenceKind::Joined)
-        && recovery_state == "GRACE_PERIOD"
-        && sqlx::query_scalar::<_, bool>(
-            "SELECT COALESCE(clock_timestamp() >= $1::timestamptz, false)",
-        )
-        .bind(session.get::<Option<DateTime<Utc>>, _>("empty_room_deadline"))
-        .fetch_one(&mut *tx)
-        .await?
-    {
-        let transitioned = sqlx::query(
-            "UPDATE consultation_sessions
-                SET recovery_state='NEEDS_REVIEW',
-                    status='PREMATURE_TERMINATION'::session_status_enum,
-                    ended_at=COALESCE(ended_at, clock_timestamp())
-              WHERE id=$1 AND recovery_state='GRACE_PERIOD'",
-        )
-        .bind(session_id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected()
-            > 0;
-        if transitioned {
-            crate::services::NotificationService::notify_consultation_interrupted(
-                &mut tx,
-                session_id,
-                appointment_id,
-            )
-            .await?;
-            crate::services::NotificationService::notify_consultation_needs_review(
-                &mut tx,
-                session_id,
-                appointment_id,
-            )
-            .await?;
-        }
-        // A consultation-window decision working as designed (the session
-        // is already moved to review and both parties notified above).
-        tracing::warn!(
-            incident = crate::system_error::log_class::EXPECTED,
-            %appointment_id,
-            "late provider join rejected after empty-room deadline"
-        );
         tx.commit().await?;
         return Ok(false);
     }
@@ -328,7 +283,9 @@ pub async fn apply_provider_event(
         .await?;
     }
 
-    if present {
+    // Started means both are in the call. One person waiting alone leaves the
+    // booking as it was, so it can still be recorded as missed and moved.
+    if present && other_role_present {
         sqlx::query(
             "UPDATE appointments
                 SET status='IN_CONSULTATION'::appointment_status_enum,
@@ -353,10 +310,40 @@ pub async fn apply_provider_event(
     Ok(true)
 }
 
-/// Multi-instance safe, restart-safe deadline worker. It only interrupts the
-/// live session; appointment completion and financial settlement remain behind
-/// the existing explicit Doctor completion path.
+/// Ends the calls whose room stayed empty for the whole grace period, the same
+/// way the Doctor's End call does: the consultation stays open, so the Doctor
+/// can still write the prescription and finish it, and both can rejoin while
+/// the joining window lasts (product owner, 2026-12-28). It never completes a
+/// consultation. Safe with several instances and after a restart.
 pub async fn expire_empty_rooms(state: &AppState) -> Result<u64, AppError> {
+    end_dropped_calls(state, None).await
+}
+
+/// The same for one appointment, just before its Doctor ends the call or
+/// finishes the consultation: the sweep runs once a minute, and they do not
+/// have to wait for it.
+pub async fn end_dropped_call(
+    state: &AppState,
+    ctx: &AuthContext,
+    appointment_id: Uuid,
+) -> Result<(), AppError> {
+    let mut tx = state.begin_authed(ctx).await?;
+    let due: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM consultation_sessions
+                        WHERE appointment_id=$1 AND recovery_state='GRACE_PERIOD'
+                          AND empty_room_deadline <= clock_timestamp())",
+    )
+    .bind(appointment_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    if due {
+        end_dropped_calls(state, Some(appointment_id)).await?;
+    }
+    Ok(())
+}
+
+async fn end_dropped_calls(state: &AppState, only: Option<Uuid>) -> Result<u64, AppError> {
     let ctx = AuthContext::system();
     let mut tx = state.begin_authed_as(&ctx, DbRole::SystemWorker).await?;
     let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
@@ -366,15 +353,17 @@ pub async fn expire_empty_rooms(state: &AppState) -> Result<u64, AppError> {
                AND empty_room_deadline <= clock_timestamp()
                AND patient_present=false AND doctor_present=false
                AND status IN ('INITIALIZED','ACTIVE')
+               AND ($1::uuid IS NULL OR appointment_id=$1)
              FOR UPDATE SKIP LOCKED LIMIT 100
          )
          UPDATE consultation_sessions cs
-            SET recovery_state='NEEDS_REVIEW',
-                status='PREMATURE_TERMINATION'::session_status_enum,
-                ended_at=COALESCE(cs.ended_at, clock_timestamp())
+            SET recovery_state='NONE',
+                empty_room_deadline=NULL,
+                call_ended_at=COALESCE(cs.call_ended_at, cs.empty_room_deadline)
            FROM due WHERE cs.id=due.id
          RETURNING cs.id, cs.appointment_id",
     )
+    .bind(only)
     .fetch_all(&mut *tx)
     .await?;
     let count = rows.len() as u64;
@@ -385,16 +374,10 @@ pub async fn expire_empty_rooms(state: &AppState) -> Result<u64, AppError> {
             *appointment_id,
         )
         .await?;
-        crate::services::NotificationService::notify_consultation_needs_review(
-            &mut tx,
-            *session_id,
-            *appointment_id,
-        )
-        .await?;
     }
     tx.commit().await?;
     if count > 0 {
-        metrics::counter!("consultations_interrupted_needs_review_total").increment(count);
+        metrics::counter!("consultation_calls_dropped_total").increment(count);
     }
     Ok(count)
 }

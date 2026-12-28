@@ -160,12 +160,7 @@ impl PasswordResetService {
             )
         };
 
-        if ip_jail::is_ip_jailed(&state.redis, ip).await? {
-            return Err(AppError::refused(
-                Refusal::AttemptsLocked,
-                "Too many failed attempts from this network. Try again later.",
-            ));
-        }
+        ip_jail::check_network(&state.redis, ip).await?;
         if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
             return Err(AppError::refused(
                 Refusal::AttemptsLocked,

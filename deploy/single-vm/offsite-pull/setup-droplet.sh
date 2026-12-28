@@ -33,6 +33,7 @@ passwd -l hdbackup >/dev/null
 
 install -d -m 0750 -o root -g hdbackup /var/backups/hellodoctor-offsite
 install -m 0755 -o root -g root hellodoctor-backup-pull /usr/local/bin/hellodoctor-backup-pull
+install -m 0750 -o root -g root hellodoctor-files-offsite.sh /usr/local/bin/hellodoctor-files-offsite.sh
 install -m 0644 -o root -g root "$cert_src" /etc/hellodoctor/backup-offsite-cert.pem
 
 install -d -m 0700 -o hdbackup -g hdbackup /var/lib/hdbackup/.ssh

@@ -98,7 +98,11 @@ enum MessageReceipt { sending, sent, read }
 /// Owns one consultation-scoped thread. Both Patient and Doctor clients
 /// refresh the same authoritative history while their threads are open.
 class ChatCubit extends Cubit<ChatState> {
-  ChatCubit(this.repo, {required this.conversationId, this.myUserId})
+  ChatCubit(this.repo,
+      {required this.conversationId,
+      this.myUserId,
+      this.appointmentId,
+      this.onConversation})
       : super(ChatState(
             messages: repo.savedMessages(conversationId) ?? const [])) {
     _fromPhone = state.messages.isNotEmpty;
@@ -109,6 +113,12 @@ class ChatCubit extends Cubit<ChatState> {
   /// The signed-in user's id: messages from anyone else are incoming and are
   /// marked read once shown. Without it no read receipt is sent.
   final String? myUserId;
+
+  /// Whose chat this is, to ask the server again whether it is over.
+  final String? appointmentId;
+
+  /// The server's latest answer about this chat, when it was asked again.
+  final void Function(ChatConversationDto conversation)? onConversation;
   DateTime? _lastActivity;
   String? _lastMarkedRead;
 
@@ -278,13 +288,43 @@ class ChatCubit extends Cubit<ChatState> {
     }
   }
 
+  /// The session can run out in the middle of a send. The app renews it and
+  /// asks for the send again: nothing was stored, and the message keeps its
+  /// key, so that is done here instead of telling the patient to retry.
+  Future<ChatMessageDto> _sendAgainOnce(
+      Future<ChatMessageDto> Function() send) async {
+    try {
+      return await send();
+    } on ApiException catch (e) {
+      if (e.code != 'SESSION_RENEWED' || isClosed) rethrow;
+      return send();
+    }
+  }
+
+  /// Whether a refused send means the chat is over. Only the server knows:
+  /// a refusal for any other reason, or no answer now, leaves the text box.
+  /// An open chat was once shown as closed for good after one such refusal.
+  Future<bool> _isOver(Object error) async {
+    if (error is! ApiException || error.status != 403) return false;
+    final appointment = appointmentId;
+    if (appointment == null) return true;
+    try {
+      final now = await repo.conversationForAppointment(appointment);
+      if (!isClosed) onConversation?.call(now);
+      return now.isExpired;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> send(String content) async {
     final trimmed = content.trim();
     if (trimmed.isEmpty || state.sending || state.serverLocked) return;
     emit(state.copyWith(sending: true, pendingText: trimmed));
     _lastActivity = DateTime.now();
     try {
-      final sent = await repo.sendMessage(conversationId, trimmed);
+      final sent =
+          await _sendAgainOnce(() => repo.sendMessage(conversationId, trimmed));
       if (isClosed) return;
       // The stored message replaces the "Sending…" bubble in the same frame.
       emit(state.copyWith(
@@ -294,13 +334,13 @@ class ChatCubit extends Cubit<ChatState> {
           messages: merge(state.messages, [sent])));
       await load();
     } catch (e) {
+      final over = await _isOver(e);
       if (isClosed) return;
       emit(state.copyWith(
           sending: false,
           pendingText: null,
           notSent: true,
-          serverLocked:
-              e is ApiException && (e.status == 403 || e.status == 409)));
+          serverLocked: over));
     }
   }
 
@@ -324,8 +364,8 @@ class ChatCubit extends Cubit<ChatState> {
     if (pending == null || state.uploadingImage || isClosed) return;
     emit(state.copyWith(uploadingImage: true, imageError: null));
     try {
-      final message = await repo.uploadClinicalImage(
-          conversationId, pending.bytes, pending.mime, pending.key);
+      final message = await _sendAgainOnce(() => repo.uploadClinicalImage(
+          conversationId, pending.bytes, pending.mime, pending.key));
       _pendingImage = null;
       if (isClosed) return;
       emit(state.copyWith(
@@ -333,14 +373,15 @@ class ChatCubit extends Cubit<ChatState> {
           imagePending: false,
           messages: merge(state.messages, [message])));
     } catch (e) {
+      final over = await _isOver(e);
       if (isClosed) return;
-      final locked = e is ApiException && e.status == 403;
-      if (locked) _pendingImage = null;
+      if (over) _pendingImage = null;
       emit(state.copyWith(
           uploadingImage: false,
-          imagePending: !locked,
-          serverLocked: locked || state.serverLocked,
-          imageError: e is ApiException ? e.userMessage : ''));
+          imagePending: !over,
+          serverLocked: over || state.serverLocked,
+          imageError:
+              e is ApiException && e.status != 403 ? e.userMessage : ''));
     }
   }
 }

@@ -159,6 +159,40 @@ pub async fn consume_refresh_token(
     Ok(result.rows_affected() == 1)
 }
 
+/// Retires the family's live token when it was issued but never came back,
+/// which is what a lost renewal reply leaves behind. Returns whether it did.
+///
+/// `consumed` is the token presented again. Nothing issued after it may have
+/// been used: an unused token keeps `last_used_at = created_at`, also after
+/// being retired here. `consumed` may itself be such a retired token: when the
+/// first of two tries was only slow, it arrives after the second one was
+/// answered and retires the token the phone has just received. Call under
+/// [`lock_family`], and only for a family whose device key was just proven.
+pub async fn retire_undelivered_successor(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    consumed: &AuthSession,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE auth_sessions leaf SET rotated_at = $3 \
+         FROM auth_sessions used \
+         WHERE used.id = $1 AND used.token_family_id = $2 \
+           AND used.revoked_at IS NULL AND used.rotated_at IS NOT NULL \
+           AND leaf.token_family_id = $2 AND leaf.id <> used.id \
+           AND leaf.rotated_at IS NULL AND leaf.revoked_at IS NULL \
+           AND NOT EXISTS (SELECT 1 FROM auth_sessions later \
+                WHERE later.token_family_id = $2 AND later.id <> used.id \
+                  AND later.created_at >= used.rotated_at \
+                  AND later.last_used_at > later.created_at)",
+    )
+    .bind(consumed.id)
+    .bind(consumed.token_family_id)
+    .bind(now)
+    .execute(&mut **tx)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
 // ---- Pending (step-1-verified, awaiting-second-factor) MFA challenges ----
 
 pub async fn insert_pending_challenge<'e, E: PgExecutor<'e>>(

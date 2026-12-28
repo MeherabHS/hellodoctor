@@ -1427,10 +1427,13 @@ pub async fn get_patient_dossier(
     }))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DataRightsExecutionRequest {
     pub reason: String,
+    /// The Admin's own password; needed every time for a patient.
+    #[serde(default)]
+    pub current_password: String,
 }
 
 fn validated_data_rights_reason(reason: &str) -> Result<&str, AppError> {
@@ -1454,8 +1457,14 @@ pub async fn execute_patient_data_rights(
     Json(body): Json<DataRightsExecutionRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ExecuteDataRightsAction)?;
-    crate::services::admin_step_up::require(&state, &ctx).await?;
     let reason = validated_data_rights_reason(&body.reason)?;
+    crate::services::admin_step_up::require_password(
+        &state,
+        &ctx,
+        &body.current_password,
+        "PATIENT_DATA_ERASURE",
+    )
+    .await?;
     let outcome = crate::services::data_rights_service::execute_patient_erasure(
         &state,
         &ctx,

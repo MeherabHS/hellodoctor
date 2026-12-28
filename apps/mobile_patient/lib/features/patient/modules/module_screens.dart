@@ -479,6 +479,7 @@ class _PeerNavigatorPageState extends State<PeerNavigatorPage> {
                 bookingRepo: widget.bookingRepo,
                 myUserId: widget.myUserId,
                 familyProfilesCubit: widget.familyProfilesCubit,
+                onChooseAgain: _start,
                 refreshToken: _refresh),
             const SizedBox(height: 16),
             if (family != null)

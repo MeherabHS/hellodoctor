@@ -18,25 +18,40 @@ class ChatConversationDto {
     required this.appointmentId,
     required this.expiresAt,
     required this.isLocked,
+    this.clockOffset = Duration.zero,
   });
   final String id, appointmentId;
   final DateTime expiresAt;
   final bool isLocked;
+
+  /// How far the server's clock is ahead of the phone's, measured when the
+  /// answer came. A phone with a wrong clock used to hide an open chat.
+  final Duration clockOffset;
+
+  /// How long messages can still be sent; zero or less once the time is over.
+  Duration get timeLeft =>
+      expiresAt.difference(DateTime.now().toUtc().add(clockOffset));
 
   /// A conversation can be unexpired by its own `expires_at` yet the server
   /// hasn't lazily flipped `is_locked` yet (it's only set on the next failed
   /// send — see `ChatService::send_message`). Checking both client-side
   /// gives an immediate, honest "this is closed" state instead of waiting
   /// for a send to fail first.
-  bool get isExpired => isLocked || !DateTime.now().toUtc().isBefore(expiresAt);
+  bool get isExpired => isLocked || timeLeft <= Duration.zero;
 
-  factory ChatConversationDto.fromJson(Json j) => ChatConversationDto(
-        id: _textOf(j['id']),
-        appointmentId: _textOf(j['appointment_id']),
-        expiresAt: DateTime.tryParse(_textOf(j['expires_at']))?.toUtc() ??
-            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-        isLocked: j['is_locked'] == true,
-      );
+  /// [saved]: a copy kept on the phone, whose server clock has stopped.
+  factory ChatConversationDto.fromJson(Json j, {bool saved = false}) {
+    final server =
+        saved ? null : DateTime.tryParse(_textOf(j['server_time']))?.toUtc();
+    return ChatConversationDto(
+      id: _textOf(j['id']),
+      appointmentId: _textOf(j['appointment_id']),
+      expiresAt: DateTime.tryParse(_textOf(j['expires_at']))?.toUtc() ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      isLocked: j['is_locked'] == true,
+      clockOffset: server?.difference(DateTime.now().toUtc()) ?? Duration.zero,
+    );
+  }
 }
 
 /// Mirrors one row of `GET /chat/:id/messages` (`chat_repo::ChatMessage`).

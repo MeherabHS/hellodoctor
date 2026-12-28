@@ -400,8 +400,12 @@ class _ConvCard extends StatelessWidget {
 }
 
 class ChatThreadPage extends StatefulWidget {
-  const ChatThreadPage({super.key, required this.chat, this.inCall = false});
+  const ChatThreadPage(
+      {super.key, required this.chat, this.inCall = false, this.files});
   final ChatDto chat;
+
+  /// The patient's files, shown above the messages during a call.
+  final CallFiles? files;
 
   /// Shown over a live call (in-call chat): no "Start Video Call" button.
   final bool inCall;
@@ -705,12 +709,11 @@ class _ChatThreadState extends State<ChatThreadPage> {
       // Refresh the bounded conversation-list cache after a confirmed send.
       if (mounted) await context.read<DoctorCubit>().loadAll();
     } catch (e) {
+      final over = e is ApiException && e.status == 403 && await _isOver();
       if (mounted) {
         setState(() {
           notSent = true;
-          if (e is ApiException && (e.status == 403 || e.isConflict)) {
-            serverClosed = true;
-          }
+          if (over) serverClosed = true;
         });
       }
       if (mounted) showError(context, e);
@@ -722,6 +725,17 @@ class _ChatThreadState extends State<ChatThreadPage> {
         });
       }
     }
+  }
+
+  /// Whether a refused send means the chat is over: only when the server's
+  /// own list says so. Any other refusal keeps the text box.
+  Future<bool> _isOver() async {
+    if (!mounted) return false;
+    final cubit = context.read<DoctorCubit>();
+    await cubit.refreshChats();
+    return cubit.state.chats
+        .cast<ChatDto>()
+        .any((c) => c.id == widget.chat.id && c.isClosed);
   }
 
   Future<void> pickAttachment() async {
@@ -778,10 +792,11 @@ class _ChatThreadState extends State<ChatThreadPage> {
       } finally {
         await FilePicker.platform.clearTemporaryFiles();
       }
+      final photo = await photoToSend(ReviewedPhoto(bytes,
+          file.extension?.toLowerCase() == 'png' ? 'image/png' : 'image/jpeg'));
       if (!mounted) return;
-      pendingAttachment = bytes;
-      pendingMime =
-          file.extension?.toLowerCase() == 'png' ? 'image/png' : 'image/jpeg';
+      pendingAttachment = photo.bytes;
+      pendingMime = photo.mimeType;
       pendingUploadKey = List.generate(
           16,
           (_) => Random.secure()
@@ -893,6 +908,10 @@ class _ChatThreadState extends State<ChatThreadPage> {
               chat: chat,
               closed: chat.isClosed || serverClosed,
               inCall: widget.inCall),
+          // Out of the way while typing: a small phone needs the room.
+          if (widget.files != null && MediaQuery.viewInsetsOf(c).bottom == 0)
+            _CallFilesStrip(
+                files: widget.files!, appointmentId: chat.appointmentId ?? ''),
           if (chat.expiresAt != null || chat.isClosed)
             _ChatExpiryBar(chat: chat),
           // The placeholder and the error page only while nothing is shown yet;
@@ -1073,6 +1092,88 @@ class _ChatThreadState extends State<ChatThreadPage> {
           ]
         ])));
   }
+}
+
+/// The files the patient attached before the call, side by side above the
+/// messages. Nothing is shown while there are none.
+class _CallFilesStrip extends StatefulWidget {
+  const _CallFilesStrip({required this.files, required this.appointmentId});
+  final CallFiles files;
+  final String appointmentId;
+  @override
+  State<_CallFilesStrip> createState() => _CallFilesStripState();
+}
+
+class _CallFilesStripState extends State<_CallFilesStrip> {
+  /// New when this panel opened, or since: marked until it is closed.
+  final _new = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    widget.files.addListener(_look);
+    _look();
+    unawaited(widget.files.refresh());
+  }
+
+  @override
+  void dispose() {
+    widget.files.removeListener(_look);
+    super.dispose();
+  }
+
+  /// On screen now, so no longer counted on the call's chat button.
+  void _look() {
+    final fresh = widget.files.files.where(widget.files.isNew);
+    if (fresh.isEmpty) return;
+    _new.addAll([for (final file in fresh) file.id]);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.files.markSeen();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+      listenable: widget.files,
+      builder: (context, _) {
+        final files = widget.files.files;
+        if (files.isEmpty) return const SizedBox.shrink();
+        return Container(
+            key: const ValueKey('call-files'),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            decoration: BoxDecoration(
+                border:
+                    Border(bottom: BorderSide(color: context.glass.cardLine))),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Text('Patient’s files (${files.length})',
+                      style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: context.care.navy))),
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Row(children: [
+                    for (final (i, file) in files.indexed)
+                      Padding(
+                          padding: EdgeInsets.only(left: i == 0 ? 0 : 10),
+                          child: SizedBox(
+                              width: 232,
+                              child: DocumentButton(
+                                  title: _new.contains(file.id)
+                                      ? 'File ${i + 1} • New'
+                                      : 'File ${i + 1}',
+                                  appointmentId: widget.appointmentId,
+                                  documentId: file.id,
+                                  mimeType: file.mimeType))),
+                  ])),
+            ]));
+      });
 }
 
 class _ChatTopBar extends StatelessWidget {

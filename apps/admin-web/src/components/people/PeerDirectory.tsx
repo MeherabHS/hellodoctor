@@ -23,7 +23,11 @@ const PAGE=20;
 export const PEER_STATUS:Record<PeerApprovalStatus,{tone:ChipTone;label:string}>={
   PENDING:{tone:'warn',get label(){return tr('ui.pendingReview')}},APPROVED:{tone:'success',get label(){return tr('ui.approved')}},
   REJECTED:{tone:'danger',get label(){return tr('ui.rejected')}},SUSPENDED:{tone:'neutral',get label(){return tr('ui.suspended')}}};
-export const SESSION_STATUS:Record<AdminPeerSession['status'],{tone:ChipTone;label:string}>={
+/** A request nobody answered before its start time has expired; the server's list still says PENDING. */
+export const sessionStatus=(s:{status:AdminPeerSession['status'];start_time:string},now=Date.now()):AdminPeerSession['status']|'EXPIRED'=>
+  s.status==='PENDING'&&Date.parse(s.start_time)<=now?'EXPIRED':s.status;
+export const SESSION_STATUS:Record<AdminPeerSession['status']|'EXPIRED',{tone:ChipTone;label:string}>={
+  EXPIRED:{tone:'neutral',get label(){return tr('ui.notAnswered')}},
   PENDING:{tone:'warn',get label(){return tr('ui.waitingForPeer')}},ACCEPTED:{tone:'info',get label(){return tr('ui.accepted')}},
   COMPLETED:{tone:'success',get label(){return tr('ui.completed')}},DECLINED:{tone:'danger',get label(){return tr('ui.declined')}},CANCELLED:{tone:'neutral',get label(){return tr('ui.cancelledByPatient')}}};
 const EVENT_LABEL:Record<string,string>={get CREATED(){return tr('ui2.signedUpInTheCareApp')},get APPROVED(){return tr('ui2.approved')},get REJECTED(){return tr('ui2.rejected')},get SUSPENDED(){return tr('ui2.suspended')}};
@@ -105,7 +109,7 @@ export function PeerDirectory({onOpenPatient,madeBy}:{onOpenPatient?:(patientId:
 }
 
 /** What happened to the requests a peer received, like a doctor's consultation history. */
-export function requestOutcomes(sessions:AdminPeerSession[]){
+export function requestOutcomes(sessions:AdminPeerSession[],now=Date.now()){
   const count=(f:(s:AdminPeerSession)=>boolean)=>sessions.filter(f).length;
   return {
     received:sessions.length,
@@ -114,7 +118,7 @@ export function requestOutcomes(sessions:AdminPeerSession[]){
     declined:count(s=>s.status==='DECLINED'),
     cancelled:count(s=>s.status==='CANCELLED'),
     completed:count(s=>s.status==='COMPLETED'),
-    waiting:count(s=>s.status==='PENDING'),
+    waiting:count(s=>sessionStatus(s,now)==='PENDING'),
     chat:count(s=>s.support_type==='CHAT'&&s.status!=='DECLINED'&&s.status!=='PENDING'),
     call:count(s=>s.support_type==='CALL'&&s.status!=='DECLINED'&&s.status!=='PENDING'),
   };
@@ -173,7 +177,7 @@ export function PeerRecord({peer,onBack,onOpenPatient,load=getAdminPeerHistory}:
         {!history&&!error&&<EmptyState title={tr('ui.loading')}/>}
         {history&&tab==='sessions'&&<div className="afya-table-wrap"><table className="admin-table">
           <thead><tr><th>{tr('ui.sessionTime')}</th><th>{tr('ui.patient')}</th><th>{tr('ui.type')}</th><th>{tr('ui.status')}</th><th>{tr('ui.messages')}</th><th>{tr('ui.call')}</th></tr></thead>
-          <tbody>{sessions.map(s=>{const st=SESSION_STATUS[s.status];const mins=callMinutes(s);return <tr key={s.request_id}>
+          <tbody>{sessions.map(s=>{const st=SESSION_STATUS[sessionStatus(s)];const mins=callMinutes(s);return <tr key={s.request_id}>
             <td style={{whiteSpace:'nowrap'}}>{eatDateTime(s.start_time)}<div className="afya-stat-note">{tr('mix.requestedOn', { date: eatDate(s.requested_at) })}</div></td>
             <td>{patientCell(s.patient_id,s.patient_name)}<div className="afya-stat-note">{patientCode(s.patient_id)}</div></td>
             <td>{s.support_type==='CALL'?<span style={{display:'inline-flex',alignItems:'center',gap:6}}><Phone size={14} aria-hidden/>{tr('ui.call')}</span>:<span style={{display:'inline-flex',alignItems:'center',gap:6}}><MessageSquare size={14} aria-hidden/>{tr('ui.chat')}</span>}</td>

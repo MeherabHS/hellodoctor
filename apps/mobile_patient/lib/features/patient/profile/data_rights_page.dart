@@ -125,8 +125,9 @@ class _DataRightsPageState extends State<DataRightsPage> {
       sent = false;
     });
     try {
+      // A retry after a lost answer is the same request, not a second one.
       await context.read<AuthCubit>().api.post('/patients/me/data-requests',
-          data: {'request_type': type, 'details': text});
+          idempotent: true, data: {'request_type': type, 'details': text});
       details.clear();
       if (mounted) setState(() => sent = true);
       await _load();
@@ -240,8 +241,19 @@ class _DataRightsPageState extends State<DataRightsPage> {
             ListTile(
               title: Text('${dataRequestLabel(l, r['request_type'])} · '
                   '${dataRequestStatus(l, r['status'])}'),
-              subtitle: Text(r['details'].toString()),
-              isThreeLine: true,
+              subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(r['details'].toString()),
+                    if ('${r['response'] ?? ''}'.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(l.dataRightsOurAnswer('${r['response']}'),
+                            style: TextStyle(
+                                color: Theme.of(context).colorScheme.onSurface,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                  ]),
             ),
           // Deleting the account lives here, one level below Profile: easy
           // to find (Google Play), hard to tap by accident (premium layer

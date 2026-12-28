@@ -131,7 +131,7 @@ pub(crate) const RX_WINDOW_HOURS: i64 = 24;
 /// decided, never again. Server time (Africa/Nairobi deployment) decides.
 ///
 /// "Started" means:
-/// * video: someone joined and the signed Agora presence callback moved it to
+/// * video: both joined and the signed Agora presence callback moved it to
 ///   IN_CONSULTATION, or both apps reported joining the call (covers a lost
 ///   provider callback);
 /// * chat: its window has opened (`window_before_mins` before the slot) and
@@ -753,6 +753,7 @@ impl PrescriptionService {
         doctor_id: DoctorProfileId,
         reason: String,
     ) -> Result<Prescription, AppError> {
+        super::consultation_presence_service::end_dropped_call(state, ctx, appointment_id).await?;
         let mut tx = state.begin_authed(ctx).await?;
         appointment_repo::lock_for_document_upload(&mut *tx, appointment_id).await?;
 

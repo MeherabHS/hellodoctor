@@ -1,19 +1,28 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/device/picture_memory.dart';
 import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/theme/care_colors.dart';
+import '../../core/theme/care_theme.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../core/network/api_client.dart';
+import '../../core/network/chat_live.dart';
+import '../../core/notifications/unread_chats.dart';
 import '../../core/video/agora_engine.dart';
+import '../../core/video/call_in_progress.dart';
+import '../../core/video/call_service.dart';
 import '../../core/video/call_controller.dart';
 import '../../core/video/join_eligibility.dart';
 import '../../core/video/mint_failure.dart';
+import '../../core/widgets/unread_badge.dart';
 import 'call_close_out_page.dart';
+import 'call_files.dart';
 import 'doctor_cubit.dart';
 import 'doctor_pages.dart' show ChatThreadPage;
 import 'doctor_repository.dart';
@@ -35,6 +44,7 @@ class AgoraPage extends StatefulWidget {
       this.loadJoin,
       this.loadToken,
       this.loadChat,
+      this.peerChatId,
       this.engine,
       this.requestPermissions});
   final String appointmentId;
@@ -43,6 +53,10 @@ class AgoraPage extends StatefulWidget {
   /// their session chat; doctor consultations default to the appointment's
   /// own conversation (video consultations have one too).
   final Future<Widget> Function()? loadChat;
+
+  /// A peer call's chat, for the number of unread messages on that button. A
+  /// consultation's is found by [appointmentId].
+  final String? peerChatId;
 
   /// Design previews and tests only: a stand-in for the Agora engine and the
   /// camera/microphone permission prompt. Null in the app.
@@ -81,21 +95,24 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
   /// close-out (product-owner rule, 2026-11-13).
   bool _everConnected = false;
 
+  /// What waits behind the chat button: unread messages and, for a doctor, the
+  /// patient's files. Null until the call starts.
+  CallFiles? _files;
+  LiveChatHook? _live;
+  Timer? _askNews;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Taken now: "the doctor left" is also reported while this page closes.
+    final reports = widget.isPeerCall ? null : _repo;
     _controller = CallController(
       engine: widget.engine ?? RealAgoraEngine(),
       mintToken: _mintToken,
       requestPermissions: widget.requestPermissions ?? _requestPermissions,
-      telemetrySubmit: (events) async {
-        if (widget.isPeerCall) return;
-        await context
-            .read<DoctorCubit>()
-            .repo
-            .telemetry(widget.appointmentId, events);
-      },
+      telemetrySubmit: (events) async =>
+          reports?.telemetry(widget.appointmentId, events),
     )..addListener(_onControllerChanged);
     unawaited(_bootstrap());
   }
@@ -162,8 +179,43 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
     if (_started || !mounted) return;
     _ticker?.cancel();
     setState(() => _started = true);
+    PictureMemory.startCall();
     _controller.start();
+    _watchNews();
   }
+
+  /// Messages come at once over the live connection; files, and messages when
+  /// that connection is down, are asked for every 15 seconds.
+  void _watchNews() {
+    if (_chatLoader == null) return;
+    void messages() => unawaited(UnreadChats.current?.refresh());
+    _live = LiveChatHook(wants: (_) => true, onNudge: messages);
+    if (!widget.isPeerCall) {
+      final repo = _repo;
+      _files = CallFiles(
+          () => repo.callFiles(widget.appointmentId), repo.seenCallFiles);
+      unawaited(_files!.refresh());
+    }
+    _askNews = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
+        return;
+      }
+      _askForNews();
+    });
+  }
+
+  void _askForNews() {
+    if (_live?.live != true) unawaited(UnreadChats.current?.refresh());
+    unawaited(_files?.refresh());
+  }
+
+  /// The red number on the chat button.
+  int _news(UnreadChats? unread) =>
+      (_files?.unseen ?? 0) +
+      ((widget.isPeerCall
+              ? unread?.of(widget.peerChatId ?? '')
+              : unread?.ofAppointment(widget.appointmentId)) ??
+          0);
 
   /// Mints the RTC token and translates a backend refusal into a typed,
   /// actionable failure using the backend's stable error `code` (not its text).
@@ -196,23 +248,47 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
     return () async {
       final chat = await _repo.conversationForAppointment(
           CallCloseOutPage.resolve(context, widget.appointmentId));
-      return ChatThreadPage(chat: chat, inCall: true);
+      return ChatThreadPage(chat: chat, inCall: true, files: _files);
     };
   }
 
+  /// The call is up, also while it reconnects: Android is told, so that it
+  /// goes on when the person looks at another app.
+  bool _callUp = false;
+
+  Future<void> _announceCall() {
+    return CallService.start(
+        title: 'Call in progress', text: 'Tap to return to your call');
+  }
+
   void _onControllerChanged() {
-    if (_controller.state == CallScreenState.connected) _everConnected = true;
+    final up = _controller.state == CallScreenState.connected ||
+        _controller.state == CallScreenState.reconnecting;
+    if (up != _callUp) {
+      _callUp = up;
+      unawaited(up ? _announceCall() : CallService.stop());
+    }
+    if (_controller.state == CallScreenState.connected && !_everConnected) {
+      _everConnected = true;
+      if (!widget.isPeerCall) {
+        unawaited(CallInProgress.began(widget.appointmentId));
+      }
+    }
     if (mounted) setState(() {});
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!_started) return;
+    // Not `inactive`: with the notifications pulled down, or the other half
+    // of a split screen in use, this page can still be seen.
     if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
+        state == AppLifecycleState.hidden) {
       _controller.handleAppBackgrounded();
     } else if (state == AppLifecycleState.resumed) {
       _controller.handleAppForegrounded();
+      if (_callUp) unawaited(_announceCall());
+      if (_askNews != null) _askForNews();
     }
   }
 
@@ -220,9 +296,15 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
+    _askNews?.cancel();
+    _live?.dispose();
+    _files?.dispose();
     _controller.removeListener(_onControllerChanged);
     if (_started) _controller.leave();
     _controller.dispose();
+    if (_started) PictureMemory.endCall();
+    if (_everConnected) unawaited(CallInProgress.ended());
+    if (_callUp) unawaited(CallService.stop());
     super.dispose();
   }
 
@@ -289,21 +371,25 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
         if (didPop) return;
         await _askToLeave();
       },
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        appBar: _controller.state == CallScreenState.connected ||
-                _controller.state == CallScreenState.reconnecting
-            ? null
-            : AppBar(
-                // White on the call's black page, in every theme.
-                backgroundColor: Colors.black,
-                foregroundColor: Colors.white,
-                titleTextStyle: Theme.of(context)
-                    .appBarTheme
-                    .titleTextStyle
-                    ?.copyWith(color: Colors.white),
-                title: const Text('Consultation call')),
-        body: _buildBody(context),
+      // The clock and battery stay readable on the black page.
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: careOverlayStyle(Brightness.dark),
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          appBar: _controller.state == CallScreenState.connected ||
+                  _controller.state == CallScreenState.reconnecting
+              ? null
+              : AppBar(
+                  // White on the call's black page, in every theme.
+                  backgroundColor: Colors.black,
+                  foregroundColor: Colors.white,
+                  titleTextStyle: Theme.of(context)
+                      .appBarTheme
+                      .titleTextStyle
+                      ?.copyWith(color: Colors.white),
+                  title: const Text('Consultation call')),
+          body: _buildBody(context),
+        ),
       ),
     );
   }
@@ -373,10 +459,17 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
       case CallScreenState.connected:
       case CallScreenState.reconnecting:
         final chat = _chatLoader;
-        return _InCallView(
-            controller: _controller,
-            onLeave: _askToLeave,
-            onChat: chat == null ? null : () => showInCallChat(context, chat));
+        final files = _files;
+        return UnreadChatsBuilder(
+            builder: (context, unread) => ListenableBuilder(
+                listenable: files ?? const AlwaysStoppedAnimation(0),
+                builder: (context, _) => _InCallView(
+                    controller: _controller,
+                    onLeave: _askToLeave,
+                    news: _news(unread),
+                    onChat: chat == null
+                        ? null
+                        : () => showInCallChat(context, chat))));
       case CallScreenState.failed:
         return _CenteredStatus(
           icon: Icons.cloud_off,
@@ -396,9 +489,15 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
 
 class _InCallView extends StatelessWidget {
   const _InCallView(
-      {required this.controller, required this.onLeave, this.onChat});
+      {required this.controller,
+      required this.onLeave,
+      this.news = 0,
+      this.onChat});
   final CallController controller;
   final Future<void> Function() onLeave;
+
+  /// Unread messages and unseen files, in red on the chat button.
+  final int news;
 
   /// Opens the consultation chat over the call; null hides the button.
   final Future<void> Function()? onChat;
@@ -419,97 +518,109 @@ class _InCallView extends StatelessWidget {
             child: Text('Waiting for the other participant to join…',
                 style: TextStyle(color: Colors.white70)),
           ),
-        Positioned(
-          right: 16,
-          top: 16,
-          width: 110,
-          height: 150,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: controller.videoEnabled
-                ? controller.engine.buildLocalPreview()
-                : Container(color: context.care.surfaceSubtle),
-          ),
-        ),
-        if (controller.state == CallScreenState.reconnecting)
+        // Clear of the phone's own bars, on every side.
+        SafeArea(
+            child: Stack(children: [
           Positioned(
+            right: 16,
             top: 16,
-            left: 16,
-            right: 146,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.black54,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Text('Reconnecting…',
-                  style: TextStyle(color: Colors.white)),
+            width: 110,
+            height: 150,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: controller.videoEnabled
+                  ? controller.engine.buildLocalPreview()
+                  : Container(color: context.care.surfaceSubtle),
             ),
           ),
-        // Title from panel 6. The elapsed timer, notes and checklist on the
-        // board are not built: the first needs a start time the call layer
-        // does not expose, the rest have no backend. In-call chat is the
-        // chat button below.
-        const Positioned(
-          left: 16,
-          top: 16,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: Colors.black45,
-              borderRadius: BorderRadius.all(Radius.circular(10)),
-            ),
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              child: Text('Video Consultation',
-                  style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800)),
-            ),
-          ),
-        ),
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 24,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _CallControlButton(
-                icon: controller.audioMuted ? Icons.mic_off : Icons.mic,
-                onTap: controller.toggleMute,
-              ),
-              const SizedBox(width: 16),
-              _CallControlButton(
-                icon: controller.videoEnabled
-                    ? Icons.videocam
-                    : Icons.videocam_off,
-                onTap: controller.toggleVideo,
-              ),
-              const SizedBox(width: 16),
-              _CallControlButton(
-                icon: Icons.cameraswitch_outlined,
-                onTap: controller.switchCamera,
-              ),
-              const SizedBox(width: 16),
-              if (onChat != null) ...[
-                _CallControlButton(
-                  key: const ValueKey('call-open-chat'),
-                  icon: Icons.chat_bubble_outline_rounded,
-                  tooltip: 'Chat',
-                  onTap: onChat!,
+          if (controller.state == CallScreenState.reconnecting)
+            Positioned(
+              top: 16,
+              left: 16,
+              right: 146,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                const SizedBox(width: 16),
-              ],
-              _CallControlButton(
-                icon: Icons.call_end,
-                tooltip: 'End call',
-                background: Colors.red,
-                onTap: onLeave,
+                child: const Text('Reconnecting…',
+                    style: TextStyle(color: Colors.white)),
               ),
-            ],
+            ),
+          // Title from panel 6. The elapsed timer, notes and checklist on the
+          // board are not built: the first needs a start time the call layer
+          // does not expose, the rest have no backend. In-call chat is the
+          // chat button below.
+          const Positioned(
+            left: 16,
+            top: 16,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.black45,
+                borderRadius: BorderRadius.all(Radius.circular(10)),
+              ),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                child: Text('Video Consultation',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800)),
+              ),
+            ),
           ),
-        ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 24,
+            // Five buttons are a little too wide for the narrowest phones.
+            child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _CallControlButton(
+                          icon:
+                              controller.audioMuted ? Icons.mic_off : Icons.mic,
+                          onTap: controller.toggleMute,
+                        ),
+                        const SizedBox(width: 16),
+                        _CallControlButton(
+                          icon: controller.videoEnabled
+                              ? Icons.videocam
+                              : Icons.videocam_off,
+                          onTap: controller.toggleVideo,
+                        ),
+                        const SizedBox(width: 16),
+                        _CallControlButton(
+                          icon: Icons.cameraswitch_outlined,
+                          onTap: controller.switchCamera,
+                        ),
+                        const SizedBox(width: 16),
+                        if (onChat != null) ...[
+                          _CallControlButton(
+                            key: const ValueKey('call-open-chat'),
+                            icon: Icons.chat_bubble_outline_rounded,
+                            tooltip: news > 0 ? 'Chat, $news new' : 'Chat',
+                            badge: news,
+                            onTap: onChat!,
+                          ),
+                          const SizedBox(width: 16),
+                        ],
+                        _CallControlButton(
+                          icon: Icons.call_end,
+                          tooltip: 'End call',
+                          background: Colors.red,
+                          onTap: onLeave,
+                        ),
+                      ],
+                    ))),
+          ),
+        ])),
       ],
     );
   }
@@ -522,7 +633,9 @@ class _CallControlButton extends StatelessWidget {
     required this.onTap,
     this.background,
     this.tooltip,
+    this.badge = 0,
   });
+  final int badge;
   final IconData icon;
   final Future<void> Function() onTap;
   final Color? background;
@@ -533,11 +646,14 @@ class _CallControlButton extends StatelessWidget {
     final button = InkWell(
       onTap: onTap,
       customBorder: const CircleBorder(),
-      child: CircleAvatar(
-        radius: 26,
-        backgroundColor: background ?? Colors.white24,
-        child: Icon(icon, color: Colors.white),
-      ),
+      child: Stack(clipBehavior: Clip.none, children: [
+        CircleAvatar(
+          radius: 26,
+          backgroundColor: background ?? Colors.white24,
+          child: Icon(icon, color: Colors.white),
+        ),
+        Positioned(right: -3, top: -3, child: UnreadBadge(badge)),
+      ]),
     );
     return tooltip == null ? button : Tooltip(message: tooltip!, child: button);
   }

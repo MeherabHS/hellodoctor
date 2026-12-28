@@ -37,7 +37,9 @@ class _FakeRepo extends BookingRepository {
 
   @override
   Future<int> uploadIntake(
-      String appointmentId, List<Map<String, String>> files) async {
+      String appointmentId, List<Map<String, String>> files,
+      {void Function(int sent, int total)? onSendProgress}) async {
+    onSendProgress?.call(1, 2);
     if (hold != null) await hold!.future;
     if (sentBatches.length == failOnBatch) {
       failOnBatch = -1;
@@ -201,6 +203,20 @@ void main() {
     expect(intakeBatchLength(const <int>[]), 0);
   });
 
+  // Product owner (2026-12-28): uploads follow the speed of the phone's own
+  // connection.
+  test('a slow connection gets small requests, a fast one large ones', () {
+    const sent = 800 * 1024;
+    expect(nextIntakeLimit(sent, const Duration(seconds: 40)), 700 * 1024);
+    expect(nextIntakeLimit(sent, const Duration(seconds: 7)), 4000 * 1024);
+    expect(nextIntakeLimit(sent, const Duration(milliseconds: 100)),
+        kIntakeRequestBytes);
+    expect(nextIntakeLimit(sent, Duration.zero), kIntakeRequestBytes);
+    expect(nextIntakeLimit(1, const Duration(minutes: 5)), 1);
+    // One PDF of the largest size still fits a request.
+    expect((kIntakePdfBytes + 2) ~/ 3 * 4, lessThan(10 * 1024 * 1024));
+  });
+
   testWidgets('large photos go in several requests; a retry sends the rest',
       (tester) async {
     final dir = Directory.systemTemp.createTempSync('intake_batches');
@@ -241,13 +257,14 @@ void main() {
     await tester.ensureVisible(send);
     await tester.tap(send);
     await tester.pumpAndSettle();
-    // The first two arrived; the second request failed.
-    expect(repo.sentBatches, [2]);
+    // The first goes alone, to see how fast the connection is. It arrived;
+    // the second request failed.
+    expect(repo.sentBatches, [1]);
     expect(find.text('Upload failed.'), findsOneWidget);
 
     await tester.tap(send);
     await tester.pumpAndSettle();
-    expect(repo.sentBatches, [2, 1]);
+    expect(repo.sentBatches, [1, 2]);
     expect(find.text('Records attached successfully.'), findsOneWidget);
   });
 
@@ -285,6 +302,14 @@ void main() {
     await tester.ensureVisible(send);
     await tester.tap(send);
     await tester.pump();
+    expect(find.text('Sending file 1 of 1. Please keep this open.'),
+        findsOneWidget);
+    expect(
+        tester
+            .widget<LinearProgressIndicator>(
+                find.byType(LinearProgressIndicator))
+            .value,
+        .5);
     // Uploading: the gallery tile does nothing.
     await tester.ensureVisible(gallery);
     await tester.pump();

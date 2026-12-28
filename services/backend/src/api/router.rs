@@ -5,6 +5,7 @@ use crate::api::v1::*;
 use crate::domain::models::ErrorSeverity;
 use crate::error::{ErrorBody, ErrorResponse, ResponseMeta};
 use crate::repository::AppState;
+use crate::services::background;
 use crate::system_error::{self, ErrorEvent};
 use crate::telemetry;
 use axum::{
@@ -55,13 +56,15 @@ fn log_request_failure(
 
 /// Hard ceiling on request bodies at the HTTP layer (prescription uploads are capped
 /// well below this in application logic already; this is the backstop).
-const MAX_REQUEST_BODY_BYTES: usize = 15 * 1024 * 1024;
+pub(crate) const MAX_REQUEST_BODY_BYTES: usize = 15 * 1024 * 1024;
 
 /// Photo upload routes take up to the request ceiling. axum's `Json` extractor
 /// otherwise refuses any body over 2 MiB before the handler runs, so two or
 /// three intake photos in one request were refused (bug audit backend 3).
 /// With an Idempotency-Key the idempotency layer's own 10 MiB buffer applies.
 const UPLOAD_BODY_LIMIT: usize = MAX_REQUEST_BODY_BYTES;
+/// Covers the work on a request. The wait for an upload's body to arrive comes
+/// before it (`admission::receive_upload`).
 const REQUEST_TIMEOUT_SECS: u64 = 10;
 
 fn error_envelope(status: StatusCode, code: &'static str, message: String) -> Response {
@@ -260,6 +263,7 @@ pub fn create_router_with_metrics(state: AppState, metrics_handle: PrometheusHan
                 .load_shed()
                 .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS)),
         )
+        .layer(from_fn_with_state(state, crate::admission::receive_upload))
 }
 
 /// Cache-poisoning and replay guard: any response that does not choose its
@@ -357,6 +361,23 @@ async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
     }
 }
 
+/// `GET /api/v1/health/background`: `503` when a background job (reminders,
+/// pushes, emails, clean-up) has not finished for 15 minutes. Apart from
+/// `/healthz` on purpose: that one decides whether this container may serve
+/// people, and a late reminder must not take sign-in or calls down. The names
+/// of late jobs go to the server log only.
+async fn background_health() -> impl IntoResponse {
+    let late = background::JOBS.late(background::LATE_AFTER);
+    if late.is_empty() {
+        return (StatusCode::OK, Json(serde_json::json!({"status": "ok"})));
+    }
+    tracing::error!(jobs = ?late, "background jobs are late");
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(serde_json::json!({"status": "late"})),
+    )
+}
+
 /// Recovery operator probe. It deliberately exposes only safe operational
 /// state and is available solely with the separately issued recovery token;
 /// ordinary Patient, Doctor and Admin credentials are not accepted here.
@@ -434,6 +455,7 @@ fn public_routes() -> Router<AppState> {
             "/legal/documents",
             get(legal_handlers::list_current_documents),
         )
+        .route("/health/background", get(background_health))
         .route(
             "/auth/doctor/verify-otp",
             axum::routing::post(auth_handlers::doctor_verify_otp),
@@ -562,6 +584,7 @@ fn protected_routes() -> Router<AppState> {
         .route("/doctors", get(doctor_handlers::list_doctors))
         .route("/doctors/:id", get(doctor_handlers::get_doctor))
         .route("/doctors/:id/slots", get(doctor_handlers::get_doctor_slots))
+        .route("/doctors/:id/slots/:slot_id/hold", axum::routing::post(doctor_handlers::hold_slot).delete(doctor_handlers::release_slot))
         .route("/doctor/profile", get(doctor_handlers::get_own_profile).patch(doctor_handlers::update_own_profile))
         .route("/doctor/profile/photo", axum::routing::post(crate::api::v1::profile_picture_handlers::upload_doctor_photo)
             .get(crate::api::v1::profile_picture_handlers::get_own_doctor_photo)

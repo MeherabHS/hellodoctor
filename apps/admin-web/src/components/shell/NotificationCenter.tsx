@@ -11,8 +11,9 @@ import {isNoticeNew, MAX_VIEWED, withViewed} from '../../lib/noticeSeen';
 /**
  * Admin notifications (product owner, 2026-11-14): every Admin gets a pop-up
  * when something happens that they should know about: another Admin's
- * action, a new doctor application, a new grievance, a new app incident or a
- * security event. The bell keeps the recent list with an unread count.
+ * action, a new doctor application, a new grievance, a patient's account or
+ * data request, a new app incident or a security event. The bell keeps the
+ * recent list with an unread count.
  *
  * Polls GET /admin/notifications every 15 s while the tab is visible, using
  * the server's own time as the cursor (no device-clock dependency). The first
@@ -25,7 +26,8 @@ const MAX_POPUPS = 3;
 const SEEN_KEY = 'afya-admin-notifications-seen';
 
 interface Popup {id: string; view: NoticeView}
-type Feed = {items: AdminNotice[]; server_time: string};
+/** `open_data_requests`: patients' requests still waiting, however old. */
+type Feed = {items: AdminNotice[]; open_data_requests?: number; server_time: string};
 
 function readSeen(): number {
   try { return Number(window.localStorage.getItem(SEEN_KEY)) || 0; } catch { return 0; }
@@ -48,7 +50,7 @@ function writeViewed(ids: string[]) {
 }
 const TIME = new Intl.DateTimeFormat('en-GB', {timeZone: 'Africa/Nairobi', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false});
 
-export function NotificationCenter({pendingApplications, onOpen}: {pendingApplications: number; onOpen: (page: NoticePage) => void}) {
+export function NotificationCenter({pendingApplications, openDataRequests = 0, onDataRequests, onOpen}: {pendingApplications: number; openDataRequests?: number; onDataRequests?: (open: number) => void; onOpen: (page: NoticePage) => void}) {
   const [items, setItems] = useState<AdminNotice[]>([]);
   const [popups, setPopups] = useState<Popup[]>([]);
   const [open, setOpen] = useState(false);
@@ -59,6 +61,8 @@ export function NotificationCenter({pendingApplications, onOpen}: {pendingApplic
   const cursor = useRef<string | null>(null);
   const known = useRef(new Set<string>());
   const panel = useRef<HTMLDivElement>(null);
+  const countRequests = useRef(onDataRequests);
+  useEffect(() => { countRequests.current = onDataRequests; });
 
   const dismiss = useCallback((id: string) => setPopups(p => p.filter(x => x.id !== id)), []);
   const pop = useCallback((fresh: AdminNotice[]) => {
@@ -79,6 +83,7 @@ export function NotificationCenter({pendingApplications, onOpen}: {pendingApplic
         const feed = await request<Feed>(`/admin/notifications${since ? `?since=${encodeURIComponent(since)}` : ''}`);
         if (!active) return;
         cursor.current = feed.server_time;
+        countRequests.current?.(feed.open_data_requests ?? 0);
         const fresh = feed.items.filter(i => !known.current.has(i.id));
         for (const i of fresh) known.current.add(i.id);
         if (since === null) { setItems(feed.items); return; }
@@ -104,7 +109,7 @@ export function NotificationCenter({pendingApplications, onOpen}: {pendingApplic
 
   const isNew = (i: AdminNotice) => isNoticeNew(i.at, i.id, seen, viewed);
   const unread = items.filter(isNew).length;
-  const badge = unread + (pendingApplications > 0 ? 1 : 0);
+  const badge = unread + (pendingApplications > 0 ? 1 : 0) + (openDataRequests > 0 ? 1 : 0);
 
   function toggle() {
     const next = !open;
@@ -143,8 +148,14 @@ export function NotificationCenter({pendingApplications, onOpen}: {pendingApplic
               <span><strong>{tr(pendingApplications === 1 ? 'mix.applicationsWaitingOne' : 'mix.applicationsWaitingMany', { count: pendingApplications })}</strong><small>{tr('ui.reviewKmpdcRegistrations')}</small></span>
             </button>
           )}
+          {openDataRequests > 0 && (
+            <button type="button" className="afya-notify-item tone-warning" onClick={() => go('dataRequests')}>
+              <span className="afya-notify-dot" aria-hidden />
+              <span><strong>{tr(openDataRequests === 1 ? 'dataRequests.waitingNoticeOne' : 'dataRequests.waitingNoticeMany', { count: openDataRequests })}</strong><small>{tr('dataRequests.waitingNoticeBody')}</small></span>
+            </button>
+          )}
           <div className="afya-notify-list">
-            {items.length === 0 && pendingApplications === 0 && <p className="afya-notify-empty">{tr('ui.nothingNewYouWillSeeA')}</p>}
+            {items.length === 0 && pendingApplications === 0 && openDataRequests === 0 && <p className="afya-notify-empty">{tr('ui.nothingNewYouWillSeeA')}</p>}
             {items.map(n => {
               const v = describeNotice(n);
               return (

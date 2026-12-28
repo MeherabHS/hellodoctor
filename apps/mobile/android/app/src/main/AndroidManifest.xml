@@ -10,6 +10,11 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Only while a call is connected: keeps the voice going when the person
+         looks at another app (CallService). Declared in Play Console, see
+         docs/PLAY_STORE_SUBMISSION.md. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Android 13+ (API 33) requires this runtime-requestable permission
          before any local notification can be shown; requested explicitly at
          a sensible point in the app, not on first launch (see
@@ -31,6 +36,10 @@
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:networkSecurityConfig="@xml/network_security_config">
+        <service
+            android:name=".CallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
         <!-- Agora screen sharing is unused (see the permissions above). -->
         <service
             android:name="io.agora.rtc2.extensions.MediaProjectionMgr$LocalScreenSharingService"

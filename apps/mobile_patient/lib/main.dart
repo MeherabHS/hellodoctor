@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'app.dart';
+import 'core/device/picture_memory.dart';
 import 'core/device/device_settings.dart';
 import 'core/device/frost_guard.dart';
 import 'core/widgets/startup_error_page.dart';
@@ -19,7 +20,8 @@ void main() {
     ClientErrorBoundaries.install();
     ErrorWidget.builder =
         (details) => appErrorWidget(details, started: appFirstFrameShown);
-    unawaited(DeviceSettings.detect());
+    unawaited(DeviceSettings.detect().then(
+        (_) => PictureMemory.limit(weak: DeviceSettings.weakPhone.value)));
     unawaited(FrostGuard.load());
     runApp(const HelloDoctorPatientApp());
     WidgetsBinding.instance

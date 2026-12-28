@@ -76,9 +76,18 @@ class PatientPeerRequestDto {
   /// never took place; cleared if it is completed later.
   final DateTime? missedAt;
 
+  /// Nobody answered before its start time. The server says so too, but the
+  /// list on the screen can be older than that moment.
+  bool get isExpired =>
+      status == 'EXPIRED' ||
+      (status == 'PENDING' && !start.isAfter(DateTime.now()));
+
   /// The status to show: an accepted session that was missed reads MISSED.
-  String get displayStatus =>
-      status == 'ACCEPTED' && missedAt != null ? 'MISSED' : status;
+  String get displayStatus => isExpired
+      ? 'EXPIRED'
+      : status == 'ACCEPTED' && missedAt != null
+          ? 'MISSED'
+          : status;
 
   /// Server-decided: the session's call window has passed or the call was
   /// hung up, so no call can be started for it.
@@ -86,7 +95,7 @@ class PatientPeerRequestDto {
   final String? declineNote, conversationId;
   final DateTime start, end;
   bool get isCall => supportType == 'CALL';
-  bool get isPending => status == 'PENDING';
+  bool get isPending => status == 'PENDING' && !isExpired;
   factory PatientPeerRequestDto.fromJson(Json j) => PatientPeerRequestDto(
       id: _text(j['id']),
       peerId: _text(j['peer_id']),
@@ -267,10 +276,13 @@ class PatientPeerRepository {
   List<PatientPeerRequestDto>? get savedRequests =>
       SavedContent.list('/peer-requests', PatientPeerRequestDto.fromJson);
 
-  Future<PatientPeerRequestDto> cancel(String requestId) => _run(
-      'peer_request_cancel',
-      () async => PatientPeerRequestDto.fromJson(
-          _map(_data(await api.post('/peer-requests/$requestId/cancel')))));
+  Future<PatientPeerRequestDto> cancel(String requestId) =>
+      _run('peer_request_cancel', () async {
+        final answer = await api.post('/peer-requests/$requestId/cancel');
+        // Asking for the same time again must not bring the cancelled one back.
+        api.forgetUnansweredSends();
+        return PatientPeerRequestDto.fromJson(_map(_data(answer)));
+      });
 
   Future<List<PeerChatSummaryDto>> chats() => _run(
       'peer_chats',
@@ -303,6 +315,7 @@ class PatientPeerRepository {
           () async => PeerChatMessageDto.fromJson(_map(_data(await api.post(
                   '/peer-chats/$chatId/attachments',
                   idempotencyKey: key,
+                  upload: true,
                   data: {
                     'mime_type': mime,
                     'base64_content': base64Encode(bytes)

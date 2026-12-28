@@ -1095,9 +1095,8 @@ impl NotificationService {
 
     /// `CONSULTATION_INTERRUPTED` — fired only after the authoritative 180s
     /// grace period has actually expired with the room still empty
-    /// (`consultation_presence_service.rs`'s expiry worker and its
-    /// late-rejoin-rejected path — never from client telemetry, never
-    /// speculatively). Wording is deliberately "interrupted," never
+    /// (`consultation_presence_service.rs` — never from client telemetry,
+    /// never speculatively). Wording is deliberately "interrupted," never
     /// "completed" — this must not be mistaken for a medical completion.
     pub async fn notify_consultation_interrupted(
         conn: &mut sqlx::PgConnection,
@@ -1160,58 +1159,6 @@ impl NotificationService {
             )
             .await?;
         }
-        Ok(())
-    }
-
-    /// `CONSULTATION_NEEDS_REVIEW` — a persistent Admin alert the moment a
-    /// session enters `NEEDS_REVIEW`, reusing the existing notification/FCM
-    /// infrastructure rather than a second review-queue mechanism (the
-    /// review queue itself remains `consultation_sessions.recovery_state` /
-    /// the existing Admin Command Center read surface; this is purely the
-    /// push/inbox alert layer on top of it). Fans out to every active admin
-    /// account. `role = 'ADMIN'` — confirmed directly against the schema
-    /// (`migrations/20261106000002_single_admin`), not assumed: the six
-    /// historical sub-roles (`PLATFORM_ADMIN`/`CLINICAL_ADMIN`/etc.) were
-    /// consolidated into one canonical `ADMIN` role and a trigger
-    /// (`reject_active_legacy_admin_role`) now refuses to ever assign a
-    /// legacy value again, so querying for the old sub-role strings here
-    /// would silently match zero accounts.
-    pub async fn notify_consultation_needs_review(
-        conn: &mut sqlx::PgConnection,
-        session_id: Uuid,
-        appointment_id: Uuid,
-    ) -> Result<(), sqlx::Error> {
-        let admins: Vec<(UserId, String)> = sqlx::query_as(
-            "SELECT id, preferred_language FROM users WHERE role = 'ADMIN' AND is_active = TRUE AND deleted_at IS NULL",
-        )
-        .fetch_all(&mut *conn)
-        .await?;
-        for (admin_user_id, language) in admins {
-            let (title, body) = Self::render(
-                &mut *conn,
-                "consultation_needs_review",
-                &language,
-                &[],
-                "Consultation needs review",
-                "A consultation was interrupted and needs Admin review.",
-            )
-            .await?;
-            notification_repo::insert_if_new(
-                &mut *conn,
-                Uuid::new_v4(),
-                admin_user_id,
-                "CONSULTATION_NEEDS_REVIEW",
-                &title,
-                &body,
-                Some("CONSULTATION_SESSION"),
-                Some(session_id),
-                None,
-                &format!("consultation-needs-review:{session_id}:{admin_user_id}"),
-                None,
-            )
-            .await?;
-        }
-        let _ = appointment_id;
         Ok(())
     }
 

@@ -26,6 +26,7 @@
 //! closes out rows an interrupted process never finished — it never
 //! resends.
 
+use crate::api::middleware::request_context::{self, REQUEST_CONTEXT};
 use crate::error::AppError;
 use crate::repository::{email_outbox_repo, AppState};
 use crate::services::email_transport::{EmailMessage, EmailOutcome};
@@ -205,23 +206,70 @@ async fn send_otp_email_tracked_inner(
         ));
     }
 
-    let dedup_key = format!("otp-email:{}:{correlation_token}", kind.as_dedup_label());
+    let sending = deliver_otp_email(
+        state.clone(),
+        recipient.to_owned(),
+        kind,
+        format!("otp-email:{}:{correlation_token}", kind.as_dedup_label()),
+        expires_at,
+        subject.to_owned(),
+        body.to_owned(),
+        html_body.map(str::to_owned),
+    );
+    // An incident it reports still carries this request's id.
+    let sending = match request_context::current() {
+        Some(context) => tokio::spawn(REQUEST_CONTEXT.scope(context, sending)),
+        None => tokio::spawn(sending),
+    };
+    match tokio::time::timeout(OTP_EMAIL_WAIT, sending).await {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(stopped)) => Err(AppError::internal(format!(
+            "The sign-in code email task stopped: {stopped}"
+        ))),
+        Err(_) => {
+            tracing::warn!(
+                email_type = kind.as_db_value(),
+                "sign-in code email is slow; answering while it is still being sent"
+            );
+            Ok(())
+        }
+    }
+}
+
+/// How long a sign-in answer waits for its code email. The request ends at
+/// 10 s; two attempts at a slow provider can take 16.5 s. Cutting the request
+/// off lost the token that belongs to the code, so a code that did arrive was
+/// useless. After this wait the person gets the code screen and the email
+/// keeps going out on its own task.
+const OTP_EMAIL_WAIT: Duration = Duration::from_secs(7);
+
+#[allow(clippy::too_many_arguments)]
+async fn deliver_otp_email(
+    state: AppState,
+    recipient: String,
+    kind: OtpEmailKind,
+    dedup_key: String,
+    expires_at: DateTime<Utc>,
+    subject: String,
+    body: String,
+    html_body: Option<String>,
+) -> Result<(), AppError> {
     let outbox_id = Uuid::new_v4();
     email_outbox_repo::insert_if_new(
         &state.auth_db,
         outbox_id,
         kind.as_db_value(),
-        recipient,
+        &recipient,
         &dedup_key,
         expires_at,
     )
     .await?;
 
     let message = EmailMessage {
-        recipient,
-        subject,
-        plain_text_body: body,
-        html_body,
+        recipient: &recipient,
+        subject: &subject,
+        plain_text_body: &body,
+        html_body: html_body.as_deref(),
         idempotency_key: crate::services::email_transport::outbox_idempotency_key(outbox_id),
     };
 

@@ -154,7 +154,7 @@ async fn test_provider_presence_recovery_grace_rejoin_and_expiry(pool: PgPool) {
     assert_eq!(recovery, "NONE");
     assert!(deadline.is_none());
 
-    // Both leave again; the worker transitions only the session to review.
+    // Both leave again; the worker ends only the call.
     assert!(
         presence_event(
             &state,
@@ -192,8 +192,8 @@ async fn test_provider_presence_recovery_grace_rejoin_and_expiry(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(session_status, "PREMATURE_TERMINATION");
-    assert_eq!(recovery, "NEEDS_REVIEW");
+    assert_eq!(session_status, "ACTIVE");
+    assert_eq!(recovery, "NONE");
     let appointment_status: String =
         sqlx::query_scalar("SELECT status::text FROM appointments WHERE id=$1")
             .bind(appointment_id)
@@ -201,8 +201,9 @@ async fn test_provider_presence_recovery_grace_rejoin_and_expiry(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(appointment_status, "IN_CONSULTATION");
+    // Either of them may still come back.
     assert!(
-        !presence_event(
+        presence_event(
             &state,
             &channel,
             patient_uid,
@@ -642,11 +643,12 @@ async fn test_consultation_rejoin_notifies_once_and_is_cooldown_limited(pool: Pg
     );
 }
 
-/// `CONSULTATION_INTERRUPTED` (both participants) and `CONSULTATION_NEEDS_REVIEW`
-/// (every active Admin) fire exactly once, atomically with the real 180s
-/// grace-period expiry sweep — never implying medical completion.
+/// `CONSULTATION_INTERRUPTED` (both participants) fires exactly once,
+/// atomically with the real 180s grace-period expiry sweep — never implying
+/// medical completion. No Admin is asked: the Doctor finishes the
+/// consultation (product owner, 2026-12-28).
 #[sqlx::test(migrations = "./migrations")]
-async fn test_consultation_interrupted_and_needs_review_on_grace_expiry(pool: PgPool) {
+async fn test_consultation_interrupted_on_grace_expiry_asks_no_admin(pool: PgPool) {
     let (app, pool, state) = test_app_and_state(pool).await;
     let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let (appointment_id, _) = book_and_confirm(&app, &patient_token).await;
@@ -740,20 +742,15 @@ async fn test_consultation_interrupted_and_needs_review_on_grace_expiry(pool: Pg
 
     let needs_review: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM notifications \
-         WHERE related_entity_id = $1 AND type = 'CONSULTATION_NEEDS_REVIEW' AND user_id = $2",
+         WHERE related_entity_id = $1 AND type = 'CONSULTATION_NEEDS_REVIEW'",
     )
     .bind(session_id)
-    .bind(uid(ADMIN_USER_ID))
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(
-        needs_review, 1,
-        "the seeded active Admin gets exactly one persistent review alert"
-    );
+    assert_eq!(needs_review, 0);
 
-    // A second sweep tick must never re-notify for the same, already-resolved
-    // (well, already-NEEDS_REVIEW) session.
+    // A second sweep tick must never re-notify for the same dropped call.
     assert_eq!(expire_empty_rooms(&state).await.unwrap(), 0);
     let total_after_second_sweep: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM notifications WHERE related_entity_id = $1 AND type = 'CONSULTATION_INTERRUPTED'",
@@ -765,12 +762,10 @@ async fn test_consultation_interrupted_and_needs_review_on_grace_expiry(pool: Pg
     assert_eq!(total_after_second_sweep, 2);
 }
 
-/// The *other* path into `NEEDS_REVIEW` — a late provider join arriving after
-/// the deadline has technically passed but before the background sweep has
-/// processed it — must notify exactly the same way as the sweep path, not a
-/// `CONSULTATION_REJOIN` (rejoining is, by definition, no longer possible).
+/// Someone who comes back after the deadline, before the background sweep has
+/// run, is simply back in the call: nobody is told it was interrupted.
 #[sqlx::test(migrations = "./migrations")]
-async fn test_late_rejoin_after_deadline_notifies_interrupted_not_rejoin(pool: PgPool) {
+async fn test_late_rejoin_after_deadline_continues_the_call(pool: PgPool) {
     let (app, pool, state) = test_app_and_state(pool).await;
     let patient_token = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let (appointment_id, _) = book_and_confirm(&app, &patient_token).await;
@@ -843,7 +838,7 @@ async fn test_late_rejoin_after_deadline_notifies_interrupted_not_rejoin(pool: P
     assert_eq!(rejoin_count_before, 2);
 
     // Simulate the deadline having already passed without the sweep having
-    // run yet (the exact race `apply_provider_event`'s own branch guards).
+    // run yet.
     sqlx::query(
         "UPDATE consultation_sessions SET empty_room_deadline=clock_timestamp()-interval '1 second' WHERE id=$1",
     )
@@ -852,7 +847,7 @@ async fn test_late_rejoin_after_deadline_notifies_interrupted_not_rejoin(pool: P
     .await
     .unwrap();
     assert!(
-        !presence_event(
+        presence_event(
             &state,
             &channel,
             patient_uid,
@@ -872,7 +867,7 @@ async fn test_late_rejoin_after_deadline_notifies_interrupted_not_rejoin(pool: P
     .unwrap();
     assert_eq!(
         rejoin_count_after, 2,
-        "a rejected late join must never create a new Rejoin invitation"
+        "a late join must never create a new Rejoin invitation"
     );
     let interrupted: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM notifications WHERE related_entity_id = $1 AND type = 'CONSULTATION_INTERRUPTED'",
@@ -881,15 +876,10 @@ async fn test_late_rejoin_after_deadline_notifies_interrupted_not_rejoin(pool: P
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(interrupted, 2, "this path must also notify Interrupted");
-    let needs_review: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM notifications WHERE related_entity_id = $1 AND type = 'CONSULTATION_NEEDS_REVIEW'",
-    )
-    .bind(session_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(needs_review, 1);
+    assert_eq!(interrupted, 0);
+    assert_eq!(expire_empty_rooms(&state).await.unwrap(), 0);
+    let live = ("ACTIVE".to_string(), "NONE".to_string());
+    assert_eq!(session_state(&pool, appointment_id).await, live);
 }
 
 /// `CONSULTATION_RECOVERY_RESOLVED` fires once per participant on a genuine
@@ -1312,24 +1302,116 @@ async fn test_close_out_after_both_leave_completes_and_stays_completed(pool: PgP
     assert_eq!(session_state(&pool, appointment).await, completed);
 }
 
-// The grace period itself is unchanged: a close-out after it ran out (an
-// interrupted call) still needs review.
+/// Both were in the call, and both dropped out more than three minutes ago.
+async fn dropped_call(app: &axum::Router, pool: &PgPool, state: &AppState, id: &str) -> Uuid {
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let (appointment, _) = book_and_confirm(app, &patient).await;
+    let (ch, d, p) = channel_and_uids(pool, appointment).await;
+    assert!(presence(state, &ch, p, &format!("{id}-1"), true, 1).await);
+    assert!(presence(state, &ch, d, &format!("{id}-2"), true, 1).await);
+    assert!(presence(state, &ch, p, &format!("{id}-3"), false, 2).await);
+    assert!(presence(state, &ch, d, &format!("{id}-4"), false, 2).await);
+    overdue_grace(pool, appointment).await;
+    appointment
+}
+
+// Product owner decision (2026-12-28): when a call drops for both, the Doctor
+// finishes the consultation alone.
 #[sqlx::test(migrations = "./migrations")]
-async fn test_close_out_after_the_grace_period_ran_out_still_needs_review(pool: PgPool) {
+async fn test_after_a_dropped_call_the_doctor_prescribes_and_finishes(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let appointment = dropped_call(&app, &pool, &state, "drop").await;
+    open_clinical_window(&pool, appointment).await;
+    assert_eq!(expire_empty_rooms(&state).await.unwrap(), 1);
+    let live = ("ACTIVE".to_string(), "NONE".to_string());
+    assert_eq!(session_state(&pool, appointment).await, live);
+
+    let page = post(
+        &app,
+        &format!("/api/v1/consultations/{appointment}/prescription"),
+        Some(&doctor),
+        &serde_json::json!({"base64_photo": minimal_jpeg_base64()}),
+    )
+    .await;
+    assert_eq!(page.status(), StatusCode::CREATED);
+    let finished = post(
+        &app,
+        &format!("/api/v1/consultations/{appointment}/complete"),
+        Some(&doctor),
+        &serde_json::json!({"outcome": "COMPLETED_WITH_RX"}),
+    )
+    .await;
+    assert_eq!(finished.status(), StatusCode::OK);
+    let completed = ("COMPLETED".to_string(), "NONE".to_string());
+    assert_eq!(session_state(&pool, appointment).await, completed);
+    let telemetry = get(&app, "/api/v1/admin/command/telemetry", Some(&admin)).await;
+    assert_eq!(json_body(telemetry).await["data"]["needs_review_count"], 0);
+}
+
+// The Doctor does not have to wait for the sweep, which runs once a minute,
+// and it does not matter which of the two comes first.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_a_dropped_call_is_finished_with_or_before_the_sweep(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let appointment = dropped_call(&app, &pool, &state, "race").await;
+    let (swept, finished) = tokio::join!(
+        expire_empty_rooms(&state),
+        complete_no_rx(&app, &doctor, appointment)
+    );
+    swept.unwrap();
+    assert_eq!(finished, StatusCode::OK);
+    let completed = ("COMPLETED".to_string(), "NONE".to_string());
+    assert_eq!(session_state(&pool, appointment).await, completed);
+    assert_eq!(expire_empty_rooms(&state).await.unwrap(), 0);
+}
+
+// "End call" pressed after the call had already dropped is a normal end, and
+// both can come back: the Doctor's return opens the call again.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_a_dropped_call_can_be_ended_or_rejoined(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let appointment = dropped_call(&app, &pool, &state, "back").await;
+    assert_eq!(end_call(&app, &doctor, appointment).await, StatusCode::OK);
+    let (ch, d, p) = channel_and_uids(&pool, appointment).await;
+    assert!(presence(&state, &ch, p, "back-5", true, 3).await);
+    assert!(presence(&state, &ch, d, "back-6", true, 3).await);
+    assert!(presence(&state, &ch, p, "back-7", false, 4).await);
+    assert!(presence(&state, &ch, d, "back-8", false, 4).await);
+    assert_eq!(session_state(&pool, appointment).await.1, "GRACE_PERIOD");
+}
+
+// One person waiting alone is not a consultation: the booking stays as it was
+// and is recorded as missed once its time is over, so an Admin can move it.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_waiting_alone_does_not_start_the_consultation(pool: PgPool) {
+    use hellodoctor_backend::services::notification_scheduler::run_missed_session_pass;
     let (app, pool, state) = test_app_and_state(pool).await;
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
     let (appointment, _) = book_and_confirm(&app, &patient).await;
-    let (ch, d, p) = channel_and_uids(&pool, appointment).await;
-    assert!(presence(&state, &ch, p, "late-1", true, 1).await);
-    assert!(presence(&state, &ch, d, "late-2", true, 1).await);
-    assert!(presence(&state, &ch, p, "late-3", false, 2).await);
-    assert!(presence(&state, &ch, d, "late-4", false, 2).await);
-    overdue_grace(&pool, appointment).await;
-    assert_eq!(
-        complete_no_rx(&app, &doctor, appointment).await,
-        StatusCode::CONFLICT
-    );
+    let (ch, _d, p) = channel_and_uids(&pool, appointment).await;
+    assert!(presence(&state, &ch, p, "alone-1", true, 1).await);
+    assert!(presence(&state, &ch, p, "alone-2", false, 2).await);
+    sqlx::query(
+        "UPDATE doctor_schedule_slots \
+            SET start_time=NOW()-INTERVAL '3 days', end_time=NOW()-INTERVAL '3 days'+INTERVAL '10 minutes' \
+          WHERE id=(SELECT slot_id FROM appointments WHERE id=$1)",
+    )
+    .bind(appointment)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(run_missed_session_pass(&state).await.unwrap().0, 1);
+    let (status, missed): (String, bool) =
+        sqlx::query_as("SELECT status::text, missed_at IS NOT NULL FROM appointments WHERE id=$1")
+            .bind(appointment)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((status.as_str(), missed), ("CONFIRMED", true));
 }
 
 async fn ready_count(pool: &PgPool, appointment: Uuid) -> i64 {

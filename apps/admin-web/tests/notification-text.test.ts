@@ -24,3 +24,13 @@ test('a Peer Navigator sign-up is an attention notice that opens Peer Navigators
   assert.equal(n.tone, 'warning');
   assert.equal(n.body, 'A Peer Navigator signed up and is waiting for approval.');
 });
+
+test('a patient asking to delete their account is urgent and opens the requests', () => {
+  const event = {kind: 'activity', at: '2026-12-28T08:00:00Z', resource_type: 'PATIENT_DATA_REQUEST', result: 'SUCCESS', actor_role: 'PATIENT', actor_email: null} as const;
+  const asked = describeNotice({...event, id: '8', action: 'ACCOUNT_DELETION_REQUESTED'});
+  assert.equal(asked.title, 'Account deletion asked for');
+  assert.equal(asked.body, 'A patient asked us to delete their account and is waiting for an answer.');
+  assert.deepEqual([asked.page, asked.tone], ['dataRequests', 'urgent']);
+  const other = describeNotice({...event, id: '9', action: 'PATIENT_DATA_REQUESTED'});
+  assert.deepEqual([other.title, other.page, other.tone], ['Patient data request', 'dataRequests', 'warning']);
+});

@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../core/device/picture_memory.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/widgets/afya_widgets.dart';
 import '../../../l10n/app_localizations.dart';
@@ -163,7 +164,9 @@ class _HeaderAvatarState extends State<_HeaderAvatar> {
       return AfyaInitialsAvatar(name: widget.state.profile?.fullName, size: 36);
     }
     return ClipOval(
-        child: Image.memory(bytes,
+        child: Image(
+            image: SmallPhoto(bytes,
+                size: 36, density: MediaQuery.devicePixelRatioOf(context)),
             key: const ValueKey('home-header-photo'),
             width: 36,
             height: 36,

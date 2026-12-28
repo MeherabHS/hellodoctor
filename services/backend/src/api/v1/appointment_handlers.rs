@@ -9,6 +9,7 @@ use crate::error::AppError;
 use crate::rate_limit;
 use crate::repository::{appointment_repo, chat_repo, consultation_repo, AppState};
 use crate::services::appointment_service::AppointmentBookingResult;
+use crate::services::slot_hold;
 use crate::services::AppointmentService;
 use axum::{
     extract::{Path, State},
@@ -36,6 +37,9 @@ pub struct ApiResponse<T> {
     pub data: T,
 }
 
+/// Tries at one booking when PostgreSQL breaks a deadlock by undoing it.
+const BOOKING_ATTEMPTS: u32 = 3;
+
 pub async fn book_appointment(
     State(state): State<AppState>,
     ctx: AuthContext,
@@ -43,7 +47,6 @@ pub async fn book_appointment(
     Json(payload): Json<BookAppointmentRequest>,
 ) -> Result<Response, AppError> {
     abac::authorize(&ctx, Action::BookAppointment)?;
-    rate_limit::check_booking_limit(&state.redis, &ctx.user_id.to_string()).await?;
 
     let chief_complaint = payload
         .chief_complaint
@@ -57,20 +60,41 @@ pub async fn book_appointment(
     if let Some(response) = idempotency.replay(&state, &ctx, None).await? {
         return Ok(response);
     }
+    // After the repeat: sending the same one again uses up no further try.
+    rate_limit::check_booking_limit(&state.redis, &ctx.user_id.to_string()).await?;
     let slot_id = payload.slot_id;
-    let booking_key = idempotency.key().map(|key| key.key_hash);
-    let res = match AppointmentService::book_appointment(
-        &state,
-        &ctx,
-        patient_id,
-        payload.doctor_id,
-        slot_id,
-        payload.modality,
-        chief_complaint,
-        booking_key.as_deref(),
-    )
-    .await
+    if !slot_hold::held_by_others(&state.redis, ctx.user_id, &[slot_id])
+        .await
+        .is_empty()
     {
+        return Err(AppError::Conflict(
+            "Someone else is confirming this time right now. Please choose another time, or try this one again in a minute or two.".into(),
+        ));
+    }
+    let booking_key = idempotency.key().map(|key| key.key_hash);
+    let mut attempt = 1;
+    let booked = loop {
+        let result = AppointmentService::book_appointment(
+            &state,
+            &ctx,
+            patient_id,
+            payload.doctor_id,
+            slot_id,
+            payload.modality,
+            chief_complaint.clone(),
+            booking_key.as_deref(),
+        )
+        .await;
+        match result {
+            // Nothing of this try was saved, so it can run again.
+            Err(error) if error.is_deadlock() && attempt < BOOKING_ATTEMPTS => {
+                attempt += 1;
+                tracing::warn!(attempt, "booking deadlocked, trying again");
+            }
+            result => break result,
+        }
+    };
+    let res = match booked {
         Ok(res) => res,
         Err(error) => {
             // A retried booking (same key) whose first attempt committed: its
@@ -97,6 +121,7 @@ pub async fn book_appointment(
         }
     };
 
+    slot_hold::release(&state.redis, ctx.user_id, slot_id).await;
     Ok(idempotency.finish(res.appointment_id, booking_created(&res)))
 }
 
@@ -116,6 +141,25 @@ fn booking_created(res: &AppointmentBookingResult) -> Response {
     )
         .into_response()
 }
+
+/// Whether the doctor's own app last said it is in the call of appointment
+/// `a`: what the waiting room shows as "Your doctor has joined" (product
+/// owner, 2026-12-28). Display only. Nothing is decided from it, unlike
+/// `doctor_present`, which only Agora's signed callback sets and which starts
+/// the recovery rules. A report older than 30 minutes (an app that was closed
+/// without leaving), or from before the doctor's End call, no longer counts.
+/// Doctor Web reports joining as `CALL_INITIATED` and leaving as `CALL_ENDED`.
+const DOCTOR_IN_CALL_SQL: &str = "COALESCE((\
+    SELECT e.event_type IN ('DOCTOR_JOINED','DOCTOR_RECONNECTED','CALL_INITIATED') \
+           AND e.created_at > clock_timestamp() - interval '30 minutes' \
+           AND (cs.call_ended_at IS NULL OR e.created_at > cs.call_ended_at) \
+      FROM consultation_sessions cs \
+      JOIN consultation_telemetry_events e ON e.session_id = cs.id \
+     WHERE cs.appointment_id = a.id AND e.actor_perspective = 'DOCTOR' \
+       AND e.event_type IN ('DOCTOR_JOINED','DOCTOR_RECONNECTING',\
+                            'DOCTOR_RECONNECTED','DOCTOR_DISCONNECTED',\
+                            'CALL_INITIATED','CALL_ENDED') \
+     ORDER BY e.ingest_seq DESC LIMIT 1), FALSE)";
 
 pub async fn get_appointment(
     State(state): State<AppState>,
@@ -147,10 +191,11 @@ pub async fn get_appointment(
         Option<i32>,
         Option<chrono::DateTime<chrono::Utc>>,
         bool,
+        bool,
     )> = sqlx::query_as(&format!(
         "SELECT s.start_time, s.end_time, d.full_name, d.primary_specialty, \
                 d.profile_picture_size_bytes, d.profile_picture_updated_at, \
-                {} AS lapsed \
+                {} AS lapsed, {DOCTOR_IN_CALL_SQL} AS doctor_in_call \
            FROM appointments a \
            JOIN doctor_schedule_slots s ON s.id = a.slot_id \
            JOIN doctor_public_directory d ON d.id = a.doctor_id \
@@ -164,10 +209,19 @@ pub async fn get_appointment(
     .await?;
     tx.commit().await?;
     let mut data = serde_json::to_value(apt).map_err(|e| AppError::internal(e.to_string()))?;
-    if let Some((start_time, end_time, doctor_name, specialty, photo_size, photo_updated, lapsed)) =
-        summary
+    if let Some((
+        start_time,
+        end_time,
+        doctor_name,
+        specialty,
+        photo_size,
+        photo_updated,
+        lapsed,
+        doctor_in_call,
+    )) = summary
     {
         data["lapsed"] = serde_json::json!(lapsed);
+        data["doctor_in_call"] = serde_json::json!(doctor_in_call);
         let status = data["status"].as_str().unwrap_or_default().to_string();
         let modality = data["modality"].as_str().unwrap_or_default().to_string();
         data["start_time"] = serde_json::json!(start_time);
@@ -223,6 +277,11 @@ pub async fn get_conversation_for_appointment(
         .await?
         .ok_or_else(|| AppError::NotFound("Appointment not found.".into()))?;
     let existing = chat_repo::find_conversation_by_appointment(&mut *tx, id).await?;
+    // The clock that decides whether a message is accepted, so an app on a
+    // phone with a wrong clock closes the chat at the right moment.
+    let server_time: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(&mut *tx)
+        .await?;
     tx.commit().await?;
 
     // Repair path for a confirmed appointment that has no conversation yet
@@ -253,13 +312,17 @@ pub async fn get_conversation_for_appointment(
             | crate::domain::models::AppointmentStatus::Waiting
             | crate::domain::models::AppointmentStatus::InConsultation
             | crate::domain::models::AppointmentStatus::Completed
-    ) {
+    ) || conversation.expires_at <= server_time
+    {
         conversation.is_locked = true;
     }
+    let mut data =
+        serde_json::to_value(conversation).map_err(|e| AppError::internal(e.to_string()))?;
+    data["server_time"] = serde_json::json!(server_time);
 
     Ok(Json(ApiResponse {
         success: true,
-        data: conversation,
+        data,
     }))
 }
 

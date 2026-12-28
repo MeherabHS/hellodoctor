@@ -149,6 +149,8 @@ class CallController extends ChangeNotifier {
       );
       await engine.enableVideoAndStartPreview();
       if (_disposed) return;
+      await _keepSwitchedOff();
+      if (_disposed) return;
       _setState(CallScreenState.connecting);
       stage = 'join';
       await engine.joinChannel(
@@ -189,6 +191,7 @@ class CallController extends ChangeNotifier {
     _joinedAtLeastOnce = true;
     _queueTelemetry('JOINED');
     _setState(CallScreenState.connected);
+    unawaited(_keepSwitchedOff().catchError((_) {}));
   }
 
   void _onRemoteUserJoined(int uid) {
@@ -258,6 +261,13 @@ class CallController extends ChangeNotifier {
 
   void _onEngineError(String reason) {
     if (_disposed) return;
+    if (state == CallScreenState.connected ||
+        state == CallScreenState.reconnecting) {
+      // The call itself is still up, for example when another app took the
+      // camera. If it ends, the connection state says so.
+      diagnostic = 'stage=in_call type=engine_error';
+      return;
+    }
     errorMessage = reason;
     failureReason = 'VIDEO_SERVICE';
     _setState(CallScreenState.failed);
@@ -307,11 +317,13 @@ class CallController extends ChangeNotifier {
     _setState(CallScreenState.left);
   }
 
-  /// Backgrounding turns off the local camera preview (privacy + battery)
-  /// without leaving the channel — a brief app-switch must not drop the
-  /// call. Audio keeps flowing throughout. Foregrounding restores whatever
-  /// the user's own video preference was before backgrounding.
+  bool _away = false;
+
+  /// The person went to another app: the camera rests (privacy, battery, and
+  /// that app may need it) without leaving the channel. The voice goes on for
+  /// as long as Android allows it.
   Future<void> handleAppBackgrounded() async {
+    _away = true;
     if (state != CallScreenState.connected &&
         state != CallScreenState.reconnecting) {
       return;
@@ -322,7 +334,19 @@ class CallController extends ChangeNotifier {
     }
   }
 
+  /// Back in the app: the call goes on as it was left. A connection that was
+  /// lost meanwhile is made again, and so is a call that waited for a
+  /// permission the person has just given in Settings.
   Future<void> handleAppForegrounded() async {
+    final wasAway = _away;
+    _away = false;
+    if (wasAway && state == CallScreenState.permissionDenied) return start();
+    if (wasAway &&
+        state == CallScreenState.failed &&
+        _joinedAtLeastOnce &&
+        retryable) {
+      return retry();
+    }
     if (state != CallScreenState.connected &&
         state != CallScreenState.reconnecting) {
       return;
@@ -330,6 +354,15 @@ class CallController extends ChangeNotifier {
     if (_wasVideoEnabledBeforeBackground && videoEnabled) {
       await engine.muteLocalVideo(false);
     }
+  }
+
+  /// A new engine starts with both on: what was switched off stays off, or a
+  /// rejoined call would say "muted" while the other side can hear. So does
+  /// the camera when the call connects while the person is in another app.
+  Future<void> _keepSwitchedOff() async {
+    if (audioMuted) await engine.muteLocalAudio(true);
+    if (_away) _wasVideoEnabledBeforeBackground = videoEnabled;
+    if (!videoEnabled || _away) await engine.muteLocalVideo(true);
   }
 
   void _setState(CallScreenState next) {

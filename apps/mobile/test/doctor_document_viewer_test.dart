@@ -62,7 +62,59 @@ Widget _harness(DoctorRepository repo, Widget child) =>
 /// iOS, Web, Windows, macOS) is unaffected.
 bool get _hostLacksPdfSupport => Platform.isLinux;
 
+/// Pictures are decoded outside the test's own clock.
+Future<void> _drawn(WidgetTester tester) async {
+  for (var i = 0; i < 5; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+  }
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  group('memory', () {
+    test('a PDF page is drawn sharp, but never larger than a stored photo', () {
+      expect(ClinicalPdfViewer.scaleFor(595, 842), 2); // A4
+      // A poster-size scan (A0) would take about 128 MB at twice its size.
+      expect(ClinicalPdfViewer.scaleFor(2384, 3370) * 3370, closeTo(2000, .01));
+      expect(ClinicalPdfViewer.scaleFor(3370, 2384) * 3370, closeTo(2000, .01));
+    });
+
+    testWidgets('a photo is gone from memory once it is closed',
+        (tester) async {
+      final pictures = PaintingBinding.instance.imageCache..clear();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+          MaterialApp(navigatorKey: navigator, home: const SizedBox.shrink()));
+      navigator.currentState!.push(MaterialPageRoute<void>(
+          builder: (_) =>
+              ClinicalImageViewer(load: () async => _tinyPngBytes)));
+      await _drawn(tester);
+      expect(pictures.currentSizeBytes, greaterThan(0));
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(pictures.currentSizeBytes, 0);
+      expect(pictures.liveImageCount, 0);
+    });
+
+    testWidgets('a photo that cannot be drawn says so and can be tried again',
+        (tester) async {
+      var asked = 0;
+      await tester
+          .pumpWidget(MaterialApp(home: ClinicalImageViewer(load: () async {
+        asked++;
+        return asked == 1 ? Uint8List.fromList([1, 2, 3]) : _tinyPngBytes;
+      })));
+      await _drawn(tester);
+      expect(find.text('Unable to open this image.'), findsOneWidget);
+      await tester.tap(find.text('Retry'));
+      await _drawn(tester);
+      expect(asked, 2);
+      expect(find.text('Unable to open this image.'), findsNothing);
+    });
+  });
+
   group('DocumentButton routing (Remediation E2)', () {
     testWidgets(
         'image/jpeg routes to ClinicalImageViewer, not an external launch',

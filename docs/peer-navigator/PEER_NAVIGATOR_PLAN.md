@@ -114,10 +114,14 @@ legal text before acceptance can be recorded like the doctor agreements.
   request per slot, database-enforced transitions (patient: PENDING ->
   CANCELLED; peer: PENDING -> ACCEPTED/DECLINED, ACCEPTED -> COMPLETED) and slot
   transitions; four notification types with no topic or health detail.
+- A request nobody answered before its start time expires (2026-12-28). The
+  API answers `status: "EXPIRED"`; the stored row stays `PENDING`. It no
+  longer counts toward the 3 waiting requests, accept, decline and cancel
+  answer `409`, and the scheduler tells the patient once.
 - Endpoints: `POST|GET /peer-requests`, `POST /peer-requests/:id/cancel`
   (patient); `GET /peer/requests?status=`, `POST /peer/requests/:id/accept|decline`
-  (peer). A patient may have at most 3 waiting requests. Unanswered requests stay
-  pending until the peer answers or the patient cancels.
+  (peer). A patient may have at most 3 waiting requests. A request waits
+  until the peer answers, the patient cancels or its start time passes.
 - Tests: 6 in `tests/cases/peer_navigators.rs`.
 
 ### Phase 3 — Chat and calls (done 2026-11-15)

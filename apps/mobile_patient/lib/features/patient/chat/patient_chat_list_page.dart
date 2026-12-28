@@ -94,16 +94,27 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
   bool chatWindowClosed(AppointmentSummaryDto a) =>
       a.chatLocked == true ||
       (a.chatExpiresAt?.isBefore(DateTime.now()) ?? false);
+
+  /// A finished consultation stays under Active for as long as the patient may
+  /// still write in its chat (product owner, 2026-12-28).
   bool isPast(AppointmentSummaryDto a) =>
       const [
-        'COMPLETED',
         'CANCELLED',
         'EXPIRED',
         'PREMATURE_TERMINATION',
         'DISPUTED',
       ].contains(a.status) ||
-      a.chatLocked == true ||
-      (a.chatExpiresAt?.isBefore(DateTime.now()) ?? false);
+      (a.status == 'COMPLETED' && a.chatExpiresAt == null) ||
+      chatWindowClosed(a);
+
+  /// Which consultations have their place in Messages: every chat one; a video
+  /// one once somebody wrote in its chat, or while it is open for questions
+  /// after the call.
+  bool _listed(AppointmentSummaryDto a) =>
+      a.modality == 'CHAT' ||
+      a.chatHasMessages ||
+      _withMessages.contains(a.id) ||
+      (const ['IN_CONSULTATION', 'COMPLETED'].contains(a.status) && !isPast(a));
   @override
   void initState() {
     super.initState();
@@ -379,8 +390,7 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
     for (final a in appointments) {
       if (a.modality != 'CHAT' && waiting(a) > 0) _withMessages.add(a.id);
     }
-    final chats = appointments
-        .where((a) => a.modality == 'CHAT' || _withMessages.contains(a.id));
+    final chats = appointments.where(_listed);
     final visible = chats.where((a) => isPast(a) == past).toList();
     final waitingInPast =
         chats.where(isPast).fold<int>(0, (n, a) => n + waiting(a));

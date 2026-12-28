@@ -22,9 +22,9 @@ import '../../../core/widgets/hold_to_confirm.dart';
 /// the prototype's stale "Up to 5 Max" to the real, current
 /// 1–20-photos-per-consultation business rule (`CLAUDE.md` §2.3,
 /// `kPatientMaxImagesPerConsultation`) — plan §4's view-4/intake-modal row
-/// calls this out explicitly as a fidelity fix, not a deviation. Server-side
-/// per-image compression (600 KB ceiling) is the sole size authority; this
-/// modal only enforces count and mime type client-side.
+/// calls this out explicitly as a fidelity fix, not a deviation. Photos are
+/// made small enough in the photo check (`photoToSend`), and what goes in one
+/// request follows the speed of the connection.
 class PreConsultIntakeModal extends StatefulWidget {
   const PreConsultIntakeModal({
     super.key,
@@ -90,6 +90,13 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
   bool _uploading = false;
   String? _error;
   bool _done = false;
+
+  /// Base64 bytes the next request may carry, from the speed of the last one.
+  int _requestLimit = kIntakeFirstRequestBytes;
+
+  /// What is sent, from 0 to 1, and which file is on its way.
+  double _progress = 0;
+  int _sending = 0, _sendingOf = 0;
 
   /// Pages already sent for this consultation. A failed load leaves this
   /// empty and editable, which is the pre-existing behaviour (the server
@@ -239,10 +246,14 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
     // file_picker's own temp/cache copy (if any was created for this pick)
     // is never needed again once `bytes` has been read into memory here.
     unawaited(cleanupFilePickerTemp());
-    if (file?.bytes == null || _uploading) return;
+    if (file?.bytes == null || _uploading || !mounted) return;
     setState(() {
-      if (_hasRoom) {
-        _files.add(_PickedFile(file!.name, 'application/pdf', file.bytes!));
+      _error = null;
+      if (file!.bytes!.length > kIntakePdfBytes) {
+        _error = AppLocalizations.of(context)
+            .intakePdfTooLarge(kIntakePdfBytes ~/ (1024 * 1024));
+      } else if (_hasRoom) {
+        _files.add(_PickedFile(file.name, 'application/pdf', file.bytes!));
       } else {
         _error = AppLocalizations.of(context)
             .intakeMaxFilesReached(kPatientMaxImagesPerConsultation);
@@ -257,24 +268,42 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
 
   Future<void> _submit() async {
     if (_files.isEmpty || _uploading) return;
+    final all = _files.fold(0, (sum, f) => sum + f.bytes.length);
+    var arrived = 0;
     setState(() {
       _uploading = true;
       _error = null;
+      _progress = 0;
+      _sending = 1;
+      _sendingOf = _files.length;
     });
     var sentSome = false;
     try {
-      // In requests that fit the server's limit (bug audit backend 3). Each
-      // request that arrives leaves the list, so after a failure a retry
-      // sends only what is still listed.
+      // In requests that fit the server's limit (bug audit backend 3) and
+      // this connection. Each request that arrives leaves the list, so after
+      // a failure a retry sends only what is still listed, in the same
+      // groups: an unanswered request is then recognised by the server.
       while (_files.isNotEmpty) {
-        final take = intakeBatchLength(_files.map((f) => f.bytes.length));
-        final payload = _files
-            .take(take)
+        final take = intakeBatchLength(_files.map((f) => f.bytes.length),
+            limit: _requestLimit);
+        final group = _files.take(take).toList();
+        final size = group.fold(0, (sum, f) => sum + f.bytes.length);
+        final payload = group
             .map((f) => encodeIntakeFile(mimeType: f.mimeType, bytes: f.bytes))
             .toList();
-        await widget.repo.uploadIntake(widget.appointmentId, payload);
+        final clock = Stopwatch()..start();
+        await widget.repo.uploadIntake(widget.appointmentId, payload,
+            onSendProgress: (sent, total) {
+          if (!mounted || total <= 0 || all == 0) return;
+          setState(() => _progress = (arrived + size * sent / total) / all);
+        });
         if (!mounted) return;
-        setState(() => _files.removeRange(0, take));
+        _requestLimit = nextIntakeLimit(size * 4 ~/ 3, clock.elapsed);
+        arrived += size;
+        setState(() {
+          _files.removeRange(0, take);
+          _sending += take;
+        });
         sentSome = true;
       }
       if (!mounted) return;
@@ -284,6 +313,8 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
       });
     } catch (e) {
       if (!mounted) return;
+      // It never arrived whole, so the retry may go one file at a time.
+      if (e is ApiException && e.uploadNotReceived) _requestLimit = 1;
       setState(() {
         _uploading = false;
         _error = e is ApiException
@@ -507,6 +538,19 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
                       ]),
                 ),
               ),
+            if (_uploading) ...[
+              const SizedBox(height: 12),
+              LinearProgressIndicator(
+                  value: _progress.clamp(0, 1).toDouble(),
+                  minHeight: 6,
+                  borderRadius: BorderRadius.circular(3),
+                  color: PatientTokens.primary,
+                  backgroundColor: PatientTokens.border),
+              const SizedBox(height: 6),
+              Text(l10n.intakeSending(_sending, _sendingOf),
+                  style: const TextStyle(
+                      fontSize: 12, color: PatientTokens.textSub)),
+            ],
             const SizedBox(height: 14),
             if (_done)
               SizedBox(

@@ -1,5 +1,9 @@
 # Distributed abuse and load shedding
 
+**Uploads (2026-12-28).** A photo or document is first received whole, within 75 seconds, before the 10 second limit starts and before it takes one of the four upload places (`admission::receive_upload`). Only signed-in accounts, two uploads each at a time, 64 MiB together; without room a request is handled as before. `upload_receive_total{outcome}` counts `received`, `too_slow`, `interrupted` and `no_room`.
+
+**Flagged addresses (2026-12-28).** `global_guard` keeps the per-address request limit; it no longer refuses every request from an address with many wrong passwords. Only sign-in is slowed there (`ip_jail::check_network`).
+
 ## Inspection baseline — before implementation
 
 The request path in `services/backend/src/api/router.rs` has a 15 MiB body

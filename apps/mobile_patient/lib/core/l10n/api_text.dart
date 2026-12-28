@@ -20,4 +20,5 @@ String apiText(AppLocalizations t, ApiText text) => switch (text) {
       ApiText.cancelled => t.apiCancelled,
       ApiText.sessionRenewed => t.apiSessionRenewed,
       ApiText.needsInternet => t.apiNeedsInternet,
+      ApiText.uploadNotReceived => t.apiUploadNotReceived,
     };

@@ -641,8 +641,7 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
                   builder: (data) {
                     final (requests, chats) = data;
                     final now = DateTime.now();
-                    final pending =
-                        requests.where((r) => r.status == 'PENDING');
+                    final pending = requests.where((r) => r.isPending);
                     final today = requests.where((r) =>
                         r.status == 'ACCEPTED' && peerSameDay(r.start, now));
                     final unread = chats.fold<int>(0, (n, c) => n + c.unread);

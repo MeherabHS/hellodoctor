@@ -160,6 +160,8 @@ pub async fn end_call(
     Path(appointment_id): Path<Uuid>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::CompleteConsultation)?;
+    crate::services::consultation_presence_service::end_dropped_call(&state, &ctx, appointment_id)
+        .await?;
     let mut tx = state.begin_authed(&ctx).await?;
     let result: String = sqlx::query_scalar("SELECT doctor_end_call($1)")
         .bind(appointment_id)

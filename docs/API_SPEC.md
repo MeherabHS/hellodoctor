@@ -16,6 +16,7 @@
   - `Authorization: Bearer <JWT_ACCESS_TOKEN>` (for authenticated routes)
   - `X-Request-Id: <UUIDv4>` (Traceability header auto-injected by proxy or client)
   - `Idempotency-Key: <UUIDv4>` (Required for financial mutations, booking mutations, AND file upload mutations.)
+    Also honoured by `POST /grievances`, `/patients/me/profiles`, `/patients/me/qna/questions` and `/peer-requests`: the same key and body within 24 hours returns the row the first request created (`201`), never a second one; the same key with another body is `409`. Send the same key again when no clear answer arrived.
 
 ### 1.2 Authorization & ABAC Note
 All authenticated endpoints employ Attribute-Based Access Control (ABAC) in addition to Role-Based Access Control (RBAC). Beyond checking the user's role, the system verifies:
@@ -161,6 +162,7 @@ All authenticated endpoints employ Attribute-Based Access Control (ABAC) in addi
 ### `POST /api/v1/auth/refresh`
 - **Purpose:** Exchanges a valid opaque refresh token for a new access/refresh token pair. Employs token rotation and reuse detection.
 - **How long a session lasts:** set at the sign-in and never moved by a refresh: 6 hours for an Admin and for a doctor who signs in with `X-Client-Type: DOCTOR_WEB`, 7 days for the phone apps. After that both tokens answer `401`.
+- **After a lost answer (2026-12-28):** a phone may repeat the call with the same refresh token, signed with its device key. It gets new tokens as long as the ones it missed were never used.
 - **Auth:** Public.
 - **Request Body:**
   ```json
@@ -226,6 +228,12 @@ All authenticated endpoints employ Attribute-Based Access Control (ABAC) in addi
 - **Query Parameters:** `date` (YYYY-MM-DD, e.g., `2026-10-01`).
 - **Response:** `200 OK`
 
+### `POST /api/v1/doctors/{id}/slots/{slot_id}/hold`
+- **Purpose:** Keeps an open slot for the patient for up to 2 minutes while they confirm. Other patients do not see it in the list meanwhile, and booking it answers them `409`. It opens again by itself. A patient holds one slot at a time; asking again for the same slot does not lengthen the hold. Booking works without a hold.
+- **Auth:** `PATIENT`.
+- **Response:** `200 OK` with `{"status": "HELD" | "BUSY" | "TAKEN", "seconds_left": 118}`. `BUSY`: another patient is confirming it. `TAKEN`: no longer open.
+- `DELETE` on the same path ends the caller's own hold at once.
+
 ### `POST /api/v1/appointments/book`
 - **Purpose:** Atomically reserves a slot and initiates payment authorization. The slot transitions to `LOCKED_IN_PAYMENT`.
 - **Auth:** `PATIENT`.
@@ -283,6 +291,13 @@ All authenticated endpoints employ Attribute-Based Access Control (ABAC) in addi
     }
   }
   ```
+
+- **Slow connections (2026-12-28):** every photo or document upload has 75 seconds to arrive. `408 UPLOAD_TOO_SLOW` and `400 UPLOAD_INTERRUPTED` mean the server never had all of it and did nothing.
+
+### `GET /api/v1/appointments/{id}/conversation`
+- **Purpose:** The consultation chat of this appointment and when it can be used.
+- **Auth:** `PATIENT` or `DOCTOR` of the appointment.
+- **Times (2026-12-28):** `starts_at`, `expires_at` and `server_time` (the server's clock now). Clients count from `server_time`, never from the phone's own clock. `is_locked` is `true` once the chat is closed or its time is over.
 
 ### `GET /api/v1/appointments/{id}/documents/{document_id}`
 - **Purpose:** Returns a short-lived pre-signed download URL for a specific document, enforcing ABAC authorization checks.
@@ -660,6 +675,9 @@ Only an Admin who opens one record gets it back, as `date_of_birth` (null when n
 No new booking, payment or messaging endpoint is introduced. Existing response projections add:
 
 - `GET /appointments/:id`: nullable transaction `payment_status`, under the same authenticated role/ownership context as the appointment.
+- `GET /appointments/:id`: `doctor_in_call`, display only: the doctor's own app last reported being in the call, at most 30 minutes ago and after any End call. The waiting room shows it as "Your doctor has joined"; `doctor_present` stays the signed provider presence that the recovery rules use.
+- A video call both people have left for 3 minutes ends like `POST /consultations/:appointment_id/end-call`: the consultation stays open, so the Doctor can still send the prescription and complete it, and both can rejoin within the joining window. An appointment becomes `IN_CONSULTATION` once both are in the call.
+- `GET /patients/me/appointments`: `chat_has_messages`, true when the consultation's chat holds at least one message. Messages keeps a finished video consultation listed while it is true.
 - `GET /patients/me/appointments`: nullable `chat_expires_at` and `chat_locked`, scoped to the requested authorized self/dependent profile; existing `consultation_fee`, Doctor identity and modality remain authoritative.
 - `GET /doctor/appointments`: nullable `conversation_id`, `chat_expires_at` and `chat_locked`; Patient name and modality are still joined from authorized backend records.
 - `GET /doctor/chats`: `modality` and `appointment_status` for modality-specific entry and read-only rendering.
@@ -723,13 +741,25 @@ Product-owner checklist, checked against the code. "Changed" items were fixed on
 
 `GET /api/v1/admin/notifications?since=` (Admin, `ViewLogs`). Returns `{items, server_time}`; the client passes the previous `server_time` as `since` (absent = last 24 hours; at most 7 days back). Items, newest first, at most 60:
 
-- `kind: "activity"` — other Admins' successful actions (not sign-ins or record views; never your own) plus `DOCTOR_PROFILE_CREATED`, `DATA_RIGHTS_ERASURE_REQUESTED`, `AUTH_ROLE_MISMATCH`, `CONCURRENT_LIVE_PARTICIPATION_DETECTED` and `LATE_PAYMENT_RECONCILIATION_REQUIRED`: `action`, `resource_type`, `result`, `actor_role`, `actor_email` (Admins only).
+- `kind: "activity"` — other Admins' successful actions (not sign-ins or record views; never your own) plus `DOCTOR_PROFILE_CREATED`, `DATA_RIGHTS_ERASURE_REQUESTED`, `AUTH_ROLE_MISMATCH`, `CONCURRENT_LIVE_PARTICIPATION_DETECTED` and `LATE_PAYMENT_RECONCILIATION_REQUIRED`, and (2026-12-28) `ACCOUNT_DELETION_REQUESTED` and `PATIENT_DATA_REQUESTED`: `action`, `resource_type`, `result`, `actor_role`, `actor_email` (Admins only).
 - `kind: "grievance"` — new grievances: `grievance_number` only.
 - `kind: "incident"` — new app incidents: `severity` and `component` only.
+
+`open_data_requests` is the number of patients' account and data requests still without a final answer, however old; the bell lists it until it is 0.
 
 No patient names, complaint text, error messages or stack traces are returned. Admin Web (`components/shell/NotificationCenter.tsx`) polls every 15 s while visible, pops up each new item with a **View** link to its page, and keeps a bell list with an unread count (doctor applications still waiting are always listed first).
 
 The App Errors & Incidents page no longer offers "Simulate failure"; Admin Web has no client for `/admin/system-errors/simulate` or `/admin/logs/simulate`. Those backend routes remain refused in production and are used only by backend tests.
+
+## Account and data requests (2026-12-28)
+
+- `POST /api/v1/patients/me/data-requests` (Patient): `{request_type, details}` with `Idempotency-Key`. Repeating the key returns the first request. Every Admin is notified; the notice never holds the patient's words.
+- `GET /api/v1/patients/me/data-requests` (Patient): own requests with `status` and the Admin's `response`.
+- `GET /api/v1/admin/patient-data-requests?closed=` (Admin): waiting requests, oldest first; `closed=true` gives the answered ones. Adds `patient_id` and `patient_name`. Every reading is audited.
+- `PATCH /api/v1/admin/patient-data-requests/{id}` (Admin): `{status: IN_REVIEW|COMPLETED|DECLINED, response, current_password}`. Final answers cannot be changed (`409`).
+- `POST /api/v1/admin/patients/{id}/data-rights/erase` (Admin): `{reason, current_password}`.
+
+The last two need the Admin's own password every time; the two-minute unlock of `POST /admin/reauth` does not count. A wrong one answers `403`, is audited, and five in 15 minutes pause further checks.
 
 ## Email pictures (2026-12-23)
 

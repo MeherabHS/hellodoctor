@@ -26,6 +26,12 @@ struct Proof {
     binding: String,
 }
 
+/// Longer than any proof can still be accepted: 65 s of validity and the
+/// 75 s an upload may take to arrive.
+const REPLAY_KEPT_SECS: i64 = 180;
+
+/// The apps recognise this wording: they correct their time from the `Date`
+/// of this answer, sign again and send the request once more.
 fn denied() -> AppError {
     metrics::counter!("device_proof_denied_total").increment(1);
     AppError::Unauthorized("Session proof is invalid. Please sign in again.".into())
@@ -38,6 +44,8 @@ pub fn token_binding(token: &str) -> String {
 /// Verify all cryptographic/request claims before reserving a bounded replay key.
 /// `binding` is SHA-256 of access token, refresh token or OTP challenge, encoded
 /// base64url. The JWK thumbprint uses RFC 7638 canonical member ordering.
+/// A proof is as old as it was when the request reached the server: the phone
+/// signs before it sends, and a photo may take longer than the proof is valid.
 pub async fn verify(
     state: &AppState,
     headers: &HeaderMap,
@@ -52,7 +60,7 @@ pub async fn verify(
         uri,
         binding,
         expected_thumbprint,
-        chrono::Utc::now().timestamp(),
+        crate::admission::head_arrived(),
     )?;
     let replay_claim = async {
         let mut conn = state.redis.get().await.map_err(|_| {
@@ -63,7 +71,7 @@ pub async fn verify(
             .arg("1")
             .arg("NX")
             .arg("EX")
-            .arg(120)
+            .arg(REPLAY_KEPT_SECS)
             .query_async(&mut conn)
             .await
             .map_err(|_| {
@@ -200,6 +208,14 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("x-device-proof", token.parse().unwrap());
         headers
+    }
+
+    #[test]
+    fn the_apps_recognise_a_refused_signature() {
+        let AppError::Unauthorized(message) = denied() else {
+            panic!("a refused signature is a 401");
+        };
+        assert!(message.starts_with("Session proof is invalid"));
     }
 
     #[test]

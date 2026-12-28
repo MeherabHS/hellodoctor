@@ -51,8 +51,12 @@ class WaitingRoomPage extends StatefulWidget {
       required this.appointment,
       required this.repo,
       required this.familyProfilesCubit,
-      this.myUserId});
+      this.myUserId,
+      this.joinNow = false});
   final AppointmentSummaryDto appointment;
+
+  /// Straight on to the call: the person was in it and chose to go back.
+  final bool joinNow;
   final BookingRepository repo;
   final FamilyProfilesCubit familyProfilesCubit;
 
@@ -80,6 +84,11 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.joinNow) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _joinCall();
+      });
+    }
     _cubit = WaitingRoomCubit(
       widget.repo,
       appointmentId: widget.appointment.id,
@@ -104,11 +113,15 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
     _chatRepo =
         ChatRepository(widget.repo.api, connectivity: widget.repo.connectivity);
     _grievanceRepo = GrievanceRepository(widget.repo.api);
-    // Matches the 15-second cross-portal refresh cadence already used
-    // elsewhere in this product (`docs/CHECKPOINT.md`'s scheduling
-    // verification entry) rather than inventing a new interval.
+    // Every 15 seconds, like the other screens; every 5 while the room is
+    // open, so "your doctor has joined" shows soon after it happens.
     _screenRefresh = ScreenRefresh(_cubit.poll,
         interval: const Duration(seconds: 15),
+        intervalFor: () => Duration(
+            seconds: _cubit.state.join?.isOpen() == true &&
+                    !_cubit.state.doctorInCall
+                ? 5
+                : 15),
         networkChanges: widget.repo.connectivity?.changes,
         enabled: () => !_cubit.state.terminal);
   }
@@ -216,6 +229,14 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
           child: Column(children: [
             // Product owner's waiting-room design: illustrated banner.
             const ConsultationHeader(art: 'waiting_room_header', wideArt: true),
+            // Outside the list, so it is seen however far that is scrolled.
+            BlocBuilder<WaitingRoomCubit, WaitingRoomState>(
+                buildWhen: (a, b) => a.doctorIsWaiting != b.doctorIsWaiting,
+                builder: (context, state) => state.doctorIsWaiting
+                    ? _DoctorIsWaiting(
+                        doctorName: appointment.doctorDisplayName,
+                        onJoin: _joinCall)
+                    : const SizedBox.shrink()),
             Expanded(
               child: BlocBuilder<WaitingRoomCubit, WaitingRoomState>(
                 builder: (context, state) {
@@ -223,7 +244,9 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
                       child: ListView(
                     padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
                     children: [
-                      if (const ['CONFIRMED', 'WAITING']
+                      if (state.doctorIsWaiting)
+                        const SizedBox.shrink()
+                      else if (const ['CONFIRMED', 'WAITING']
                           .contains(state.status)) ...[
                         Row(children: [
                           const SizedBox(
@@ -349,58 +372,62 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
                             icon: const Icon(Icons.attach_file_rounded),
                             label: Text(l10n.waitingRoomUploadAction)),
                         const SizedBox(height: 14),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                              color: const Color(0xFFF0FDF4),
-                              borderRadius: BorderRadius.circular(
-                                  PatientTokens.cardRadius),
-                              border:
-                                  Border.all(color: const Color(0xFFA7F3D0))),
-                          child: Row(children: [
-                            Container(
-                              width: 10,
-                              height: 10,
-                              decoration: const BoxDecoration(
-                                  color: Color(0xFF10B981),
-                                  shape: BoxShape.circle),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(l10n.waitingRoomVideoCallsYou,
-                                        style: const TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w800,
-                                            color: Color(0xFF065F46))),
-                                    const SizedBox(height: 2),
-                                    Text(l10n.waitingRoomVideoCallsYouDetail,
-                                        style: const TextStyle(
-                                            fontSize: 10,
-                                            color: Color(0xFF047857))),
-                                  ]),
-                            ),
-                          ]),
-                        ),
-                        const SizedBox(height: 14),
-                        if (state.join != null)
-                          _JoinGateNotice(join: state.join!, l10n: l10n),
-                        SizedBox(
-                          width: double.infinity,
-                          child: FilledButton.icon(
-                            onPressed:
-                                joinIsOpen(state.join) ? _joinCall : null,
-                            style: FilledButton.styleFrom(
-                                backgroundColor: PatientTokens.primary,
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 13)),
-                            icon: const Icon(Icons.videocam),
-                            label: Text(l10n.waitingRoomJoinVideoCall),
+                        // Said once: the card above has the button now.
+                        if (!state.doctorIsWaiting) ...[
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                                color: const Color(0xFFF0FDF4),
+                                borderRadius: BorderRadius.circular(
+                                    PatientTokens.cardRadius),
+                                border:
+                                    Border.all(color: const Color(0xFFA7F3D0))),
+                            child: Row(children: [
+                              Container(
+                                width: 10,
+                                height: 10,
+                                decoration: const BoxDecoration(
+                                    color: Color(0xFF10B981),
+                                    shape: BoxShape.circle),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(l10n.waitingRoomVideoCallsYou,
+                                          style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: Color(0xFF065F46))),
+                                      const SizedBox(height: 2),
+                                      Text(l10n.waitingRoomVideoCallsYouDetail,
+                                          style: const TextStyle(
+                                              fontSize: 10,
+                                              color: Color(0xFF047857))),
+                                    ]),
+                              ),
+                            ]),
                           ),
-                        ),
-                        const SizedBox(height: 10),
+                          const SizedBox(height: 14),
+                          if (state.join != null)
+                            _JoinGateNotice(join: state.join!, l10n: l10n),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              onPressed:
+                                  joinIsOpen(state.join) ? _joinCall : null,
+                              style: FilledButton.styleFrom(
+                                  backgroundColor: PatientTokens.primary,
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 13)),
+                              icon: const Icon(Icons.videocam),
+                              label: Text(l10n.waitingRoomJoinVideoCall),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
                         // The follow-up chat comes with every confirmed
                         // video consultation.
                         SizedBox(
@@ -461,6 +488,66 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
         ),
       ),
     );
+  }
+}
+
+/// The doctor is in the call: the one thing to do now, above everything else
+/// (product owner, 2026-12-28).
+class _DoctorIsWaiting extends StatelessWidget {
+  const _DoctorIsWaiting({required this.doctorName, required this.onJoin});
+  final String doctorName;
+  final VoidCallback onJoin;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    return Semantics(
+        container: true,
+        liveRegion: true,
+        child: Container(
+            key: const Key('doctor-is-waiting'),
+            margin: const EdgeInsets.fromLTRB(18, 10, 18, 4),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+                color: PatientTokens.primaryLight,
+                borderRadius: BorderRadius.circular(PatientTokens.cardRadius),
+                border: Border.all(color: PatientTokens.primary, width: 1.5)),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [
+                    const CircleAvatar(
+                        radius: 23,
+                        backgroundColor: PatientTokens.primary,
+                        child: Icon(Icons.videocam_rounded,
+                            size: 26, color: Colors.white)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                          Text(l.waitingDoctorInTitle,
+                              style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: PatientTokens.navy)),
+                          const SizedBox(height: 2),
+                          Text(l.waitingDoctorInBody(doctorName),
+                              style: const TextStyle(
+                                  fontSize: 13.5,
+                                  height: 1.35,
+                                  color: PatientTokens.ink)),
+                        ])),
+                  ]),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                      onPressed: onJoin,
+                      style: FilledButton.styleFrom(
+                          backgroundColor: PatientTokens.primary,
+                          padding: const EdgeInsets.symmetric(vertical: 13)),
+                      icon: const Icon(Icons.videocam),
+                      label: Text(l.waitingRoomJoinVideoCall)),
+                ])));
   }
 }
 

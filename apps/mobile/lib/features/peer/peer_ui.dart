@@ -469,6 +469,12 @@ class PeerStatusPill extends StatelessWidget {
           context.care.redSoft,
           context.care.red
         ),
+      'EXPIRED' => (
+          'Not answered',
+          Icons.hourglass_disabled_rounded,
+          context.care.field,
+          context.care.grey
+        ),
       'DECLINED' => (
           'Declined',
           Icons.close_rounded,

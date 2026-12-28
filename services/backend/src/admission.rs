@@ -43,6 +43,7 @@ use axum::{
 };
 use parking_lot::Mutex;
 use std::{
+    collections::HashMap,
     net::SocketAddr,
     sync::Arc,
     time::{Duration, Instant},
@@ -90,7 +91,7 @@ impl Cost {
 
 /// Classify from the method/path, never User-Agent, caller role, or IP.
 pub fn classify(method: &Method, path: &str) -> Cost {
-    if matches!(path, "/healthz" | "/metrics") {
+    if matches!(path, "/healthz" | "/metrics" | "/api/v1/health/background") {
         return Cost::Health;
     }
     // Provider callbacks (Agora presence) keep their reserved lane, so call
@@ -163,6 +164,8 @@ pub struct Admission {
     lanes: [Arc<Semaphore>; 9],
     lane_tokens: [Mutex<Bucket>; 9],
     last_limiter_report: Mutex<Option<Instant>>,
+    /// Uploads whose body is still on its way ([`receive_upload`]).
+    pub arriving: Arc<ArrivingUploads>,
 }
 
 pub struct Lease {
@@ -332,6 +335,7 @@ impl Admission {
             lanes: limits.map(|n| Arc::new(Semaphore::new(n))),
             lane_tokens: rates.map(|n| Mutex::new(Bucket::new(n))),
             last_limiter_report: Mutex::new(None),
+            arriving: Arc::new(ArrivingUploads::new(ARRIVING_MAX_BYTES)),
         }
     }
     pub fn report_limiter_outage(&self) {
@@ -628,9 +632,183 @@ fn principal(state: &AppState, request: &Request, addr: SocketAddr) -> String {
         )
         .ok()
     }) {
-        Some(claims) => format!("acct:{}", claims.user_id),
+        Some(claims) => format!("{ACCOUNT_PREFIX}{}", claims.user_id),
         None => format!("anon:{}", addr.ip()),
     }
+}
+
+/// Start of a [`principal`] whose access token was valid.
+const ACCOUNT_PREFIX: &str = "acct:";
+
+/// Longest an upload's body may take to arrive. Cloudflare gives up on an
+/// answer after 100 s, and the request itself still has its own 10 s after
+/// this.
+const ARRIVING_LIMIT: Duration = Duration::from_secs(75);
+/// A smaller body arrives in time on any connection that works at all.
+const ARRIVING_MIN_BYTES: usize = 32 * 1024;
+/// All bodies on their way together; the container is capped at 640 MB.
+const ARRIVING_MAX_BYTES: usize = 64 * 1024 * 1024;
+/// Bodies one account can have on their way at once.
+const ARRIVING_PER_ACCOUNT: usize = 2;
+
+/// Bounds what [`receive_upload`] holds in memory, in total and per account.
+pub struct ArrivingUploads {
+    /// One permit per KiB.
+    space: Arc<Semaphore>,
+    accounts: Mutex<HashMap<String, usize>>,
+}
+
+/// An upload's place among [`ArrivingUploads`], given back when dropped.
+pub struct ArrivingPlace {
+    uploads: Arc<ArrivingUploads>,
+    account: String,
+    _space: OwnedSemaphorePermit,
+}
+
+impl Drop for ArrivingPlace {
+    fn drop(&mut self) {
+        let mut accounts = self.uploads.accounts.lock();
+        if let Some(count) = accounts.get_mut(&self.account) {
+            *count -= 1;
+            if *count == 0 {
+                accounts.remove(&self.account);
+            }
+        }
+    }
+}
+
+impl ArrivingUploads {
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            space: Arc::new(Semaphore::new(max_bytes / 1024)),
+            accounts: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// A place for `bytes` from `account`, or `None` when there is no room.
+    pub fn reserve(self: &Arc<Self>, account: String, bytes: usize) -> Option<ArrivingPlace> {
+        let kib = u32::try_from(bytes.div_ceil(1024)).ok()?;
+        let space = self.space.clone().try_acquire_many_owned(kib).ok()?;
+        let mut accounts = self.accounts.lock();
+        let count = accounts.entry(account.clone()).or_insert(0);
+        if *count >= ARRIVING_PER_ACCOUNT {
+            return None;
+        }
+        *count += 1;
+        drop(accounts);
+        Some(ArrivingPlace {
+            uploads: self.clone(),
+            account,
+            _space: space,
+        })
+    }
+}
+
+tokio::task_local! { static HEAD_ARRIVED: i64; }
+
+/// When this request reached the server (Unix seconds): for a body that
+/// [`receive_upload`] waited for, the time before that wait.
+pub fn head_arrived() -> i64 {
+    HEAD_ARRIVED
+        .try_with(|at| *at)
+        .unwrap_or_else(|_| chrono::Utc::now().timestamp())
+}
+
+/// Requests that carry a photo or document.
+fn carries_a_file(method: &Method, path: &str) -> bool {
+    *method == Method::POST && (classify(method, path) == Cost::Upload || path.ends_with("/photo"))
+}
+
+/// Outermost layer (2026-12-28): receives the body of an upload before the
+/// request starts. The 10-second limit on a request, and one of the few
+/// upload places in `Admission`, used to be spent while a phone on a slow
+/// connection was still sending its photo, so the photo could never arrive
+/// and four such phones kept everyone else from uploading. That limit and
+/// those places are unchanged; they now cover the work, not the wait.
+///
+/// Only a signed-in account gets the longer wait, for two bodies at a time
+/// and within a fixed amount of memory. Every other request, and an upload
+/// that finds no room, goes on exactly as before. A body that does not come
+/// is the connection's fault, so it leaves a metric, not an incident.
+pub async fn receive_upload(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if !carries_a_file(request.method(), request.uri().path()) {
+        return next.run(request).await;
+    }
+    let sizes = ARRIVING_MIN_BYTES..=crate::api::router::MAX_REQUEST_BODY_BYTES;
+    let size = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| sizes.contains(n));
+    let Some(size) = size else {
+        return next.run(request).await;
+    };
+    let account = principal(&state, &request, addr);
+    if !account.starts_with(ACCOUNT_PREFIX) {
+        return next.run(request).await;
+    }
+    let Some(_place) = state.admission.arriving.reserve(account, size) else {
+        metrics::counter!("upload_receive_total", "outcome" => "no_room").increment(1);
+        return next.run(request).await;
+    };
+    let arrived_at = head_arrived();
+    let (parts, body) = request.into_parts();
+    match arrive(body, size, ARRIVING_LIMIT).await {
+        Ok(bytes) => {
+            metrics::counter!("upload_receive_total", "outcome" => "received").increment(1);
+            let request = Request::from_parts(parts, bytes.into());
+            HEAD_ARRIVED.scope(arrived_at, next.run(request)).await
+        }
+        Err(why) => not_received(why),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NotReceived {
+    Interrupted,
+    TooSlow,
+}
+
+async fn arrive(
+    body: axum::body::Body,
+    size: usize,
+    limit: Duration,
+) -> Result<axum::body::Bytes, NotReceived> {
+    match tokio::time::timeout(limit, axum::body::to_bytes(body, size)).await {
+        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Err(_)) => Err(NotReceived::Interrupted),
+        Err(_) => Err(NotReceived::TooSlow),
+    }
+}
+
+fn not_received(why: NotReceived) -> Response {
+    let (outcome, status, code, message) = match why {
+        NotReceived::Interrupted => (
+            "interrupted",
+            StatusCode::BAD_REQUEST,
+            "UPLOAD_INTERRUPTED",
+            "The connection broke while this was being sent. Please try again.",
+        ),
+        NotReceived::TooSlow => (
+            "too_slow",
+            StatusCode::REQUEST_TIMEOUT,
+            "UPLOAD_TOO_SLOW",
+            "Your connection is too slow right now, so this was not sent. Please try again.",
+        ),
+    };
+    metrics::counter!("upload_receive_total", "outcome" => outcome).increment(1);
+    let body = Json(serde_json::json!({
+        "success": false, "error": { "code": code, "message": message },
+        "meta": { "timestamp": chrono::Utc::now(), "request_id": crate::api::middleware::request_context::request_id() }
+    }));
+    // Part of the body was never read, so the connection cannot be reused.
+    (status, [(header::CONNECTION, "close")], body).into_response()
 }
 
 pub async fn middleware(
@@ -1086,6 +1264,68 @@ mod tests {
             parts.headers,
             String::from_utf8_lossy(&bytes).into_owned(),
         )
+    }
+
+    #[test]
+    fn only_requests_with_a_file_get_the_longer_wait() {
+        for path in [
+            "/api/v1/appointments/a/prescriptions",
+            "/api/v1/consultations/a/prescription",
+            "/api/v1/chat/a/attachments",
+            "/api/v1/peer-chats/a/attachments",
+            "/api/v1/patients/me/photo",
+        ] {
+            assert!(carries_a_file(&Method::POST, path), "{path}");
+            assert!(!carries_a_file(&Method::GET, path), "{path}");
+        }
+        for path in [
+            "/api/v1/appointments/book",
+            "/api/v1/auth/patient/login",
+            "/api/v1/chat/a/messages",
+        ] {
+            assert!(!carries_a_file(&Method::POST, path), "{path}");
+        }
+    }
+
+    #[test]
+    fn arriving_uploads_are_bounded_per_account_and_in_memory() {
+        let uploads = Arc::new(ArrivingUploads::new(100 * 1024));
+        let reserve = |who: &str, kib: usize| uploads.reserve(who.to_string(), kib * 1024);
+        let first = reserve("a", 10).unwrap();
+        let _second = reserve("a", 10).unwrap();
+        assert!(reserve("a", 10).is_none(), "two at a time");
+        assert!(reserve("b", 81).is_none(), "80 KiB are left");
+        let _other = reserve("b", 80).unwrap();
+        assert!(reserve("c", 1).is_none(), "full");
+        drop(first);
+        assert!(reserve("a", 10).is_some(), "a finished one makes room");
+    }
+
+    #[tokio::test]
+    async fn a_body_that_arrives_slowly_is_complete_and_one_that_stalls_is_refused() {
+        // Three parts, each after `wait`; `None` breaks the connection.
+        fn sent(parts: [Option<&'static [u8]>; 3], wait: u64) -> axum::body::Body {
+            let next = move |i: usize| async move {
+                let part = *parts.get(i)?;
+                tokio::time::sleep(Duration::from_millis(wait)).await;
+                let part = part.ok_or_else(|| std::io::Error::other("connection lost"));
+                Some((part.map(axum::body::Bytes::from_static), i + 1))
+            };
+            axum::body::Body::from_stream(futures_util::stream::unfold(0, next))
+        }
+        let limit = Duration::from_millis(500);
+        let all: [Option<&'static [u8]>; 3] = [Some(b"ab"), Some(b"cd"), Some(b"ef")];
+        let whole = arrive(sent(all, 10), 6, limit).await;
+        assert_eq!(whole.unwrap().as_ref(), b"abcdef");
+
+        let late = arrive(sent(all, 400), 6, limit).await;
+        assert_eq!(late, Err(NotReceived::TooSlow));
+        let lost = arrive(sent([all[0], None, None], 10), 6, limit).await;
+        assert_eq!(lost, Err(NotReceived::Interrupted));
+
+        let answer = not_received(NotReceived::TooSlow);
+        assert_eq!(answer.status(), StatusCode::REQUEST_TIMEOUT);
+        assert_eq!(answer.headers().get(header::CONNECTION).unwrap(), "close");
     }
 
     #[tokio::test]

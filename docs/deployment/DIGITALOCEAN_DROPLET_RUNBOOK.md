@@ -139,6 +139,11 @@ check the key and the domain verification.
 `A` records for `API_HOST`, `ADMIN_HOST` and `DOCTOR_HOST` point to the droplet's IPv4. If
 Cloudflare proxies them, use SSL mode **Full (strict)**. Caddy obtains its own certificates.
 
+**The live droplet differs (checked 2026-12-28).** Visitors arrive through a Cloudflare Tunnel, and Caddy
+runs with `/etc/hellodoctor/Caddyfile.digitalocean`, not the Caddyfile in this repository. That file
+already gives the backend each visitor's own address and refuses anything that did not come through the
+tunnel. Never replace it with the repository's Caddyfile: that one passes on the address that connected.
+
 ## 6. Images
 
 Dispatch **AMD64 GHCR digest publish** (`.github/workflows/amd64-ghcr-publish.yml`) with a SHA that
@@ -185,3 +190,27 @@ This is a fresh install with no earlier host to fall back to. If verification fa
 (`$C down`, which keeps the volumes and `/srv/hellodoctor`), fix the configuration and start
 again. If a cap proves too tight (an OOM-kill in V9/V10), raise that one service's `mem_limit` and
 `memswap_limit` together, and check the totals still leave room for the other workloads.
+
+### Going back to the previous version
+
+For an update that went wrong on a running system. The previous image digests are in the copy of
+`compose.env` made before the update.
+
+1. Note the time, and take a database dump (`../../deploy/single-vm/nightly-dump`), whatever you do next.
+2. Look at the changes the new version made to the database:
+   `SELECT version, description FROM _sqlx_migrations ORDER BY version DESC LIMIT 10;`
+3. **No new line, or every new line starts with "additive":** put the previous digests back into
+   `compose.env`, run `$C up -d`, then V1 to V3 of section 8. Nothing entered since the update is lost.
+4. **Any other new line:** the previous version refuses to start, on purpose. Fix the new version and
+   release again. Restore the dump from before the update only when that cannot wait: everything
+   entered since then is lost.
+
+This works from the first version that has `migration_status::migrate` (2026-12-28). An older image
+refuses every database change it does not know.
+
+**The rule for database changes: add first, remove one release later.** A migration that the previous
+version can live with is named `<version>_additive_<what>.up.sql`. It adds tables, columns that are
+optional or have a default, indexes, wider rules, or functions under a new name. It does not remove or rename
+anything, narrow a rule, add a value the previous version cannot read, or change what a function the
+previous version calls does. What is no longer used goes in the next release, without that name. A
+unit test refuses the obvious mistakes; the rest is for the reviewer.

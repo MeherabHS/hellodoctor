@@ -199,7 +199,7 @@ if [ -n "$BACKUP_OFFSITE_CERT" ]; then
   while IFS= read -r old; do
     [ -n "$old" ] || continue
     base="${old%.dump.enc}"
-    rm -f -- "$old" "$base.globals.sql.enc" "$base.dump.sha256"
+    rm -f -- "$old" "$base.globals.sql.enc" "$base.recovery.tar.xz.enc" "$base.dump.sha256"
     offsite_removed=$((offsite_removed + 1))
   done < <(ls -1t "$BACKUP_OFFSITE_DIR/${PREFIX}"-*.dump.enc 2>/dev/null | tail -n +"$((BACKUP_KEEP + 1))")
   log "off-site copy encrypted ($(du -h "$BACKUP_OFFSITE_DIR/$(basename "$final").enc" | cut -f1)); removed $offsite_removed older"
@@ -220,5 +220,15 @@ size_bytes="$(wc -c < "$final" | tr -d ' ')"
 log "kept $kept dump(s), $(du -sh "$BACKUP_DIR" | cut -f1) in total"
 done_at="$(now_utc)"
 write_status last_success "{\"at\":$(json_str "$done_at"),\"file\":$(json_str "$(basename "$final")"),\"size_bytes\":${size_bytes:-0},\"dumps_kept\":${kept:-0},\"total_bytes\":${total_bytes:-0},\"keep\":$BACKUP_KEEP}"
+
+# Uploaded files, the record of deleted ones and their keys. Last, so that a
+# problem here is reported without holding back the database's own copy.
+if [ -n "$BACKUP_OFFSITE_CERT" ]; then
+  export BACKUP_OFFSITE_CERT BACKUP_OFFSITE_DIR BACKUP_OFFSITE_GROUP
+  recovery_sum="$(/usr/local/bin/hellodoctor-files-offsite.sh "$stamp")" || fail "the uploaded files could not be copied; the database backup is fine"
+  { cat "$final.sha256"; printf '%s\n' "$recovery_sum"; } > "$sums.partial"
+  { chgrp "$BACKUP_OFFSITE_GROUP" "$sums.partial" && chmod 640 "$sums.partial" && mv -f "$sums.partial" "$sums"; } \
+    || fail "could not publish the checksum of the uploaded files' keys"
+fi
 write_status last_run "{\"at\":$(json_str "$done_at"),\"result\":\"ok\",\"message\":\"\"}"
 [ "$BACKUP_TELEGRAM_ON_SUCCESS" = "off" ] || telegram silent "✅ HelloDoctor backup ok: $(basename "$final"), $(du -h "$final" | cut -f1), $kept kept"

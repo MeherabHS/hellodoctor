@@ -2,6 +2,7 @@
 
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 
 import 'dart:async';
@@ -10,6 +11,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../time/server_clock.dart';
 import 'device_proof.dart';
 
 /// Generates a token for the `Idempotency-Key` header (see
@@ -168,6 +170,7 @@ enum ApiText {
   cancelled,
   sessionRenewed,
   needsInternet,
+  uploadNotReceived,
 }
 
 class ApiException implements Exception {
@@ -194,7 +197,27 @@ class ApiException implements Exception {
   /// when the response carried one. Decide behaviour from this, never from
   /// the human `message`.
   final String? code;
+
+  /// The server may have done what was asked although the app was not told:
+  /// no answer came, it failed on its side, or the answer was about the
+  /// session or the pace of requests, not about the request itself.
+  bool get outcomeUnknown =>
+      !uploadNotReceived &&
+      (status == null ||
+          status! >= 500 ||
+          const {401, 408, 429}.contains(status) ||
+          code == 'SESSION_RENEWED');
+
+  /// The connection was too weak for the file: the server never had all of
+  /// it, so nothing was done.
+  bool get uploadNotReceived =>
+      code == 'UPLOAD_TOO_SLOW' || code == 'UPLOAD_INTERRUPTED';
+
   String get userMessage {
+    if (uploadNotReceived) {
+      return _say(ApiText.uploadNotReceived,
+          'Your connection is weak right now, so this was not sent. Please try again.');
+    }
     if (code == 'SESSION_RENEWED') {
       return _say(ApiText.sessionRenewed,
           'Your session was renewed. Please retry this action.');
@@ -338,6 +361,7 @@ class ApiClient {
     FlutterSecureStorage? storage,
     DeviceProofSigner? proofSigner,
     TokenStore? tokenStore,
+    this.keepUnanswered = const Duration(minutes: 5),
   })  : _proofSigner = proofSigner ??
             DeviceProofSigner(enabled: dio == null || kReleaseMode),
         _storage = tokenStore ?? SecureTokenStore(storage),
@@ -381,6 +405,20 @@ class ApiClient {
             handler.next(options);
           } catch (error) {
             handler.reject(DioException(requestOptions: options, error: error));
+          }
+        },
+        onResponse: (response, handler) {
+          _learnTime(response);
+          handler.next(response);
+        },
+        onError: (error, handler) async {
+          _learnTime(error.response);
+          final again = _signAgain(_refreshDio, error);
+          if (again == null) return handler.next(error);
+          try {
+            handler.resolve(await again);
+          } on DioException catch (second) {
+            handler.next(second);
           }
         },
       ),
@@ -465,6 +503,7 @@ class ApiClient {
           handler.next(options);
         },
         onResponse: (response, handler) {
+          _learnTime(response);
           if (_proofSigner.enabled &&
               _isSessionEstablishment(response.requestOptions.path)) {
             final body = response.data;
@@ -483,12 +522,21 @@ class ApiClient {
           handler.next(response);
         },
         onError: (error, handler) async {
+          _learnTime(error.response);
           final options = error.requestOptions;
           if (options.extra['client_incident'] == true) {
             return handler.next(error);
           }
           if (options.extra['session_generation'] != _sessionGeneration) {
             return handler.next(error);
+          }
+          final again = _signAgain(_dio, error);
+          if (again != null) {
+            try {
+              return handler.resolve(await again);
+            } on DioException catch (second) {
+              return handler.next(second);
+            }
           }
           if (error.response?.statusCode != 401 ||
               options.path.startsWith('/auth/')) {
@@ -565,7 +613,43 @@ class ApiClient {
 
   bool _isSessionEstablishment(String path) => path.endsWith('/verify-otp');
 
+  /// Learns the server's time from its answer. A copy kept by a cache, which
+  /// says so with `Age`, carries an old time. A refused signature means the
+  /// time known so far is wrong, so the answer's own time replaces it.
+  void _learnTime(Response<dynamic>? answer) {
+    if (answer == null || answer.headers.value('age') != null) return;
+    ServerClock.observe(
+      answer.headers.value('date'),
+      sentAt: _signatureRefused(answer)
+          ? null
+          : answer.requestOptions.extra['sent_at'] as DateTime?,
+    );
+  }
+
+  bool _signatureRefused(Response<dynamic>? answer) {
+    final body = answer?.data;
+    final error = body is Map ? body['error'] : null;
+    final message = error is Map ? error['message'] : null;
+    return answer?.statusCode == 401 &&
+        '$message'.startsWith('Session proof is invalid');
+  }
+
+  /// Sends a request once more when the server refused nothing but its
+  /// signature (`device_proof.rs`). The usual reason is a phone set to the
+  /// wrong time, and the refusal has just corrected [ServerClock]. The server
+  /// did nothing with the first one. Null when that was not the reason.
+  Future<Response<dynamic>>? _signAgain(Dio dio, DioException refused) {
+    final options = refused.requestOptions;
+    if (!_signatureRefused(refused.response) ||
+        options.extra['signed_again'] == true) {
+      return null;
+    }
+    options.extra['signed_again'] = true;
+    return dio.fetch<dynamic>(options);
+  }
+
   Future<void> _attachDeviceProof(RequestOptions options) async {
+    options.extra['sent_at'] = DateTime.now();
     if (!_proofSigner.enabled) return;
     String? binding;
     final body = options.data;
@@ -682,12 +766,25 @@ class ApiClient {
     if (renewal == null) return;
     final ends = tokenClaims(await read('access_token'))?['exp'];
     if (ends is num &&
-        ends * 1000 > DateTime.now().millisecondsSinceEpoch + 30000) {
+        ends * 1000 > ServerClock.now().millisecondsSinceEpoch + 30000) {
       return;
     }
     try {
       await renewal.timeout(const Duration(seconds: 8));
     } catch (_) {/* the request finds out for itself */}
+  }
+
+  /// Renews the session if its access token has run out or soon will. For
+  /// the return to the app: the server checks every request anyway, so a
+  /// session ended elsewhere shows at the next one, and each renewal that is
+  /// not needed is one more reply a weak network can lose.
+  Future<void> renewIfDue() async {
+    final ends = tokenClaims(await read('access_token'))?['exp'];
+    if (ends is num &&
+        ends * 1000 > ServerClock.now().millisecondsSinceEpoch + 120000) {
+      return;
+    }
+    return refreshSession();
   }
 
   Future<void> refreshSession() async {
@@ -731,8 +828,10 @@ class ApiClient {
         if (_sessionGeneration != generation) {
           throw const ApiException(401, 'The account session changed.');
         }
-        await _storage.write('access_token', data['access_token'] as String);
+        // The one the server will ask for next goes first: if the app is
+        // closed between the two, the old access token still finds its way.
         await _storage.write('refresh_token', data['refresh_token'] as String);
+        await _storage.write('access_token', data['access_token'] as String);
       });
     } on DioException catch (e) {
       final body = e.response?.data;
@@ -786,18 +885,55 @@ class ApiClient {
     return work;
   }
 
-  /// [idempotent]: attaches a fresh `Idempotency-Key` header for this one
-  /// logical call. Generated once per `post`/`put` invocation (not per raw
-  /// HTTP attempt), so two separate user-initiated calls (e.g. two taps that
-  /// slipped past a busy-guard) correctly get two different keys — only the
-  /// *same* call's own internal 401-refresh-then-retry in the interceptor
-  /// above reuses the same `Options`/headers, which is the one case where
-  /// replaying the original response (rather than re-executing a
-  /// non-idempotent mutation) is actually wanted. Pass this for genuinely
-  /// consequential, not-already-structurally-safe mutations (appointment
+  /// `Idempotency-Key`s of sends the server has not clearly answered, by what
+  /// was sent (a hash, never the content). Memory only.
+  final _unansweredKeys = <String, ({String key, DateTime at})>{};
+
+  /// How long the same content still counts as a retry. After that it is
+  /// meant as a new send: a second "Yes" in a chat must not be swallowed.
+  final Duration keepUnanswered;
+
+  /// What was asked for has been taken back: asking again is a new request.
+  void forgetUnansweredSends() => _unansweredKeys.clear();
+
+  /// What makes two sends the same send. Photos count by their length, hash
+  /// code and ends: hashing megabytes would stall the screen, and the server
+  /// itself refuses a key that comes back with different content.
+  static String _sameSend(String path, Object? data) {
+    Object? brief(Object? value) => switch (value) {
+          final Map<dynamic, dynamic> map => {
+              for (final entry in map.entries)
+                '${entry.key}': brief(entry.value)
+            },
+          final List<dynamic> list => [for (final item in list) brief(item)],
+          final String text when text.length > 4096 => [
+              text.length,
+              text.hashCode,
+              text.substring(0, 64),
+              text.substring(text.length - 64),
+            ],
+          _ => value,
+        };
+    return sha256
+        .convert(utf8.encode(jsonEncode([path, brief(data)])))
+        .toString();
+  }
+
+  /// [idempotent]: attaches an `Idempotency-Key`, so the server does this
+  /// once however often it arrives. When the outcome is unknown
+  /// ([ApiException.outcomeUnknown]) the key is kept, and sending the same
+  /// thing again gets the first result instead of a duplicate or a false
+  /// "already taken". After a clear answer the next send, even of the same
+  /// content, is a new one. Pass it for consequential mutations (appointment
   /// booking, prescription upload, chat send, grievance submission); skip it
   /// for naturally idempotent "set to this value" calls (profile update) and
   /// reads.
+  /// How long an upload may take each way. Every other request keeps the
+  /// shorter limits below, so a dead connection still shows quickly. The
+  /// server waits 75 seconds for an upload to arrive
+  /// (`admission::receive_upload`) and answers within 10 more.
+  static const uploadTimeout = Duration(seconds: 90);
+
   Future<Response<dynamic>> post(
     String path, {
     Object? data,
@@ -805,18 +941,39 @@ class ApiClient {
     bool idempotent = false,
     String? idempotencyKey,
     CancelToken? cancelToken,
-  }) =>
-      _request(
+    bool upload = false,
+  }) async {
+    final send =
+        idempotent && idempotencyKey == null ? _sameSend(path, data) : null;
+    final oldest = DateTime.now().subtract(keepUnanswered);
+    _unansweredKeys.removeWhere((_, kept) => !kept.at.isAfter(oldest));
+    final key = send == null
+        ? idempotencyKey
+        : (_unansweredKeys[send] ??=
+                (key: _generateIdempotencyKey(), at: DateTime.now()))
+            .key;
+    try {
+      final response = await _request(
         (options) => _dio.post(
           path,
           data: data,
           onSendProgress: onSendProgress,
-          options: options,
+          options: upload
+              ? options.copyWith(
+                  sendTimeout: uploadTimeout, receiveTimeout: uploadTimeout)
+              : options,
           cancelToken: cancelToken,
         ),
-        idempotencyKey:
-            idempotencyKey ?? (idempotent ? _generateIdempotencyKey() : null),
+        idempotencyKey: key,
       );
+      _unansweredKeys.remove(send);
+      return response;
+    } on ApiException catch (error) {
+      if (!error.outcomeUnknown) _unansweredKeys.remove(send);
+      rethrow;
+    }
+  }
+
   Future<Response<dynamic>> put(
     String path, {
     Object? data,

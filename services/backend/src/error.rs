@@ -278,6 +278,19 @@ fn schedule_conflict(e: &sqlx::Error) -> Option<AppError> {
     }
 }
 
+fn has_code(e: &sqlx::Error, codes: &[&str]) -> bool {
+    e.as_database_error()
+        .and_then(|db| db.code())
+        .is_some_and(|code| codes.contains(&&*code))
+}
+
+/// PostgreSQL gave up on a lock: it broke a deadlock (40P01) or the wait
+/// passed `lock_timeout` (55P03, see `repository::with_lock_timeout`). That
+/// transaction was rolled back whole, so the request can be sent again.
+fn is_lock_conflict(e: &sqlx::Error) -> bool {
+    has_code(e, &["40P01", "55P03"])
+}
+
 impl From<sqlx::Error> for AppError {
     #[track_caller]
     fn from(e: sqlx::Error) -> Self {
@@ -348,6 +361,12 @@ impl AppError {
         }
     }
 
+    /// PostgreSQL rolled this transaction back to break a deadlock. Running
+    /// the same transaction again is safe.
+    pub fn is_deadlock(&self) -> bool {
+        matches!(self, AppError::Database(e) if has_code(e, &["40P01"]))
+    }
+
     /// The incident policy for this error, decided from its type alone (see
     /// [`IncidentDisposition`]). Generic `Unauthorized`/`Forbidden` stay
     /// security-visible and `NotFound` stays unclassified, because the same
@@ -367,6 +386,7 @@ impl AppError {
             AppError::Unauthorized(_) | AppError::Forbidden(_) => IncidentDisposition::Security,
             AppError::NotFound(_) => IncidentDisposition::Unclassified,
             AppError::CapacityLimitReached(_) => IncidentDisposition::Degradation,
+            AppError::Database(e) if is_lock_conflict(e) => IncidentDisposition::Degradation,
             AppError::Internal(_)
             | AppError::Database(_)
             | AppError::ServiceUnavailable(_)
@@ -584,6 +604,20 @@ impl IntoResponse for AppError {
                     "An unexpected error occurred.".into(),
                 )
             }
+            // Busy, not broken: the client may simply try again.
+            AppError::Database(e) if is_lock_conflict(e) => {
+                let location = take_last_error_location().unwrap_or_default();
+                tracing::warn!(
+                    %location,
+                    "Database lock conflict: {}",
+                    crate::system_error::redact(&e.to_string())
+                );
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "SERVICE_UNAVAILABLE",
+                    "The service is busy. Please try again.".into(),
+                )
+            }
             AppError::Database(e) => {
                 tracing::error!(
                     "Database error: {}",
@@ -623,13 +657,13 @@ impl IntoResponse for AppError {
             },
         };
 
-        let already_reported = matches!(
-            self,
+        let already_reported = match &self {
+            AppError::Database(e) => !is_lock_conflict(e),
             AppError::Internal(_)
-                | AppError::Database(_)
-                | AppError::ServiceUnavailable(_)
-                | AppError::RateLimitServiceUnavailable(_)
-        );
+            | AppError::ServiceUnavailable(_)
+            | AppError::RateLimitServiceUnavailable(_) => true,
+            _ => false,
+        };
         let info = ErrorResponseInfo {
             code,
             message: body.error.message.clone(),

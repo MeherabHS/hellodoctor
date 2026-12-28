@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'app.dart';
+import 'core/device/picture_memory.dart';
 import 'core/device/frost_guard.dart';
 import 'core/device/light_mode.dart';
 import 'core/widgets/startup_error_page.dart';
@@ -20,7 +21,8 @@ void main() {
   runZonedGuarded(() {
     WidgetsFlutterBinding.ensureInitialized();
     ClientErrorBoundaries.install();
-    unawaited(LightMode.detect());
+    unawaited(LightMode.detect()
+        .then((_) => PictureMemory.limit(weak: LightMode.on)));
     unawaited(FrostGuard.load());
     ErrorWidget.builder =
         (details) => appErrorWidget(details, started: appFirstFrameShown);

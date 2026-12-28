@@ -65,6 +65,7 @@ object DeviceProof {
                 val method = call.argument<String>("method")
                 val path = call.argument<String>("path")
                 val binding = call.argument<String>("binding")
+                val signedAt = call.argument<Number>("iat")?.toLong() ?: (System.currentTimeMillis() / 1000)
                 if (method == null || path == null || binding == null || !path.startsWith("/")) {
                     result.error("PROOF_INVALID", "Session proof unavailable", null)
                     return@setMethodCallHandler
@@ -78,7 +79,7 @@ object DeviceProof {
                             .put("y", b64(coordinate(publicKey.w.affineY)))
                         val header = JSONObject().put("alg", "ES256").put("typ", "hd-device+jwt").put("jwk", jwk)
                         val body = JSONObject().put("htm", method).put("htu", path)
-                            .put("iat", System.currentTimeMillis() / 1000).put("jti", UUID.randomUUID().toString())
+                            .put("iat", signedAt).put("jti", UUID.randomUUID().toString())
                             .put("binding", b64(MessageDigest.getInstance("SHA-256").digest(binding.toByteArray(Charsets.UTF_8))))
                         val unsigned = b64(header.toString().toByteArray(Charsets.UTF_8)) + "." +
                             b64(body.toString().toByteArray(Charsets.UTF_8))

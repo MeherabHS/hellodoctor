@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../core/device/picture_memory.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../l10n/app_localizations.dart';
 import 'profile_cubit.dart';
@@ -187,7 +188,9 @@ class _ProfilePhotoAvatarState extends State<ProfilePhotoAvatar> {
                     radius: widget.radius,
                     backgroundColor: PatientTokens.primaryLight,
                     backgroundImage: state.photoBytes != null
-                        ? MemoryImage(state.photoBytes!)
+                        ? SmallPhoto(state.photoBytes!,
+                            size: widget.radius * 2,
+                            density: MediaQuery.devicePixelRatioOf(context))
                         : null,
                     child: state.photoBytes != null
                         ? null

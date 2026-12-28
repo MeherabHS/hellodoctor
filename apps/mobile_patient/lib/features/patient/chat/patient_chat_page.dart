@@ -108,6 +108,9 @@ class _PatientChatPageState extends State<PatientChatPage> {
   Timer? _expiryTimer;
   late final LiveChatHook _live;
 
+  /// The server's latest word on this chat: when it closes, or that it has.
+  late ChatConversationDto _conversation = widget.conversation;
+
   @override
   void initState() {
     super.initState();
@@ -115,7 +118,10 @@ class _PatientChatPageState extends State<PatientChatPage> {
       if (mounted) setState(() {});
     });
     _cubit = ChatCubit(widget.repo,
-        conversationId: widget.conversation.id, myUserId: widget.myUserId)
+        conversationId: widget.conversation.id,
+        myUserId: widget.myUserId,
+        appointmentId: widget.conversation.appointmentId,
+        onConversation: _heard)
       ..onRefreshOutcome = _refreshObserved
       ..load();
     unawaited(_ack('CHAT_OPENED'));
@@ -145,15 +151,33 @@ class _PatientChatPageState extends State<PatientChatPage> {
         // 30 s throughout while live nudges arrive.
         intervalFor: () => _live.pollEvery(_cubit.pollInterval(DateTime.now())),
         networkChanges: widget.repo.connectivity?.changes,
-        enabled: () =>
-            !widget.conversation.isExpired && !_cubit.state.serverLocked);
-    final untilExpiry =
-        widget.conversation.expiresAt.difference(DateTime.now().toUtc());
-    if (!untilExpiry.isNegative) {
-      _expiryTimer = Timer(untilExpiry + const Duration(seconds: 1), () {
-        if (mounted) setState(() {});
-      });
-    }
+        enabled: () => !_conversation.isExpired && !_cubit.state.serverLocked);
+    _planExpiry();
+  }
+
+  void _planExpiry() {
+    _expiryTimer?.cancel();
+    final left = _conversation.timeLeft;
+    if (left.isNegative) return;
+    _expiryTimer = Timer(left + const Duration(seconds: 1), () {
+      if (mounted) setState(() {});
+    });
+  }
+
+  void _heard(ChatConversationDto conversation) {
+    if (!mounted) return;
+    setState(() => _conversation = conversation);
+    _planExpiry();
+  }
+
+  /// The chat opens with the copy kept on the phone; the server's answer
+  /// replaces it.
+  @override
+  void didUpdateWidget(PatientChatPage old) {
+    super.didUpdateWidget(old);
+    if (identical(old.conversation, widget.conversation)) return;
+    _conversation = widget.conversation;
+    _planExpiry();
   }
 
   void _refreshObserved(bool succeeded) {
@@ -221,7 +245,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
     // While a message is still sending, a second Send (the keyboard's key)
     // waits; the text stays in the box (bug audit F2: it was cleared unsent).
     if (text.trim().isEmpty ||
-        widget.conversation.isExpired ||
+        _conversation.isExpired ||
         _cubit.state.sending) {
       return;
     }
@@ -244,7 +268,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
   /// into the consultation. The picker's own copy is deleted once read.
   Future<void> _attach() async {
     final l10n = AppLocalizations.of(context);
-    if (widget.conversation.isExpired || _cubit.state.uploadingImage) return;
+    if (_conversation.isExpired || _cubit.state.uploadingImage) return;
     final source = await showModalBottomSheet<ImageSource>(
         context: context,
         builder: (sheet) => SafeArea(
@@ -340,7 +364,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
 
   @override
   Widget build(BuildContext context) {
-    final locked = widget.conversation.isExpired || _cubit.state.serverLocked;
+    final locked = _conversation.isExpired || _cubit.state.serverLocked;
     final l10n = AppLocalizations.of(context);
     final lock = locked ? null : widget.lock;
     return BlocProvider.value(
@@ -351,7 +375,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
           child: Column(children: [
             _ChatTopBar(
                 name: widget.doctorDisplayName,
-                expiresAt: widget.conversation.expiresAt,
+                expiresAt: _conversation.expiresAt,
                 appointmentId: widget.conversation.appointmentId,
                 closed: locked,
                 booked: lock != null,
@@ -359,7 +383,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
                 grievanceRepo: GrievanceRepository(widget.repo.api)),
             if (lock == null)
               _ExpiryBar(
-                  expiresAt: widget.conversation.expiresAt,
+                  expiresAt: _conversation.expiresAt,
                   closed: locked,
                   doctorName: widget.doctorDisplayName),
             if (widget.onSummary != null)
@@ -758,7 +782,9 @@ class _ExpiryBar extends StatelessWidget {
     // A chat consultation closes when its booked time ends; a video
     // consultation keeps a 24-hour follow-up chat (2026-11-20).
     final label = closed
-        ? l10n.chatTimeOver
+        ? expiresAt.isBefore(DateTime.now())
+            ? l10n.chatClosedAt(consultationChatTime(l10n, expiresAt))
+            : l10n.chatTimeOver
         : l10n.chatActiveUntil(patientDoctorName(doctorName),
             consultationChatTime(l10n, expiresAt));
     return Container(

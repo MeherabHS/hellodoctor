@@ -33,6 +33,12 @@ class DoctorSlotDto {
       );
 }
 
+/// The answer to tapping a time: kept for this patient ([held]), being
+/// confirmed by someone else ([busy]) or no longer open ([taken]).
+enum SlotHoldStatus { held, busy, taken }
+
+typedef SlotHold = ({SlotHoldStatus status, Duration left});
+
 /// Result of `POST /appointments/book`
 /// (`appointment_handlers.rs::book_appointment`'s JSON body). Bookings are
 /// free and `CONFIRMED` at once.
@@ -70,7 +76,12 @@ class AppointmentDetailDto {
     this.serverTime,
     this.lapsed = false,
     this.join,
+    this.doctorInCall = false,
   });
+
+  /// The doctor is in the call right now, as their own app last reported.
+  /// Only shown: joining stays the server's decision.
+  final bool doctorInCall;
 
   /// Whether the call can be joined now, which comes with the appointment;
   /// null from a server that does not send it.
@@ -96,6 +107,7 @@ class AppointmentDetailDto {
         completedAt: j['completed_at']?.toString(),
         lapsed: j['lapsed'] == true,
         join: JoinEligibility.tryParse(j['join']),
+        doctorInCall: j['doctor_in_call'] == true,
       );
 }
 

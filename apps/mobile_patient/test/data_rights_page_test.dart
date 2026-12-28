@@ -28,10 +28,14 @@ void main() {
   late List<Map<String, dynamic>> stored;
   late List<Map<String, dynamic>> posted;
   late List<String> opened;
+  late List<Object?> keys;
 
   Future<void> open(WidgetTester tester,
-      {String type = 'ACCESS', Locale? locale}) async {
-    stored = [];
+      {String type = 'ACCESS',
+      Locale? locale,
+      List<Map<String, dynamic>> earlier = const []}) async {
+    stored = [...earlier];
+    keys = [];
     posted = [];
     opened = [];
     tester.view.physicalSize = const Size(412, 1600);
@@ -47,6 +51,7 @@ void main() {
           if (r.method == 'POST') {
             final body = Map<String, dynamic>.from(r.data as Map);
             posted.add(body);
+            keys.add(r.headers['Idempotency-Key']);
             stored.add({...body, 'status': 'SUBMITTED'});
           }
           h.resolve(
@@ -185,5 +190,33 @@ void main() {
     expect(posted, [
       {'request_type': 'WITHDRAWAL', 'details': 'I am moving.'},
     ]);
+  });
+
+  // Admins answer these requests now (product owner, 2026-12-28).
+  testWidgets('the answer is shown, and a request is sent with its own key',
+      (tester) async {
+    await open(tester, earlier: [
+      {
+        'request_type': 'ACCESS',
+        'details': 'Send me my records.',
+        'status': 'COMPLETED',
+        'response': 'We sent them to your email.',
+      },
+      {
+        'request_type': 'CORRECTION',
+        'details': 'My name is wrong.',
+        'status': 'SUBMITTED',
+        'response': null,
+      },
+    ]);
+    expect(
+        find.text('Our answer: We sent them to your email.'), findsOneWidget);
+    expect(find.textContaining('Our answer:'), findsOneWidget);
+
+    await tester.enterText(
+        find.byKey(const ValueKey('data-request-details')), 'One more.');
+    await tester.tap(find.byKey(const ValueKey('data-request-submit')));
+    await tester.pumpAndSettle();
+    expect(keys, [isNotEmpty]);
   });
 }

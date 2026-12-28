@@ -52,7 +52,11 @@ const UNAUDITED_READS: &[&str] = &[
 
 /// Admin lists with clinical context, audited like a record read (bug audit
 /// backend 1: the compliance alerts were read without a trace).
-const AUDITED_LIST_READS: &[&str] = &["/admin/compliance/alerts"];
+const AUDITED_LIST_READS: &[&str] = &[
+    "/admin/compliance/alerts",
+    // What patients wrote when they asked for something about their data.
+    "/admin/patient-data-requests",
+];
 
 /// The resource an Admin route acts on, from its first path segment.
 pub fn resource_type_for(route: &str) -> &'static str {
@@ -180,6 +184,7 @@ mod tests {
             action_for(&Method::GET, "/admin/compliance/alerts"),
             "COMPLIANCE_ALERTS_VIEWED"
         );
+        assert!(needs_audit(&Method::GET, "/admin/patient-data-requests"));
         assert!(!needs_audit(&Method::GET, "/admin/patients"));
         assert!(!needs_audit(&Method::GET, "/admin/notifications"));
         assert!(!needs_audit(&Method::GET, "/admin/activity"));

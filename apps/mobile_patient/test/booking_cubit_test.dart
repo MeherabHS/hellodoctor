@@ -39,6 +39,20 @@ class FakeBookingRepository extends BookingRepository {
   Map<String, dynamic>? lastBookArgs;
   int uploadCallCount = 0;
   int? uploadResult;
+
+  /// Answers to holding a time, by slot; null as from a server without holds.
+  final holds = <String, SlotHold?>{};
+  final asked = <String>[], released = <String>[];
+
+  @override
+  Future<SlotHold?> holdSlot(String doctorId, String slotId) async {
+    asked.add(slotId);
+    return holds[slotId];
+  }
+
+  @override
+  Future<void> releaseSlot(String doctorId, String slotId) async =>
+      released.add(slotId);
   Object? uploadError;
 
   @override
@@ -68,7 +82,8 @@ class FakeBookingRepository extends BookingRepository {
 
   @override
   Future<int> uploadIntake(
-      String appointmentId, List<Map<String, String>> files) async {
+      String appointmentId, List<Map<String, String>> files,
+      {void Function(int sent, int total)? onSendProgress}) async {
     uploadCallCount++;
     if (uploadError != null) throw uploadError!;
     return uploadResult ?? files.length;
@@ -117,6 +132,36 @@ void main() {
       await cubit.loadSlots();
       expect(cubit.state.slotsError, isNotNull);
       expect(cubit.state.slots, isEmpty);
+    });
+  });
+
+  group('a booking whose answer was lost', () {
+    Future<void> bookFirstSlot(ApiException error) async {
+      repo.slotsResult = [
+        DoctorSlotDto.fromJson(_slotJsonDay1Morning),
+        DoctorSlotDto.fromJson(_slotJsonDay1Afternoon),
+      ];
+      await cubit.loadSlots();
+      cubit.selectSlot('slot-1');
+      repo.bookError = error;
+      expect(await cubit.submit(), isFalse);
+      // The server no longer lists the time: it may be this patient's own.
+      repo.slotsResult = [DoctorSlotDto.fromJson(_slotJsonDay1Afternoon)];
+      await cubit.loadSlots(quiet: true);
+    }
+
+    test('keeps the time chosen, so trying again finds out', () async {
+      await bookFirstSlot(
+          const ApiException(null, 'Timed out.', clientKind: 'TIMEOUT'));
+      expect(cubit.state.slots.map((s) => s.id), ['slot-1', 'slot-2']);
+      expect(cubit.state.selectedSlotId, 'slot-1');
+      expect(cubit.state.canProceed, isTrue);
+    });
+
+    test('lets the time go once the server says it is taken', () async {
+      await bookFirstSlot(const ApiException(409, 'Taken.'));
+      expect(cubit.state.slots.map((s) => s.id), ['slot-2']);
+      expect(cubit.state.selectedSlotId, isNull);
     });
   });
 
@@ -245,6 +290,191 @@ void main() {
     expect(booking.state.selectedSlotId, 'slot-1');
     expect(slow.lastBookArgs?['slotId'], 'slot-1');
   });
+
+  group('a chosen time is kept while they confirm', () {
+    const kept = (status: SlotHoldStatus.held, left: Duration(minutes: 2));
+    const busy = (status: SlotHoldStatus.busy, left: Duration(seconds: 50));
+    const taken = (status: SlotHoldStatus.taken, left: Duration.zero);
+    final all = [
+      DoctorSlotDto.fromJson(_slotJsonDay1Morning),
+      DoctorSlotDto.fromJson(_slotJsonDay1Afternoon),
+      DoctorSlotDto.fromJson(_slotJsonDay2),
+    ];
+    Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+    Future<BookingCubit> opened(FakeBookingRepository repo) async {
+      repo.slotsResult = all;
+      final cubit = BookingCubit(repo, doctorId: 'doc-1', modality: 'VIDEO');
+      addTearDown(cubit.close);
+      await cubit.loadSlots();
+      return cubit;
+    }
+
+    test('tapping keeps it; tapping it again does not ask again', () async {
+      final repo = FakeBookingRepository()..holds['slot-1'] = kept;
+      final cubit = await opened(repo);
+      cubit.selectSlot('slot-1');
+      expect(cubit.state.canProceed, isTrue, reason: 'no waiting');
+      await settle();
+      final left = cubit.state.holdUntil!.difference(DateTime.now());
+      expect(left.inSeconds, inInclusiveRange(115, 120));
+      cubit.selectSlot('slot-1');
+      await settle();
+      expect(repo.asked, ['slot-1']);
+      // The page brings its times up to date; the countdown goes on.
+      final until = cubit.state.holdUntil;
+      await cubit.loadSlots(quiet: true);
+      expect(cubit.state.holdUntil, until);
+    });
+
+    test('someone else is confirming it, or it is gone: say so', () async {
+      final repo = FakeBookingRepository()
+        ..holds['slot-1'] = busy
+        ..holds['slot-2'] = taken;
+      final cubit = await opened(repo);
+      cubit.selectSlot('slot-1');
+      await settle();
+      expect(cubit.state.selectedSlotId, isNull);
+      expect(cubit.state.slotNote, SlotNote.busy);
+      cubit.selectSlot('slot-2');
+      expect(cubit.state.slotNote, isNull);
+      await settle();
+      expect(cubit.state.slotNote, SlotNote.taken);
+      // Tried again a minute later.
+      repo.holds['slot-1'] = kept;
+      cubit.selectSlot('slot-1');
+      await settle();
+      expect(cubit.state.holdUntil, isNotNull);
+      expect(cubit.state.slotNote, isNull);
+    });
+
+    test('when the time is over it is given up and can be tapped again',
+        () async {
+      final repo = FakeBookingRepository()
+        ..holds['slot-1'] = (
+          status: SlotHoldStatus.held,
+          left: const Duration(milliseconds: 30)
+        );
+      final cubit = await opened(repo);
+      cubit.selectSlot('slot-1');
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(cubit.state.selectedSlotId, isNull);
+      expect(cubit.state.holdUntil, isNull);
+      expect(cubit.state.slotNote, SlotNote.over);
+      cubit.selectSlot('slot-1');
+      expect(cubit.state.slotNote, isNull);
+      expect(repo.asked, ['slot-1', 'slot-1']);
+    });
+
+    test('the time running out does not disturb a booking being confirmed',
+        () async {
+      final repo = _SlowBookingRepository()
+        ..holds['slot-1'] = (
+          status: SlotHoldStatus.held,
+          left: const Duration(milliseconds: 30)
+        )
+        ..bookResult = const BookingResultDto(
+            appointmentId: 'a', appointmentNumber: 'n', status: 'CONFIRMED');
+      final cubit = await opened(repo);
+      cubit.selectSlot('slot-1');
+      await settle();
+      final confirming = cubit.submit();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(cubit.state.selectedSlotId, 'slot-1');
+      expect(cubit.state.slotNote, isNull);
+      repo.release.complete();
+      expect(await confirming, isTrue);
+    });
+
+    test('a server that cannot keep times changes nothing', () async {
+      final repo = FakeBookingRepository()
+        ..bookResult = const BookingResultDto(
+            appointmentId: 'a', appointmentNumber: 'n', status: 'CONFIRMED');
+      final cubit = await opened(repo);
+      cubit.selectSlot('slot-1');
+      await settle();
+      expect(cubit.state.selectedSlotId, 'slot-1');
+      expect(cubit.state.holdUntil, isNull);
+      expect(await cubit.submit(), isTrue);
+    });
+
+    test('quick taps end with the last time kept, asked one by one', () async {
+      final repo = _SlowHoldRepository();
+      final cubit = await opened(repo);
+      cubit.selectSlot('slot-1');
+      cubit.selectSlot('slot-2');
+      expect(repo.asked, ['slot-1']);
+      repo.answers['slot-1']!.complete(kept);
+      await settle();
+      expect(cubit.state.holdUntil, isNull);
+      expect(repo.asked, ['slot-1', 'slot-2']);
+      repo.answers['slot-2']!.complete(kept);
+      await settle();
+      expect(cubit.state.selectedSlotId, 'slot-2');
+      expect(cubit.state.holdUntil, isNotNull);
+      expect(repo.released, ['slot-1']);
+    });
+
+    test('leaving or changing the day gives it back; booking does not',
+        () async {
+      final left = FakeBookingRepository()..holds['slot-1'] = kept;
+      final first = await opened(left);
+      first.selectSlot('slot-1');
+      await settle();
+      await first.close();
+      expect(left.released, ['slot-1']);
+
+      final other = FakeBookingRepository()..holds['slot-1'] = kept;
+      final second = await opened(other);
+      second.selectSlot('slot-1');
+      await settle();
+      second.selectDate(second.state.availableDates.last);
+      expect(other.released, ['slot-1']);
+      expect(second.state.holdUntil, isNull);
+
+      // Left before the answer came.
+      final slow = _SlowHoldRepository();
+      final third = await opened(slow);
+      third.selectSlot('slot-1');
+      await third.close();
+      expect(slow.released, isEmpty);
+      slow.answers['slot-1']!.complete(kept);
+      await settle();
+      expect(slow.released, ['slot-1']);
+
+      final booked = FakeBookingRepository()
+        ..holds['slot-1'] = kept
+        ..bookResult = const BookingResultDto(
+            appointmentId: 'a', appointmentNumber: 'n', status: 'CONFIRMED');
+      final fourth = await opened(booked);
+      fourth.selectSlot('slot-1');
+      await settle();
+      await fourth.submit();
+      await fourth.close();
+      expect(booked.released, isEmpty);
+    });
+
+    test('a chosen time that leaves the list is explained', () async {
+      final repo = FakeBookingRepository()..holds['slot-1'] = kept;
+      final cubit = await opened(repo);
+      cubit.selectSlot('slot-1');
+      await settle();
+      repo.slotsResult = all.sublist(1);
+      await cubit.loadSlots(quiet: true);
+      expect(cubit.state.selectedSlotId, isNull);
+      expect(cubit.state.holdUntil, isNull);
+      expect(cubit.state.slotNote, SlotNote.taken);
+    });
+  });
+}
+
+class _SlowHoldRepository extends FakeBookingRepository {
+  final answers = <String, Completer<SlotHold?>>{};
+  @override
+  Future<SlotHold?> holdSlot(String doctorId, String slotId) {
+    asked.add(slotId);
+    return (answers[slotId] = Completer()).future;
+  }
 }
 
 class _SlowBookingRepository extends FakeBookingRepository {

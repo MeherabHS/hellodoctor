@@ -640,6 +640,6 @@ async fn test_reservation_logic_does_not_affect_financial_or_interruption_state(
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(session_status, "PREMATURE_TERMINATION");
+    assert_eq!(session_status, "ACTIVE");
     assert_eq!(appointment_status, "IN_CONSULTATION");
 }

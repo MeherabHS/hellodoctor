@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../../../core/device/picture_memory.dart';
 import '../../../core/cache/saved_photos.dart';
 import '../../../core/theme/tokens.dart';
 import 'directory_models.dart';
@@ -112,7 +113,11 @@ class _DoctorPhotoAvatarState extends State<DoctorPhotoAvatar> {
   Widget build(BuildContext context) => CircleAvatar(
         radius: widget.radius,
         backgroundColor: PatientTokens.surfaceSubtle,
-        backgroundImage: _bytes != null ? MemoryImage(_bytes!) : null,
+        backgroundImage: _bytes != null
+            ? SmallPhoto(_bytes!,
+                size: widget.radius * 2,
+                density: MediaQuery.devicePixelRatioOf(context))
+            : null,
         child: _bytes != null
             ? null
             : Text(widget.initials,

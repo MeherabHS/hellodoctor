@@ -2,7 +2,7 @@
 
 'use client';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {Download,KeyRound} from 'lucide-react';
+import {Download,KeyRound,Trash2} from 'lucide-react';
 import {tr} from '@/lib/i18n';
 import {tabInside} from '@/lib/tabInside';
 import {parseApiError} from '@/lib/i18n/apiErrors';
@@ -20,12 +20,15 @@ export interface ExportRequest {
   authorize: (password: string) => Promise<void>;
   /** Loads and saves the file. Only called after `authorize` succeeded. */
   save: () => Promise<void>;
+  /** Set when a patient's data is deleted, not downloaded: its own words. */
+  erase?: { care: string; failed: string };
 }
 
 /**
  * Asks for the Admin's own password before a file with people's details is
  * made (product owner, 2026-12-26): every file, every time. The 2-minute
- * unlock of StepUpDialog does not count here. Mount it for one request and
+ * unlock of StepUpDialog does not count here. Deleting a patient's data asks
+ * the same way (product owner, 2026-12-28). Mount it for one request and
  * unmount it on `onClose`: the typed password then goes with it.
  */
 export function ExportPasswordDialog({request,onClose}:{request:ExportRequest;onClose:()=>void}){
@@ -53,16 +56,17 @@ export function ExportPasswordDialog({request,onClose}:{request:ExportRequest;on
     }catch(err){
       const {status,code}=parseApiError(err);
       setError(recorded?tr('directoryPdf.notMade'):status===403?tr('stepUp.wrong'):status===429?tr('stepUp.locked')
-        :code==='RESOURCE_NOT_FOUND'?tr('directoryPdf.gone'):tr('directoryPdf.notRecorded'));
+        :code==='RESOURCE_NOT_FOUND'?tr('directoryPdf.gone'):request.erase?.failed??tr('directoryPdf.notRecorded'));
       setPassword('');input.current?.focus();
     }finally{sending.current=false;setBusy(false);}
   }
 
+  const Icon=request.erase?Trash2:Download;
   return <div className="admin-modal-backdrop" tabIndex={-1} onKeyDown={e=>{if(e.key==='Escape'&&!busy)onClose();else tabInside(e);}}>
     <section role="dialog" aria-modal="true" aria-labelledby="export-password-title" aria-describedby="export-password-what" className="admin-modal-card" style={{maxWidth:460,padding:0}}>
       <form onSubmit={submit} noValidate>
         <div className="afya-modal-head" style={{justifyContent:'flex-start'}}>
-          <span aria-hidden style={{display:'grid',placeItems:'center',width:36,height:36,borderRadius:10,background:'var(--afya-green-soft)',color:'var(--afya-green)',flexShrink:0}}><Download size={20}/></span>
+          <span aria-hidden style={{display:'grid',placeItems:'center',width:36,height:36,borderRadius:10,background:'var(--afya-green-soft)',color:'var(--afya-green)',flexShrink:0}}><Icon size={20}/></span>
           <div style={{minWidth:0}}>
             <div id="export-password-title" role="heading" aria-level={2} className="afya-modal-title">{request.title}</div>
             <div id="export-password-what" className="afya-modal-sub" style={{overflowWrap:'anywhere'}}>{request.what}</div>
@@ -75,11 +79,11 @@ export function ExportPasswordDialog({request,onClose}:{request:ExportRequest;on
             <input ref={input} type="password" aria-label={tr('stepUp.password')} placeholder={tr('stepUp.password')} autoComplete="current-password" maxLength={128} value={password} onChange={e=>{setPassword(e.target.value);setError('');}}/>
           </label>
           {error&&<div className="afya-login-error" role="alert" style={{marginTop:12}}>{error}</div>}
-          <div className="afya-stat-note" style={{marginTop:12,color:'var(--afya-muted)'}}>{tr('directoryPdf.care')}</div>
+          <div className="afya-stat-note" style={{marginTop:12,color:'var(--afya-muted)'}}>{request.erase?.care??tr('directoryPdf.care')}</div>
         </div>
         <div className="afya-modal-foot">
           <button type="button" className="afya-btn-secondary" disabled={busy} onClick={onClose}>{tr('stepUp.cancel')}</button>
-          <button type="submit" className="afya-btn-primary" disabled={!password||busy}><Download size={16} aria-hidden/>{busy?request.busyAction:request.action}</button>
+          <button type="submit" className="afya-btn-primary" disabled={!password||busy}><Icon size={16} aria-hidden/>{busy?request.busyAction:request.action}</button>
         </div>
       </form>
     </section>

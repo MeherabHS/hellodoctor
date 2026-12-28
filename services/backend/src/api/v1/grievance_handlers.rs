@@ -1,15 +1,16 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 use crate::abac::{self, Action};
+use crate::api::middleware::idempotency::Idempotency;
 use crate::auth_context::AuthContext;
 use crate::domain::models::*;
 use crate::error::AppError;
 use crate::rate_limit;
-use crate::repository::{appointment_repo, consultation_repo, AppState};
+use crate::repository::{appointment_repo, consultation_repo, grievance_repo, AppState};
 use crate::services::GrievanceService;
 use axum::{
     extract::{Path, State},
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     Json,
 };
 use serde::{Deserialize, Serialize};
@@ -37,10 +38,10 @@ pub struct ApiResponse<T> {
 pub async fn submit_grievance(
     State(state): State<AppState>,
     ctx: AuthContext,
+    idempotency: Idempotency,
     Json(payload): Json<SubmitGrievanceRequest>,
-) -> Result<impl IntoResponse, AppError> {
+) -> Result<Response, AppError> {
     abac::authorize(&ctx, Action::SubmitGrievance)?;
-    rate_limit::check_grievance_limit(&state.redis, &ctx.user_id.to_string()).await?;
 
     let category =
         crate::domain::validation::validate_text_field(&payload.category, "Category", 150)?;
@@ -54,6 +55,12 @@ pub async fn submit_grievance(
             "Category and claim summary must not be empty.".into(),
         ));
     }
+
+    if let Some(id) = idempotency.created(&state, &ctx).await? {
+        return sent_grievance(&state, &ctx, id).await;
+    }
+    // After the repeat: sending the same one again uses up no further try.
+    rate_limit::check_grievance_limit(&state.redis, &ctx.user_id.to_string()).await?;
 
     // The consultation's own appointment already pins down which profile
     // (self or a guardianed dependent) this grievance is about — resolved
@@ -76,7 +83,7 @@ pub async fn submit_grievance(
     let patient_id = ctx
         .acting_patient_profile_id(&state, Some(consultation_patient_id))
         .await?;
-    let report = GrievanceService::submit_grievance(
+    match GrievanceService::submit_grievance(
         &state,
         &ctx,
         patient_id,
@@ -84,10 +91,20 @@ pub async fn submit_grievance(
         payload.target,
         category,
         claim_summary,
+        idempotency.key().as_ref(),
     )
-    .await?;
+    .await
+    {
+        Ok(report) => Ok(grievance_created(&report)),
+        Err(error) => {
+            let id = idempotency.created_or(&state, &ctx, error).await?;
+            sent_grievance(&state, &ctx, id).await
+        }
+    }
+}
 
-    Ok((
+fn grievance_created(report: &GrievanceReport) -> Response {
+    (
         axum::http::StatusCode::CREATED,
         Json(ApiResponse {
             success: true,
@@ -98,7 +115,22 @@ pub async fn submit_grievance(
                 "message": "Report submitted. Medical Administration is reviewing your claim."
             }),
         }),
-    ))
+    )
+        .into_response()
+}
+
+/// The answer to a repeated request: the report its first attempt filed.
+async fn sent_grievance(
+    state: &AppState,
+    ctx: &AuthContext,
+    id: Uuid,
+) -> Result<Response, AppError> {
+    let mut tx = state.begin_authed(ctx).await?;
+    let report = grievance_repo::find_by_id(&mut *tx, id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Grievance report not found.".into()))?;
+    tx.commit().await?;
+    Ok(grievance_created(&report))
 }
 
 pub async fn adjudicate_warn(

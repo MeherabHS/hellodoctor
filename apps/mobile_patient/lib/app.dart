@@ -35,6 +35,8 @@ import 'features/auth/auth_entry_page.dart';
 import 'features/auth/profile_completion_page.dart';
 import 'features/notifications/notification_cubit.dart';
 import 'features/notifications/notification_repository.dart';
+import 'features/patient/booking/booking_repository.dart';
+import 'features/patient/consultation/call_again.dart';
 import 'features/patient/chat/chat_repository.dart';
 import 'features/patient/chat/patient_chat_list_page.dart';
 import 'features/patient/peer/peer_repository.dart';
@@ -99,16 +101,15 @@ class _AppState extends State<HelloDoctorPatientApp>
     _initializeServices();
   }
 
-  /// Revalidates the session whenever the app returns to the foreground,
-  /// instead of silently trusting whatever was last loaded while
-  /// backgrounded — the device could have been offline for hours, or the
-  /// refresh token could have been revoked (logout elsewhere, admin action)
-  /// while this app sat suspended.
+  /// Renews a session that ran out, or is about to, while the app was in the
+  /// background, so the first screen does not start with a refused request.
+  /// One ended elsewhere (logout, admin action) is noticed by the next
+  /// request, which the server refuses.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && auth?.state is SignedIn) {
       api
-          ?.refreshSession()
+          ?.renewIfDue()
           .then((_) => ClientErrorReporter.current?.flushStartup())
           .catchError((_) {});
     }
@@ -507,7 +508,16 @@ class _PatientShellState extends State<PatientShell> {
     super.initState();
     _countUnread();
     ClientErrorReporter.current?.screen = 'Home';
-    WidgetsBinding.instance.addPostFrameCallback((_) => _makeReady());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_makeReady());
+      if (!mounted) return;
+      final home = context.read<HomeCubit>().repo;
+      final profile = context.read<ProfileCubit>();
+      unawaited(offerCallAgain(context,
+          repo: BookingRepository(home.api, connectivity: home.connectivity),
+          familyProfilesCubit: context.read<FamilyProfilesCubit>(),
+          myUserId: () => profile.state.profile?.userId));
+    });
   }
 
   /// Gets the other pages ready once Home itself is on screen.

@@ -24,7 +24,7 @@ bundles and fails the release if any of these is wrong:
 | 64-bit code and 16 KB memory pages | every arm64-v8a/x86_64 `.so` has LOAD alignment ≥ 16 KB |
 | Signed with the Play upload key | certificate compared with `PLAY_UPLOAD_CERT_SHA256` |
 | Not debuggable, right package and version code | from the bundle manifest |
-| No restricted permissions or unjustified foreground services | the merged manifest must not contain screen capture (`mediaProjection`), phone/call/SMS/contacts/location/storage/all-files/media-library permissions, `QUERY_ALL_PACKAGES`, `USE_FULL_SCREEN_INTENT`, `USE_EXACT_ALARM`, overlay or accessibility. The Agora video SDK adds screen sharing and `READ_PHONE_STATE`; both app manifests remove them. |
+| No restricted permissions or unjustified foreground services | the merged manifest must not contain screen capture (`mediaProjection`), phone/call/SMS/contacts/location/storage/all-files/media-library permissions, `QUERY_ALL_PACKAGES`, `USE_FULL_SCREEN_INTENT`, `USE_EXACT_ALARM`, overlay or accessibility. The one foreground service allowed is each app's own `CallService` with the type `microphone` (section 2). The Agora video SDK adds screen sharing and `READ_PHONE_STATE`; both app manifests remove them. |
 
 `release-info.txt` in each run's artifact lists the final permissions.
 
@@ -37,11 +37,34 @@ bundles and fails the release if any of these is wrong:
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | both | One-tap "let app run in background" dialog | **Declare.** Text in [PLAY_BATTERY_EXEMPTION_DECLARATION.md](PLAY_BATTERY_EXEMPTION_DECLARATION.md). If Google refuses, remove the line from that app's manifest (steps in that file). |
 | `SCHEDULE_EXACT_ALARM` | Patient | The patient's own medication and health reminders at the time they set | Nothing to declare (user-granted; only `USE_EXACT_ALARM` is restricted) |
 | `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`, `FOREGROUND_SERVICE` (no type) | both | Re-schedule reminders after restart; WorkManager background sync | Nothing to declare |
+| `FOREGROUND_SERVICE_MICROPHONE` | both | Keeps the voice of a running call going when the person looks at another app | **Declare**, see below |
 | `BLUETOOTH_CONNECT`, `MODIFY_AUDIO_SETTINGS`, network state | both | Call audio routing (headsets) | Nothing to declare |
 
-Foreground service types: **none**. If the Console still shows the
-foreground-service declaration, answer that the app has no foreground service
-types.
+### Foreground service: microphone (both apps)
+
+Since 2026-12-28 a connected call shows a quiet "Call in progress" notification
+(`CallService.java`). Without it, Android 16 silenced the microphone a few
+seconds after the person opened another app (measured on an Android 16 emulator).
+
+**Declare it before the first release that contains it**: Play Console, App
+content, Foreground service permissions, `FOREGROUND_SERVICE_MICROPHONE`, once
+per app. Google's list has no exact "video call" choice for the microphone, so
+use the free-text field if the listed audio choice does not fit. Texts to use:
+
+- **What it does:** "Keeps the user's voice in a video consultation they joined
+  themselves while they briefly look at another app. It starts when the call
+  connects, shows a notification that leads back to the call, and stops when
+  the user leaves the call. Nothing is recorded or stored."
+- **If it is interrupted or deferred:** "The other person can no longer hear the
+  user in the middle of a medical consultation."
+- **Video (one per app, about 30 seconds):** join a consultation, press Home,
+  show the notification, open another app, tap the notification, end the call,
+  show that the notification is gone. Use test accounts only, never a real
+  patient.
+
+If Google refuses, remove the two `FOREGROUND_SERVICE` lines and the
+`CallService` entry from that app's manifest. Calls keep working, but the voice
+stops while the app is in the background.
 
 ## 3. App content forms
 

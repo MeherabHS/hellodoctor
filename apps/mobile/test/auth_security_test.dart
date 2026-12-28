@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
 import 'package:hellodoctor_mobile/features/auth/auth_cubit.dart';
@@ -191,5 +192,58 @@ void main() {
     await auth.restore();
     expect(auth.state, isA<SignedIn>());
     await auth.close();
+  });
+
+  // A renewal that is not needed is one more answer a weak network can lose
+  // (2026-12-28).
+  group('returning to the app', () {
+    for (final (name, left, renews) in [
+      ('a token with time left is kept', 10, false),
+      ('one that ends within two minutes is renewed', 1, true),
+      ('one that ran out is renewed', -5, true),
+    ]) {
+      test(name, () async {
+        final refreshDio = Dio(BaseOptions(baseUrl: 'http://refresh.test'));
+        var asked = 0;
+        refreshDio.interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
+          asked++;
+          h.resolve(Response(requestOptions: o, statusCode: 200, data: {
+            'data': {'access_token': 'new', 'refresh_token': 'new-refresh'}
+          }));
+        }));
+        final api = ApiClient(
+            dio: Dio(BaseOptions(baseUrl: 'http://refresh.test')),
+            refreshDio: refreshDio,
+            tokenStore: MemoryStore());
+        final ends = DateTime.now().add(Duration(minutes: left));
+        final claims = base64Url.encode(utf8
+            .encode(jsonEncode({'exp': ends.millisecondsSinceEpoch ~/ 1000})));
+        await api.saveTokens('h.$claims.s', 'refresh');
+        await api.renewIfDue();
+        expect(asked, renews ? 1 : 0);
+        expect(await api.read('refresh_token'),
+            renews ? 'new-refresh' : 'refresh');
+        api.dispose();
+      });
+    }
+
+    test('an answer that never comes keeps the session for the next try',
+        () async {
+      final refreshDio = Dio(BaseOptions(baseUrl: 'http://refresh.test'));
+      refreshDio.interceptors.add(InterceptorsWrapper(
+          onRequest: (o, h) => h.reject(DioException(
+              requestOptions: o, type: DioExceptionType.receiveTimeout))));
+      final api = ApiClient(
+          dio: Dio(BaseOptions(baseUrl: 'http://refresh.test')),
+          refreshDio: refreshDio,
+          tokenStore: MemoryStore());
+      var expired = false;
+      api.onSessionExpired = () => expired = true;
+      await api.saveTokens('access', 'refresh');
+      await expectLater(api.renewIfDue(), throwsA(anything));
+      expect(await api.read('refresh_token'), 'refresh');
+      expect(expired, isFalse);
+      api.dispose();
+    });
   });
 }

@@ -64,12 +64,16 @@ mod admission_capacity_bench;
 mod admission_control_fairness;
 #[path = "cases/consultation_join_window.rs"]
 mod consultation_join_window;
+#[path = "cases/consultation_live_fields.rs"]
+mod consultation_live_fields;
 #[path = "cases/consultation_live_reservation.rs"]
 mod consultation_live_reservation;
 #[path = "cases/consultation_recovery.rs"]
 mod consultation_recovery;
 #[path = "cases/cross_account_sweep.rs"]
 mod cross_account_sweep;
+#[path = "cases/data_requests.rs"]
+mod data_requests;
 #[path = "cases/directory_exports.rs"]
 mod directory_exports;
 #[path = "cases/doctor_legal_website.rs"]
@@ -122,6 +126,10 @@ mod profile_pictures;
 mod push_notification_delivery;
 #[path = "cases/qna_audit.rs"]
 mod qna_audit;
+#[path = "cases/race_conditions.rs"]
+mod race_conditions;
+#[path = "cases/release_safety.rs"]
+mod release_safety;
 #[path = "cases/remediation_a.rs"]
 mod remediation_a;
 #[path = "cases/security_retention.rs"]
@@ -139,6 +147,12 @@ mod remediation_c;
 mod schedule_exclusivity;
 #[path = "cases/security_acceptance.rs"]
 mod security_acceptance;
+#[path = "cases/shared_network.rs"]
+mod shared_network;
+#[path = "cases/slot_holds.rs"]
+mod slot_holds;
+#[path = "cases/slow_uploads.rs"]
+mod slow_uploads;
 #[path = "cases/staff_date_of_birth.rs"]
 mod staff_date_of_birth;
 #[path = "cases/staff_privacy_date_of_birth.rs"]
@@ -524,6 +538,8 @@ async fn role_pool(pool: &PgPool, role: &str) -> PgPool {
         .clone()
         .username(role)
         .password(role_password(role));
+    // The same lock-wait limit the running server uses.
+    let opts = hellodoctor_backend::repository::with_lock_timeout(opts);
     sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)
         // Background error consumers can retain a test pool after the body
@@ -1661,7 +1677,7 @@ async fn open_clinical_window(pool: &PgPool, appointment: Uuid) {
 }
 
 /// The consultation has started: what the signed Agora presence callback
-/// does when someone joins a video call (CONFIRMED -> IN_CONSULTATION).
+/// does when both have joined a video call (CONFIRMED -> IN_CONSULTATION).
 /// A doctor prescription, and completing with one, needs a started
 /// consultation (product owner, 2026-11-24).
 async fn start_consultation(pool: &PgPool, appointment: Uuid) {
@@ -5211,6 +5227,7 @@ async fn test_grievance_number_unique_under_concurrent_submission(pool: PgPool) 
                     GrievanceTarget::System,
                     "SERVICE_QUALITY".into(),
                     "Concurrent grievance-number regression test".into(),
+                    None,
                 )
                 .await
             }));
@@ -5303,6 +5320,7 @@ async fn test_grievance_number_unique_under_concurrent_submission_at_500_scale(p
                     GrievanceTarget::System,
                     "SERVICE_QUALITY".into(),
                     "Concurrent grievance-number regression test at 500-submission scale".into(),
+                    None,
                 )
                 .await
             }));
@@ -14992,6 +15010,27 @@ async fn test_patient_can_resolve_conversation_for_confirmed_appointment(pool: P
     assert_eq!(json["data"]["appointment_id"], appointment_id.to_string());
     assert!(!json["data"]["id"].as_str().unwrap().is_empty());
     assert_eq!(json["data"]["is_locked"], false);
+
+    // The server's own clock comes along, so a phone with a wrong one knows
+    // how long it can still write, and once the time is over it says closed.
+    let server_time: DateTime<Utc> =
+        serde_json::from_value(json["data"]["server_time"].clone()).unwrap();
+    assert!((Utc::now() - server_time).num_seconds().abs() < 60);
+    sqlx::query(
+        "UPDATE chat_conversations SET expires_at = now() - interval '1 second' \
+         WHERE appointment_id = $1",
+    )
+    .bind(appointment_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let over = get(
+        &app,
+        &format!("/api/v1/appointments/{appointment_id}/conversation"),
+        Some(&patient),
+    )
+    .await;
+    assert_eq!(json_body(over).await["data"]["is_locked"], true);
 }
 
 /// BOLA guard: a different patient must not be able to resolve someone
