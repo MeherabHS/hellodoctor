@@ -80,6 +80,8 @@ docker inspect "$BACKEND" --format '{{range .Config.Env}}{{println .}}{{end}}' >
 for k in $KEYS; do
   grep -m1 "^$k=." "$work/env" >> "$work/bundle/keys.txt" || die "$k is not set in the backend"
 done
+# The name the files are recorded under, if it is not the usual one.
+grep -m1 '^STORAGE_BUCKET=.' "$work/env" >> "$work/bundle/keys.txt" || true
 tar -C "$work/bundle" -cf - keys.txt erasure | xz -6 > "$work/$bundle"
 openssl cms -encrypt -binary -stream -aes256 -outform DER -in "$work/$bundle" -out "$DIR/$bundle.enc.partial" "$CERT" \
   || { rm -f "$DIR/$bundle.enc.partial"; die "could not encrypt the recovery bundle"; }
