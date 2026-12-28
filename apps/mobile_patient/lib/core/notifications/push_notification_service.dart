@@ -80,10 +80,10 @@ class PushNotificationService {
           sound: true,
           provisional: true,
         );
-      } catch (error, stack) {
+      } catch (_) {
         // Home may be showing the same dialog at this moment, and Android
-        // refuses a second one. The registration below goes on regardless.
-        _report(error, stack);
+        // refuses a second one: expected, so not reported. The registration
+        // below goes on regardless.
       }
       await _registration?.attempt();
     } catch (error, stack) {

@@ -246,21 +246,116 @@ async fn a_request_without_a_token_is_not_an_incident(pool: PgPool) {
     );
 }
 
+/// Product owner (2026-12-29): a sign-in that has ended, or that the server no
+/// longer knows, gets the same 401 as before and creates no incident.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_finished_sign_in_is_not_an_incident(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let login = seed_patient_email_login(&app, &pool).await;
+    let access = login["access_token"].as_str().unwrap();
+    let body = serde_json::json!({"refresh_token": login["refresh_token"]});
+    let left = post(&app, "/api/v1/auth/logout", None, &body).await;
+    assert!(left.status().is_success());
+
+    // The phone still holds both tokens and tries them.
+    let res = get(&app, "/api/v1/patients/me", Some(access)).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let answer = json_body(res).await;
+    assert_eq!(answer["error"]["code"], "UNAUTHORIZED");
+    assert_eq!(
+        answer["error"]["message"],
+        "This session is no longer available. Please sign in again."
+    );
+    let ended = post(&app, "/api/v1/auth/refresh", None, &body).await;
+    assert_eq!(ended.status(), StatusCode::UNAUTHORIZED);
+    let answer = json_body(ended).await;
+    assert_eq!(
+        answer["error"]["message"],
+        "Refresh token has been revoked."
+    );
+
+    // An app left over from an account that is gone.
+    let body = serde_json::json!({"refresh_token": "a-token-of-another-time"});
+    let unknown = post(&app, "/api/v1/auth/refresh", None, &body).await;
+    assert_eq!(unknown.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(json_body(unknown).await["error"]["code"], "UNAUTHORIZED");
+
+    settle().await;
+    let rows = request_incidents(&pool).await;
+    assert!(
+        rows.iter().all(|row| row.0 != "CLIENT_REQUEST"),
+        "normal answers, no incidents: {rows:?}"
+    );
+}
+
+/// Many unknown sign-ins from one network are somebody trying: from the 21st
+/// within 15 minutes they are recorded, with the same answer to the caller.
+/// Another network is not affected.
+#[sqlx::test(migrations = "./migrations")]
+async fn many_unknown_sign_ins_from_one_network_are_recorded(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let network = random_peer();
+    let attempt = |peer: ConnectInfo<SocketAddr>| {
+        let body = serde_json::json!({"refresh_token": Uuid::new_v4().to_string()});
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/auth/refresh")
+            .header("Content-Type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        request.extensions_mut().insert(peer);
+        app.clone().oneshot(request)
+    };
+    let endpoint = "POST /api/v1/auth/refresh";
+    let mut answers = Vec::new();
+    for _ in 0..20 {
+        answers.push(attempt(network).await.unwrap());
+    }
+    settle().await;
+    let rows = request_incidents(&pool).await;
+    assert!(!has_endpoint(&rows, endpoint), "20 are none: {rows:?}");
+
+    answers.push(attempt(network).await.unwrap());
+    settle().await;
+    let rows = request_incidents(&pool).await;
+    let recorded: Vec<_> = rows
+        .iter()
+        .filter(|row| row.3.as_deref() == Some(endpoint))
+        .collect();
+    assert_eq!(recorded.len(), 1, "{rows:?}");
+    assert_eq!(recorded[0].0, "CLIENT_REQUEST");
+    assert_eq!(recorded[0].1, "WARNING");
+    for answer in answers {
+        assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
+        let answer = json_body(answer).await;
+        assert_eq!(
+            answer["error"]["message"],
+            "Refresh token is invalid, expired, or has been revoked."
+        );
+    }
+
+    attempt(random_peer()).await.unwrap();
+    settle().await;
+    let occurrences: i32 =
+        sqlx::query_scalar("SELECT occurrence_count FROM system_error_logs WHERE endpoint = $1")
+            .bind(endpoint)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(occurrences, 1, "another network starts at zero");
+}
+
 /// Product owner (2026-12-23): an incident for a refused request names the app
 /// that sent it and the account its validly signed token belonged to, and the
 /// Admin list shows that account the way the console already names it.
 #[sqlx::test(migrations = "./migrations")]
 async fn a_refused_request_names_its_app_and_account(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
+    // A Patient asks for something only an Admin may see.
     let token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    sqlx::query("UPDATE auth_sessions SET revoked_at = NOW() WHERE token_family_id = $1")
-        .bind(uid(PATIENT_USER_ID))
-        .execute(&pool)
-        .await
-        .unwrap();
     let mut request = Request::builder()
         .method("GET")
-        .uri("/api/v1/patients/me")
+        .uri("/api/v1/admin/system-errors")
         .header("Authorization", format!("Bearer {token}"))
         .header("x-client-type", "PATIENT_FLUTTER")
         .header("x-client-build", "1019")
@@ -270,13 +365,13 @@ async fn a_refused_request_names_its_app_and_account(pool: PgPool) {
         .extensions_mut()
         .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
     let response = app.clone().oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
     settle().await;
     let row: (Option<Uuid>, Option<serde_json::Value>) = sqlx::query_as(
         "SELECT impacted_user_id, client_context FROM system_error_logs WHERE endpoint = $1",
     )
-    .bind("GET /api/v1/patients/me")
+    .bind("GET /api/v1/admin/system-errors")
     .fetch_one(&pool)
     .await
     .unwrap();
@@ -607,12 +702,16 @@ async fn client_reports_alert_only_without_a_backend_record(pool: PgPool) {
         ("API_FAILURE", true, "INFO"),
         ("GATEWAY_502", false, "ERROR"),
         ("TypeError", false, "ERROR"),
+        ("PUSH_UNREACHABLE", false, "WARNING"),
     ];
     let mut ids = Vec::new();
     for (kind, with_reference, _) in cases {
         let mut report = client_incident_fixture("DOCTOR_WEB");
         report["error_type"] = serde_json::json!(kind);
-        if kind != "TypeError" {
+        if kind == "PUSH_UNREACHABLE" {
+            report["screen"] = serde_json::json!("Notifications");
+            report["operation"] = serde_json::json!("push_init");
+        } else if kind != "TypeError" {
             report["operation"] = serde_json::json!("transport");
             report["route"] = serde_json::json!("GET /api/v1/doctors");
         }
@@ -645,6 +744,14 @@ async fn client_reports_alert_only_without_a_backend_record(pool: PgPool) {
     assert!(!alerted.contains(&ids[1]), "the backend already alerted");
     assert!(alerted.contains(&ids[2]), "a gateway failure alerts");
     assert!(alerted.contains(&ids[3]), "an app exception alerts");
+    assert!(!alerted.contains(&ids[4]), "one phone keeps trying itself");
+    let said: String =
+        sqlx::query_scalar("SELECT error_message FROM system_error_logs WHERE id = $1::uuid")
+            .bind(ids[4].as_str().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(said.contains("Screen: Notifications, action: push_init."));
 }
 
 /// A missing profile picture is an ordinary answer (the apps fall back to

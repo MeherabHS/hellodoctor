@@ -11,6 +11,7 @@ use crate::error::{AppError, Refusal};
 use crate::ip_jail;
 use crate::rate_limit;
 use crate::repository::{doctor_repo, legal_repo, AppState, DbRole};
+use crate::services::auth_service::abuse;
 use crate::services::email_templates::AlreadyTaken;
 use crate::services::unconfirmed_sign_up;
 use crate::services::AuthService;
@@ -819,17 +820,25 @@ pub async fn admin_verify_otp(
 
 pub async fn refresh_token(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     method: Method,
     OriginalUri(uri): OriginalUri,
     Json(payload): Json<RefreshRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let (access_token, new_refresh_token) = AuthService::refresh_session_with_proof(
+    let renewed = AuthService::refresh_session_with_proof(
         &state,
         &payload.refresh_token,
         Some((&headers, &method, &uri)),
     )
-    .await?;
+    .await;
+    let (access_token, new_refresh_token) = match renewed {
+        Ok(tokens) => tokens,
+        Err(error) => {
+            let ip = addr.ip().to_string();
+            return Err(abuse::unknown_sign_in(&state, &ip, error).await);
+        }
+    };
 
     Ok(Json(ApiResponse {
         success: true,

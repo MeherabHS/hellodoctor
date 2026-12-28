@@ -58,6 +58,11 @@ const TYPES: &[&str] = &[
     "ReferenceError",
     "API_FAILURE",
     "RESPONSE_INVALID",
+    // Google gave the phone no address for notifications.
+    "PUSH_UNREACHABLE",
+    "PUSH_REFUSED",
+    "PUSH_UNSUPPORTED",
+    "PUSH_FAILED",
     // Transport failures: the request never reached a backend handler.
     "GATEWAY_502",
     "GATEWAY_503",
@@ -71,6 +76,8 @@ const TRANSPORT_TYPES: &[&str] = &[
     "CLIENT_TIMEOUT",
 ];
 static WEB_BUILD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9_-]{1,64}$").unwrap());
+/// Every name the four clients use for a place or an action. A name missing
+/// here is stored as "Application" or "unhandled_async" and says nothing.
 const SCREENS: &[&str] = &[
     "Application",
     "Auth",
@@ -83,6 +90,27 @@ const SCREENS: &[&str] = &[
     "Settings",
     "Notifications",
     "Patients",
+    "Appointment",
+    "Blogs",
+    "Booking",
+    "Consultation",
+    "ConsultationHistory",
+    "Directory",
+    "DoctorProfile",
+    "Facilities",
+    "FamilyProfiles",
+    "Grievance",
+    "HealthVault",
+    "Home",
+    "Intake",
+    "Messages",
+    "NotificationSettings",
+    "PeerNavigator",
+    "Profile",
+    "Services",
+    "Vault",
+    "Video",
+    "WaitingRoom",
 ];
 const OPERATIONS: &[&str] = &[
     "render",
@@ -106,6 +134,43 @@ const OPERATIONS: &[&str] = &[
     "response_parse",
     "startup",
     "transport",
+    "cancel_appointment",
+    "create_dependent",
+    "delete_photo",
+    "detail",
+    "discover",
+    "end_call",
+    "fetch_document_bytes",
+    "fetch_photo",
+    "join_eligibility",
+    "list",
+    "list_intake",
+    "load_detail",
+    "load_messages",
+    "load_slots",
+    "local_init",
+    "poll_appointment",
+    "prescription_correction",
+    "push_init",
+    "register_device",
+    "remove_intake",
+    "request_otp",
+    "resolve",
+    "resolve_consultation",
+    "resolve_conversation",
+    "resolve_download_url",
+    "revoke_device",
+    "search",
+    "submit",
+    "submit_grievance",
+    "submit_question",
+    "update_dependent",
+    "update_profile",
+    "update_slot_status",
+    "upload_image",
+    "upload_intake",
+    "upload_photo",
+    "verify_otp",
 ];
 static VERSION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[a-zA-Z0-9.]{1,20})?$").unwrap());
@@ -169,6 +234,9 @@ fn describe(kind: &str, screen: &str, operation: &str, route: Option<&str>) -> S
         }
         "API_FAILURE" => format!("The app received a server error (5xx){at}"),
         "RESPONSE_INVALID" => format!("The app received a response it could not read{at}"),
+        "PUSH_REFUSED" => PUSH_REFUSED.into(),
+        "PUSH_UNSUPPORTED" => PUSH_UNSUPPORTED.into(),
+        _ if no_push_address(kind, operation) => NO_PUSH_ADDRESS.into(),
         other => format!("Unexpected client exception ({other}); message omitted for privacy"),
     };
     format!("{what}. Screen: {screen}, action: {operation}.")
@@ -185,6 +253,20 @@ pub fn safe_stack(raw: &str) -> String {
         .join("\n")
 }
 
+const NO_PUSH_ADDRESS: &str = "Google's notification service gave this phone no address. The app \
+     keeps trying; until then no notice appears while the app is closed";
+const PUSH_REFUSED: &str = "Google's notification service refused this app. Check its key and \
+     signing certificate: no phone with this build gets notices while the app is closed";
+const PUSH_UNSUPPORTED: &str = "This phone has no working Google Play services, so no notice can \
+     appear while the app is closed";
+
+/// Whether a phone got no address for notifications. Apps up to build 1030
+/// send Google's answer as a plain "Exception".
+fn no_push_address(kind: &str, operation: &str) -> bool {
+    matches!(kind, "PUSH_UNREACHABLE" | "PUSH_FAILED")
+        || (kind == "Exception" && operation == "push_init")
+}
+
 /// How much a client report needs an operator.
 /// - `CLIENT_TIMEOUT`: one device gave up waiting. Usually its own network;
 ///   a real backend slowdown shows up server-side (request timeouts, load
@@ -196,10 +278,14 @@ pub fn safe_stack(raw: &str) -> String {
 /// - Gateway failures (the proxy answered because the backend did not),
 ///   unreadable responses and app exceptions: the backend has no record of
 ///   these, so they are real failures: ERROR.
-fn client_severity(kind: &str, has_backend_reference: bool) -> ErrorSeverity {
+/// - One phone without an address for notifications: it keeps trying by
+///   itself, so WARNING. Google refusing the app concerns every phone: ERROR.
+fn client_severity(kind: &str, operation: &str, has_backend_reference: bool) -> ErrorSeverity {
     match kind {
         "CLIENT_TIMEOUT" => ErrorSeverity::Info,
         "API_FAILURE" if has_backend_reference => ErrorSeverity::Info,
+        "PUSH_UNSUPPORTED" => ErrorSeverity::Warning,
+        _ if no_push_address(kind, operation) => ErrorSeverity::Warning,
         _ => ErrorSeverity::Error,
     }
 }
@@ -270,7 +356,7 @@ fn normalize(p: &ClientErrorRequest, user: Uuid) -> Result<ErrorEvent, &'static 
     } else {
         None
     };
-    let severity = client_severity(kind, p.backend_reference.is_some());
+    let severity = client_severity(kind, operation, p.backend_reference.is_some());
     let mut event = ErrorEvent::new(
         severity,
         subsystem,
@@ -485,7 +571,7 @@ mod tests {
     /// recorded do not alert anyone a second time.
     #[test]
     fn client_reports_alert_only_when_the_backend_has_no_record() {
-        let level = |kind, reference| client_severity(kind, reference).as_str();
+        let level = |kind, reference| client_severity(kind, "load", reference).as_str();
         assert_eq!(level("CLIENT_TIMEOUT", false), "INFO");
         assert_eq!(level("API_FAILURE", true), "INFO");
         assert_eq!(level("API_FAILURE", false), "ERROR");
@@ -494,6 +580,58 @@ mod tests {
         assert_eq!(level("GATEWAY_504", false), "ERROR");
         assert_eq!(level("RESPONSE_INVALID", false), "ERROR");
         assert_eq!(level("TypeError", false), "ERROR");
+    }
+
+    /// One phone that Google gives no address keeps trying by itself. A
+    /// refusal of the app, or a fault of our own in the same step, alerts.
+    #[test]
+    fn a_phone_without_a_notification_address_is_a_warning() {
+        let level = |kind, operation| client_severity(kind, operation, false).as_str();
+        assert_eq!(level("PUSH_UNREACHABLE", "push_init"), "WARNING");
+        assert_eq!(level("PUSH_FAILED", "push_init"), "WARNING");
+        assert_eq!(level("PUSH_UNSUPPORTED", "push_init"), "WARNING");
+        assert_eq!(level("Exception", "push_init"), "WARNING");
+        assert_eq!(level("PUSH_REFUSED", "push_init"), "ERROR");
+        assert_eq!(level("TypeError", "push_init"), "ERROR");
+        assert_eq!(level("Exception", "register_device"), "ERROR");
+        assert_eq!(level("Exception", "unhandled_async"), "ERROR");
+
+        let waiting = describe("Exception", "Notifications", "push_init", None);
+        assert!(waiting.contains("gave this phone no address"), "{waiting}");
+        assert!(waiting.ends_with("action: push_init."));
+        let refused = describe("PUSH_REFUSED", "Notifications", "push_init", None);
+        assert!(refused.contains("refused this app"), "{refused}");
+    }
+
+    /// The names in the clients' own lists all arrive.
+    #[test]
+    fn every_name_the_clients_send_is_known_here() {
+        let quoted = Regex::new(r"'([A-Za-z_0-9]+)'").unwrap();
+        let dart = "lib/core/network/client_error_reporter.dart";
+        let web = "src/lib/client-incidents.ts";
+        let in_dart = ["String safeClientScreen", "String safeClientOperation"];
+        let in_web = ["const screens", "const operations"];
+        for (app, path, starts) in [
+            ("mobile", dart, in_dart),
+            ("mobile_patient", dart, in_dart),
+            ("doctor-web", web, in_web),
+            ("admin-web", web, in_web),
+        ] {
+            let file = format!("{}/../../apps/{app}/{path}", env!("CARGO_MANIFEST_DIR"));
+            let text = std::fs::read_to_string(&file).expect(&file);
+            for (start, known) in starts.into_iter().zip([SCREENS, OPERATIONS]) {
+                let list = text.split_once(start).expect(start).1;
+                let list = list.split(['}', ']']).next().unwrap();
+                let names: Vec<&str> = quoted
+                    .captures_iter(list)
+                    .map(|found| found.get(1).unwrap().as_str())
+                    .collect();
+                assert!(names.len() > 3, "{app}: {names:?}");
+                for name in names {
+                    assert!(known.contains(&name), "{app} sends {name}, unknown here");
+                }
+            }
+        }
     }
 
     #[test]

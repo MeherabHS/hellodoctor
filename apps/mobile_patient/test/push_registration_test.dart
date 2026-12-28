@@ -43,6 +43,7 @@ void main() {
     server = (_) async => throw StateError('refused');
     await registration.attempt();
     expect(sent, ['phone']);
+    expect(errors, isEmpty, reason: 'one failure is no fault yet');
 
     await tester.pump(const Duration(minutes: 1));
     expect(sent.length, 2, reason: 'first retry after a minute');
@@ -55,7 +56,22 @@ void main() {
     await tester.pump(const Duration(hours: 2));
     await resume(tester);
     expect(sent.length, 3, reason: 'registered: nothing more is sent');
-    expect(errors.length, 1, reason: 'only the first failure is reported');
+    expect(errors, isEmpty, reason: 'registered at the third try');
+    registration.close();
+  });
+
+  testWidgets('a phone that stays without registration is reported once',
+      (tester) async {
+    server = (_) async => throw StateError('refused');
+    await registration.attempt();
+    await tester.pump(const Duration(minutes: 1));
+    expect(errors, isEmpty);
+    await tester.pump(const Duration(minutes: 2));
+    expect(sent.length, 3);
+    expect(errors.length, 1);
+    await tester.pump(const Duration(hours: 2));
+    expect(sent.length, greaterThan(6), reason: 'it keeps trying');
+    expect(errors.length, 1);
     registration.close();
   });
 
