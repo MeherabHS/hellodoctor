@@ -115,7 +115,9 @@ export async function keepPageOpen(req: SignedRequest, hidden: boolean): Promise
 
 // Shared by JSON, private cover and clinical-grant transports. Only the Rust
 // backend decides whether access/refresh credentials represent an active session.
-export async function withAdminSession(req: SignedRequest, send:(access:string)=>Promise<Response>):Promise<Response> {
+export async function withAdminSession(req: SignedRequest, ask:(access:string)=>Promise<Response>):Promise<Response> {
+  let asking=false;
+  const send=async(access:string)=>{asking=true;const answer=await ask(access);asking=false;return answer;};
   try {
     const session = await currentSession(req);
     if (session instanceof Response) return session;
@@ -136,7 +138,9 @@ export async function withAdminSession(req: SignedRequest, send:(access:string)=
     response=await send(result.tokens.access_token);
     if(response.status===401)await clearSessionCookies();
     return response;
-  } catch {
+  } catch (error) {
+    // The service did not answer the request itself: each route says so.
+    if (asking) throw error;
     // A timeout/dependency failure is not proof of revocation. Return no data,
     // retain cookies for recovery, and avoid turning temporary loss into logout.
     return sessionError(502,'Session or backend service temporarily unavailable.');

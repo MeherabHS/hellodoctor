@@ -171,7 +171,9 @@ export function ChatThread({ chat, profile, appointment, onBack, action, gap, vi
   const [pollError,setPollError]=useState('');
   const [tick,setTick]=useState(Date.now());
   const [serverLocked,setServerLocked]=useState(false);
-  const submission=useRef<{content:string;key:string}|null>(null);
+  // The same text again soon is a retry and keeps its key; later it is meant
+  // as a new message: a second "Yes" must not be swallowed.
+  const submission=useRef<{content:string;key:string;since:number}|null>(null);
   const busyRef=useRef(false);
   const picker=useRef<HTMLInputElement>(null);
   const pendingImage=useRef<{body:{mime_type:string;base64_content:string};key:string}|null>(null);
@@ -199,7 +201,7 @@ export function ChatThread({ chat, profile, appointment, onBack, action, gap, vi
   async function send(value=content) {
     if(locked || busyRef.current || !value.trim()) return;
     busyRef.current=true;setSending(true);setError('');
-    if(submission.current?.content!==value) submission.current={content:value,key:crypto.randomUUID()};
+    if(submission.current?.content!==value||Date.now()-submission.current.since>=120000) submission.current={content:value,key:crypto.randomUUID(),since:Date.now()};
     try {
       const message=await post<Message>(`chat/${chat.id}/messages`,{content:value},submission.current.key);
       lastActivity.current=Date.now();

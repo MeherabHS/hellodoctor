@@ -147,11 +147,28 @@ pub fn init_tracing() {
 pub fn init_metrics() -> PrometheusHandle {
     METRICS_HANDLE
         .get_or_init(|| {
-            PrometheusBuilder::new()
+            let handle = PrometheusBuilder::new()
                 .install_recorder()
-                .expect("failed to install Prometheus metrics recorder")
+                .expect("failed to install Prometheus metrics recorder");
+            keep_metrics_small(handle.clone());
+            handle
         })
         .clone()
+}
+
+/// How often waiting timing samples are folded into their summaries.
+const METRICS_UPKEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// `install_recorder` leaves this to its caller: without it every timing
+/// sample stays in memory until somebody reads `/metrics`.
+fn keep_metrics_small(handle: PrometheusHandle) {
+    std::thread::Builder::new()
+        .name("metrics-upkeep".into())
+        .spawn(move || loop {
+            std::thread::sleep(METRICS_UPKEEP_EVERY);
+            handle.run_upkeep();
+        })
+        .expect("failed to start the metrics upkeep thread");
 }
 
 pub async fn metrics_endpoint(
@@ -177,7 +194,9 @@ fn method_label(method: &axum::http::Method) -> &'static str {
     }
 }
 
-/// Request-count and latency instrumentation middleware.
+/// Request-count and latency instrumentation middleware, and one log line for
+/// every answered request. The line names the route, never the address with
+/// its ids, and nobody: no account, network address, query or header.
 pub async fn track_metrics(req: Request<axum::body::Body>, next: Next) -> impl IntoResponse {
     let start = Instant::now();
     let path = req
@@ -190,6 +209,22 @@ pub async fn track_metrics(req: Request<axum::body::Body>, next: Next) -> impl I
     let response = next.run(req).await;
 
     let latency = start.elapsed().as_secs_f64();
+    if path != "/healthz" && path != "/metrics" {
+        let context = crate::api::middleware::request_context::current();
+        let (id, app, build) = context.map_or((None, None, None), |context| {
+            (Some(context.id), context.client_type, context.client_build)
+        });
+        tracing::info!(
+            method,
+            route = %path,
+            status = response.status().as_u16(),
+            ms = (latency * 1000.0) as u64,
+            app = app.as_deref(),
+            build = build.as_deref(),
+            request_id = id.as_deref(),
+            "request"
+        );
+    }
     let status = response.status().as_u16().to_string();
 
     let labels = [

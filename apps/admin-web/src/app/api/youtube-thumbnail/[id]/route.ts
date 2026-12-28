@@ -16,7 +16,7 @@ export async function GET(req:NextRequest,{params}:{params:Promise<{id:string}>}
   const check=await withAdminSession(req,async access=>fetch(`${backendUrl()}/api/v1/admin/me`,{
     headers:{...(await backendHeaders()),Authorization:`Bearer ${access}`,'X-Client-Type':'ADMIN_WEB'},
     cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000),
-  }));
+  })).catch(()=>new Response(null,{status:502}));
   if(!check.ok){
     const status=[401,403,428,503].includes(check.status)?check.status:502;
     return NextResponse.json({error:status===401||status===403?'Sign in required.':'Could not confirm the session. Try again.'},{status,headers:{'Cache-Control':'private, no-store'}});

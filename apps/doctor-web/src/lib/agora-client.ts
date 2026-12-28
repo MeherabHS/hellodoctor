@@ -180,6 +180,7 @@ export class AgoraCallSession {
       this.handlers.onDevicesChange?.(this.devicesInUse());
       this.handlers.onPhaseChange(this.remoteUser ? 'connected' : 'waiting-for-remote');
       void recordCallTelemetry(this.appointmentId, 'CALL_INITIATED');
+      void recordCallTelemetry(this.appointmentId, 'DOCTOR_JOINED');
     } catch (error) {
       await this.releaseLocalTracks();
       const diagnostic = callFailureDiagnostic(stage, error);

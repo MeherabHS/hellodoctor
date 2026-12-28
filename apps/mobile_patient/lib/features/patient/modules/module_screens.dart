@@ -15,6 +15,7 @@ import '../booking/booking_repository.dart';
 import '../blogs/blogs_repository.dart';
 import '../education/education_tabs.dart';
 import '../education/education_topics.dart';
+import '../education/education_widgets.dart';
 import '../education/topic_articles_page.dart';
 import '../home/brand_header.dart';
 import '../home/home_cubit.dart';
@@ -64,6 +65,16 @@ class EducationHubPage extends StatefulWidget {
 class _EducationHubPageState extends State<EducationHubPage> {
   late int _tab = widget.initialTab;
 
+  /// One search box for Learn, Videos and Quizzes: the words stay while the
+  /// tab changes.
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
   void _openArticles() => Navigator.of(context)
       .push(MaterialPageRoute(builder: (_) => BlogsPage(repo: widget.repo)));
 
@@ -91,8 +102,26 @@ class _EducationHubPageState extends State<EducationHubPage> {
               l.eduTabQuizzes,
               l.eduTabAudio
             ], selected: _tab, onSelected: (i) => setState(() => _tab = i)),
-            const SizedBox(height: 18),
-            if (_tab == 0) ...[
+            const SizedBox(height: 14),
+            // There is no audio to search yet.
+            if (_tab != 3) ...[
+              EduSearchField(
+                  controller: _search,
+                  hint: switch (_tab) {
+                    0 => l.eduSearchArticles,
+                    1 => l.eduSearchVideos,
+                    _ => l.eduSearchQuizzes,
+                  },
+                  onChanged: (_) => setState(() {})),
+              const SizedBox(height: 16),
+            ],
+            if (_tab == 0 && _search.text.trim().isNotEmpty)
+              EduTabFeed(
+                  key: const ValueKey('articles'),
+                  kind: EduTabKind.articles,
+                  repo: widget.repo,
+                  query: _search.text)
+            else if (_tab == 0) ...[
               for (final t in EducationTopic.values)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 16),
@@ -139,12 +168,14 @@ class _EducationHubPageState extends State<EducationHubPage> {
               EduTabFeed(
                   key: const ValueKey('videos'),
                   kind: EduTabKind.videos,
-                  repo: widget.repo)
+                  repo: widget.repo,
+                  query: _search.text)
             else if (_tab == 2)
               EduTabFeed(
                   key: const ValueKey('quizzes'),
                   kind: EduTabKind.quizzes,
-                  repo: widget.repo)
+                  repo: widget.repo,
+                  query: _search.text)
             else
               const EduAudioEmpty(),
           ])),

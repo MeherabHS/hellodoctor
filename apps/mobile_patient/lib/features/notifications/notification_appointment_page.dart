@@ -33,7 +33,9 @@ class _AppointmentState extends State<NotificationAppointmentPage> {
     _future = _load();
   }
 
-  void _refresh() => setState(() => _future = _load());
+  void _refresh() => setState(() {
+        _future = _load()..ignore();
+      });
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);

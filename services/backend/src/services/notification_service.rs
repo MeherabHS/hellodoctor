@@ -740,6 +740,104 @@ impl NotificationService {
         Ok(())
     }
 
+    /// `ACCOUNT_UPDATED` — an Admin decided about a new name
+    /// (`name_change::decide`), in the same transaction.
+    pub async fn notify_name_change_decided(
+        conn: &mut sqlx::PgConnection,
+        user_id: UserId,
+        request: Uuid,
+        approved: bool,
+        note: Option<&str>,
+    ) -> Result<(), sqlx::Error> {
+        let swahili = Self::user_language(&mut *conn, user_id).await? == "sw";
+        let note = note.unwrap_or_default();
+        let (title, body) = match (swahili, approved) {
+            (false, true) => (
+                "New name accepted",
+                "Your new name was checked. Patients see it now.".to_string(),
+            ),
+            (false, false) => (
+                "New name not accepted",
+                format!("Your earlier name stays. Reason: {note}"),
+            ),
+            (true, true) => (
+                "Jina jipya limekubaliwa",
+                "Jina lako jipya limekaguliwa. Wagonjwa wanaliona sasa.".to_string(),
+            ),
+            (true, false) => (
+                "Jina jipya halijakubaliwa",
+                format!("Jina lako la awali linabaki. Sababu: {note}"),
+            ),
+        };
+        notification_repo::insert_if_new(
+            &mut *conn,
+            Uuid::new_v4(),
+            user_id,
+            "ACCOUNT_UPDATED",
+            title,
+            &body,
+            None,
+            None,
+            None,
+            &format!("name-change:{request}"),
+            None,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// `BOOKING_CANCELLED` — an Admin cancelled a booking that cannot take
+    /// place (`trace_handlers::cancel`), in the same transaction. A booking
+    /// is cancelled once, so the appointment is the key.
+    pub async fn notify_booking_cancelled(
+        conn: &mut sqlx::PgConnection,
+        appointment_id: Uuid,
+    ) -> Result<(), sqlx::Error> {
+        let Some((doctor, patient)) =
+            Self::appointment_recipients(&mut *conn, appointment_id).await?
+        else {
+            tracing::warn!(appointment_id = %appointment_id, "BOOKING_CANCELLED: appointment recipients unresolved, skipping");
+            return Ok(());
+        };
+        let mut messages = vec![(doctor, "doctor")];
+        messages.extend(patient.map(|patient| (patient, "patient")));
+        for (recipient, who) in messages {
+            let (title, body) = match (recipient.language.as_str(), who) {
+                ("sw", "doctor") => (
+                    "Ushauri umeghairiwa",
+                    "Ushauri umeghairiwa. Angalia ratiba yako katika programu.",
+                ),
+                ("sw", _) => (
+                    "Ushauri umeghairiwa",
+                    "Ushauri wako umeghairiwa. Unaweza kuweka nafasi na daktari mwingine katika programu.",
+                ),
+                (_, "doctor") => (
+                    "Consultation cancelled",
+                    "A consultation has been cancelled. Check your schedule in the app.",
+                ),
+                _ => (
+                    "Consultation cancelled",
+                    "Your consultation has been cancelled. You can book another doctor in the app.",
+                ),
+            };
+            notification_repo::insert_if_new(
+                &mut *conn,
+                Uuid::new_v4(),
+                recipient.user_id,
+                "BOOKING_CANCELLED",
+                title,
+                body,
+                Some("APPOINTMENT"),
+                Some(appointment_id),
+                None,
+                &format!("booking-cancelled:{appointment_id}:{who}"),
+                None,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     /// `PRESCRIPTION_AVAILABLE` — fired only once per appointment, the
     /// moment its first Rx page is persisted (`prescription_service.rs::
     /// upload_doctor_prescription_photo`, called only when this is the
@@ -1110,14 +1208,15 @@ impl NotificationService {
             return Ok(());
         };
         const FALLBACK_TITLE: &str = "Consultation interrupted";
+        const DOCTOR_FALLBACK_BODY: &str = "The call was cut off. You can still write the prescription and finish the consultation.";
         const FALLBACK_BODY: &str = "This consultation was interrupted by a connection issue and could not continue. It has not been marked completed.";
         let (title, body) = Self::render(
             &mut *conn,
-            "consultation_interrupted",
+            "consultation_interrupted_doctor",
             &doctor.language,
             &[],
             FALLBACK_TITLE,
-            FALLBACK_BODY,
+            DOCTOR_FALLBACK_BODY,
         )
         .await?;
         notification_repo::insert_if_new(

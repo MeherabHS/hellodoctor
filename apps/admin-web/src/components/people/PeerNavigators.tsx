@@ -3,13 +3,15 @@
 'use client';
 import { tr, type MessageKey } from '@/lib/i18n';
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
-import {ArrowLeft,BadgeCheck,Ban,Clock,Eye,MapPin,RotateCcw,UserCheck,Users,XCircle} from 'lucide-react';
+import {ArrowLeft,BadgeCheck,Ban,CalendarCheck,Clock,Eye,MapPin,RotateCcw,UserCheck,Users,XCircle} from 'lucide-react';
 import {decideAdminPeer,getAdminPeerHistory,getAdminPeers,recordAdminView,type AdminPeer,type PeerApprovalStatus,type PeerDecision} from '../../lib/api';
 import {blogErrorMessage} from '../../lib/blogErrors';
 import {buildSearchIndex,searchIndex} from '../../lib/searchIndex';
 import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,eatDate,type ChipTone} from '../ui/afya';
+import {NameChanges} from './NameChanges';
 import {initialsOf} from './PatientsDirectory';
-import {birthDateText,useBirthDate} from './birthDate';
+import {openSessions} from './PeerDirectory';
+import {birthDateIn,birthDateText,usePersonRecord} from './birthDate';
 
 /**
  * People & Care → Peer Navigators (docs/peer-navigator/PEER_NAVIGATOR_PLAN.md,
@@ -56,6 +58,7 @@ export function PeerNavigators({onChanged}:{onChanged?:(pending:number)=>void}){
       <StatTile icon={BadgeCheck} tone="green" value={value(count('APPROVED'))} label={tr('ui.approved')}/>
       <StatTile icon={XCircle} tone="red" value={value(count('REJECTED')+count('SUSPENDED'))} label={tr('ui.rejectedOrSuspended')}/>
     </div>
+    <NameChanges role="PEER" onDecided={()=>setRevision(v=>v+1)}/>
     <section className="admin-card">
       <Tabs label={tr('ui.peerStatus')} value={tab} onChange={v=>{setTab(v);setOffset(0);}} items={[
         {id:'PENDING',label:tr('ui.pendingReview'),count:peers?count('PENDING'):undefined},{id:'APPROVED',label:tr('ui.approved'),count:peers?count('APPROVED'):undefined},
@@ -85,7 +88,11 @@ export function PeerNavigators({onChanged}:{onChanged?:(pending:number)=>void}){
 export function PeerDetail({peer,onBack,onDecided}:{peer:AdminPeer;onBack:()=>void;onDecided:()=>void}){
   const [note,setNote]=useState('');const [busy,setBusy]=useState(false);const [error,setError]=useState<string|null>(null);
   const actions=PEER_ACTIONS[peer.approval_status];
-  const dob=useBirthDate(peer.id,getAdminPeerHistory);
+  const record=usePersonRecord(peer.id,getAdminPeerHistory);
+  const dob=birthDateIn(record);
+  const [now]=useState(()=>Date.now());
+  // Suspending leaves them as they are, so the Admin hears of them first.
+  const booked=actions.includes('suspend')?openSessions(record?.sessions??[],now).length:0;
   async function decide(action:PeerDecision){
     if(peerDecisionNeedsNote(action)&&!note.trim()){setError(tr(`tpl.peerNote.${action}` as MessageKey));return;}
     setBusy(true);setError(null);
@@ -120,6 +127,10 @@ export function PeerDetail({peer,onBack,onDecided}:{peer:AdminPeer;onBack:()=>vo
     </div>
     <p className="afya-stat-note" style={{margin:0}}>{tr('ui.theApplicantAcceptedThePeerNavigator')}</p>
     {actions.length>0&&<Card title={tr('ui.decision')}>
+      {booked>0&&<div className="afya-notice" role="status" style={{marginBottom:14,color:'inherit',fontSize:13.5}}>
+        <CalendarCheck size={18} aria-hidden style={{flexShrink:0}}/>
+        <span><strong style={{display:'inline',color:'inherit'}}>{booked===1?tr('withdrawal.sessionsOne'):tr('withdrawal.sessionsMany',{count:booked})}</strong> {tr('withdrawal.sessionsStay')}</span>
+      </div>}
       <div className="afya-form">
         <label htmlFor="peer-note" className="afya-field-label">{tr(actions.some(peerDecisionNeedsNote)?'mix.noteRequired':'mix.noteOptional')}</label>
         <textarea id="peer-note" rows={3} maxLength={NOTE_MAX} value={note} onChange={e=>setNote(e.target.value)} placeholder={tr('ui.shownToThePeerNavigatorIn')}/>

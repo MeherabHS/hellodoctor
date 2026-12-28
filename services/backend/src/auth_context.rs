@@ -33,6 +33,13 @@ impl AuthContext {
         self.permissions.iter().any(|p| p == perm || p == "admin:*")
     }
 
+    /// Every Admin right, or only the content part (`domain::models::AdminLevel`).
+    /// The sign-in check sets it from the account with every request, so a
+    /// change counts at once, whatever the access token says.
+    pub fn is_founding_admin(&self) -> bool {
+        self.role == UserRole::Admin && self.has_permission("admin:*")
+    }
+
     /// Resolves the calling patient's own `patient_profiles.id`. Goes through
     /// `begin_authed` (not the raw pool) since `patient_profiles` is RLS-protected —
     /// an unscoped query would see no rows at all.

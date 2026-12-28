@@ -37,26 +37,46 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
 
   /// The last code was wrong; said until the patient types again.
   bool wrong = false;
+
+  /// The server takes three tries for one code.
+  int wrongTries = 0;
+  bool get usedUp => wrongTries >= 3;
+
+  /// A sign-up whose answer was lost: the account may be there already.
+  bool maybeMade = false;
+
+  /// Changes when a new code is sent.
+  late EmailChallengeSent challenge = widget.challenge;
+  bool sentAgain = false;
   final List<Timer> _steps = [];
 
   @override
   void initState() {
     super.initState();
-    remaining = widget.challenge.expiresInSeconds;
+    remaining = challenge.expiresInSeconds;
     timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
-      if (remaining <= 1) {
-        timer?.cancel();
-        setState(() => remaining = 0);
-      } else {
-        setState(() => remaining--);
-      }
+      setState(() => remaining = remaining > 0 ? remaining - 1 : 0);
     });
+  }
+
+  void _newCodeSent(EmailChallengeSent sent) {
+    code.clear();
+    setState(() {
+      challenge = sent;
+      remaining = sent.expiresInSeconds;
+      wrongTries = 0;
+      wrong = false;
+      sentAgain = true;
+      look = OtpLook.entering;
+    });
+    focus.requestFocus();
   }
 
   @override
   void dispose() {
     timer?.cancel();
+    widget.auth.forgetCodeRequest();
     for (final t in _steps) {
       t.cancel();
     }
@@ -75,12 +95,12 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
   /// Registration sends the documents ticked on the Create account form;
   /// the server records them when it creates the account.
   void _verify() {
-    if (look != OtpLook.entering) return;
+    if (look != OtpLook.entering || usedUp) return;
     if (code.text.length == 6) setState(() => look = OtpLook.checking);
     widget.auth.verifyPatientEmailOtp(
       code.text,
-      challengeToken: widget.challenge.challengeToken,
-      acceptedDocuments: widget.challenge.acceptedDocuments,
+      challengeToken: challenge.challengeToken,
+      acceptedDocuments: challenge.acceptedDocuments,
       // The right code: everything turns green, then Home opens.
       onVerified: () async {
         if (!mounted) return;
@@ -91,6 +111,11 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
   }
 
   void _onFailure(AuthFailure failure) {
+    if (challenge.registration &&
+        failure.unanswered &&
+        look == OtpLook.checking) {
+      maybeMade = true;
+    }
     if (failure.problem != AuthProblem.wrongCode) {
       setState(() => look = OtpLook.entering);
       return;
@@ -100,6 +125,8 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
     setState(() {
       look = OtpLook.wrong;
       wrong = true;
+      sentAgain = false;
+      wrongTries++;
     });
     _after(560, () {
       setState(() => look = OtpLook.draining);
@@ -124,6 +151,7 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
           listener: (_, state) {
             watchWait(state);
             if (state is AuthFailure) _onFailure(state);
+            if (state is EmailChallengeSent) _newCodeSent(state);
           },
           builder: (context, state) {
             final (status, statusColor) = _status(l, state);
@@ -198,7 +226,7 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
                                   : FontWeight.w700,
                               color: statusColor)),
                     ),
-                    if (widget.challenge.debugOtpCode != null) ...[
+                    if (challenge.debugOtpCode != null) ...[
                       const SizedBox(height: 14),
                       Container(
                           padding: const EdgeInsets.all(12),
@@ -207,7 +235,7 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
                               borderRadius:
                                   BorderRadius.circular(PatientTokens.radius)),
                           child: Text(
-                              'Development code: ${widget.challenge.debugOtpCode}',
+                              'Development code: ${challenge.debugOtpCode}',
                               style: const TextStyle(
                                   color: PatientTokens.amberText,
                                   fontWeight: FontWeight.w600))),
@@ -219,16 +247,43 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
                       // No new try while a server-requested wait runs.
                       onPressed: look == OtpLook.entering &&
                               code.text.length == 6 &&
-                              !waiting
+                              !waiting &&
+                              !usedUp &&
+                              remaining > 0
                           ? _verify
                           : null,
                     ),
+                    const SizedBox(height: 8),
+                    _newCode(l, state is AuthBusy),
                   ],
                 ),
               ),
             );
           },
         ),
+      ),
+    );
+  }
+
+  /// "Send a new code", counting down while the server would refuse it.
+  Widget _newCode(AppLocalizations l, bool busy) {
+    final wait = widget.auth.newCodeWait;
+    final ready = wait == Duration.zero;
+    return Center(
+      child: TextButton(
+        key: const ValueKey('otp-new-code'),
+        onPressed: ready && !busy && look == OtpLook.entering
+            ? widget.auth.sendNewCode
+            : null,
+        style: TextButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            foregroundColor: AuthColors.link,
+            disabledForegroundColor: AuthColors.body),
+        child: Text(ready ? l.otpNewCode : l.otpNewCodeIn(waitTime(wait)),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                fontSize: 14,
+                fontWeight: ready ? FontWeight.w700 : FontWeight.w500)),
       ),
     );
   }
@@ -262,9 +317,14 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
       return (l.otpVerified, const Color(0xFF1F7A45));
     }
     if (look == OtpLook.checking) return (l.otpChecking, AuthColors.body);
+    if (maybeMade) return (l.otpMaybeMade, PatientTokens.danger);
     if (look == OtpLook.wrong || look == OtpLook.draining || wrong) {
-      return (l.otpWrong, PatientTokens.danger);
+      return (
+        usedUp ? l.otpUsedUp : l.otpWrong,
+        PatientTokens.danger,
+      );
     }
+    if (usedUp) return (l.otpUsedUp, PatientTokens.danger);
     // A wrong code has its own message above, cleared once the patient
     // types again; any other refusal (a wait, no connection) shows here.
     if (state is AuthFailure && state.problem != AuthProblem.wrongCode) {
@@ -272,6 +332,9 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
         authFailureText(l, state, remaining: waitRemaining),
         PatientTokens.danger
       );
+    }
+    if (sentAgain && remaining > challenge.expiresInSeconds - 10) {
+      return (l.otpNewCodeSent, const Color(0xFF1F7A45));
     }
     return (
       remaining > 0

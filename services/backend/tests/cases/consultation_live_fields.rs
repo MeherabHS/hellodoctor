@@ -84,6 +84,59 @@ async fn the_waiting_room_is_told_when_the_doctor_is_in_the_call(pool: PgPool) {
     assert_eq!(refused.status(), StatusCode::NOT_FOUND);
 }
 
+/// An app that was killed cannot say that it left. The newer ones say once a
+/// minute that they are still there.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_doctor_page_that_went_quiet_is_no_longer_in_the_call(pool: PgPool) {
+    let (_, pool, state) = test_app_and_state(pool).await;
+    let redis = state.redis.clone();
+    let app = hellodoctor_backend::api::create_router(state);
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    open_clinical_window(&pool, appointment).await;
+    let in_call = || async { detail(&app, appointment, &patient).await["doctor_in_call"].clone() };
+    let still_here = |token: String| {
+        let app = app.clone();
+        async move {
+            let uri = format!("/api/v1/consultations/{appointment}/telemetry/events");
+            let body = serde_json::json!({"events": []});
+            let status = post(&app, &uri, Some(&token), &body).await.status();
+            assert!(status.is_success(), "{status}");
+        }
+    };
+    let three_minutes_pass = || async {
+        let mut redis = redis.get().await.unwrap();
+        let at = chrono::Utc::now().timestamp() - 180;
+        let _: () = deadpool_redis::redis::cmd("SET")
+            .arg(format!("doctor-still-here:{appointment}"))
+            .arg(at)
+            .query_async(&mut redis)
+            .await
+            .unwrap();
+    };
+
+    // Saying "still here" is not joining.
+    still_here(doctor.clone()).await;
+    assert_eq!(in_call().await, false);
+    report(&app, appointment, &doctor, "DOCTOR_JOINED").await;
+    assert_eq!(in_call().await, true);
+    still_here(doctor.clone()).await;
+    assert_eq!(in_call().await, true);
+
+    three_minutes_pass().await;
+    assert_eq!(in_call().await, false);
+    // The patient cannot say it for the doctor.
+    still_here(patient.clone()).await;
+    assert_eq!(in_call().await, false);
+    // Back again, and also with an app that never says it.
+    still_here(doctor.clone()).await;
+    assert_eq!(in_call().await, true);
+    three_minutes_pass().await;
+    report(&app, appointment, &doctor, "DOCTOR_JOINED").await;
+    assert_eq!(in_call().await, true);
+}
+
 /// Doctor Web used to say only that it had started and ended a call, and a
 /// phone's "joined" can get lost: both leave a later report behind.
 #[sqlx::test(migrations = "./migrations")]
@@ -118,6 +171,29 @@ async fn a_call_counts_as_joined_when_that_report_was_lost(pool: PgPool) {
     let rows: Vec<String> = sqlx::query_scalar(joined).fetch_all(&pool).await.unwrap();
     assert_eq!(rows, ["DOCTOR_JOINED", "PATIENT_JOINED"]);
     assert_eq!(send().await, StatusCode::CREATED);
+}
+
+/// The doctor's page counts letters, so the server does too.
+#[sqlx::test(migrations = "./migrations")]
+async fn prescription_notes_are_counted_in_letters(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    open_clinical_window(&pool, appointment).await;
+    start_consultation(&pool, appointment).await;
+    let uri = format!("/api/v1/consultations/{appointment}/prescription");
+    for (letters, expected) in [
+        (4001, StatusCode::UNPROCESSABLE_ENTITY),
+        (4000, StatusCode::CREATED),
+    ] {
+        let page = serde_json::json!({
+            "base64_photo": minimal_jpeg_base64(),
+            "doctor_notes": "é".repeat(letters)
+        });
+        let status = post(&app, &uri, Some(&doctor), &page).await.status();
+        assert_eq!(status, expected, "{letters}");
+    }
 }
 
 #[sqlx::test(migrations = "./migrations")]

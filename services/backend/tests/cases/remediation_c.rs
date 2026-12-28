@@ -81,9 +81,16 @@ async fn fixture(
         .status(),
         StatusCode::CREATED
     );
+    let id = add_message(&pool, kind).await;
+    state.notification_transport = transport;
+    (app, pool, state, id)
+}
+
+/// One more waiting message for the same doctor.
+async fn add_message(pool: &PgPool, kind: &str) -> Uuid {
     let id = Uuid::new_v4();
     notification_repo::insert_if_new(
-        &pool,
+        pool,
         id,
         UserId::from(uid(DOCTOR1_USER_ID)),
         kind,
@@ -97,8 +104,7 @@ async fn fixture(
     )
     .await
     .unwrap();
-    state.notification_transport = transport;
-    (app, pool, state, id)
+    id
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -354,7 +360,8 @@ async fn test_retry_budget_and_terminal_failure_never_reclaimed(pool: PgPool) {
         calls: AtomicUsize::new(0),
     });
     let (_app, pool, state, id) = fixture(pool, transport.clone(), "BOOKING_CANCELLED").await;
-    for attempt in 1..=5 {
+    let last = notification_repo::PUSH_MAX_ATTEMPTS;
+    for attempt in 1..=last {
         assert_eq!(run_push_delivery_pass(&state).await.unwrap(), 1);
         assert_eq!(delivery(&pool, id).await, ("FAILED".into(), attempt, true));
         let next: Option<DateTime<Utc>> =
@@ -363,7 +370,7 @@ async fn test_retry_budget_and_terminal_failure_never_reclaimed(pool: PgPool) {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        if attempt < 5 {
+        if attempt < last {
             assert!(next.unwrap() > Utc::now());
             expire(&pool, id).await;
         } else {
@@ -371,7 +378,7 @@ async fn test_retry_budget_and_terminal_failure_never_reclaimed(pool: PgPool) {
         }
     }
     assert_eq!(run_push_delivery_pass(&state).await.unwrap(), 0);
-    assert_eq!(transport.calls.load(Ordering::SeqCst), 5);
+    assert_eq!(transport.calls.load(Ordering::SeqCst), last as usize);
     let stats = notification_repo::delivery_queue_stats(&pool)
         .await
         .unwrap();
@@ -379,6 +386,74 @@ async fn test_retry_budget_and_terminal_failure_never_reclaimed(pool: PgPool) {
         (stats.retrying, stats.permanently_failed, stats.uncertain),
         (0, 1, 1)
     );
+}
+
+/// A provider that asks for a pause gets one: nothing else is sent in this
+/// pass, and the message waits at least as long as it was asked to.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_a_busy_provider_is_left_alone_for_as_long_as_it_asks(pool: PgPool) {
+    let transport = Arc::new(FixedTransport {
+        outcome: PushOutcome::Busy {
+            reason: "synthetic quota".into(),
+            wait_seconds: 900,
+        },
+        calls: AtomicUsize::new(0),
+    });
+    let (_app, pool, state, id) = fixture(pool, transport.clone(), "BOOKING_CANCELLED").await;
+    let second = add_message(&pool, "BOOKING_CONFIRMED").await;
+
+    assert_eq!(run_push_delivery_pass(&state).await.unwrap(), 1);
+    assert_eq!(transport.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(delivery(&pool, second).await, ("CREATED".into(), 0, false));
+    let next: DateTime<Utc> =
+        sqlx::query_scalar("SELECT next_delivery_at FROM notifications WHERE id=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(next > Utc::now() + Duration::minutes(14), "{next}");
+}
+
+/// Somebody waits for a changed booking; nobody waits for a greeting.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_what_people_wait_for_goes_before_greetings_and_announcements(pool: PgPool) {
+    let transport = Arc::new(ControlledTransport::new(10));
+    let (_app, pool, state, greeting) = fixture(pool, transport, "DOCTOR_GREETING").await;
+    let announcement = add_message(&pool, "ADMIN_CAMPAIGN").await;
+    let booking = add_message(&pool, "BOOKING_CANCELLED").await;
+
+    let mut order = Vec::new();
+    while let Some(claim) = notification_repo::claim_next_notification(&state.system_db)
+        .await
+        .unwrap()
+    {
+        order.push(claim.row.id);
+        claim.release().await.unwrap();
+    }
+    assert_eq!(order, [booking, announcement, greeting]);
+}
+
+/// The wait in the queue counts: a reminder never arrives after its time.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_a_message_that_waited_past_its_use_is_not_sent(pool: PgPool) {
+    let transport = Arc::new(ControlledTransport::new(10));
+    let (_app, pool, state, late) =
+        fixture(pool, transport.clone(), "CONSULTATION_REMINDER_15M").await;
+    let in_time = add_message(&pool, "CONSULTATION_REMINDER_15M").await;
+    for (id, minutes) in [(late, 16), (in_time, 5)] {
+        sqlx::query(
+            "UPDATE notifications SET created_at=now()-make_interval(mins=>$2) WHERE id=$1",
+        )
+        .bind(id)
+        .bind(minutes)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    run_push_delivery_pass(&state).await.unwrap();
+    assert_eq!(delivery(&pool, late).await.0, "SUPPRESSED");
+    assert_eq!(delivery(&pool, in_time).await.0, "SENT_TO_PROVIDER");
+    assert_eq!(transport.calls.load(Ordering::SeqCst), 1);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -447,14 +522,19 @@ async fn test_expired_final_attempt_becomes_terminal_without_another_send(pool: 
             .unwrap()
     );
     claim.release().await.unwrap();
-    sqlx::query("UPDATE notifications SET delivery_attempts=5 WHERE id=$1")
+    let all_used = notification_repo::PUSH_MAX_ATTEMPTS;
+    sqlx::query("UPDATE notifications SET delivery_attempts=$2 WHERE id=$1")
         .bind(id)
+        .bind(all_used)
         .execute(&pool)
         .await
         .unwrap();
     expire(&pool, id).await;
     assert_eq!(run_push_delivery_pass(&state).await.unwrap(), 1);
-    assert_eq!(delivery(&pool, id).await, ("FAILED".into(), 6, true));
+    assert_eq!(
+        delivery(&pool, id).await,
+        ("FAILED".into(), all_used + 1, true)
+    );
     assert_eq!(run_push_delivery_pass(&state).await.unwrap(), 0);
     assert_eq!(transport.calls.load(Ordering::SeqCst), 0);
 }
@@ -905,7 +985,7 @@ async fn quiet_change_after_provider_start(pool: PgPool, already_attempted: i32)
             .fetch_one(&pool)
             .await
             .unwrap();
-    if already_attempted == 4 {
+    if already_attempted == notification_repo::PUSH_MAX_ATTEMPTS - 1 {
         assert!(retry.is_none());
         assert_eq!(
             notification_repo::delivery_queue_stats(&pool)
@@ -935,5 +1015,5 @@ async fn test_inflight_quiet_hours_deferral_retains_consumed_attempt(pool: PgPoo
 
 #[sqlx::test(migrations = "./migrations")]
 async fn test_inflight_deferral_cannot_bypass_final_retry_limit(pool: PgPool) {
-    quiet_change_after_provider_start(pool, 4).await;
+    quiet_change_after_provider_start(pool, notification_repo::PUSH_MAX_ATTEMPTS - 1).await;
 }

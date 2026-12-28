@@ -100,6 +100,7 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
   CallFiles? _files;
   LiveChatHook? _live;
   Timer? _askNews;
+  Timer? _stillHere;
 
   @override
   void initState() {
@@ -182,6 +183,13 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
     PictureMemory.startCall();
     _controller.start();
     _watchNews();
+    if (widget.isPeerCall) return;
+    final repo = _repo;
+    _stillHere = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (_controller.state == CallScreenState.connected) {
+        unawaited(repo.stillInCall(widget.appointmentId));
+      }
+    });
   }
 
   /// Messages come at once over the live connection; files, and messages when
@@ -297,6 +305,7 @@ class _AgoraPageState extends State<AgoraPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     _askNews?.cancel();
+    _stillHere?.cancel();
     _live?.dispose();
     _files?.dispose();
     _controller.removeListener(_onControllerChanged);

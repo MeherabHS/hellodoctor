@@ -1,7 +1,9 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 use crate::error::AppError;
-use image::{DynamicImage, ImageDecoder, ImageFormat};
+use crate::services::image_memory;
+use crate::services::pdf_streams::{PdfStreams, PDF_INFLATE_BUDGET};
+use image::{metadata::Orientation, DynamicImage, ImageDecoder, ImageFormat};
 use std::io::Cursor;
 
 pub const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024; // 10 MB
@@ -75,15 +77,24 @@ const ABSOLUTE_MIN_IMAGE_DIMENSION: u32 = 8;
 /// not a general-purpose PDF security product.
 const PDF_DANGEROUS_MARKERS: &[&[u8]] = &[
     b"/JavaScript",
-    b"/JS",
     b"/OpenAction",
-    b"/AA",
     b"/Launch",
     b"/EmbeddedFile",
     b"/RichMedia",
     b"/SubmitForm",
     b"/ImportData",
 ];
+
+/// Two keys so short that the compressed pictures of a large scan often hold
+/// the same three bytes by chance. A key is always followed by its value;
+/// chance bytes seldom are.
+const PDF_SHORT_MARKERS: &[&[u8]] = &[b"/JS", b"/AA"];
+
+/// Whether a string, dictionary, reference or comment follows.
+fn starts_with_a_value(rest: &[u8]) -> bool {
+    let next = rest.iter().find(|b| !b.is_ascii_whitespace() && **b != 0);
+    next.is_some_and(|b| b.is_ascii_digit() || b"(<%".contains(b))
+}
 
 pub struct UploadSecurityService;
 
@@ -135,14 +146,19 @@ impl UploadSecurityService {
     ) -> Result<Vec<u8>, AppError> {
         // Reject cheap size/MIME/magic failures before reserving a decoder or
         // scheduling blocking work. Full decoding remains inside the bulkhead.
-        Self::validated_format(&bytes, &mime)?;
+        let format = Self::validated_format(&bytes, &mime)?;
         let permit = decoder_semaphore().try_acquire_owned().map_err(|_| {
             AppError::RateLimitExceeded(
                 "Too many uploads in progress. Please try again shortly.".into(),
             )
         })?;
+        let memory = match format {
+            Some(_) => image_memory::for_picture(&bytes, MAX_IMAGE_DIMENSION, true).await?,
+            // A PDF is copied, and its streams are inflated up to their budget.
+            None => image_memory::reserve((bytes.len() + 3 * PDF_INFLATE_BUDGET) as u64).await?,
+        };
         tokio::task::spawn_blocking(move || {
-            let _permit = permit;
+            let _held = (permit, memory);
             let _work = SanitizeWork::start();
             Self::validate_and_sanitize_within(&bytes, &mime, budget)
         })
@@ -179,13 +195,18 @@ impl UploadSecurityService {
         limits.max_image_width = Some(8192);
         limits.max_image_height = Some(8192);
         reader.limits(limits.clone());
-        let decoded = Self::decode_upright(reader, limits).map_err(|_| {
+        let (decoded, orientation) = Self::decode(reader, limits).map_err(|_| {
             AppError::UnprocessableEntity(
                 "File claims to be an image but could not be decoded.".into(),
             )
         })?;
 
-        let decoded = Self::downscale_if_needed(decoded, MAX_IMAGE_DIMENSION);
+        // Phone cameras store many photos sideways with an EXIF orientation
+        // tag; re-encoding drops the tag, so without this the stored photo came
+        // out rotated (product owner, 2026-12-23). Turned after it was shrunk:
+        // turning needs a second copy.
+        let mut decoded = Self::downscale_if_needed(decoded, MAX_IMAGE_DIMENSION);
+        decoded.apply_orientation(orientation);
         let sanitized = Self::compress_to_target(decoded, format, budget)?;
 
         if sanitized.len() > MAX_UPLOAD_BYTES {
@@ -196,22 +217,16 @@ impl UploadSecurityService {
         Ok(sanitized)
     }
 
-    /// Decodes under `limits` (the same checks as `ImageReader::decode`) and
-    /// turns the pixels upright. Phone cameras store many photos sideways with
-    /// an EXIF orientation tag; re-encoding drops the tag, so without this the
-    /// stored photo came out rotated (product owner, 2026-12-23).
-    fn decode_upright(
+    /// Decodes under `limits` (the same checks as `ImageReader::decode`), and
+    /// says how the camera was held.
+    fn decode(
         reader: image::ImageReader<Cursor<&[u8]>>,
         mut limits: image::Limits,
-    ) -> image::ImageResult<DynamicImage> {
+    ) -> image::ImageResult<(DynamicImage, Orientation)> {
         let mut decoder = reader.into_decoder()?;
         limits.reserve(decoder.total_bytes())?;
-        let orientation = decoder
-            .orientation()
-            .unwrap_or(image::metadata::Orientation::NoTransforms);
-        let mut decoded = DynamicImage::from_decoder(decoder)?;
-        decoded.apply_orientation(orientation);
-        Ok(decoded)
+        let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+        Ok((DynamicImage::from_decoder(decoder)?, orientation))
     }
 
     fn validated_format(bytes: &[u8], mime_type: &str) -> Result<Option<ImageFormat>, AppError> {
@@ -264,9 +279,21 @@ impl UploadSecurityService {
     /// aspect ratio; a no-op for images already within bounds (the common
     /// case for anything that isn't a raw phone-camera photo — e.g. the tiny
     /// fixture images this file's own tests use).
-    fn downscale_if_needed(img: DynamicImage, max_dim: u32) -> DynamicImage {
-        if img.width() <= max_dim && img.height() <= max_dim {
+    ///
+    /// The sharp resize works on a copy with 16 bytes a pixel, which for a very
+    /// large picture is more than the picture. Such a picture is first brought
+    /// near the size the quick way; both steps together still halve it, so no
+    /// detail is lost that the result could show.
+    fn downscale_if_needed(mut img: DynamicImage, max_dim: u32) -> DynamicImage {
+        let long_edge = img.width().max(img.height());
+        if long_edge <= max_dim {
             return img;
+        }
+        let (times, per) = image_memory::TWO_STEPS_FROM;
+        if long_edge * per >= max_dim * times {
+            let (times, per) = image_memory::FIRST_STEP;
+            let near = max_dim * times / per;
+            img = img.thumbnail(near, near);
         }
         img.resize(max_dim, max_dim, image::imageops::FilterType::Lanczos3)
     }
@@ -389,94 +416,40 @@ impl UploadSecurityService {
     /// structural heuristic, not a substitute for real antivirus/malware
     /// scanning — no such integration exists in this codebase.
     fn validate_pdf_structure(bytes: &[u8]) -> Result<(), AppError> {
-        let normalized = normalize_pdf_name_escapes(bytes);
-        if contains_subsequence(&normalized, b"/Encrypt") {
-            return Err(AppError::UnprocessableEntity(
-                "Encrypted PDFs are not accepted.".into(),
-            ));
+        Self::refuse_active_content(&normalize_pdf_name_escapes(bytes))?;
+        // Scripts and actions can also hide inside compressed streams, e.g.
+        // object streams, where the raw bytes show nothing. Unpack each one
+        // within fixed limits and search it too; a file that passes the
+        // limits is refused (decompression bomb).
+        let mut streams = PdfStreams::new(bytes);
+        while let Some(content) = streams.next_unpacked()? {
+            Self::refuse_active_content(&normalize_pdf_name_escapes(&content))?;
         }
-        let active = || {
-            AppError::UnprocessableEntity(
-                "This PDF contains active content (scripts, actions, or embedded files) and cannot be accepted.".into(),
-            )
-        };
-        if PDF_DANGEROUS_MARKERS
-            .iter()
-            .any(|marker| contains_subsequence(&normalized, marker))
-        {
-            return Err(active());
-        }
-        // Scripts and actions can also hide inside compressed (Flate) streams,
-        // e.g. object streams, where the raw bytes show nothing. Inflate each
-        // stream within a fixed budget and scan it too; a file that inflates
-        // past the budget is refused (decompression bomb).
-        let mut budget = PDF_INFLATE_BUDGET;
-        for stream in pdf_stream_bodies(bytes) {
-            let mut inflated = Vec::new();
-            let decoder = flate2::read::ZlibDecoder::new(stream);
-            use std::io::Read;
-            let read = decoder.take(budget as u64 + 1).read_to_end(&mut inflated);
-            if read.is_err() {
-                // Not a Flate stream (images, plain text): nothing to inflate.
-                continue;
-            }
-            if inflated.len() > budget {
+        Ok(())
+    }
+
+    fn refuse_active_content(content: &[u8]) -> Result<(), AppError> {
+        for (at, _) in content.iter().enumerate().filter(|(_, b)| **b == b'/') {
+            let name = &content[at..];
+            if name.starts_with(b"/Encrypt") {
                 return Err(AppError::UnprocessableEntity(
-                    "This PDF is too complex to check and cannot be accepted.".into(),
+                    "Encrypted PDFs are not accepted.".into(),
                 ));
             }
-            budget -= inflated.len();
-            let inflated = normalize_pdf_name_escapes(&inflated);
-            if contains_subsequence(&inflated, b"/Encrypt")
-                || PDF_DANGEROUS_MARKERS
-                    .iter()
-                    .any(|marker| contains_subsequence(&inflated, marker))
-            {
-                return Err(active());
+            let short = PDF_SHORT_MARKERS
+                .iter()
+                .any(|m| name.strip_prefix(*m).is_some_and(starts_with_a_value));
+            if short || PDF_DANGEROUS_MARKERS.iter().any(|m| name.starts_with(m)) {
+                return Err(AppError::UnprocessableEntity(
+                    "This PDF contains active content (scripts, actions, or embedded files) and cannot be accepted.".into(),
+                ));
             }
         }
         Ok(())
     }
 }
 
-/// Total bytes a PDF's compressed streams may inflate to while being checked.
-const PDF_INFLATE_BUDGET: usize = 32 * 1024 * 1024;
-
-/// The raw bytes between each `stream` keyword's end-of-line and the next
-/// `endstream`.
-fn pdf_stream_bodies(bytes: &[u8]) -> Vec<&[u8]> {
-    let mut out = Vec::new();
-    let mut at = 0;
-    while let Some(found) = find_from(bytes, b"stream", at) {
-        let mut start = found + b"stream".len();
-        // `endstream` itself contains "stream": skip it.
-        if found >= 3 && &bytes[found - 3..found] == b"end" {
-            at = start;
-            continue;
-        }
-        if bytes.get(start) == Some(&b'\r') {
-            start += 1;
-        }
-        if bytes.get(start) == Some(&b'\n') {
-            start += 1;
-        }
-        let Some(end) = find_from(bytes, b"endstream", start) else {
-            break;
-        };
-        out.push(&bytes[start..end]);
-        at = end + b"endstream".len();
-    }
-    out
-}
-
-fn find_from(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    haystack
-        .get(from..)?
-        .windows(needle.len())
-        .position(|w| w == needle)
-        .map(|i| i + from)
-}
-
+#[cfg(test)]
 fn contains_subsequence(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
@@ -492,7 +465,7 @@ fn contains_subsequence(haystack: &[u8], needle: &[u8]) -> bool {
 /// digits, including truncation at end of input) fails safe: the `#` is kept
 /// as a literal byte, so detection can only ever widen, never be evaded by a
 /// deliberately-broken escape.
-fn normalize_pdf_name_escapes(bytes: &[u8]) -> Vec<u8> {
+pub(super) fn normalize_pdf_name_escapes(bytes: &[u8]) -> Vec<u8> {
     fn is_name_delimiter(b: u8) -> bool {
         matches!(
             b,
@@ -762,6 +735,98 @@ mod tests {
     fn rejects_a_decompression_bomb() {
         let pdf = pdf_with_stream(&vec![b'0'; PDF_INFLATE_BUDGET + 1024]);
         assert!(UploadSecurityService::validate_and_sanitize(&pdf, "application/pdf").is_err());
+    }
+
+    fn pdf_with(dictionary: &str, data: &[u8]) -> Vec<u8> {
+        let mut inner = format!("4 0 obj << {dictionary} >>\r\nstream\r\n").into_bytes();
+        inner.extend_from_slice(data);
+        inner.extend_from_slice(b"\r\nendstream\nendobj");
+        minimal_pdf(&inner)
+    }
+
+    fn accepted(pdf: &[u8]) -> bool {
+        UploadSecurityService::validate_and_sanitize(pdf, "application/pdf").is_ok()
+    }
+
+    /// Text that does not compress to almost nothing.
+    fn page_text() -> Vec<u8> {
+        (0..4000u32)
+            .flat_map(|n| format!("({}) Tj\n", n.wrapping_mul(2_654_435_761)).into_bytes())
+            .collect()
+    }
+
+    #[test]
+    fn three_bytes_of_picture_data_are_not_a_script() {
+        let picture = b"\xff\xd8\xff/JS\x9e\x01/AA\xd4 /JS";
+        assert!(accepted(&pdf_with("/Filter /DCTDecode", picture)));
+        for key in ["/JS(x)", "/JS <78>", "/JS\n5 0 R", "/AA<<>>", "/AA 5 0 R"] {
+            assert!(!accepted(&minimal_pdf(key.as_bytes())), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_script_before_the_damage_in_a_stream_is_found() {
+        let mut body = b"<< /S /JavaScript /JS (app.alert('x')) >>".to_vec();
+        body.extend(page_text());
+        let packed = flate(&body);
+        let cut = &packed[..packed.len() / 2];
+        assert!(!accepted(&pdf_with("/Filter /FlateDecode", cut)));
+        let mut broken = packed.clone();
+        let half = broken.len() / 2;
+        broken[half..half + 64].fill(0xff);
+        assert!(!accepted(&pdf_with("/Filter /FlateDecode", &broken)));
+    }
+
+    #[test]
+    fn a_damaged_page_without_a_script_is_still_accepted() {
+        let packed = flate(&page_text());
+        let cut = &packed[..packed.len() / 2];
+        assert!(accepted(&pdf_with("/Filter /FlateDecode", cut)));
+        assert!(accepted(&pdf_with("/Length 0 /Filter /FlateDecode", b"")));
+        assert!(accepted(&pdf_with("/Filter /DCTDecode", b"\xff\xd8\xff")));
+        // Objects hide in object streams, so one of those must open.
+        let objects = "/Type /ObjStm /Filter /FlateDecode";
+        assert!(accepted(&pdf_with(objects, &packed)));
+        assert!(!accepted(&pdf_with(objects, cut)));
+        let objects = "/Type /ObjStm /Filter /LZWDecode";
+        assert!(!accepted(&pdf_with(objects, b"\x80\x0b\x60\x50")));
+    }
+
+    #[test]
+    fn a_script_behind_two_filters_is_found() {
+        let hex = |data: &[u8]| format!("{}>", hex::encode(data)).into_bytes();
+        let script = flate(b"<< /S /JavaScript >>");
+        let page = flate(b"BT (Lab result) Tj ET");
+        for filters in ["[/ASCIIHexDecode /FlateDecode]", "[ /AHx/Fl ]"] {
+            let dictionary = format!("/Filter {filters}");
+            assert!(!accepted(&pdf_with(&dictionary, &hex(&script))));
+            assert!(accepted(&pdf_with(&dictionary, &hex(&page))));
+        }
+        // "/JS(x)" and "<</AA<</O 1 0 R>>>>" in ASCII85.
+        assert!(!accepted(&pdf_with(
+            "/Filter /ASCII85Decode",
+            b"01o.kGUW~>"
+        )));
+        assert!(!accepted(&pdf_with(
+            "/F#69lter/A85",
+            b"4?P8_5s.7_:EVA70Ha7W5!D.~>"
+        )));
+        assert!(accepted(&pdf_with("/Filter /A85", b"87cURD]j7BEbo80+T~>")));
+    }
+
+    #[test]
+    fn many_streams_share_one_limit() {
+        // Each breaks at its end after unpacking to nine megabytes.
+        let packed = flate(&vec![b'0'; 9 * 1024 * 1024]);
+        let cut = &packed[..packed.len() - 8];
+        let one = pdf_with("/Filter /FlateDecode", cut);
+        assert!(accepted(&one));
+        assert!(!accepted(&one.repeat(5)));
+
+        let small = pdf_with("/Filter /FlateDecode", b"x");
+        assert!(accepted(&small.repeat(20)));
+        let most = crate::services::pdf_streams::MAX_PDF_STREAMS;
+        assert!(!accepted(&small.repeat(most + 1)));
     }
 
     #[test]

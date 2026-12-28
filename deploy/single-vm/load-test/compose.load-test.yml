@@ -1,0 +1,43 @@
+# The live server's setup (compose.yml + compose.digitalocean.yml, with its CPU
+# and memory limits unchanged) on GitHub's throwaway machine, with invented
+# people. Started by run.sh only.
+services:
+  backend:
+    environment:
+      # The rest comes from backend.env, written by run.sh. No email, push or
+      # video provider is set up: nothing leaves the machine.
+      ENVIRONMENT: development
+      PUBLIC_API_BASE_URL: http://api.localhost
+      ALLOWED_ORIGINS: http://admin.localhost,http://doctor.localhost
+      # Every invented person shares the load program's one address. The limits
+      # per account stay as they are.
+      GLOBAL_IP_RATE_LIMIT_PER_MIN: "1000000"
+
+  proxy:
+    ports: !reset []
+    # Plain HTTP: on the live server Cloudflare ends the encryption.
+    volumes: !override
+      - "./Caddyfile.perf-baseline:/etc/caddy/Caddyfile:ro"
+      - "caddydata:/data"
+      - "caddyconfig:/config"
+
+  # Not part of the server: it runs on the other two processors.
+  loadgen:
+    profiles: [loadgen]
+    image: ${LOADGEN_IMAGE:?}
+    cpuset: "2-3"
+    env_file: ["${BACKEND_ENV_FILE}"]
+    environment:
+      CAPACITY_BASE_URL: http://proxy:80
+      CAPACITY_HOST_HEADER: api.localhost
+      CAPACITY_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      CAPACITY_RESULT_JSON: /out/result.json
+      CAPACITY_PEER_SHARE: "0.1"
+      CAPACITY_PREBOOK: ${OPEN_VISITS:?}
+      CAPACITY_PREBOOK_RPS: "5"
+      CAPACITY_RPS_STEPS: ${RPS_STEPS:?}
+      CAPACITY_UPLOAD_STEPS: ${UPLOAD_STEPS:?}
+      CAPACITY_STEP_SECS: ${STEP_SECS:?}
+    volumes: ["${LOAD_OUT:?}:/out"]
+    networks: [app, data]
+    command: [/out/capacity_test]

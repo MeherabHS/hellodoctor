@@ -848,6 +848,28 @@ button.admin-user-pill:focus-visible { outline: 2px solid var(--afya-green); out
 .afya-trace-rule dt { font-weight: 700; color: var(--afya-ink); font-size: 13px; }
 .afya-trace-rule dd { margin: 2px 0 0; color: var(--afya-ink-2); font-size: 13px; line-height: 1.5; }
 
+/* ── The two Admin levels, as two cards to choose from ── */
+.afya-level-choice { display: flex; flex-wrap: wrap; gap: 12px; margin: 14px 0 16px; }
+.afya-level-choice label { flex: 1 1 300px; display: flex; align-items: flex-start; gap: 11px; padding: 14px 16px; border: 1.5px solid var(--afya-line); border-radius: 12px; background: #fff; cursor: pointer; }
+.afya-level-choice label:has(:checked) { border-color: var(--afya-green); background: var(--afya-green-soft); }
+.afya-level-choice input { appearance: none; flex-shrink: 0; width: 18px; height: 18px; margin: 1px 0 0; border: 2px solid var(--afya-faint); border-radius: 50%; background: #fff; cursor: pointer; }
+.afya-level-choice input:checked { border: 5.5px solid var(--afya-green); }
+.afya-level-choice input:focus-visible { outline: 2px solid var(--afya-green); outline-offset: 2px; }
+.afya-level-choice b { display: block; font-size: 14px; font-weight: 750; }
+.afya-level-choice span span { display: block; margin-top: 3px; font-size: 12.5px; line-height: 1.5; color: var(--afya-muted); }
+
+/* ── A Content Admin's pages: marked, hidden in the background, never printed (ScreenGuard) ── */
+.admin-view-only .admin-main-wrapper { position: relative; }
+.admin-watermark { position: absolute; inset: 68px 0 0; z-index: 1000000; overflow: hidden; padding-top: 22px; pointer-events: none; user-select: none; }
+.admin-watermark div { display: flex; height: 150px; margin-left: -60px; white-space: nowrap; }
+.admin-watermark div:nth-child(even) { margin-left: 110px; }
+.admin-watermark b { flex: 0 0 340px; transform: rotate(-24deg); transform-origin: 145px 9px; height: 18px; font-size: 14px; font-weight: 700; color: rgba(16, 36, 58, 0.085); }
+.admin-away { position: absolute; inset: 68px 0 0; z-index: 1000001; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 20px; border: 0; background: var(--afya-bg); color: var(--afya-muted); font: inherit; font-size: 13.5px; text-align: center; cursor: pointer; }
+.admin-away strong { font-size: 18px; font-weight: 800; color: var(--afya-ink); }
+.admin-away-icon { display: grid; place-items: center; width: 56px; height: 56px; margin-bottom: 8px; border-radius: 16px; background: var(--afya-green-soft); color: var(--afya-green); }
+.admin-view-only:has(.admin-away) .admin-modal-backdrop { visibility: hidden; }
+@media print { .admin-view-only { display: none !important; } }
+
 /* ── Phone and small tablet: the sidebar is a menu over the page ── */
 .admin-menu-button, .admin-menu-close, .admin-menu-backdrop, .admin-menu-footer { display: none; }
 @media (max-width: 900px) {
@@ -870,6 +892,7 @@ button.admin-user-pill:focus-visible { outline: 2px solid var(--afya-green); out
   .admin-nav-subitem { min-height: 44px; font-size: 14.5px; }
 
   .admin-topbar { height: 60px; padding: 0 12px; gap: 8px; }
+  .admin-watermark, .admin-away { top: 60px; }
   .admin-topbar-left { flex: 1; }
   .admin-menu-button { display: grid; flex-shrink: 0; }
   .admin-trail-part, .admin-topbar .afya-lang-switch { display: none; }

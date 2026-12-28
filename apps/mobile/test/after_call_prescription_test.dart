@@ -139,7 +139,8 @@ Future<void> _addPhoto(WidgetTester tester) async {
   const picker = MethodChannel('plugins.flutter.io/image_picker');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  messenger.setMockMethodCallHandler(picker, (_) async => photo.path);
+  messenger.setMockMethodCallHandler(
+      picker, (call) async => call.method == 'pickImage' ? photo.path : null);
   addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
   for (final step in [
     find.text('Take a photo of the prescription'),

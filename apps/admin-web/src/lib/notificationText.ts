@@ -47,6 +47,8 @@ const ACTION_TITLE: Record<string, string> = {
   COMPLIANCE_ALERTS_VIEWED: 'Flagged prescriptions viewed',
   ADMIN_RECORD_VIEWED: 'Record details viewed',
   ADMIN_ACTION: 'Admin action',
+  ACCOUNT_DEACTIVATED: 'Account switched off',
+  ACCOUNT_REACTIVATED: 'Account switched on',
   ACCOUNT_DELETION_REQUESTED: 'Account deletion asked for',
   PATIENT_DATA_REQUESTED: 'Patient data request',
   DATA_RIGHTS_ERASURE_REQUESTED: 'Account deletion requested',
@@ -54,6 +56,12 @@ const ACTION_TITLE: Record<string, string> = {
   DATA_RIGHTS_PATIENT_ANONYMIZED: 'Patient account anonymized',
   DATA_RIGHTS_DOCTOR_ERASED: 'Doctor account deleted',
   DATA_RIGHTS_DOCTOR_ANONYMIZED: 'Doctor account anonymized',
+  DATA_RIGHTS_PEER_ANONYMIZED: 'Peer Navigator account anonymized',
+  NAME_CHANGE_REQUESTED: 'New name to check',
+  NAME_CHANGE_APPROVED: 'New name accepted',
+  NAME_CHANGE_REJECTED: 'Old name kept',
+  ADMIN_CANCELLED_APPOINTMENT: 'Booking cancelled',
+  ADMIN_CANCELLED_PEER_SESSION: 'Peer session cancelled',
   AUTH_ROLE_MISMATCH: 'Blocked a forged session',
   CONCURRENT_LIVE_PARTICIPATION_DETECTED: 'Same account in two live consultations',
   ADMIN_INVITATION_SENT: 'Admin invited',
@@ -71,13 +79,14 @@ const ACTION_TITLE: Record<string, string> = {
   SYSTEM_ERROR_RESOLVED: 'Incident resolved',
 };
 const URGENT = new Set(['AUTH_ROLE_MISMATCH', 'CONCURRENT_LIVE_PARTICIPATION_DETECTED', 'DATA_RIGHTS_ERASURE_REQUESTED', 'ACCOUNT_DELETION_REQUESTED']);
-const ATTENTION = new Set(['DOCTOR_PROFILE_CREATED', 'PEER_NAVIGATOR_CREATED', 'PATIENT_DATA_REQUESTED']);
+const ATTENTION = new Set(['DOCTOR_PROFILE_CREATED', 'PEER_NAVIGATOR_CREATED', 'PATIENT_DATA_REQUESTED', 'NAME_CHANGE_REQUESTED']);
 /** What is waiting for an Admin, instead of who did it. */
 const WAITING_TEXT: Record<string, MessageKey | undefined> = {
   DOCTOR_PROFILE_CREATED: 'notice.doctorWaiting',
   PEER_NAVIGATOR_CREATED: 'notice.peerWaiting',
   ACCOUNT_DELETION_REQUESTED: 'notice.deletionWaiting',
   PATIENT_DATA_REQUESTED: 'notice.dataRequestWaiting',
+  NAME_CHANGE_REQUESTED: 'notice.nameWaiting',
 };
 const ROLES = new Set(['ADMIN', 'DOCTOR', 'PEER', 'PATIENT', 'SYSTEM']);
 

@@ -95,9 +95,21 @@ pub fn notification_sound(notification_type: &str) -> &'static str {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PushOutcome {
-    SentToProvider { provider_message_id: Option<String> },
-    Retryable { reason: String },
-    Permanent { reason: String },
+    SentToProvider {
+        provider_message_id: Option<String>,
+    },
+    Retryable {
+        reason: String,
+    },
+    /// The provider is overloaded or its quota is used up: nothing more is
+    /// sent before `wait_seconds` have passed.
+    Busy {
+        reason: String,
+        wait_seconds: i64,
+    },
+    Permanent {
+        reason: String,
+    },
     NoProviderConfigured,
 }
 
@@ -265,6 +277,28 @@ pub fn default_push_ttl_seconds(notification_type: &str) -> i32 {
     }
 }
 
+/// "Not now" from FCM: 429 (quota) or 503 (overloaded). Its `Retry-After` is
+/// respected; without one FCM asks for a minute after a 429 and the ordinary
+/// growing wait after a 503.
+fn fcm_busy(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+) -> Option<PushOutcome> {
+    let otherwise = match status {
+        reqwest::StatusCode::TOO_MANY_REQUESTS => 60,
+        reqwest::StatusCode::SERVICE_UNAVAILABLE => 0,
+        _ => return None,
+    };
+    let asked = headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u32>().ok());
+    Some(PushOutcome::Busy {
+        reason: format!("FCM asked to wait (HTTP {status})"),
+        wait_seconds: asked.map_or(otherwise, i64::from).min(3600),
+    })
+}
+
 fn build_fcm_message(
     push_token: &str,
     title: &str,
@@ -362,6 +396,9 @@ impl NotificationTransport for FcmTransport {
                 provider_message_id: parsed.and_then(|value| value.name),
             };
         }
+        if let Some(busy) = fcm_busy(status, response.headers()) {
+            return busy;
+        }
         let error_payload = response.json::<serde_json::Value>().await.ok();
         let provider_code = error_payload
             .as_ref()
@@ -404,6 +441,39 @@ impl NotificationTransport for FcmTransport {
         PushOutcome::Retryable {
             reason: format!("FCM returned retryable HTTP {}", status),
         }
+    }
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::*;
+    use reqwest::header::{HeaderMap, RETRY_AFTER};
+    use reqwest::StatusCode;
+
+    fn wait(status: StatusCode, asked: Option<&'static str>) -> Option<i64> {
+        let mut headers = HeaderMap::new();
+        if let Some(asked) = asked {
+            headers.insert(RETRY_AFTER, asked.parse().unwrap());
+        }
+        match fcm_busy(status, &headers)? {
+            PushOutcome::Busy { wait_seconds, .. } => Some(wait_seconds),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_wait_the_provider_asks_for_is_kept() {
+        let (quota, overloaded) = (
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::SERVICE_UNAVAILABLE,
+        );
+        assert_eq!(wait(quota, None), Some(60));
+        assert_eq!(wait(quota, Some("120")), Some(120));
+        assert_eq!(wait(overloaded, None), Some(0));
+        assert_eq!(wait(overloaded, Some("30")), Some(30));
+        assert_eq!(wait(overloaded, Some("999999")), Some(3600));
+        assert_eq!(wait(quota, Some("not a number")), Some(60));
+        assert_eq!(wait(StatusCode::INTERNAL_SERVER_ERROR, Some("30")), None);
     }
 }
 

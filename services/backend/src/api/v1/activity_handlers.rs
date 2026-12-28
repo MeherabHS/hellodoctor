@@ -215,6 +215,8 @@ pub struct NotificationQuery {
 const ATTENTION_ACTIONS: &[&str] = &[
     "DOCTOR_PROFILE_CREATED",
     "PEER_NAVIGATOR_CREATED",
+    // A checked Doctor or Peer Navigator asked for a new name.
+    "NAME_CHANGE_REQUESTED",
     "DATA_RIGHTS_ERASURE_REQUESTED",
     // Written by the patient's own request (data_rights_handlers::submit).
     "ACCOUNT_DELETION_REQUESTED",
@@ -366,7 +368,7 @@ pub async fn record_view(
     ctx: AuthContext,
     Json(body): Json<RecordViewRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    if ctx.role != crate::domain::models::UserRole::Admin {
+    if !ctx.is_founding_admin() {
         return Err(AppError::Forbidden("Admins only.".into()));
     }
     let action = match body.resource_type.as_str() {

@@ -1,18 +1,21 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/time/server_clock.dart';
 import '../../../core/widgets/appear.dart';
 import 'dart:async';
-import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/network/keep_fresh.dart';
+import '../../../core/network/retry_key.dart';
 import '../../../core/network/screen_refresh.dart';
 import '../../../core/l10n/kenya_time.dart';
+import '../../../core/media/camera_return.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/availability_refresh.dart';
 import '../../../core/network/chat_live.dart';
@@ -67,7 +70,7 @@ String _supportLabel(AppLocalizations l, String type) =>
 /// "Tomorrow, Thu 23 Jan" in Kenya time.
 String _dayLabel(AppLocalizations l, DateTime instant) {
   final day = kenyaTime(instant);
-  final today = kenyaTime(DateTime.now());
+  final today = kenyaTime(ServerClock.now());
   final d0 = DateTime(today.year, today.month, today.day);
   final d1 = DateTime(day.year, day.month, day.day);
   final date = DateFormat('EEE d MMM', l.localeName).format(day);
@@ -80,7 +83,7 @@ String _dayLabel(AppLocalizations l, DateTime instant) {
 
 /// How long the peer still has to answer: "2 days", "3 h 5 min", "12 min".
 String _timeLeft(AppLocalizations l, DateTime start) {
-  final left = start.difference(DateTime.now());
+  final left = start.difference(ServerClock.now());
   if (left.inHours >= 24) return l.peerLeftDays(left.inDays);
   if (left.inMinutes >= 60) {
     return l.peerLeftHours(left.inHours, left.inMinutes % 60);
@@ -788,7 +791,7 @@ class _PatientPeerRequestsSectionState
           ?.where((r) => r.isExpired
               // Said for two days, then it is history.
               ? r.start
-                  .isAfter(DateTime.now().subtract(const Duration(days: 2)))
+                  .isAfter(ServerClock.now().subtract(const Duration(days: 2)))
               : const {'PENDING', 'ACCEPTED', 'COMPLETED', 'DECLINED'}
                   .contains(r.status))
           .take(10)
@@ -979,7 +982,7 @@ const _bannerIconBg = Color(0xFFD5EFE2);
 
 String _chatDayLabel(AppLocalizations l, DateTime instant) {
   final day = kenyaTime(instant);
-  final today = kenyaTime(DateTime.now());
+  final today = kenyaTime(ServerClock.now());
   final diff = DateTime(today.year, today.month, today.day)
       .difference(DateTime(day.year, day.month, day.day))
       .inDays;
@@ -1115,6 +1118,16 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
   late final ScreenRefresh _refresh;
   late final LiveChatHook _live;
 
+  /// The last look for new messages got no answer: the next ones wait longer.
+  bool _pollFailed = false;
+
+  /// Messages added here (sent) since the page opened. An answer that was
+  /// already on its way then does not have them yet.
+  int _added = 0;
+
+  /// The same photo picked again after a lost answer is the same message.
+  final _photoSend = RetryKey();
+
   /// New messages arrived while the chat was not on screen; they are marked
   /// read once it is.
   bool _readPending = false;
@@ -1132,12 +1145,14 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
     _refresh = ScreenRefresh(() => _load(quiet: true),
         interval: const Duration(seconds: 10),
         intervalFor: () => _live.pollEvery(const Duration(seconds: 10)),
+        hasError: () => _pollFailed,
         networkChanges: widget.repo.connectivity?.changes);
     // The conversation as last seen; opening it marks it read as before.
     _messages = widget.repo.savedMessages(widget.chatId);
     _readPending = true;
     if (_messages != null) _toBottom();
     _load();
+    unawaited(_collectPhoto());
   }
 
   @override
@@ -1164,8 +1179,10 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
 
   Future<void> _load({bool quiet = false}) async {
     try {
+      final added = _added;
       final list = await widget.repo.messages(widget.chatId);
-      if (!mounted) return;
+      _pollFailed = false;
+      if (!mounted || added != _added) return;
       final grew = list.length != (_messages?.length ?? -1);
       setState(() {
         _messages = list;
@@ -1183,6 +1200,7 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
         }
       }
     } catch (e) {
+      _pollFailed = true;
       if (mounted && !quiet) setState(() => _error = e);
     }
   }
@@ -1198,8 +1216,10 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
     try {
       final m = await widget.repo.send(widget.chatId, content);
       if (!mounted) return;
-      _text.clear();
+      // What was typed while it was on its way stays.
+      if (_text.text.trim() == content) _text.clear();
       setState(() {
+        _added++;
         _messages = [...?_messages, m];
         _justSent = true;
       });
@@ -1215,12 +1235,28 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
     }
   }
 
-  /// Camera or gallery; the picker's own copy is deleted once read.
   Future<(Uint8List, String)?> _pick(ImageSource source) async {
+    final file = await _camera.pick(_photoPlace, source);
+    return file == null ? null : _checked(file);
+  }
+
+  CameraReturn get _camera => CameraReturn(widget.repo.api);
+  String get _photoPlace => 'peer-chat:${widget.chatId}';
+
+  /// Taken for this chat when Android closed the app behind the camera.
+  Future<void> _collectPhoto() async {
+    final photos = await _camera.collect(_photoPlace);
+    if (photos.isEmpty || !mounted) return;
+    await _sendPhoto(() => _checked(photos.first));
+  }
+
+  /// The picker's own copy is deleted once read.
+  Future<(Uint8List, String)?> _checked(XFile file) async {
+    if (!mounted) {
+      unawaited(deletePickedSourceFile(file.path));
+      return null;
+    }
     final l = AppLocalizations.of(context);
-    final file = await ImagePicker().pickImage(
-        source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
-    if (file == null) return null;
     final name = file.name.toLowerCase();
     final mime = name.endsWith('.png')
         ? 'image/png'
@@ -1278,20 +1314,24 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
                               Navigator.pop(sheet, ImageSource.gallery)),
                     ]))));
     if (source == null || !mounted) return;
+    await _sendPhoto(() => (widget.pickImage ?? _pick)(source));
+  }
+
+  Future<void> _sendPhoto(Future<(Uint8List, String)?> Function() take) async {
+    final l = AppLocalizations.of(context);
     setState(() => _sending = true);
     try {
-      final picked = await (widget.pickImage ?? _pick)(source);
+      final picked = await take();
       if (picked == null || !mounted) return;
-      final key = List.generate(
-          16,
-          (_) => Random.secure()
-              .nextInt(256)
-              .toRadixString(16)
-              .padLeft(2, '0')).join();
+      final key = _photoSend.of('${sha256.convert(picked.$1)}');
       final m =
           await widget.repo.sendImage(widget.chatId, picked.$1, picked.$2, key);
+      _photoSend.answered();
       if (!mounted) return;
-      setState(() => _messages = [...?_messages, m]);
+      setState(() {
+        _added++;
+        _messages = [...?_messages, m];
+      });
       _toBottom();
     } catch (e) {
       if (mounted) {
@@ -1901,11 +1941,13 @@ class _PeerBubble extends StatelessWidget {
                     const Icon(Icons.image_outlined,
                         color: PatientTokens.primaryDark, size: 22),
                     const SizedBox(width: 8),
-                    Text('${l.peerPhoto} · ${l.peerViewPhoto}',
-                        style: const TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w600,
-                            color: PatientTokens.primaryDark)),
+                    Flexible(
+                      child: Text('${l.peerPhoto} · ${l.peerViewPhoto}',
+                          style: const TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w600,
+                              color: PatientTokens.primaryDark)),
+                    ),
                   ]),
                 ),
               ),

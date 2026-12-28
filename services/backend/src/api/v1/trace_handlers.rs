@@ -9,7 +9,10 @@ use crate::{
         appointment_repo, chat_repo, email_outbox_repo, grievance_repo, notification_repo,
         AppState, DbRole,
     },
-    services::consultation_trace::{self, Event},
+    services::{
+        audit_service::{AuditLogEntry, AuditService},
+        consultation_trace::{self, Event},
+    },
 };
 use axum::{
     extract::{Path, Query, State},
@@ -305,6 +308,25 @@ pub async fn reschedule(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Appointment not found.".into()))?;
+    if old.0 == body.slot_id {
+        // The first attempt worked and its reply was lost.
+        let moved: Option<(Uuid, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+            "SELECT id, new_start FROM appointment_reschedules \
+             WHERE appointment_id=$1 AND new_slot_id=$2 AND actor_user_id=$3 AND reason=$4 \
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(id)
+        .bind(body.slot_id)
+        .bind(ctx.user_id)
+        .bind(&reason)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((change, start)) = moved {
+            return Ok(Json(
+                json!({"success":true,"data":{"appointment_id":id,"reschedule_id":change,"start_time":start}}),
+            ));
+        }
+    }
     if !["CONFIRMED", "WAITING"].contains(&old.2.as_str()) || old.0 == body.slot_id {
         return Err(AppError::Conflict(
             "This consultation cannot be rescheduled.".into(),
@@ -351,7 +373,7 @@ pub async fn reschedule(
             .bind(body.slot_id)
             .fetch_one(&mut *tx)
             .await?;
-    sqlx::query("UPDATE appointments SET slot_id=$2,status='CONFIRMED',updated_at=clock_timestamp() WHERE id=$1").bind(id).bind(body.slot_id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE appointments SET slot_id=$2,status='CONFIRMED',missed_at=NULL,updated_at=clock_timestamp() WHERE id=$1").bind(id).bind(body.slot_id).execute(&mut *tx).await?;
     sqlx::query("UPDATE doctor_schedule_slots SET status=CASE WHEN id=$1 THEN 'AVAILABLE'::slot_status_enum ELSE 'BOOKED'::slot_status_enum END WHERE id IN($1,$2)").bind(old.0).bind(body.slot_id).execute(&mut *tx).await?;
     // The T-15 reminder scheduler's dedup key embeds the slot's start_time,
     // so a reschedule naturally gets a fresh reminder created at the new time
@@ -386,46 +408,33 @@ pub async fn reschedule(
     // queued: `supersede_pending` marks any still-pending
     // CONFIRMED/RESCHEDULED row for this same appointment stale first, in
     // the same transaction as the new row's own insert.
-    let recipient_email: Option<String> = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT COALESCE(pu.email, gu.email) \
-           FROM appointments a \
-           JOIN patient_profiles p ON p.id = a.patient_id \
-           LEFT JOIN patient_profiles g ON g.id = p.guardian_patient_id \
-           LEFT JOIN users pu ON pu.id = p.user_id \
-           LEFT JOIN users gu ON gu.id = g.user_id \
-          WHERE a.id = $1",
-    )
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await?;
-    let rescheduled_outbox_id =
-        if let Some(recipient_email) = recipient_email.filter(|e| !e.is_empty()) {
-            let outbox_id = Uuid::new_v4();
-            let dedup_key = format!("consultation-rescheduled:{change}");
-            email_outbox_repo::supersede_pending(
-                &mut *tx,
-                &["CONSULTATION_CONFIRMED", "CONSULTATION_RESCHEDULED"],
-                "APPOINTMENT",
-                id,
-                &dedup_key,
-            )
-            .await?;
-            email_outbox_repo::supersede_pending_reschedules(&mut *tx, id, &dedup_key).await?;
-            email_outbox_repo::enqueue_transactional(
-                &mut *tx,
-                outbox_id,
-                "CONSULTATION_RESCHEDULED",
-                &recipient_email,
-                &dedup_key,
-                "APPOINTMENT_RESCHEDULE",
-                change,
-                email_outbox_repo::transactional_email_expiry(),
-            )
-            .await?;
-            Some(outbox_id)
-        } else {
-            None
-        };
+    let rescheduled_outbox_id = if let Some(recipient_email) = patient_email(&mut tx, id).await? {
+        let outbox_id = Uuid::new_v4();
+        let dedup_key = format!("consultation-rescheduled:{change}");
+        email_outbox_repo::supersede_pending(
+            &mut *tx,
+            &["CONSULTATION_CONFIRMED", "CONSULTATION_RESCHEDULED"],
+            "APPOINTMENT",
+            id,
+            &dedup_key,
+        )
+        .await?;
+        email_outbox_repo::supersede_pending_reschedules(&mut *tx, id, &dedup_key).await?;
+        email_outbox_repo::enqueue_transactional(
+            &mut *tx,
+            outbox_id,
+            "CONSULTATION_RESCHEDULED",
+            &recipient_email,
+            &dedup_key,
+            "APPOINTMENT_RESCHEDULE",
+            change,
+            email_outbox_repo::transactional_email_expiry(),
+        )
+        .await?;
+        Some(outbox_id)
+    } else {
+        None
+    };
     tx.commit().await?;
 
     // The chat window follows the new slot (bug audit backend services S-4).
@@ -447,5 +456,189 @@ pub async fn reschedule(
 
     Ok(Json(
         json!({"success":true,"data":{"appointment_id":id,"reschedule_id":change,"start_time":new_start}}),
+    ))
+}
+
+/// Where a booking's emails go: the Patient, or the guardian of a family
+/// member without an account of their own.
+async fn patient_email(
+    conn: &mut sqlx::PgConnection,
+    appointment: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    let email: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(pu.email, gu.email) \
+           FROM appointments a \
+           JOIN patient_profiles p ON p.id = a.patient_id \
+           LEFT JOIN patient_profiles g ON g.id = p.guardian_patient_id \
+           LEFT JOIN users pu ON pu.id = p.user_id \
+           LEFT JOIN users gu ON gu.id = g.user_id \
+          WHERE a.id = $1",
+    )
+    .bind(appointment)
+    .fetch_one(conn)
+    .await?;
+    Ok(email.filter(|e| !e.is_empty()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cancel {
+    pub reason: String,
+}
+
+impl Cancel {
+    /// Why an Admin cancels, for the Activity Log.
+    pub fn checked_reason(&self) -> Result<String, AppError> {
+        let reason =
+            crate::domain::validation::validate_admin_text_field(&self.reason, "Reason", 300)?;
+        if reason.trim().chars().count() < 8 {
+            return Err(AppError::Validation(
+                "A cancellation reason of at least 8 characters is required.".into(),
+            ));
+        }
+        Ok(reason)
+    }
+}
+
+/// `POST /admin/appointments/:id/cancel` (2026-12-28). A withdrawal leaves the
+/// Doctor's bookings standing, and the Patient could not book anyone else at
+/// that time. Only for a booking that cannot take place: the Doctor is not
+/// verified any more, or the Patient's account is switched off. Any other is
+/// moved instead. The chat closes by itself, since it follows the booking.
+pub async fn cancel(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Cancel>,
+) -> Result<Json<Value>, AppError> {
+    abac::authorize(&ctx, Action::ManageSlots)?;
+    let reason = body.checked_reason()?;
+    // Read apart: the booking role below may not see whose account is off.
+    let mut read = state.begin_authed(&ctx).await?;
+    let (doctor_here, patient_here): (bool, bool) = sqlx::query_as(
+        "SELECT d.professional_verification_status = 'VERIFIED' AND d.deleted_at IS NULL \
+                AND COALESCE(du.is_active AND du.deleted_at IS NULL, false), \
+                COALESCE(pu.is_active AND pu.deleted_at IS NULL, false) \
+           FROM appointments a \
+           JOIN doctor_profiles d ON d.id = a.doctor_id \
+           LEFT JOIN users du ON du.id = d.user_id \
+           JOIN patient_profiles p ON p.id = a.patient_id \
+           LEFT JOIN patient_profiles g ON g.id = p.guardian_patient_id \
+           LEFT JOIN users pu ON pu.id = COALESCE(p.user_id, g.user_id) \
+          WHERE a.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *read)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Appointment not found.".into()))?;
+    read.commit().await?;
+
+    let mut tx = state.begin_authed_as(&ctx, DbRole::PaymentWorker).await?;
+    let (slot, status): (Uuid, String) =
+        sqlx::query_as("SELECT slot_id, status::text FROM appointments WHERE id=$1 FOR UPDATE")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if status == "CANCELLED" {
+        return Err(AppError::Conflict(
+            "This consultation is already cancelled.".into(),
+        ));
+    }
+    let ahead: bool = sqlx::query_scalar(
+        "SELECT end_time > clock_timestamp() FROM doctor_schedule_slots WHERE id=$1",
+    )
+    .bind(slot)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !["CONFIRMED", "WAITING"].contains(&status.as_str()) || !ahead {
+        return Err(AppError::Conflict(
+            "Only a consultation that has not started yet can be cancelled.".into(),
+        ));
+    }
+    if doctor_here && patient_here {
+        return Err(AppError::Conflict(
+            "Both people can still attend this consultation. Move it to another time instead."
+                .into(),
+        ));
+    }
+    sqlx::query(
+        "UPDATE appointments SET status='CANCELLED',updated_at=clock_timestamp() WHERE id=$1",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    // Nobody can book a withdrawn Doctor's free time; it is there again if
+    // they come back.
+    sqlx::query("UPDATE doctor_schedule_slots SET status='AVAILABLE' WHERE id=$1")
+        .bind(slot)
+        .execute(&mut *tx)
+        .await?;
+    notification_repo::cancel_pending_reminders_for_appointment(&mut *tx, id).await?;
+    crate::services::NotificationService::notify_booking_cancelled(&mut tx, id).await?;
+    consultation_trace::record(
+        &mut tx,
+        id,
+        None,
+        Event::accepted("BOOKING_CANCELLED", Some(("APPOINTMENT", id))),
+    )
+    .await?;
+    AuditService::log_in_tx(
+        &mut *tx,
+        AuditLogEntry::new(
+            Some(ctx.user_id),
+            ctx.role,
+            "ADMIN_CANCELLED_APPOINTMENT",
+            "APPOINTMENT",
+            Some(id),
+            "SUCCESS",
+        )
+        .with_reason(Some(reason))
+        .with_before(json!({ "status": status }))
+        .with_after(json!({
+            "status": "CANCELLED",
+            "doctor_withdrawn": !doctor_here,
+            "patient_switched_off": !patient_here,
+        })),
+    )
+    .await?;
+
+    // Emails about this booking that were not sent yet are no longer true.
+    let dedup_key = format!("consultation-cancelled:{id}");
+    email_outbox_repo::supersede_pending(
+        &mut *tx,
+        &["CONSULTATION_CONFIRMED", "CONSULTATION_BOOKED_DOCTOR"],
+        "APPOINTMENT",
+        id,
+        &dedup_key,
+    )
+    .await?;
+    email_outbox_repo::supersede_pending_reschedules(&mut *tx, id, &dedup_key).await?;
+    let mut outbox_id = None;
+    if let Some(email) = patient_email(&mut tx, id).await? {
+        let new = Uuid::new_v4();
+        email_outbox_repo::enqueue_transactional(
+            &mut *tx,
+            new,
+            "CONSULTATION_CANCELLED",
+            &email,
+            &dedup_key,
+            "APPOINTMENT",
+            id,
+            email_outbox_repo::transactional_email_expiry(),
+        )
+        .await?;
+        outbox_id = Some(new);
+    }
+    tx.commit().await?;
+
+    // As after a reschedule: sent now if possible, else by the scheduler.
+    if let Some(outbox_id) = outbox_id {
+        let state = state.clone();
+        tokio::spawn(async move {
+            crate::services::email_dispatch_worker::dispatch_now(&state, outbox_id).await;
+        });
+    }
+    Ok(Json(
+        json!({"success":true,"data":{"appointment_id":id,"status":"CANCELLED"}}),
     ))
 }

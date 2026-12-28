@@ -9,7 +9,7 @@ use crate::{
     domain::models::*,
     error::AppError,
     rate_limit,
-    repository::{appointment_repo, chat_repo, AppState},
+    repository::{appointment_repo, chat_repo, prescription_repo, AppState},
     services::{
         document_storage_service::DocumentStorageService,
         upload_security_service::UploadSecurityService,
@@ -42,6 +42,8 @@ pub fn public_message(m: &ChatMessage) -> serde_json::Value {
             "id":m.id,"display_name":"Clinical image","mime_type":m.attachment_mime,"size_bytes":m.attachment_size}))})
 }
 
+/// A doctor opens the pictures of a chat as long as the consultation's files.
+/// What was written stays readable.
 async fn check_doctor_window(
     state: &AppState,
     ctx: &AuthContext,
@@ -50,11 +52,8 @@ async fn check_doctor_window(
     if ctx.role == UserRole::Doctor {
         ctx.verified_doctor_profile_id(state).await?;
         let mut tx = state.begin_authed(ctx).await?;
-        let allowed: bool = sqlx::query_scalar("SELECT doctor_own_encounter_allowed($1,$2)")
-            .bind(appointment)
-            .bind(ctx.user_id)
-            .fetch_one(&mut *tx)
-            .await?;
+        let allowed =
+            prescription_repo::doctor_files_open(&mut *tx, appointment, ctx.user_id).await?;
         tx.commit().await?;
         if !allowed {
             return Err(AppError::Forbidden(

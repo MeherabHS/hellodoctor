@@ -1,5 +1,7 @@
 # Phase 17 — Comprehensive Quality Assurance & Testing Strategy
 
+> **Not how the live server works.** The parts about payments, earnings, wallets and refunds describe a module that was removed on 2026-12-04 (PAYMENTS_REMOVED.md). The acceptance matrix at the end is current.
+
 > **Document Version:** 1.0.1  
 > **Testing Pyramid:** Unit Tests (70%), Integration Tests (20%), End-to-End System Tests (10%)  
 > **Target Audience:** Claude Code Autonomous Implementation Agent

@@ -239,6 +239,14 @@ pub fn create_router_with_metrics(state: AppState, metrics_handle: PrometheusHan
         .layer(from_fn_with_state(state.clone(), crate::admission::middleware))
         .layer(from_fn(crate::admission::settle_unread_rejections))
         .layer(from_fn_with_state(state.clone(), crate::api::middleware::transport_guard))
+        // Inside the layers below: a request that takes too long still gets
+        // its CORS headers, its request id, a metric and a line in the log.
+        .layer(
+            ServiceBuilder::new()
+                .layer(HandleErrorLayer::new(handle_overload_error))
+                .load_shed()
+                .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS)),
+        )
         .layer(cors)
         .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<axum::body::Body>| {
             tracing::debug_span!("request", method=%request.method(), path=request.uri().path())
@@ -257,12 +265,6 @@ pub fn create_router_with_metrics(state: AppState, metrics_handle: PrometheusHan
         .layer(from_fn(crate::api::middleware::incident_reporting::middleware))
         .layer(from_fn(crate::api::middleware::request_context::middleware))
         .layer(from_fn(default_no_store))
-        .layer(
-            ServiceBuilder::new()
-                .layer(HandleErrorLayer::new(handle_overload_error))
-                .load_shed()
-                .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS)),
-        )
         .layer(from_fn_with_state(state, crate::admission::receive_upload))
 }
 
@@ -625,6 +627,9 @@ fn protected_routes() -> Router<AppState> {
         .route("/appointments/:id/trace-ack", axum::routing::post(crate::api::v1::trace_handlers::acknowledge))
         .route("/admin/grievances/:id/timeline", get(crate::api::v1::trace_handlers::grievance_timeline))
         .route("/admin/appointments/:id/reschedule", axum::routing::post(crate::api::v1::trace_handlers::reschedule))
+        .route("/admin/name-changes", get(crate::api::v1::name_change_handlers::list))
+        .route("/admin/name-changes/:id/decide", axum::routing::post(crate::api::v1::name_change_handlers::decide))
+        .route("/admin/appointments/:id/cancel", axum::routing::post(crate::api::v1::trace_handlers::cancel))
         // Notifications (own-inbox only; see notification_handlers.rs)
         .route("/notifications", get(notification_handlers::list_own_notifications))
         .route("/notifications/unread-count", get(notification_handlers::unread_count))
@@ -782,6 +787,9 @@ fn protected_routes() -> Router<AppState> {
         .route("/admin/team/invitations", axum::routing::post(admin_team_handlers::invite))
         .route("/admin/team/invitations/:id/resend", axum::routing::post(admin_team_handlers::resend))
         .route("/admin/team/invitations/:id/revoke", axum::routing::post(admin_team_handlers::revoke))
+        // Switching an Admin's or a Patient's account off, and on again.
+        .route("/admin/accounts/:id/deactivate", axum::routing::post(crate::api::v1::account_access_handlers::deactivate).layer(axum::extract::DefaultBodyLimit::max(8192)))
+        .route("/admin/accounts/:id/reactivate", axum::routing::post(crate::api::v1::account_access_handlers::reactivate).layer(axum::extract::DefaultBodyLimit::max(8192)))
         // Q&A answer audit.
         .route("/admin/qna/answers", get(qna_audit_handlers::list_answers))
         .route(
@@ -797,6 +805,8 @@ fn protected_routes() -> Router<AppState> {
         .route("/admin/patients/:id/peer-sessions", get(crate::api::v1::peer_handlers::admin_patient_sessions))
         .route("/admin/peers/:peer_id/history", get(crate::api::v1::peer_handlers::admin_history))
         .route("/admin/peer-sessions/:request_id/timeline", get(crate::api::v1::peer_handlers::admin_peer_session_timeline))
+        .route("/admin/peer-sessions/:request_id/cancel", axum::routing::post(crate::api::v1::peer_handlers::admin_cancel_session))
+        .route("/admin/peers/:peer_id/data-rights/erase", axum::routing::post(admin_handlers::execute_peer_data_rights))
         .route("/admin/peers/:peer_id/:action", axum::routing::post(crate::api::v1::peer_handlers::admin_decide))
         .route(
             "/admin/doctors",

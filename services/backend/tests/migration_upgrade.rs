@@ -173,6 +173,16 @@ async fn production_schema_upgrades_to_this_build() {
         .await
         .unwrap();
     assert_eq!(flagged, 0, "no existing account becomes a review account");
+    let levels: Vec<Option<String>> =
+        sqlx::query_scalar("SELECT admin_level FROM users WHERE role = 'ADMIN'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        levels,
+        [Some("FOUNDING".to_string())],
+        "an existing Admin keeps every right"
+    );
     let review_doctors: i64 =
         sqlx::query_scalar("SELECT count(*) FROM doctor_public_directory WHERE review_account")
             .fetch_one(&pool)

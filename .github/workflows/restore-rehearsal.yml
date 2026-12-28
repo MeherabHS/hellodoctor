@@ -1,0 +1,51 @@
+name: Restore rehearsal (invented data)
+
+# Loses a server and rebuilds it from the operator's backup folder, with the
+# real backup scripts, the server image of this commit and invented people
+# only (deploy/single-vm/restore-rehearsal). No secrets, read-only token, and
+# nothing here reaches the live server or its backups.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "deploy/single-vm/nightly-dump/**"
+      - "deploy/single-vm/offsite-pull/**"
+      - "deploy/single-vm/restore-rehearsal/**"
+      - "deploy/single-vm/watchdog/**"
+      - "deploy/single-vm/compose.yml"
+      - "deploy/single-vm/Caddyfile"
+      - "services/backend/Dockerfile"
+      - "services/backend/migrations/**"
+      - "services/backend/src/bin/dr_reconcile.rs"
+      - "services/backend/src/services/data_rights_service.rs"
+      - "services/backend/src/services/dr_*.rs"
+      - ".github/workflows/restore-rehearsal.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restore-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearsal:
+    name: Lose the server, restore it from the backup folder
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Build the server image from this commit
+        run: docker build -t hellodoctor-backend:rehearsal services/backend
+
+      - name: Rehearse
+        env:
+          BACKEND_IMAGE: hellodoctor-backend:rehearsal
+        run: bash deploy/single-vm/restore-rehearsal/rehearse.sh
+
+      - name: Server log on failure
+        if: failure()
+        run: docker logs --tail 200 hellodoctor-vm-backend-1 || true

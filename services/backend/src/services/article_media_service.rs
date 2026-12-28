@@ -7,7 +7,10 @@ use crate::{
     crypto,
     error::AppError,
     repository::{admin_article_repo, AppState, DbRole},
-    services::audit_service::{AuditLogEntry, AuditService},
+    services::{
+        audit_service::{AuditLogEntry, AuditService},
+        image_memory,
+    },
 };
 use axum::{
     body::Bytes,
@@ -153,20 +156,22 @@ fn sanitize_with(bytes: &[u8], mime: &str, profile: &ImageProfile) -> Result<Vec
 /// Doctor article covers. Bounded to two concurrent decodes.
 pub async fn sanitize_async(bytes: Vec<u8>, mime: String) -> Result<Vec<u8>, AppError> {
     static DECODERS: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
-    run_bounded(&DECODERS, 2, move || sanitize(&bytes, &mime)).await
+    run_bounded(&DECODERS, 2, bytes, mime, &DOCTOR_COVER).await
 }
 
 /// Admin article covers and facility photos. Large inputs decode to up to
 /// 256 MB, so only one runs at a time per process.
 pub async fn sanitize_admin_async(bytes: Vec<u8>, mime: String) -> Result<Vec<u8>, AppError> {
     static DECODERS: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
-    run_bounded(&DECODERS, 1, move || sanitize_admin(&bytes, &mime)).await
+    run_bounded(&DECODERS, 1, bytes, mime, &ADMIN_IMAGE).await
 }
 
 async fn run_bounded(
     cell: &'static OnceLock<Arc<tokio::sync::Semaphore>>,
     permits: usize,
-    work: impl FnOnce() -> Result<Vec<u8>, AppError> + Send + 'static,
+    bytes: Vec<u8>,
+    mime: String,
+    profile: &'static ImageProfile,
 ) -> Result<Vec<u8>, AppError> {
     let permit = cell
         .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(permits)))
@@ -175,9 +180,10 @@ async fn run_bounded(
         .map_err(|_| {
             AppError::RateLimitExceeded("Image processing is busy. Retry shortly.".into())
         })?;
+    let memory = image_memory::for_picture(&bytes, profile.target_side, false).await?;
     tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        work()
+        let _held = (permit, memory);
+        sanitize_with(&bytes, &mime, profile)
     })
     .await
     .map_err(|_| AppError::internal("Image processing failed.".into()))?

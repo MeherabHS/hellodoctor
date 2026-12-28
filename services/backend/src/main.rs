@@ -42,9 +42,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Superuser connection, used only to run migrations (including creating the
     // least-privilege `hellodoctor_app` role and its RLS policies) at startup.
+    // A change that waits for a lock makes everyone behind it wait too, so it
+    // gives up after a few seconds; Docker starts the server again.
+    let owner: PgConnectOptions = config
+        .database_url
+        .parse()
+        .expect("FATAL: DATABASE_URL is not a PostgreSQL address");
     let migrator_pool = PgPoolOptions::new()
         .max_connections(2)
-        .connect(&config.database_url)
+        .connect_with(repository::with_lock_timeout(owner))
         .await
         .expect("FATAL: failed to connect to Postgres. Is the database running and DATABASE_URL correct?");
 
@@ -97,10 +103,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // hellodoctor_system_worker` design intent rather than a new role.
     system_error::init(system_db.clone());
 
-    let redis_cfg = deadpool_redis::Config::from_url(&config.redis_url);
-    let redis = redis_cfg
-        .create_pool(Some(deadpool_redis::Runtime::Tokio1))
+    let redis = repository::redis_pool(&config.redis_url)
         .expect("FATAL: failed to build Redis connection pool. Is REDIS_URL correct?");
+    tracing::info!(connections = redis.status().max_size, "Redis pool ready");
 
     let state = AppState::new(
         db,
@@ -151,7 +156,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn connect_role(max_connections: u32, dsn: String) -> Result<sqlx::PgPool, sqlx::Error> {
-    connect(max_connections, dsn.parse()?).await
+    let options = repository::with_request_limits(dsn.parse()?);
+    connect(max_connections, options).await
 }
 
 /// The pool of the background jobs (`services::background`).

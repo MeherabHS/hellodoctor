@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/time/server_clock.dart';
 import '../../core/video/join_eligibility.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -97,7 +98,8 @@ class AppointmentDto {
   bool get isWaitingForReconnect =>
       hasActiveConsultation && consultationRecoveryState == 'GRACE_PERIOD';
   bool get chatClosed =>
-      chatLocked == true || (chatExpiresAt?.isBefore(DateTime.now()) ?? false);
+      chatLocked == true ||
+      (chatExpiresAt?.isBefore(ServerClock.now()) ?? false);
   bool get isChat => modality == 'CHAT';
   bool get canStart =>
       const ['CONFIRMED', 'WAITING', 'IN_CONSULTATION'].contains(status) &&
@@ -216,7 +218,8 @@ class ChatDto {
   final String? modality, appointmentStatus;
   bool get isClosed =>
       locked == true ||
-      (DateTime.tryParse(expiresAt ?? '')?.isBefore(DateTime.now()) ?? false) ||
+      (DateTime.tryParse(expiresAt ?? '')?.isBefore(ServerClock.now()) ??
+          false) ||
       const [
         'CANCELLED',
         'EXPIRED',
@@ -298,10 +301,15 @@ class ProfileDto {
       this.licenseAuthority = 'KMPDC',
       this.licenseCountry = 'KE',
       this.reviewNote,
+      this.pendingName,
       this.userId});
   final String name, license, hospital, specialty;
   final String verificationStatus, licenseAuthority, licenseCountry;
   final String? reviewNote;
+
+  /// The new name of a verified doctor, while an Admin compares it with the
+  /// KMPDC register. Patients go on seeing [name].
+  final String? pendingName;
   bool get verified => verificationStatus == 'VERIFIED';
   String get verificationLabel => switch (verificationStatus) {
         'VERIFIED' => 'Verified',
@@ -323,6 +331,7 @@ class ProfileDto {
       licenseAuthority: textOf(j['license_authority']),
       licenseCountry: textOf(j['license_country']),
       reviewNote: optionalText(j['professional_verification_note']),
+      pendingName: optionalText(j['pending_name']),
       qualifications: (j['qualifications'] as List? ?? const [])
           .map((e) => e.toString())
           .toList(),

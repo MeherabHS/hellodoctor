@@ -292,6 +292,7 @@ All authenticated endpoints employ Attribute-Based Access Control (ABAC) in addi
   }
   ```
 
+- **Several large pictures at once (2026-12-28):** a small file can need much memory while it is opened. All upload routes share one budget of 256 MiB (`services::image_memory`), reserved from the size in the picture's header before it is opened. A picture that does not fit yet waits up to 10 seconds, then `429`; one that could never fit gets `413`. The size limits of each route stay.
 - **Slow connections (2026-12-28):** every photo or document upload has 75 seconds to arrive. `408 UPLOAD_TOO_SLOW` and `400 UPLOAD_INTERRUPTED` mean the server never had all of it and did nothing.
 
 ### `GET /api/v1/appointments/{id}/conversation`
@@ -528,12 +529,27 @@ Migration `20261216000001_admin_invitations` (reversible). There is no Admin sel
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/v1/admin/team` | `admins` (id, email, phone, is_active, created_at, `invited_by` email, `invited_at`) and the latest 200 `invitations` with status `PENDING`/`ACCEPTED`/`REVOKED`/`EXPIRED` |
-| `POST /api/v1/admin/team/invitations` `{email, current_password}` | Invite (strict email charset; 409 if already an account or an open invitation). Sends the `ADMIN_INVITATION` email. Audited |
-| `POST /api/v1/admin/team/invitations/{id}/resend` `{current_password}` | Replace the token, restart the 5 minutes, resend. Audited |
+| `GET /api/v1/admin/team` | `admins` (id, email, phone, `level`, is_active, created_at, `invited_by` email, `invited_at`) and the latest 200 `invitations` with `level` and status `PENDING`/`ACCEPTED`/`REVOKED`/`EXPIRED` |
+| `POST /api/v1/admin/team/invitations` `{email, level?, current_password}` | Invite as `FOUNDING` or `CONTENT` (without a choice: `CONTENT`; strict email charset; 409 if already an account or an open invitation). Sends the `ADMIN_INVITATION` email. Audited |
+| `POST /api/v1/admin/team/invitations/{id}/resend` `{current_password}` | Replace the token, keep the level, restart the 5 minutes, resend. Audited |
 | `POST /api/v1/admin/team/invitations/{id}/revoke` | Link stops working. Audited |
 | `POST /api/v1/auth/admin/invitations/lookup` `{token}` (public) | Email the invitation is for, if still valid. IP rate-limited and jailed after repeated bad tokens |
 | `POST /api/v1/auth/admin/invitations/accept` `{token, phone_number, password}` (public) | Creates the Admin account (Argon2id) and consumes the invitation in one transaction |
+
+### Admin levels and switching accounts off (2026-12-28)
+Migration `20261228000001_additive_admin_levels`. The level is on the account and is read with every request, so a change counts at once whatever the access token says; an Admin without one counts as Content.
+
+- **Founding Admin** (`FOUNDING`): every Admin right. Only they invite Admins, choose the level, and switch accounts off.
+- **Content Admin** (`CONTENT`): `GET /admin/overview` and `/admin/programme-kpis` (without the Peer Navigators' names), articles, categories, quizzes, facilities, and their own profile. Every other route answers 403, including those open to any signed-in person. `abac.rs` has the rule; `admin_access_sweep.rs` checks it on every route.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/v1/admin/me` | Now also `level` |
+| `POST /api/v1/admin/accounts/{user_id}/deactivate` `{reason, current_password}` | Switch an Admin's or a Patient's account off: signed out everywhere at once, no sign-in, no push messages. Nothing is deleted. Answers `open_bookings_count`. 409 for your own account, for a Doctor (withdraw) or Peer Navigator (suspend), or if already off. Audited as `ACCOUNT_DEACTIVATED` |
+| `POST /api/v1/admin/accounts/{user_id}/reactivate` `{reason, current_password}` | Switch it on again; they sign in anew. Audited as `ACCOUNT_REACTIVATED` |
+| `GET /api/v1/admin/patients/{id}/dossier` | Now also `account_active` (null for a family member and for a deleted account, which have nothing to switch), `open_bookings_count` and `open_bookings` (of the account and its family, soonest first, with the Doctor's name; each can be cancelled while the account is off) |
+
+Admin Web asks for `GET /admin/me` first. A Content Admin gets their own portal (`components/shell/ContentAdminPortal.tsx`): the number cards and the content pages, with their email and the time across the page, nothing shown while they are in another window, and no printing. No website can prevent a screenshot, and none of this keeps data closed; the server does.
 
 **Password confirmation:** inviting and resending re-check the signed-in Admin's password (Argon2id), so a hijacked session alone cannot add Admins. A wrong password answers 403 (the session stays valid) and is audited as `ADMIN_REAUTH_FAILED`; after 5 wrong passwords in 15 minutes the check answers 429 (correct passwords never count). Revoking needs no password, since it only removes access.
 
@@ -541,8 +557,19 @@ Migration `20261216000001_admin_invitations` (reversible). There is no Admin sel
 
 Admin Web forwards the public routes through `/api/invite/{lookup,accept}` (Turnstile on accept); the token is removed from the address bar on load and only ever sent in POST bodies.
 
+### Sign-up and password reset do not say who has an account (2026-12-28)
+`POST /api/v1/auth/patient/register`, `/auth/doctor/register` and `/auth/peer/register` answer an email
+address or phone number that already has an account exactly like a new one: same status, same fields.
+No account is made, and the patient's code never matches. The address gets an email instead: it
+already has an account, or the phone number does. Doctors and Peer Navigators hear it at most three
+times a day. A licence number already in use stays 409, since the register of licences is public.
+The first sign-in with an emailed code confirms the address of a Doctor or Peer Navigator. A sign-up
+that nobody confirmed or approved within 7 days gives way when the same address or number signs up again.
+`POST /api/v1/auth/password-reset/request` looks the account up and sends the code after it answered,
+and `/verify-otp` has one refusal for a wrong, expired or used-up code and for an unknown address.
+
 ### Admin password reset (2026-11-14)
-Admins use the same protected flow as patients and doctors (`POST /api/v1/auth/password-reset/request` → `/verify-otp` → `/complete`), gated by `PASSWORD_RESET_ENABLED`. The request answers identically whether or not the email has an account; the 6-digit code is single use; the reset authorization is single use and short lived; completing signs out every session. Admin Web: `/forgot-password`, BFF routes `/api/password-reset/{request,verify,complete}` (Turnstile action `admin_password_reset` on request; input shape checked before forwarding).
+Admins use the same protected flow as patients and doctors (`POST /api/v1/auth/password-reset/request` → `/verify-otp` → `/complete`), gated by `PASSWORD_RESET_ENABLED`. The request answers identically whether or not the email has an account; the 6-digit code is single use; the reset authorization is single use and short lived; completing signs out every session. The same completion sent again within 10 minutes (same authorization, same password), after its answer got lost, is answered as done and changes nothing. Admin Web: `/forgot-password`, BFF routes `/api/password-reset/{request,verify,complete}` (Turnstile action `admin_password_reset` on request; input shape checked before forwarding).
 
 ### Activity log (2026-11-14)
 `GET /api/v1/admin/activity?limit=&before=&area=&search=&actor_id=&mine=` (Admin, `ViewLogs`). Newest first from `audit_events`; `limit` 1–100 (default 50); `before` is the cursor (`next_before` in the response). `area` = `content`, `people`, `operations`, `campaigns`, `finance`, `security` or `team`. `search` matches the action name (letters, digits, spaces, `_`). `mine=true` limits to the caller. Each item: `id, at, actor_role, actor_email` (Admins only; patients and doctors by role), `is_you, action, resource_type, resource_id, result`. Before/after data, reasons, IP hashes and request ids are never returned. Admin sign-ins are recorded as `ADMIN_SIGNED_IN`. Admin Web shows it as **Admin Team → Activity Log**, refreshed every 10 s.
@@ -593,6 +620,34 @@ Doctor each time and are audited as `DOCTOR_PROFESSIONAL_REVOKE` and
 does not tell the patients: the answer and the dossier list the ones still ahead as
 `open_bookings` (appointment, patient, type, status, start and end), so an Admin can
 contact them.
+
+### Cancelling a booking that cannot take place (2026-12-28)
+`POST /api/v1/admin/appointments/{id}/cancel` `{reason}` (`ManageSlots`, reason of 8 to 300
+characters). Only for a booking that has not started, when the Doctor is not verified any
+more or an account is switched off or deleted; otherwise 409, since it can be moved
+instead. The Patient is told in the app and by email (`CONSULTATION_CANCELLED`), reminders
+stop, and the time is free again. The reason stays in the audit log.
+
+### Cancelling a support session that cannot take place (2026-12-28)
+`POST /api/v1/admin/peer-sessions/{request_id}/cancel` `{reason}` (`ManagePeerNavigators`, reason of
+8 to 300 characters). Only for an accepted session that has not ended, when the Peer Navigator is
+suspended, rejected or deleted or the Patient's account is switched off or deleted; otherwise 409.
+The Patient is told in the app and by email, a Peer Navigator who can still sign in hears it in the
+app, and the time is free again. Audited as `ADMIN_CANCELLED_PEER_SESSION`; the timeline names the
+Admin as actor. Migrations `20261228000006` and `20261228000007`; the first also takes a deleted
+Patient's first name and age range out of their old support requests.
+
+### New names of checked people (2026-12-28)
+Migration `20261228000004_additive_name_change_requests`. A verified Doctor or approved Peer
+Navigator who saves a new name keeps the old one until an Admin has compared the new one
+with the register; the rest of the profile is saved at once. Their own profile shows the new
+name as `pending_name`. Before the first approval a name still changes directly. The
+database refuses a direct change, too.
+
+| Route | Contract |
+| --- | --- |
+| `GET /api/v1/admin/name-changes` | Those waiting, oldest first: `id, role, profile_id, old_name, new_name, created_at` |
+| `POST /api/v1/admin/name-changes/{id}/decide` | `{decision: APPROVE or REJECT, note}`; step-up; a rejection needs the note, which the person reads |
 
 Mutation response: `{ "success": true, "data": { "doctor_id": "...",
 "professional_verification_status": "VERIFIED", "status": "VERIFIED",
@@ -675,7 +730,7 @@ Only an Admin who opens one record gets it back, as `date_of_birth` (null when n
 No new booking, payment or messaging endpoint is introduced. Existing response projections add:
 
 - `GET /appointments/:id`: nullable transaction `payment_status`, under the same authenticated role/ownership context as the appointment.
-- `GET /appointments/:id`: `doctor_in_call`, display only: the doctor's own app last reported being in the call, at most 30 minutes ago and after any End call. The waiting room shows it as "Your doctor has joined"; `doctor_present` stays the signed provider presence that the recovery rules use.
+- `GET /appointments/:id`: `doctor_in_call`, display only: the doctor's own app last reported being in the call, at most 30 minutes ago and after any End call. During a call the doctor's page sends `POST /consultations/:appointment_id/telemetry/events` with no events once a minute; when that stops for 2.5 minutes, the field turns false. The waiting room shows it as "Your doctor has joined"; `doctor_present` stays the signed provider presence that the recovery rules use.
 - A video call both people have left for 3 minutes ends like `POST /consultations/:appointment_id/end-call`: the consultation stays open, so the Doctor can still send the prescription and complete it, and both can rejoin within the joining window. An appointment becomes `IN_CONSULTATION` once both are in the call.
 - `GET /patients/me/appointments`: `chat_has_messages`, true when the consultation's chat holds at least one message. Messages keeps a finished video consultation listed while it is true.
 - `GET /patients/me/appointments`: nullable `chat_expires_at` and `chat_locked`, scoped to the requested authorized self/dependent profile; existing `consultation_fee`, Doctor identity and modality remain authoritative.
@@ -690,9 +745,10 @@ No new booking, payment or messaging endpoint is introduced. Existing response p
 
 - Doctor appointments return database-calculated `queue_actionable`. `view=upcoming` filters to IN_CONSULTATION/current/future work, including an authorized still-active Chat window. The complete endpoint remains available for history. Default client surfaces use the flag and server ordering, not client clocks. Own-slot rows include `bookable`; Patient public slots require AVAILABLE and a future full UTC start timestamp. Booking revalidates using the wall clock after the row lock.
 - `POST /appointments/:id/payment`: Patient-owned existing payment attempt only; role/RLS/guardian/state/start-time checks and booking rate limit. With the current absent collection adapter it returns controlled 409 and performs no economic mutation. Clients must never open the old `.invalid` booking URL or infer confirmation locally.
+- **Approved Peer Navigators only:** the inbox, messages, photos, read marks, calls and a Patient's picture answer 403 to one who is suspended or rejected. The profile, which shows why, stays open.
 - `GET /chat/unread` (2026-12-26): how many consultation messages wait for the caller, as `{total, conversations: [{conversation_id, appointment_id, unread_count}]}`. Verified Doctor: their own consultations. Patient: the profile in the optional `profile_id` (their own, or a dependant's they are the guardian of; otherwise 404). Other roles: 403. Counts what somebody else sent after the caller's read marker, in conversations with a message in the last 30 days. No message text; nothing is marked read. Peer support chats keep their number in `GET /peer-chats`.
 - `POST /chat/:conversation_id/attachments`: verified Doctor, authorized active clinical context, JPEG/PNG `{mime_type, base64_content}` and required `Idempotency-Key`. Existing normalization guarantees at most 40 KiB per stored image. Same scoped key/image is concurrency-safe. Returns the authoritative chat message and safe attachment metadata, without private storage keys.
-- `GET /chat/:conversation_id/messages/:message_id/attachment`: authenticated conversation/document authorization on every view, including Doctor clinical-window check; returns `{mime_type, base64_content}` with no-store/private/nosniff headers. No public or bearer document URL is issued. Existing encrypted DocumentStorageService remains the only byte-storage path; unconfigured live storage fails honestly.
+- `GET /chat/:conversation_id/messages/:message_id/attachment`: authenticated conversation/document authorization on every view, including the Doctor's 20-day window, which for a missed consultation counts from the booked end; returns `{mime_type, base64_content}` with no-store/private/nosniff headers. No public or bearer document URL is issued. Existing encrypted DocumentStorageService remains the only byte-storage path; unconfigured live storage fails honestly.
 
 No database migration or new business enum was introduced. Video/Agora media remains deferred.
 
@@ -759,7 +815,11 @@ The App Errors & Incidents page no longer offers "Simulate failure"; Admin Web h
 - `PATCH /api/v1/admin/patient-data-requests/{id}` (Admin): `{status: IN_REVIEW|COMPLETED|DECLINED, response, current_password}`. Final answers cannot be changed (`409`).
 - `POST /api/v1/admin/patients/{id}/data-rights/erase` (Admin): `{reason, current_password}`.
 
-The last two need the Admin's own password every time; the two-minute unlock of `POST /admin/reauth` does not count. A wrong one answers `403`, is audited, and five in 15 minutes pause further checks.
+The deletion of a Patient includes their family members, who have no account of their own: each gets a job, and the answer says how many in `family_members`, beside `outcome` and `job_id`. It also empties the email address in the list of sent emails. Until every job is finished the outcome is `PENDING`, and the server goes on by itself. A family member cannot be added meanwhile (`403`).
+
+`POST /api/v1/admin/peers/{peer_id}/data-rights/erase` (Admin, two-minute unlock, as for Doctors) deletes a Peer Navigator's account the same way: name, contact details, organization, bio and photo go, and they cannot be approved again (`409`). Not changed by a deletion: the short name ("Amina O.") in a past Peer Navigator session, which the database keeps fixed.
+
+The patient's erase and the answer to a request need the Admin's own password every time; the two-minute unlock of `POST /admin/reauth` does not count. A wrong one answers `403`, is audited, and five in 15 minutes pause further checks.
 
 ## Email pictures (2026-12-23)
 

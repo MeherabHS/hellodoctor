@@ -9,7 +9,7 @@ use crate::repository::{
     audit_repo, consultation_repo, doctor_repo, grievance_repo, patient_repo, prescription_repo,
     system_error_repo, AppState, DbRole,
 };
-use crate::services::{AuditLogEntry, AuditService, ConsultationService};
+use crate::services::{data_rights_service, AuditLogEntry, AuditService, ConsultationService};
 use axum::{
     extract::{Path, Query, State},
     response::IntoResponse,
@@ -99,7 +99,7 @@ pub struct SlotToggleRequest {
     pub doctor_id: Option<Uuid>,
     pub start_time: Option<DateTime<Utc>>,
     pub end_time: Option<DateTime<Utc>>,
-    pub action: Option<String>, // "BLOCK", "UNBLOCK", "TOGGLE", "CREATE"
+    pub action: Option<String>, // "BLOCK", "UNBLOCK", "CREATE"
 }
 
 #[derive(Debug, Deserialize)]
@@ -248,23 +248,24 @@ pub async fn get_admin_overview(
     abac::authorize(&ctx, Action::ViewAdminOverview)?;
     let mut tx = state.begin_authed(&ctx).await?;
 
-    let docs = doctor_repo::list_public(&mut *tx).await?;
-    let total_doctors = docs.len();
-    let on_duty_doctors = docs.iter().filter(|d| d.is_on_duty).count();
-    let pending_professional_verification = docs
-        .iter()
-        .filter(|d| d.professional_verification_status == ProfessionalVerificationStatus::Pending)
-        .count();
-
-    let active_consultations = consultation_repo::list_active(&mut *tx).await?.len();
-
-    let grievances = grievance_repo::list_all(&mut *tx).await?;
-    let pending_grievances = grievances
-        .iter()
-        .filter(|g| g.status == GrievanceStatus::PendingReview)
-        .count();
-
-    let total_patients = patient_repo::list(&mut *tx).await?.len();
+    // Counted by the database: these lists grow with every patient and visit.
+    let (total_doctors, on_duty_doctors, pending_professional_verification): (i64, i64, i64) =
+        sqlx::query_as(
+            "SELECT COUNT(*), COUNT(*) FILTER(WHERE is_on_duty), \
+                    COUNT(*) FILTER(WHERE professional_verification_status='PENDING') \
+             FROM doctor_public_directory",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+    let (active_consultations, pending_grievances, total_patients): (i64, i64, i64) =
+        sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM consultation_sessions \
+                      WHERE status IN ('ACTIVE','INITIALIZED')), \
+                    (SELECT COUNT(*) FROM grievance_reports WHERE status='PENDING_REVIEW'), \
+                    (SELECT COUNT(*) FROM patient_profiles)",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
     let unresolved_traces = audit_repo::count_unresolved(&mut *tx).await?;
     let active_users = crate::repository::user_repo::count_active(&mut *tx).await?;
     // Booking counts by modality (consultations are free: no revenue).
@@ -471,13 +472,17 @@ pub async fn get_programme_kpis(
         }
     };
     let k = programme_kpis(&mut tx, from, to).await?;
-    // Referrals per Peer Navigator: staff names and counts only.
-    let by_peer: Vec<(Uuid, String, i64, i64, i64)> =
+    // Referrals per Peer Navigator: staff names and counts only. A Content
+    // Admin sees the numbers, not the people.
+    let by_peer: Vec<(Uuid, String, i64, i64, i64)> = if ctx.is_founding_admin() {
         sqlx::query_as("SELECT * FROM fn_admin_peer_referrals($1, $2)")
             .bind(from)
             .bind(to)
             .fetch_all(&mut *tx)
-            .await?;
+            .await?
+    } else {
+        Vec::new()
+    };
     tx.commit().await?;
     let referrals_by_peer: Vec<serde_json::Value> = by_peer
         .into_iter()
@@ -538,7 +543,7 @@ pub async fn get_programme_history(
     State(state): State<AppState>,
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ViewAdminOverview)?;
+    abac::authorize(&ctx, Action::ExportProgrammeReport)?;
     let now = Utc::now();
     let today = kenya_today(now);
     let mut tx = state.begin_authed(&ctx).await?;
@@ -905,25 +910,21 @@ pub async fn get_doctor_dossier(
     let date_of_birth =
         crate::repository::user_repo::admin_staff_date_of_birth(&mut *tx, doc.user_id).await?;
 
-    let appts = crate::repository::appointment_repo::list_all(&mut *tx).await?;
-
-    let mut doctor_appts = Vec::new();
-    for a in appts.iter().filter(|a| a.doctor_id == id) {
-        let patient_name = patient_repo::find_by_id(&mut *tx, a.patient_id)
-            .await?
-            .map(|p| p.full_name)
-            .unwrap_or_else(|| "Patient".into());
-
-        doctor_appts.push(serde_json::json!({
-            "appointment_id": a.id,
-            "appointment_number": a.appointment_number,
-            "patient_name": patient_name,
-            "modality": a.modality,
-            "status": a.status,
-            "created_at": a.created_at,
-            "clinical_outcome": a.clinical_outcome,
-        }));
-    }
+    let doctor_appts: Vec<_> = crate::repository::appointment_repo::list_of_doctor(&mut *tx, id)
+        .await?
+        .into_iter()
+        .map(|a| {
+            serde_json::json!({
+                "appointment_id": a.id,
+                "appointment_number": a.appointment_number,
+                "patient_name": a.with_name.as_deref().unwrap_or("Patient"),
+                "modality": a.modality,
+                "status": a.status,
+                "created_at": a.created_at,
+                "clinical_outcome": a.clinical_outcome,
+            })
+        })
+        .collect();
 
     let open_bookings =
         doctor_repo::list_open_bookings(&mut *tx, id, state.config.agora_token_window_after_mins)
@@ -1198,33 +1199,29 @@ type RxFollowUpRow = (
     chrono::DateTime<chrono::Utc>,
 );
 
+#[derive(Debug, Deserialize)]
+pub struct AdminSlotQuery {
+    /// One Kenya calendar day. Without it: the last 30 days and everything
+    /// after; an older day has to be asked for by its date.
+    pub date: Option<NaiveDate>,
+}
+
 /// GET /api/v1/admin/slots
 pub async fn list_admin_slots(
     State(state): State<AppState>,
     ctx: AuthContext,
+    Query(q): Query<AdminSlotQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ManageSlots)?;
+    let (from, to) = match q.date {
+        Some(day) => {
+            let start = kenya_midnight(day);
+            (start, Some(start + chrono::Duration::days(1)))
+        }
+        None => (Utc::now() - chrono::Duration::days(30), None),
+    };
     let mut tx = state.begin_authed(&ctx).await?;
-
-    let slots = doctor_repo::list_all_slots(&mut *tx).await?;
-
-    let mut list = Vec::new();
-    for slot in &slots {
-        let doctor_name = doctor_repo::find_by_id(&mut *tx, slot.doctor_id)
-            .await?
-            .map(|d| d.full_name)
-            .unwrap_or_else(|| "Doctor".into());
-
-        list.push(serde_json::json!({
-            "id": slot.id,
-            "doctor_id": slot.doctor_id,
-            "doctor_name": doctor_name,
-            "start_time": slot.start_time,
-            "end_time": slot.end_time,
-            "status": slot.status,
-            "created_at": slot.created_at,
-        }));
-    }
+    let list = doctor_repo::list_admin_slots(&mut *tx, from, to).await?;
     tx.commit().await?;
 
     Ok(Json(ApiResponse {
@@ -1250,15 +1247,6 @@ pub async fn create_or_toggle_slot(
         let blocked = match payload.action.as_deref() {
             Some("BLOCK") => true,
             Some("UNBLOCK") => false,
-            None | Some("TOGGLE") => match slot.status {
-                SlotStatus::Available => true,
-                SlotStatus::Blocked => false,
-                _ => {
-                    return Err(AppError::Conflict(
-                        "Only available or blocked slots can change availability.".into(),
-                    ))
-                }
-            },
             _ => return Err(AppError::Validation("Unsupported slot action.".into())),
         };
         let old_status = slot.status;
@@ -1349,30 +1337,7 @@ pub async fn list_admin_patients(
     abac::authorize(&ctx, Action::ViewPatientDirectory)?;
     let mut tx = state.begin_authed(&ctx).await?;
 
-    let patients = patient_repo::list(&mut *tx).await?;
-    let appts = crate::repository::appointment_repo::list_all(&mut *tx).await?;
-
-    let mut list = Vec::new();
-    for p in &patients {
-        let patient_appts: Vec<_> = appts.iter().filter(|a| a.patient_id == p.id).collect();
-        let last_consult = patient_appts.iter().map(|a| a.created_at).max();
-
-        list.push(serde_json::json!({
-            "id": p.id,
-            "user_id": p.user_id,
-            "full_name": p.full_name,
-            "date_of_birth": p.date_of_birth,
-            "gender": p.gender,
-            "blood_group": p.blood_group,
-            "weight_kg": p.weight_kg.as_ref().map(|w| w.to_string()),
-            "emergency_contact_phone": p.emergency_contact_phone,
-            "consultations_count": patient_appts.len(),
-            "video_count":patient_appts.iter().filter(|a|a.modality==Modality::Video).count(),
-            "chat_count":patient_appts.iter().filter(|a|a.modality==Modality::Chat).count(),
-            "last_consult_at": last_consult,
-            "created_at": p.created_at,
-        }));
-    }
+    let list = patient_repo::list_for_admin(&mut *tx).await?;
     tx.commit().await?;
 
     Ok(Json(ApiResponse {
@@ -1395,34 +1360,70 @@ pub async fn get_patient_dossier(
         .await?
         .ok_or_else(|| AppError::NotFound("Patient profile not found.".into()))?;
 
-    let appts = crate::repository::appointment_repo::list_all(&mut *tx).await?;
-    let mut encounters = Vec::new();
-    for a in appts.iter().filter(|a| a.patient_id == id) {
-        let doc_name = doctor_repo::find_by_id(&mut *tx, a.doctor_id)
-            .await?
-            .map(|d| d.full_name)
-            .unwrap_or_else(|| "Physician".into());
+    let encounters: Vec<_> = crate::repository::appointment_repo::list_of_patient(&mut *tx, id)
+        .await?
+        .into_iter()
+        .map(|a| {
+            serde_json::json!({
+                "appointment_id": a.id,
+                "appointment_number": a.appointment_number,
+                "doctor_name": a.with_name.as_deref().unwrap_or("Physician"),
+                "modality": a.modality,
+                "status": a.status,
+                "created_at": a.created_at,
+                "clinical_outcome": a.clinical_outcome,
+            })
+        })
+        .collect();
 
-        encounters.push(serde_json::json!({
-            "appointment_id": a.id,
-            "appointment_number": a.appointment_number,
-            "doctor_name": doc_name,
-            "modality": a.modality,
-            "status": a.status,
-            "created_at": a.created_at,
-            "clinical_outcome": a.clinical_outcome,
-        }));
-    }
-
-    let vault_records = prescription_repo::list_intake_documents_for_patient(&mut *tx, id).await?;
+    // That documents exist, never what is in them or where they are kept.
+    let vault_records: Vec<_> = prescription_repo::list_intake_documents_for_patient(&mut *tx, id)
+        .await?
+        .into_iter()
+        .map(|d| {
+            serde_json::json!({
+                "id": d.id,
+                "appointment_id": d.appointment_id,
+                "page_number": d.page_number,
+                "mime_type": d.mime_type,
+                "file_size_bytes": d.file_size_bytes,
+                "security_status": d.security_status,
+                "created_at": d.created_at,
+            })
+        })
+        .collect();
+    // For switching the account off: a family member has none of their own, and
+    // a deleted account cannot be switched on again.
+    let account_active: Option<bool> =
+        sqlx::query_scalar("SELECT is_active FROM users WHERE id=$1 AND deleted_at IS NULL")
+            .bind(patient.user_id)
+            .fetch_optional(&mut *tx)
+            .await?;
     tx.commit().await?;
+    let open_bookings = match patient.user_id {
+        Some(user) => super::account_access_handlers::open_bookings(&state, &ctx, user).await?,
+        None => Vec::new(),
+    };
 
     Ok(Json(ApiResponse {
         success: true,
         data: serde_json::json!({
-            "patient": patient,
+            // Without the medical fields of the profile.
+            "patient": {
+                "id": patient.id,
+                "user_id": patient.user_id,
+                "full_name": patient.full_name,
+                "date_of_birth": patient.date_of_birth,
+                "gender": patient.gender,
+                "guardian_patient_id": patient.guardian_patient_id,
+                "relationship": patient.relationship,
+                "created_at": patient.created_at,
+            },
             "encounters": encounters,
             "vault_records": vault_records,
+            "account_active": account_active,
+            "open_bookings_count": open_bookings.len(),
+            "open_bookings": open_bookings,
         }),
     }))
 }
@@ -1465,14 +1466,21 @@ pub async fn execute_patient_data_rights(
         "PATIENT_DATA_ERASURE",
     )
     .await?;
-    let outcome = crate::services::data_rights_service::execute_patient_erasure(
+    let outcome = data_rights_service::execute_patient_erasure(
         &state,
         &ctx,
         PatientProfileId::from(id),
         reason,
     )
     .await?;
-    Ok((
+    Ok(data_rights_answer(outcome))
+}
+
+/// 202 while something is still to do, 200 when the whole account is done.
+fn data_rights_answer(
+    outcome: data_rights_service::DataRightsOutcome,
+) -> (axum::http::StatusCode, Json<ApiResponse<serde_json::Value>>) {
+    (
         if outcome.outcome == "PENDING" {
             axum::http::StatusCode::ACCEPTED
         } else {
@@ -1480,9 +1488,29 @@ pub async fn execute_patient_data_rights(
         },
         Json(ApiResponse {
             success: true,
-            data: serde_json::json!({ "outcome": outcome.outcome, "job_id":outcome.job_id }),
+            data: serde_json::json!({
+                "outcome": outcome.outcome,
+                "job_id": outcome.job_id,
+                "family_members": outcome.family_members,
+            }),
         }),
-    ))
+    )
+}
+
+/// POST /api/v1/admin/peers/:peer_id/data-rights/erase — the same for a Peer
+/// Navigator. The profile stays without the person, and no Patient can find or
+/// book it.
+pub async fn execute_peer_data_rights(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path(id): Path<Uuid>,
+    Json(body): Json<DataRightsExecutionRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::ExecuteDataRightsAction)?;
+    crate::services::admin_step_up::require(&state, &ctx).await?;
+    let reason = validated_data_rights_reason(&body.reason)?;
+    let outcome = data_rights_service::execute_peer_erasure(&state, &ctx, id, reason).await?;
+    Ok(data_rights_answer(outcome))
 }
 
 /// POST /api/v1/admin/doctors/:id/data-rights/erase — doctor-side mirror of
@@ -1496,24 +1524,14 @@ pub async fn execute_doctor_data_rights(
     abac::authorize(&ctx, Action::ExecuteDataRightsAction)?;
     crate::services::admin_step_up::require(&state, &ctx).await?;
     let reason = validated_data_rights_reason(&body.reason)?;
-    let outcome = crate::services::data_rights_service::execute_doctor_erasure(
+    let outcome = data_rights_service::execute_doctor_erasure(
         &state,
         &ctx,
         DoctorProfileId::from(id),
         reason,
     )
     .await?;
-    Ok((
-        if outcome.outcome == "PENDING" {
-            axum::http::StatusCode::ACCEPTED
-        } else {
-            axum::http::StatusCode::OK
-        },
-        Json(ApiResponse {
-            success: true,
-            data: serde_json::json!({ "outcome": outcome.outcome, "job_id":outcome.job_id }),
-        }),
-    ))
+    Ok(data_rights_answer(outcome))
 }
 
 /// GET /api/v1/admin/doctors/pending-verification
@@ -1892,7 +1910,17 @@ pub async fn acknowledge_system_error(
     let item = system_error_repo::find_by_id(&mut *tx, id)
         .await?
         .ok_or_else(|| AppError::NotFound("System error log not found.".into()))?;
-    system_error_repo::acknowledge(&mut *tx, id, ctx.user_id).await?;
+    if !system_error_repo::acknowledge(&mut *tx, id, ctx.user_id).await? {
+        // Read again: another Admin may have been faster.
+        let now = system_error_repo::find_by_id(&mut *tx, id).await?;
+        if now.is_some_and(|e| e.status == "ACKNOWLEDGED") {
+            return Ok(Json(ApiResponse {
+                success: true,
+                data: serde_json::json!({ "id": id, "status": "ACKNOWLEDGED" }),
+            }));
+        }
+        return Err(already_resolved());
+    }
 
     AuditService::log_in_tx(
         &mut *tx,
@@ -1915,6 +1943,10 @@ pub async fn acknowledge_system_error(
         success: true,
         data: serde_json::json!({ "id": id, "status": "ACKNOWLEDGED" }),
     }))
+}
+
+fn already_resolved() -> AppError {
+    AppError::Conflict("This problem was already resolved. Refresh to see by whom.".into())
 }
 
 #[derive(Debug, Deserialize)]
@@ -1942,13 +1974,23 @@ pub async fn resolve_system_error(
     let item = system_error_repo::find_by_id(&mut *tx, id)
         .await?
         .ok_or_else(|| AppError::NotFound("System error log not found.".into()))?;
-    system_error_repo::resolve(
+    let resolved = system_error_repo::resolve(
         &mut *tx,
         id,
         ctx.user_id,
         payload.resolution_note.as_deref(),
     )
     .await?;
+    if !resolved {
+        let now = system_error_repo::find_by_id(&mut *tx, id).await?;
+        if now.is_some_and(|e| e.resolved_by == Some(ctx.user_id)) {
+            return Ok(Json(ApiResponse {
+                success: true,
+                data: serde_json::json!({ "id": id, "status": "RESOLVED" }),
+            }));
+        }
+        return Err(already_resolved());
+    }
 
     AuditService::log_in_tx(
         &mut *tx,

@@ -2,6 +2,7 @@
 
 use crate::domain::campaigns::{Campaign, CampaignAudience, CampaignStatus};
 use crate::domain::ids::UserId;
+use crate::repository::notification_repo::PUSH_MAX_ATTEMPTS;
 use serde::Serialize;
 use sqlx::PgExecutor;
 use uuid::Uuid;
@@ -178,19 +179,19 @@ pub async fn delivery_stats<'e, E: PgExecutor<'e>>(
     executor: E,
     campaign_id: Uuid,
 ) -> Result<CampaignDeliveryStats, sqlx::Error> {
-    sqlx::query_as(
+    sqlx::query_as(&format!(
         "SELECT \
            COUNT(*) FILTER (WHERE delivery_status IN ('CREATED','DUE')) AS queued, \
            COUNT(*) FILTER (WHERE delivery_status='SENT_TO_PROVIDER') AS sent_to_provider, \
            COUNT(*) FILTER (WHERE delivery_status='SUPPRESSED' OR delivery_status='FAILED' AND (last_delivery_error LIKE 'Deferred:%' OR last_delivery_error LIKE 'Suppressed:%')) AS deferred_by_preference_or_quiet_hours, \
-           COUNT(*) FILTER (WHERE delivery_status='FAILED' AND next_delivery_at IS NOT NULL AND delivery_attempts<5 AND COALESCE(last_delivery_error,'') NOT LIKE 'Deferred:%' AND COALESCE(last_delivery_error,'') NOT LIKE 'Suppressed:%') AS retry_pending, \
-           COUNT(*) FILTER (WHERE delivery_status='FAILED' AND (next_delivery_at IS NULL OR delivery_attempts>=5) AND COALESCE(last_delivery_error,'') NOT LIKE 'Suppressed:%') AS permanently_failed, \
+           COUNT(*) FILTER (WHERE delivery_status='FAILED' AND next_delivery_at IS NOT NULL AND delivery_attempts<{PUSH_MAX_ATTEMPTS} AND COALESCE(last_delivery_error,'') NOT LIKE 'Deferred:%' AND COALESCE(last_delivery_error,'') NOT LIKE 'Suppressed:%') AS retry_pending, \
+           COUNT(*) FILTER (WHERE delivery_status='FAILED' AND (next_delivery_at IS NULL OR delivery_attempts>={PUSH_MAX_ATTEMPTS}) AND COALESCE(last_delivery_error,'') NOT LIKE 'Suppressed:%') AS permanently_failed, \
            COUNT(*) FILTER (WHERE delivery_status='SUPPRESSED' OR delivery_status='FAILED' AND next_delivery_at IS NULL AND last_delivery_error LIKE 'Suppressed:%') AS suppressed, \
            COUNT(*) FILTER (WHERE delivery_status='FAILED' AND next_delivery_at IS NOT NULL AND last_delivery_error LIKE 'Deferred:%') AS deferred, \
            COUNT(*) FILTER (WHERE delivery_status='DUE') AS processing, \
            COUNT(*) FILTER (WHERE delivery_uncertain) AS uncertain \
          FROM notifications WHERE related_entity_type='CAMPAIGN' AND related_entity_id=$1",
-    )
+    ))
     .bind(campaign_id)
     .fetch_one(executor)
     .await

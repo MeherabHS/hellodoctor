@@ -177,6 +177,11 @@ jobs:
         working-directory: services/backend
         run: cargo test --lib --locked
 
+      - name: cargo test --test image_memory (many large pictures at once)
+        if: matrix.part.id == 'checks'
+        working-directory: services/backend
+        run: cargo test --test image_memory --locked
+
       - name: Incremental upgrade from the production schema
         if: matrix.part.id == 'checks'
         # The api_tests suite only ever migrates empty databases. This replays

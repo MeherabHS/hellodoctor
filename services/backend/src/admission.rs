@@ -33,10 +33,11 @@
 //! (Auth/Upload/Payment/Expensive) and every existing per-account/per-IP
 //! anti-abuse control (login/OTP attempt limits, booking limit, `ip_jail`)
 //! are untouched.
+use crate::error::AppError;
 use crate::repository::AppState;
 use axum::{
     extract::{ConnectInfo, Request, State},
-    http::{header, Method, StatusCode},
+    http::{header, HeaderMap, Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     Json,
@@ -166,6 +167,71 @@ pub struct Admission {
     last_limiter_report: Mutex<Option<Instant>>,
     /// Uploads whose body is still on its way ([`receive_upload`]).
     pub arriving: Arc<ArrivingUploads>,
+    /// Used only while Redis does not answer.
+    local: crate::rate_limit::LocalLimits,
+}
+
+/// Whether a request goes on, within the same limits, while Redis does not
+/// answer. Sign-in, bookings and uploads never do: their limits also stop
+/// attacks, and must not start again from zero.
+pub enum WithoutRedis<'a> {
+    GoesOn,
+    Waits,
+    /// Goes on when it is on the short list and carries a valid access token.
+    /// Checked only when Redis fails.
+    Ask {
+        state: &'a AppState,
+        method: &'a Method,
+        path: &'a str,
+        headers: &'a HeaderMap,
+    },
+}
+
+impl<'a> WithoutRedis<'a> {
+    pub fn of(state: &'a AppState, request: &'a Request) -> Self {
+        Self::Ask {
+            state,
+            method: request.method(),
+            path: request.uri().path(),
+            headers: request.headers(),
+        }
+    }
+
+    /// For a request whose access token was already verified.
+    pub fn signed_in(method: &Method, path: &str) -> Self {
+        if goes_on_without_redis(method, path) {
+            Self::GoesOn
+        } else {
+            Self::Waits
+        }
+    }
+
+    fn goes_on(&self) -> bool {
+        match self {
+            Self::GoesOn => true,
+            Self::Waits => false,
+            Self::Ask {
+                state,
+                method,
+                path,
+                headers,
+            } => goes_on_without_redis(method, path) && account(state, headers).is_some(),
+        }
+    }
+}
+
+/// Reading, and everything a consultation or support session in progress
+/// needs: joining the call, writing messages, finishing.
+fn goes_on_without_redis(method: &Method, path: &str) -> bool {
+    match classify(method, path) {
+        Cost::Consultation => true,
+        Cost::Normal | Cost::Expensive => {
+            *method == Method::GET
+                || path.ends_with("/rtc-token")
+                || path.starts_with("/api/v1/peer-chats/")
+        }
+        _ => false,
+    }
 }
 
 pub struct Lease {
@@ -336,8 +402,37 @@ impl Admission {
             lane_tokens: rates.map(|n| Mutex::new(Bucket::new(n))),
             last_limiter_report: Mutex::new(None),
             arriving: Arc::new(ArrivingUploads::new(ARRIVING_MAX_BYTES)),
+            local: Default::default(),
         }
     }
+
+    /// One use of a budget kept in Redis. While Redis does not answer, a
+    /// request that can go on without it is counted in this process with the
+    /// same limit; every other one is refused.
+    pub async fn check_budget(
+        &self,
+        redis: &deadpool_redis::Pool,
+        key: &str,
+        limit: u32,
+        window_secs: u64,
+        without_redis: &WithoutRedis<'_>,
+    ) -> Result<(), AppError> {
+        if !(self.local.redis_rests() && without_redis.goes_on()) {
+            let answer =
+                crate::rate_limit::check_and_increment(redis, key, limit, window_secs).await;
+            let Err(AppError::RateLimitServiceUnavailable(_)) = &answer else {
+                return answer;
+            };
+            self.local.redis_failed();
+            self.report_limiter_outage();
+            if !without_redis.goes_on() {
+                return answer;
+            }
+        }
+        metrics::counter!("requests_counted_without_redis_total").increment(1);
+        self.local.take(key, limit, window_secs)
+    }
+
     pub fn report_limiter_outage(&self) {
         let now = Instant::now();
         let mut last = self.last_limiter_report.lock();
@@ -611,6 +706,22 @@ fn exhausted(pool: &sqlx::PgPool) -> bool {
         || (pool.size() >= pool.options().get_max_connections() && pool.num_idle() == 0)
 }
 
+/// Whether one of the pools stays full for a moment. A connection that was
+/// just given back is not idle yet, so a single look refuses requests the
+/// pool could serve within milliseconds.
+async fn stays_exhausted(pools: &[(&str, &sqlx::PgPool)]) -> bool {
+    for _ in 0..3 {
+        if !pools.iter().any(|(_, pool)| exhausted(pool)) {
+            return false;
+        }
+        if pools.iter().any(|(_, pool)| pool.is_closed()) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    pools.iter().any(|(_, pool)| exhausted(pool))
+}
+
 /// Milestone 8.0R: a best-effort identity for *fairness keying only*, never
 /// for authorization — an invalid, expired or missing token simply falls
 /// back to the IP bucket rather than rejecting here; the real auth check
@@ -619,22 +730,25 @@ fn exhausted(pool: &sqlx::PgPool) -> bool {
 /// `api/middleware/auth.rs` uses), not a session/DB lookup, so this keeps
 /// admission's own "fail-fast before session SQL" property intact.
 fn principal(state: &AppState, request: &Request, addr: SocketAddr) -> String {
-    let token = request
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
-    match token.and_then(|t| {
-        crate::crypto::verify_access_token_with_keys(
-            t,
-            &state.config.jwt_ed25519_public_key_b64,
-            &state.config.jwt_ed25519_previous_public_keys_b64,
-        )
-        .ok()
-    }) {
-        Some(claims) => format!("{ACCOUNT_PREFIX}{}", claims.user_id),
+    match account(state, request.headers()) {
+        Some(user_id) => format!("{ACCOUNT_PREFIX}{user_id}"),
         None => format!("anon:{}", addr.ip()),
     }
+}
+
+/// The account a valid access token names. Its session is checked later.
+fn account(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))?;
+    crate::crypto::verify_access_token_with_keys(
+        token,
+        &state.config.jwt_ed25519_public_key_b64,
+        &state.config.jwt_ed25519_previous_public_keys_b64,
+    )
+    .ok()
+    .map(|claims| claims.user_id)
 }
 
 /// Start of a [`principal`] whose access token was valid.
@@ -859,7 +973,7 @@ pub async fn middleware(
         ],
         _ => &[("auth", &state.auth_db), ("api", &state.db)],
     };
-    let pressure = relevant_pools.iter().any(|(_, pool)| exhausted(pool));
+    let pressure = stays_exhausted(relevant_pools).await;
     for (name, pool) in [
         ("api", &state.db),
         ("auth", &state.auth_db),
@@ -904,6 +1018,7 @@ pub async fn middleware(
     // instead of it being able to consume the whole shared per-class budget
     // alongside legitimate accounts.
     if cost != Cost::Health {
+        let without_redis = WithoutRedis::of(&state, &request);
         if cost == Cost::Normal {
             let who = principal(&state, &request, addr);
             // Milestone 8 hold-duration investigation (2026-11-04): additive-
@@ -912,26 +1027,20 @@ pub async fn middleware(
             // records how long this specific check took while the lane
             // permit was already held.
             let redis_check_start = Instant::now();
-            let outcome = tokio::time::timeout(
-                Duration::from_millis(300),
-                crate::rate_limit::check_and_increment(
-                    &state.redis,
-                    &format!("ratelimit:principal:normal:{who}"),
-                    1800,
-                    60,
-                ),
-            )
-            .await;
+            let key = format!("ratelimit:principal:normal:{who}");
+            let outcome = state
+                .admission
+                .check_budget(&state.redis, &key, 1800, 60, &without_redis)
+                .await;
             metrics::histogram!("admission_redis_check_seconds", "class" => cost.label(), "check" => "principal_budget")
                 .record(redis_check_start.elapsed().as_secs_f64());
             match outcome {
-                Ok(Ok(())) => {}
-                Ok(Err(crate::error::AppError::RateLimitExceeded(_))) => {
+                Ok(()) => {}
+                Err(AppError::RateLimitExceeded(_)) => {
                     return reject(StatusCode::TOO_MANY_REQUESTS, cost, "principal_budget")
                 }
-                _ => {
-                    state.admission.report_limiter_outage();
-                    return reject(StatusCode::SERVICE_UNAVAILABLE, cost, "limiter_unavailable");
+                Err(_) => {
+                    return reject(StatusCode::SERVICE_UNAVAILABLE, cost, "limiter_unavailable")
                 }
             }
         }
@@ -975,20 +1084,19 @@ pub async fn middleware(
             _ => 30000,
         };
         let key = format!("ratelimit:service:{}", cost.label());
-        let budget = crate::rate_limit::check_and_increment(&state.redis, &key, limit, 60);
         let shared_check_start = Instant::now();
-        let outcome = tokio::time::timeout(Duration::from_millis(300), budget).await;
+        let outcome = state
+            .admission
+            .check_budget(&state.redis, &key, limit, 60, &without_redis)
+            .await;
         metrics::histogram!("admission_redis_check_seconds", "class" => cost.label(), "check" => "shared_class_budget")
             .record(shared_check_start.elapsed().as_secs_f64());
         match outcome {
-            Ok(Ok(())) => {}
-            Ok(Err(crate::error::AppError::RateLimitExceeded(_))) => {
+            Ok(()) => {}
+            Err(AppError::RateLimitExceeded(_)) => {
                 return reject(StatusCode::TOO_MANY_REQUESTS, cost, "shared_class_budget")
             }
-            _ => {
-                state.admission.report_limiter_outage();
-                return reject(StatusCode::SERVICE_UNAVAILABLE, cost, "limiter_unavailable");
-            }
+            Err(_) => return reject(StatusCode::SERVICE_UNAVAILABLE, cost, "limiter_unavailable"),
         }
     }
     next.run(request).await

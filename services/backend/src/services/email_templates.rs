@@ -2163,6 +2163,77 @@ pub fn render_peer_session_declined(
     )
 }
 
+/// To the patient when an Admin cancelled a session that cannot take place.
+pub fn render_peer_session_called_off(
+    patient_first_name: &str,
+    details: &SessionDetails<'_>,
+    assets: &EmailAssets,
+    links: &EmailLinks,
+) -> RenderedEmail {
+    render_session_email(
+        SessionEmail {
+            subject: "Your support session has been cancelled.",
+            preheader: "Please choose another time or Peer Navigator.",
+            hero: "hero-peer.svg",
+            hero_alt: "Calendar illustration representing a cancelled support session",
+            greeting_name: patient_first_name,
+            intro: &["Your support session on AfyaMkononi has been cancelled. We are sorry for the change."],
+            rows: &peer_session_rows(details),
+            after: &["Please open the AfyaMkononi app and choose another time or another Peer Navigator. Support is always here for you."],
+            cta: links.patient().map(|href| Cta {
+                label: "Choose another time",
+                href,
+            }),
+            team: PEER_TEAM,
+            contact_label: "Need help?",
+        },
+        assets,
+    )
+}
+
+/// Which part of a sign-up already belongs to an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlreadyTaken {
+    Email,
+    Phone,
+}
+
+/// To the address of a sign-up that made no account. The sign-up screen gives
+/// the same answer to everyone, so only the owner of the mailbox learns this.
+/// It greets nobody by name: the name came from whoever filled in the form.
+pub fn render_sign_up_not_finished(taken: AlreadyTaken, assets: &EmailAssets) -> RenderedEmail {
+    let (subject, preheader, what, next) = match taken {
+        AlreadyTaken::Email => (
+            "You already have an AfyaMkononi account.",
+            "No new account was created. You can sign in as usual.",
+            "A sign-up was started with this email address. It already has an AfyaMkononi account, so no new account was created and nothing has changed.",
+            "To open your account, sign in with this email address and your password. If you have forgotten your password, choose Forgot password on the sign-in screen.",
+        ),
+        AlreadyTaken::Phone => (
+            "Your AfyaMkononi sign-up is not finished.",
+            "No account was created. Here is what you can do next.",
+            "A sign-up was started with this email address, but its phone number already belongs to an AfyaMkononi account. No new account was created.",
+            "If you already have an account, sign in with the email address you used for it. If not, please sign up again with your own phone number, or write to us and we will help you.",
+        ),
+    };
+    render_session_email(
+        SessionEmail {
+            subject,
+            preheader,
+            hero: "hero-security.svg",
+            hero_alt: "Shield illustration representing account security",
+            greeting_name: "",
+            intro: &[what, next],
+            rows: &[],
+            after: &["If this was not you, you can ignore this email. Never share your password or verification codes with anyone."],
+            cta: None,
+            team: "AfyaMkononi Account Security Team",
+            contact_label: "Need help?",
+        },
+        assets,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -2502,6 +2573,8 @@ mod tests {
             render_doctor_rejected("Njoroge", &ASSETS_LOCAL()).text_body,
             render_consultation_confirmed(&consultation, &ASSETS_LOCAL(), &links()).text_body,
             render_password_changed("Amani", &ASSETS_LOCAL()).text_body,
+            render_sign_up_not_finished(AlreadyTaken::Email, &ASSETS_LOCAL()).text_body,
+            render_sign_up_not_finished(AlreadyTaken::Phone, &ASSETS_LOCAL()).text_body,
             render_password_reset_otp("Amani", "482913", 5, &ASSETS_LOCAL()).text_body,
             render_patient_login_otp("Amani", "482913", 5, &ASSETS_LOCAL()).text_body,
             render_doctor_login_otp("Njoroge", "482913", 5, &ASSETS_LOCAL()).text_body,
@@ -2726,6 +2799,8 @@ mod tests {
             render_consultation_rescheduled(&rescheduled, &ASSETS_LOCAL(), &links),
             render_consultation_cancelled(&cancelled, &ASSETS_LOCAL(), &links),
             render_password_changed("Amani", &ASSETS_LOCAL()),
+            render_sign_up_not_finished(AlreadyTaken::Email, &ASSETS_LOCAL()),
+            render_sign_up_not_finished(AlreadyTaken::Phone, &ASSETS_LOCAL()),
             render_password_reset_otp("Amani", "482913", 5, &ASSETS_LOCAL()),
             render_patient_login_otp("Amani", "482913", 5, &ASSETS_LOCAL()),
             render_doctor_login_otp("Njoroge", "482913", 5, &ASSETS_LOCAL()),

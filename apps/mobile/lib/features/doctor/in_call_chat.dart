@@ -62,8 +62,9 @@ class _InCallChatState extends State<_InCallChat> {
                     ),
                     const SizedBox(height: 12),
                     TextButton(
-                      onPressed: () =>
-                          setState(() => _chat = widget.loadChat()),
+                      onPressed: () => setState(() {
+                        _chat = widget.loadChat()..ignore();
+                      }),
                       child: const Text('Retry'),
                     ),
                   ]),

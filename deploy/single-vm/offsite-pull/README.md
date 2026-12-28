@@ -25,7 +25,9 @@ VM, 03:00 Nairobi                                   Operator's PC (Windows)
 - **Deleted files** leave the VM's copy the next night. The PC moves them to `files-removed\<date>\` and deletes them
   after 30 days, like the database backups.
 - **The keys** that open the files, and the record of deleted ones, travel in `hellodoctor-<night>.recovery.tar.xz.enc`,
-  encrypted for the operator's certificate. The VM's other settings are not in any backup.
+  encrypted for the operator's certificate. So does the server's settings folder, `/etc/hellodoctor` (`backend.env`,
+  `compose.env`, the live Caddyfile): without it a new server would need new keys, and Admins could no longer use
+  their authenticator apps.
 - Every file is checked against the VM's SHA-256 before it is kept.
 
 A NetGuard-style firewall that allows this download by exact command must also allow `files`, `files-after <number>`
@@ -72,25 +74,67 @@ sudo install -m 0750 ../nightly-dump/hellodoctor-nightly-db-dump.sh /usr/local/b
 - Each `*.enc` has a `*.enc.verified` next to it once it has been proven to decrypt intact.
 - Run it now: `Start-ScheduledTask -TaskName 'AfyaMkononi backup pull'`.
 
-## Restore
+## Restore on a new server
+
+`../restore-rehearsal` does exactly this with invented people in GitHub whenever these files change.
+
+**1. On the PC (Git Bash), open one night's backup.** If only an older database is usable, still take the
+`recovery` file of the **newest** night: it lists everyone who was erased since.
 
 ```bash
-# Git Bash, on the PC: decrypt one night's backup
 K='C:/Users/<you>/.afyamkononi'; B='E:/AfyaMkononi-Backups'; N=hellodoctor-2026-12-16_0300
-openssl cms -decrypt -binary -inform DER -in "$B/$N.dump.enc" -inkey "$K/backup-key.pem" -recip "$K/backup-cert.pem" -out "$N.dump"
-openssl cms -decrypt -binary -inform DER -in "$B/$N.globals.sql.enc" -inkey "$K/backup-key.pem" -recip "$K/backup-cert.pem" -out "$N.globals.sql"
+open_file() { openssl cms -decrypt -binary -inform DER -in "$B/$1.enc" -inkey "$K/backup-key.pem" -recip "$K/backup-cert.pem"; }
+open_file "$N.globals.sql" > globals.sql
+open_file "$N.dump" > db.dump
+open_file "$N.recovery.tar.xz" | xz -d | tar -xf -     # keys.txt, erasure/ and settings/
 ```
 
-The uploaded files: copy `files\clinical` and `files\article-media` back to `/srv/hellodoctor/storage` (owner
-`10001:10001`). The keys and the record of deleted files:
+**2. Prepare the new server** as in `docs/deployment/DIGITALOCEAN_DROPLET_RUNBOOK.md`, with the same version of
+the backend or a newer one, but copy the contents of `settings/` into `/etc/hellodoctor` (root only, mode 0600)
+instead of making new ones. `keys.txt` holds the keys the old server was really using: the same lines must be in
+`backend.env`, or the files cannot be opened. Start **only** Postgres and Redis.
+
+If the old server was **broken into**, its passwords and keys are known to someone else: keep only the lines of
+`keys.txt` and `TOTP_ENCRYPTION_KEY_B64`, and make everything else new (Resend, Firebase, Agora and Turnstile on
+their own pages). A backup from before 2026-12-28 has no `settings/`; then do the same.
+
+**3. Roles, then the database** (it must still be empty):
 
 ```bash
-openssl cms -decrypt -binary -inform DER -in "$B/$N.recovery.tar.xz.enc" -inkey "$K/backup-key.pem" -recip "$K/backup-cert.pem" | xz -d | tar -xf -
+pg() { sudo docker exec -i hellodoctor-vm-postgres-1 sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; $1"; }
+pg 'psql -q -U "$POSTGRES_USER" -d postgres' < globals.sql     # "already exists" for the owner is expected
+pg 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --exit-on-error' < db.dump
 ```
 
-`keys.txt` holds the four settings the new backend needs, and `erasure/` goes to `/srv/hellodoctor/erasure`. Put that
-back **before** the backend starts, so that erased patients stay erased. Delete `keys.txt` afterwards.
+**4. The uploaded files and the record of erased people.** Copy `E:\AfyaMkononi-Backups\files\clinical` and
+`files\article-media` into `/srv/hellodoctor/storage`, and the contents of `erasure/` into
+`/srv/hellodoctor/erasure`. The rights matter: without them the next backup fails.
 
-Then restore `$N.globals.sql` (roles) and `$N.dump` (`pg_restore`) as in
-[`../nightly-dump/README.md`](../nightly-dump/README.md). Delete the decrypted files afterwards: they contain the
-whole database in clear.
+```bash
+cd /srv/hellodoctor
+sudo chown -R 10001:10001 storage erasure
+sudo find storage erasure -type d -exec chmod 0700 {} +
+sudo find storage erasure -type f -exec chmod 0644 {} +
+```
+
+**5. Start closed, and erase again whoever was erased after the backup.** While `RECOVERY_MODE` is on, nobody can
+sign in and nothing is sent. Skipping this step brings erased people back.
+
+```bash
+export RECOVERY_OPERATOR_TOKEN="$(openssl rand -hex 24)"; ID=restore-2026-12-16
+# in backend.env:  RECOVERY_MODE=true
+#                  RECOVERY_INSTANCE_ID=restore-2026-12-16
+#                  RECOVERY_OPERATOR_TOKEN_SHA256=<the next line prints it>
+printf %s "$RECOVERY_OPERATOR_TOKEN" | sha256sum | cut -d' ' -f1
+# start the backend, then:
+sudo --preserve-env=RECOVERY_OPERATOR_TOKEN docker exec -e RECOVERY_OPERATOR_TOKEN hellodoctor-vm-backend-1 \
+  /app/dr_reconcile --recovery-instance-id "$ID" --recovery-point "$N"
+```
+
+It must say `"status":"PASSED"`; the server refuses to open before that.
+
+**6. Open:** set `RECOVERY_MODE=false`, recreate the backend and start the rest. Sign in, open a photo and a
+document, then set up the backups again and run one. With new signing keys everybody must sign in anew.
+
+Delete `globals.sql`, `db.dump`, `keys.txt`, `erasure/` and `settings/` everywhere else: they hold the whole
+database and every password in clear.

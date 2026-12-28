@@ -1,6 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-use crate::domain::ids::PatientProfileId;
+use crate::domain::ids::{PatientProfileId, UserId};
 use crate::domain::models::{Prescription, PrescriptionIntakeDocument};
 use sqlx::PgExecutor;
 use uuid::Uuid;
@@ -94,6 +94,7 @@ pub const MAX_INTAKE_REMOVAL_ATTEMPTS: i32 = 20;
 
 /// Claims due removal jobs with a short lease (same shape as the expiry
 /// cleanup queue): a crashed worker's RUNNING row becomes due again.
+/// Only a deletion that failed counts as a try, not one that was cut off.
 pub async fn claim_intake_removal_jobs<'e, E: PgExecutor<'e>>(
     executor: E,
     limit: i64,
@@ -107,8 +108,8 @@ pub async fn claim_intake_removal_jobs<'e, E: PgExecutor<'e>>(
              LIMIT $1 FOR UPDATE SKIP LOCKED \
          ) \
          UPDATE intake_document_removal_jobs j \
-            SET state='RUNNING', attempts=j.attempts+1, \
-                lease_until=clock_timestamp()+interval '2 minutes', last_error=NULL \
+            SET state='RUNNING', last_error=NULL, \
+                lease_until=clock_timestamp()+interval '2 minutes' \
            FROM candidates c WHERE j.document_id=c.document_id \
          RETURNING j.document_id, j.appointment_id, j.object_key, j.attempts",
     )
@@ -137,9 +138,10 @@ pub async fn finish_intake_removal_job<'e, E: PgExecutor<'e>>(
         Some(error) => {
             let exhausted: Option<bool> = sqlx::query_scalar(
                 "UPDATE intake_document_removal_jobs \
-                    SET state=CASE WHEN attempts >= $3 THEN 'FAILED' ELSE 'PENDING' END, \
+                    SET state=CASE WHEN attempts+1 >= $3 THEN 'FAILED' ELSE 'PENDING' END, \
+                        attempts=attempts+1, \
                         next_attempt_at=clock_timestamp()+ \
-                            make_interval(secs => LEAST(300, GREATEST(5, attempts * 5))), \
+                            make_interval(secs => LEAST(300, (attempts+1) * 5)), \
                         lease_until=NULL, last_error=$2 \
                   WHERE document_id=$1 AND state='RUNNING' \
                 RETURNING state='FAILED'",
@@ -195,6 +197,23 @@ pub async fn list_intake_documents_for_patient<'e, E: PgExecutor<'e>>(
 /// RLS (which already restricts visible rows to the owning patient/assigned
 /// doctor/admin roles): a caller who somehow guessed a real document id
 /// still can't pull it under the wrong `appointment_id` path parameter.
+/// Whether the doctor may still open the files and pictures of one of their own
+/// consultations: until 20 days after it ended or, if it was missed, after the
+/// booked time ended.
+pub async fn doctor_files_open<'e, E: PgExecutor<'e>>(
+    executor: E,
+    appointment: Uuid,
+    doctor: UserId,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT doctor_document_window_allowed($1,$2) AND doctor_missed_files_open($1)",
+    )
+    .bind(appointment)
+    .bind(doctor)
+    .fetch_one(executor)
+    .await
+}
+
 pub async fn find_intake_document<'e, E: PgExecutor<'e>>(
     executor: E,
     id: Uuid,

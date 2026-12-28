@@ -42,7 +42,7 @@ export function backendDocToStoreItem(doc: any, idx: number): DoctorHistoryItem 
     kpiVisits: String(doc.video_count ?? videoCount),
     kpiChats: String(doc.chat_count ?? chatCount),
     encounters: encounters.map((enc: any) => ({
-      time: enc.created_at ? new Date(enc.created_at).toLocaleString() : 'Recent',
+      time: enc.created_at ? new Date(enc.created_at).toLocaleString(undefined, { timeZone: 'Africa/Nairobi' }) : 'Recent',
       ptName: enc.patient_name || 'Patient',
       mode: enc.modality === 'VIDEO' ? '📹 10m Video Visit' : '💬 24h Chat',
       badgeCls: enc.modality === 'VIDEO' ? 'badge-green' : 'badge-blue',
@@ -71,8 +71,8 @@ export function backendPatientToStoreItem(pt: any, idx: number): PatientRecordIt
     chatActive: (pt.chat_count ?? chatSessions) > 0,
     avatar: initials,
     bgColor: AVATAR_COLORS[(idx + 2) % AVATAR_COLORS.length],
-    meta: `${pt.date_of_birth || '30'} • ${pt.gender || 'F'} • ${pt.emergency_contact_phone || 'Kenya'}`,
-    cohort: pt.blood_group ? `Blood ${pt.blood_group}` : tr('lib.generalPatient'),
+    meta: `${pt.date_of_birth || '30'} • ${pt.gender || 'F'}`,
+    cohort: tr('lib.generalPatient'),
     labs: tr('lib.documentsInVault', { count: (pt.vault_records || []).length }),
     vaultRecords: (pt.vault_records || []).map((v: any) => ({
       id: v.id,
@@ -91,6 +91,10 @@ export function backendPatientToStoreItem(pt: any, idx: number): PatientRecordIt
     consultationsCount: pt.consultations_count ?? encounters.length,
     lastConsultAt: pt.last_consult_at ?? encounters.map((e) => e.created_at).filter(Boolean).sort().at(-1) ?? null,
     registeredAt: pt.created_at ?? null,
+    userId: pt.user_id ?? null,
+    accountActive: pt.account_active,
+    openBookings: pt.open_bookings_count,
+    bookings: pt.open_bookings,
     visits: encounters.map((enc: any) => ({
       appointmentId: enc.appointment_id,
       appointmentNumber: enc.appointment_number ?? '',
@@ -101,7 +105,7 @@ export function backendPatientToStoreItem(pt: any, idx: number): PatientRecordIt
       createdAt: enc.created_at ?? null,
     })),
     encounters: encounters.map((enc: any) => ({
-      date: enc.created_at ? new Date(enc.created_at).toLocaleDateString() : 'Recent',
+      date: enc.created_at ? new Date(enc.created_at).toLocaleDateString(undefined, { timeZone: 'Africa/Nairobi' }) : 'Recent',
       doctor: enc.doctor_name || tr('lib.attendingPhysician'),
       spec: 'Telemedicine',
       mode: enc.modality === 'VIDEO' ? '📹 Video Visit' : '💬 24h Chat',
@@ -112,13 +116,26 @@ export function backendPatientToStoreItem(pt: any, idx: number): PatientRecordIt
   };
 }
 
+/** A row of the refreshed list, with what only the opened record knows. */
+export function keepOpenedRecord(row: PatientRecordItem, before?: PatientRecordItem): PatientRecordItem {
+  return {
+    ...row,
+    encounters: before?.encounters ?? row.encounters,
+    visits: before?.visits?.length ? before.visits : row.visits,
+    vaultRecords: before?.vaultRecords ?? row.vaultRecords,
+    accountActive: before?.accountActive,
+    openBookings: before?.openBookings,
+    bookings: before?.bookings,
+  };
+}
+
 export function backendGrievanceToStoreItem(g: any): GrievanceItem {
   return {
     id: g.grievance_number || g.id,
     backendId: g.id,
     timestamp: g.created_at || '',
-    timeFormatted: g.created_at ? new Date(g.created_at).toLocaleTimeString() : tr('lib.notSupplied'),
-    relativeTime: g.created_at ? new Date(g.created_at).toLocaleDateString() : tr('lib.notSupplied'),
+    timeFormatted: g.created_at ? new Date(g.created_at).toLocaleTimeString(undefined, { timeZone: 'Africa/Nairobi' }) : tr('lib.notSupplied'),
+    relativeTime: g.created_at ? new Date(g.created_at).toLocaleDateString(undefined, { timeZone: 'Africa/Nairobi' }) : tr('lib.notSupplied'),
     patient: {
       id: g.patient_id,
       name: g.patient_name || tr('lib.notSupplied'),

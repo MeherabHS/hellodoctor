@@ -144,8 +144,10 @@ class _AddDependentSheetState extends State<_AddDependentSheet> {
             const SizedBox(height: 14),
             TextField(
               controller: _nameController,
+              maxLength: 120,
               decoration: InputDecoration(
-                  labelText: AppLocalizations.of(context).authFullNameLabel),
+                  labelText: AppLocalizations.of(context).authFullNameLabel,
+                  counterText: ''),
             ),
             const SizedBox(height: 10),
             TextField(

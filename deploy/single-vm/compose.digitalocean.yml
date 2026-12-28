@@ -23,7 +23,7 @@
 #
 #   service     cpus  memory  measured peak
 #   postgres    0.55   768m   1374 MiB (mostly reclaimable page cache)
-#   backend     0.50   640m    313 MiB (+ up to 256 MiB per image decode)
+#   backend     0.50   640m    313 MiB (+ up to 256 MiB for all pictures being opened)
 #   redis       0.15   160m     44 MiB (+ AOF-rewrite fork headroom)
 #   admin-web   0.10   224m    163 MiB
 #   doctor-web  0.10   224m    154 MiB

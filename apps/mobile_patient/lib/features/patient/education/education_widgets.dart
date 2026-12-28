@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/l10n/kenya_time.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../core/widgets/empty_art.dart';
+import '../../../core/widgets/patient_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import '../blogs/blogs_models.dart';
 import '../blogs/blogs_repository.dart';
@@ -23,6 +26,7 @@ class EduColors {
   static const chipBg = Color(0xFFD7F6E4);
   static const meta = Color(0xFF33485A);
   static const divider = Color(0xFFE6ECEF);
+  static const field = Color(0xFFF1F4F8); // search box, as on Facilities
 }
 
 /// "Nov 10, 2026" in Kenya time, localized.
@@ -264,14 +268,18 @@ class EduMetaRow extends StatelessWidget {
           Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.schedule_rounded, size: size + 3, color: EduColors.meta),
             const SizedBox(width: 5),
-            Text(l.eduMinRead(article.readMinutesFor(language)), style: style),
+            Flexible(
+                child: Text(l.eduMinRead(article.readMinutesFor(language)),
+                    style: style)),
           ]),
           if (article.publishedAt != null)
             Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.calendar_today_outlined,
                   size: size + 1, color: EduColors.meta),
               const SizedBox(width: 5),
-              Text(eduDate(context, article.publishedAt!), style: style),
+              Flexible(
+                  child: Text(eduDate(context, article.publishedAt!),
+                      style: style)),
             ]),
         ]);
   }
@@ -414,6 +422,63 @@ class EduVideoRow extends StatelessWidget {
   }
 }
 
+/// The search box of the education pages, the same as on Facilities.
+class EduSearchField extends StatelessWidget {
+  const EduSearchField(
+      {super.key,
+      required this.controller,
+      required this.hint,
+      required this.onChanged});
+  final TextEditingController controller;
+  final String hint;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) => TextField(
+            controller: controller,
+            onChanged: onChanged,
+            textInputAction: TextInputAction.search,
+            maxLength: 160,
+            decoration: InputDecoration(
+              counterText: '',
+              hintText: hint,
+              prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: controller.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: AppLocalizations.of(context).eduSearchClear,
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () {
+                        controller.clear();
+                        onChanged('');
+                      }),
+              filled: true,
+              fillColor: EduColors.field,
+              contentPadding: const EdgeInsets.symmetric(vertical: 14),
+              border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(28),
+                  borderSide: BorderSide.none),
+            ),
+          ));
+}
+
+/// Nothing on the server matches the words typed.
+class EduNothingFound extends StatelessWidget {
+  const EduNothingFound({super.key, required this.query});
+  final String query;
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    return EmptyState(
+        icon: Icons.search_off_rounded,
+        character: AfyaCharacter.girl,
+        title: l.eduSearchNothing(query),
+        message: l.eduSearchTryAnother);
+  }
+}
+
 /// Loads a server-filtered feed page by page.
 class EduFeedController extends ChangeNotifier {
   EduFeedController(this.repo,
@@ -424,6 +489,10 @@ class EduFeedController extends ChangeNotifier {
 
   /// Standalone quizzes (Admin Quiz Manager) instead of articles.
   final bool standaloneQuizzes;
+
+  /// What the list is searched for; empty is the whole list.
+  String query = '';
+  Timer? _debounce;
 
   final items = <BlogArticleDto>[];
   BlogCursor? _next;
@@ -439,11 +508,36 @@ class EduFeedController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _debounce?.cancel();
     super.dispose();
   }
 
   bool _refreshing = false;
   int _round = 0;
+
+  /// Searches titles and texts on the server, a moment after the last letter.
+  /// Without words the whole list is back at once.
+  void search(String value, {required String language}) {
+    final words = value.trim();
+    if (words == query) return;
+    query = words;
+    _debounce?.cancel();
+    _round++; // What is still on its way answers the words before.
+    if (words.isEmpty) {
+      loading = false;
+      load(language: language);
+      return;
+    }
+    items.clear();
+    _next = null;
+    loading = true;
+    loaded = failed = false;
+    notifyListeners();
+    _debounce = Timer(const Duration(milliseconds: 300), () {
+      loading = false;
+      load(language: language);
+    });
+  }
 
   /// The list as it is now, while it stays on screen: every page shown so far
   /// is asked for again and replaced in one step. A failure changes nothing.
@@ -457,6 +551,7 @@ class EduFeedController extends ChangeNotifier {
       BlogCursor? next;
       do {
         final page = await repo.discover(
+            search: query,
             language: language,
             cursor: next,
             limit: 50,
@@ -484,17 +579,19 @@ class EduFeedController extends ChangeNotifier {
   Future<void> load({required String language, bool more = false}) async {
     if (loading) return;
     loading = true;
-    _round++;
+    final round = ++_round;
     failed = false;
     if (!more) {
       // A list opened again shows its last first page at once and refreshes
       // it quietly, instead of an empty page with a loading circle.
-      final last = repo.savedPage(
-          language: language,
-          limit: 50,
-          topic: topic,
-          videos: videos,
-          standaloneQuizzes: standaloneQuizzes);
+      final last = query.isEmpty
+          ? repo.savedPage(
+              language: language,
+              limit: 50,
+              topic: topic,
+              videos: videos,
+              standaloneQuizzes: standaloneQuizzes)
+          : null;
       items
         ..clear()
         ..addAll(last?.items ?? const []);
@@ -504,21 +601,25 @@ class EduFeedController extends ChangeNotifier {
     notifyListeners();
     try {
       final page = await repo.discover(
+          search: query,
           language: language,
           cursor: more ? _next : null,
           limit: 50,
           topic: topic,
           videos: videos,
           standaloneQuizzes: standaloneQuizzes);
+      if (round != _round) return;
       if (!more) items.clear();
       items.addAll(page.items);
       _next = page.next;
       loaded = true;
     } catch (_) {
-      failed = true;
+      if (round == _round) failed = true;
     } finally {
-      loading = false;
-      if (!_disposed) notifyListeners();
+      if (round == _round) {
+        loading = false;
+        if (!_disposed) notifyListeners();
+      }
     }
   }
 }

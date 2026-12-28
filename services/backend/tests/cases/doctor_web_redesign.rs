@@ -237,14 +237,19 @@ async fn test_rejected_doctor_resubmits_documents_for_admin_review(pool: PgPool)
         .status(),
         StatusCode::UNPROCESSABLE_ENTITY
     );
-    let res = post(
-        &app,
-        "/api/v1/doctor/verification/submissions",
-        Some(&doctor),
-        &submission(2),
-    )
-    .await;
+    // Sent twice, as after a lost reply: one submission.
+    let submissions = "/api/v1/doctor/verification/submissions";
+    let res = post(&app, submissions, Some(&doctor), &submission(2)).await;
     assert_eq!(res.status(), StatusCode::CREATED);
+    let first = json_body(res).await;
+    let again = post(&app, submissions, Some(&doctor), &submission(2)).await;
+    assert_eq!(again.status(), StatusCode::CREATED);
+    assert_eq!(json_body(again).await["data"], first["data"]);
+    let made: i64 = sqlx::query_scalar("SELECT count(*) FROM doctor_verification_submissions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(made, 1);
     let (status, note, reviewed): (String, Option<String>, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as("SELECT professional_verification_status::text, professional_verification_note, professional_verification_reviewed_at FROM doctor_profiles WHERE id=$1")
         .bind(uid(DOCTOR1_PROFILE_ID)).fetch_one(&pool).await.unwrap();
     assert_eq!(status, "PENDING");

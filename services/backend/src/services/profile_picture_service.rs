@@ -116,8 +116,10 @@ impl ProfilePictureService {
             return Err(AppError::NotFound("Patient profile not found.".into()));
         }
         if let Err(error) = tx.commit().await {
-            DocumentStorageService::delete(state, &object_key).await;
-            return Err(error.into());
+            let error = AppError::from(error);
+            let keys = [object_key.as_str()];
+            DocumentStorageService::discard_after_failure(state, &keys, &error).await;
+            return Err(error);
         }
         // Only after a successful commit does the new object key become the
         // row of record — only now is it safe to delete the previous one.
@@ -223,8 +225,10 @@ impl ProfilePictureService {
             return Err(AppError::NotFound("Doctor profile not found.".into()));
         }
         if let Err(error) = tx.commit().await {
-            DocumentStorageService::delete(state, &object_key).await;
-            return Err(error.into());
+            let error = AppError::from(error);
+            let keys = [object_key.as_str()];
+            DocumentStorageService::discard_after_failure(state, &keys, &error).await;
+            return Err(error);
         }
         if let Some(old_key) = existing.and_then(|m| m.object_key) {
             if old_key != object_key {
@@ -342,8 +346,10 @@ impl ProfilePictureService {
             return Err(AppError::NotFound("Peer profile not found.".into()));
         }
         if let Err(error) = tx.commit().await {
-            DocumentStorageService::delete(state, &object_key).await;
-            return Err(error.into());
+            let error = AppError::from(error);
+            let keys = [object_key.as_str()];
+            DocumentStorageService::discard_after_failure(state, &keys, &error).await;
+            return Err(error);
         }
         if let Some(old_key) = existing.and_then(|m| m.object_key) {
             if old_key != object_key {
@@ -398,7 +404,8 @@ impl ProfilePictureService {
     /// The other person's photo in one consultation (doctor ↔ patient), via
     /// the `appointment_counterpart_photo` SECURITY DEFINER function, which
     /// returns nothing unless the caller is that appointment's doctor or
-    /// patient. A missing photo and a foreign appointment both read as 404.
+    /// patient. A missing photo and a foreign appointment both read as 404, and
+    /// so does the patient's photo for the doctor of a cancelled booking.
     pub async fn get_appointment_counterpart_photo(
         state: &AppState,
         ctx: &AuthContext,
@@ -407,14 +414,18 @@ impl ProfilePictureService {
         Self::photo_from_definer(
             state,
             ctx,
-            "SELECT appointment_counterpart_photo($1)",
+            "SELECT appointment_counterpart_photo($1) \
+              WHERE current_setting('app.current_role', true) <> 'DOCTOR' \
+                 OR EXISTS (SELECT 1 FROM appointments WHERE id=$1 AND status<>'CANCELLED')",
             appointment_id,
         )
         .await
     }
 
     /// The other person's photo in one peer request or its chat
-    /// (peer ↔ patient), via `peer_request_counterpart_photo`.
+    /// (peer ↔ patient), via `peer_request_counterpart_photo`. A peer sees the
+    /// patient's photo in an accepted session only: anywhere else they get a
+    /// first name and an initial, which a photo would undo.
     pub async fn get_peer_request_counterpart_photo(
         state: &AppState,
         ctx: &AuthContext,
@@ -423,7 +434,9 @@ impl ProfilePictureService {
         Self::photo_from_definer(
             state,
             ctx,
-            "SELECT peer_request_counterpart_photo($1)",
+            "SELECT peer_request_counterpart_photo($1) \
+              WHERE current_setting('app.current_role', true) <> 'PEER' \
+                 OR EXISTS (SELECT 1 FROM peer_requests WHERE id=$1 AND status='ACCEPTED')",
             request_id,
         )
         .await
@@ -521,8 +534,10 @@ impl ProfilePictureService {
             return Err(error.into());
         }
         if let Err(error) = tx.commit().await {
-            DocumentStorageService::delete(state, &object_key).await;
-            return Err(error.into());
+            let error = AppError::from(error);
+            let keys = [object_key.as_str()];
+            DocumentStorageService::discard_after_failure(state, &keys, &error).await;
+            return Err(error);
         }
         if let Some((old_key, _, _)) = existing {
             if old_key != object_key {

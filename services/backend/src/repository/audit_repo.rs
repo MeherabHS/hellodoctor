@@ -1,7 +1,9 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+use crate::domain::ids::UserId;
 use crate::domain::models::AuditEvent;
 use sqlx::PgExecutor;
+use uuid::Uuid;
 
 pub async fn insert<'e, E: PgExecutor<'e>>(
     executor: E,
@@ -31,6 +33,25 @@ pub async fn insert<'e, E: PgExecutor<'e>>(
     .execute(executor)
     .await?;
     Ok(())
+}
+
+/// Whether this person already left the same trace on this record in the last
+/// five minutes: one opened record loads several parts.
+pub async fn done_recently<'e, E: PgExecutor<'e>>(
+    executor: E,
+    actor: UserId,
+    action: &str,
+    resource: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM audit_events WHERE actor_id = $1 AND action = $2 \
+         AND resource_id = $3 AND created_at > now() - interval '5 minutes')",
+    )
+    .bind(actor)
+    .bind(action)
+    .bind(resource)
+    .fetch_one(executor)
+    .await
 }
 
 pub async fn list_recent<'e, E: PgExecutor<'e>>(

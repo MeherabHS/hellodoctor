@@ -277,6 +277,44 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
 
 /// Panel 1 of the Doctor reference board. Layout only: every action still
 /// goes through the same [AuthCubit] calls as before.
+/// "Send a new code", counting down while the server would refuse it.
+class NewCodeButton extends StatefulWidget {
+  const NewCodeButton({super.key, required this.auth, required this.busy});
+  final AuthCubit auth;
+  final bool busy;
+  @override
+  State<NewCodeButton> createState() => _NewCodeButtonState();
+}
+
+class _NewCodeButtonState extends State<NewCodeButton> {
+  late final Timer _tick = Timer.periodic(
+      const Duration(seconds: 1), (_) => mounted ? setState(() {}) : null);
+  @override
+  void initState() {
+    super.initState();
+    _tick.isActive;
+  }
+
+  @override
+  void dispose() {
+    _tick.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final left = (widget.auth.newCodeWait.inMilliseconds / 1000).ceil();
+    return TextButton(
+        key: const ValueKey('code-send-new'),
+        onPressed: widget.busy || left > 0 ? null : widget.auth.sendNewCode,
+        style:
+            TextButton.styleFrom(disabledForegroundColor: context.care.slate),
+        child: Text(left > 0
+            ? 'Send a new code in ${left ~/ 60}:${'${left % 60}'.padLeft(2, '0')}'
+            : 'Send a new code'));
+  }
+}
+
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key, required this.auth});
   final AuthCubit auth;
@@ -297,7 +335,9 @@ class _LoginState extends State<LoginPage> {
     super.dispose();
   }
 
-  void _signIn() => widget.auth.login(email.text.trim(), password.text.trim());
+  // The password goes as typed: a space can be part of it, and registration,
+  // the reset and the website keep it.
+  void _signIn() => widget.auth.login(email.text.trim(), password.text);
 
   @override
   Widget build(BuildContext c) {
@@ -411,6 +451,16 @@ class _LoginState extends State<LoginPage> {
                                     AfyaFormError(s.message),
                                   if (s is MfaRequired && s.error != null)
                                     AfyaFormError(s.error!),
+                                  if (s is MfaRequired && s.newCode)
+                                    Padding(
+                                        padding: const EdgeInsets.only(top: 12),
+                                        child: Text(
+                                            'New code sent. The old one no longer works.',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
+                                                color: c.care.primary))),
                                 ])),
                             const SizedBox(height: 20),
                             const Padding(
@@ -418,6 +468,7 @@ class _LoginState extends State<LoginPage> {
                                 child: AfyaSecurityNote(
                                     'Two-factor authentication (2FA) keeps your account secure.')),
                             const SizedBox(height: 10),
+                            if (m) NewCodeButton(auth: widget.auth, busy: busy),
                             if (m)
                               TextButton(
                                   onPressed:
@@ -649,10 +700,12 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
     final doctors = context.read<DoctorCubit>().repo;
     _unread = UnreadChats([doctors.unreadChats]);
     ClientErrorReporter.current?.screen = 'Home';
-    _queueRefresh = ScreenRefresh(() => context.read<DoctorCubit>().loadQueue(),
+    final cubit = context.read<DoctorCubit>();
+    _queueRefresh = ScreenRefresh(cubit.loadQueue,
         interval: const Duration(seconds: 30),
         enabled: () => tab <= 1,
-        networkChanges: context.read<DoctorCubit>().connectivity?.changes);
+        hasError: () => cubit.state.error != null,
+        networkChanges: cubit.connectivity?.changes);
     final notifications = context.read<NotificationCubit>();
     _knownNotificationIds =
         notifications.state.items.map((item) => item.id).toSet();
@@ -700,21 +753,18 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
     }
   }
 
-  /// Bootstraps Layers 2/3 of the no-external-push notification delivery
-  /// architecture (see docs/DOCTOR_NOTIFICATION_DELIVERY_ARCHITECTURE.md).
+  /// Makes the phone ready to show notifications
+  /// (see docs/DOCTOR_NOTIFICATION_DELIVERY_ARCHITECTURE.md).
   /// Layer 1 (realtime poll) is already running — `NotificationCubit.
   /// startPolling()` is called right at construction in `app.dart`.
   ///
   /// Each step is independently best-effort: a denied permission never
-  /// blocks the shell (spec §18 — "no crash... explain in Settings"), and
-  /// `registerBackgroundSync`'s own `ExistingWorkPolicy.keep` already makes
-  /// calling it again on every shell mount harmless, so no "have we done
-  /// this already" flag is needed here.
+  /// blocks the shell (spec §18 — "no crash... explain in Settings").
   Future<void> _initLocalNotificationDelivery() async {
     final doctors = context.read<DoctorCubit>();
     try {
       await LocalNotificationService.init();
-      await registerBackgroundSync();
+      unawaited(cancelBackgroundSync());
       // Not on top of a first-login onboarding: wait until it is done.
       if (widget.onboardingStore != null) {
         await notificationSetupMayStart(doctors);

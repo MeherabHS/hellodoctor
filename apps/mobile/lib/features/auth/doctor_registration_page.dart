@@ -498,7 +498,7 @@ class _RegistrationState extends State<RegistrationPage> {
                                         hint: 'Full Name',
                                         icon: Icons.person_outline,
                                         requiredMark: true,
-                                        maxLength: 150,
+                                        maxLength: 120,
                                         textInputAction: TextInputAction.next),
                                     _gap(),
                                     AfyaAuthField(

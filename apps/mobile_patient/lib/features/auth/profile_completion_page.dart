@@ -116,7 +116,9 @@ class _ProfileCompletionPageState extends State<ProfileCompletionPage> {
               const SizedBox(height: 20),
               TextField(
                 controller: _nameController,
-                decoration: InputDecoration(labelText: l10n.authFullNameLabel),
+                maxLength: 120,
+                decoration: InputDecoration(
+                    labelText: l10n.authFullNameLabel, counterText: ''),
               ),
               const SizedBox(height: 12),
               TextField(

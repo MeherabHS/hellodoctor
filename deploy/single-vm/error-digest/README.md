@@ -51,8 +51,28 @@ account, create an App password (Google Account → Security → App
 passwords), and put that in the password file. Any other SMTP provider works
 the same way (port 465 uses SSL, other ports use STARTTLS).
 
+## New serious errors on Telegram, within minutes
+
+`error_alert.py` looks every two minutes for new CRITICAL and ERROR rows on the
+Admin's App Errors page and sends one message to the same Telegram bot the
+backup uses. Each problem is reported once, and again only if it still goes on
+six hours later. The message names the part of the system, the error code and
+the count, never the error text.
+
+```sh
+sudo cp error_alert.py /opt/hellodoctor/error-digest/
+sudo install -m 640 -o root -g hellodoctor-digest /dev/null /etc/hellodoctor/error-alert.env
+sudo nano /etc/hellodoctor/error-alert.env     # TELEGRAM_BOT_TOKEN=… and TELEGRAM_CHAT_ID=… (see ../nightly-dump/README.md)
+sudo cp error-alert.service error-alert.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now error-alert.timer
+journalctl -u error-alert.service -n 20
+```
+
+Marking a problem as acknowledged on the Admin page stops its reminders.
+
 ## Tests
 
 ```sh
-python3 -m unittest test_error_digest.py
+python3 -m unittest test_error_digest.py test_error_alert.py
 ```

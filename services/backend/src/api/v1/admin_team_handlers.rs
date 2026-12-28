@@ -5,6 +5,7 @@
 //! `services::admin_invitation_service`.
 use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
+use crate::domain::models::AdminLevel;
 use crate::error::AppError;
 use crate::repository::AppState;
 use crate::services::admin_invitation_service::{AdminInvitationService, CreatedInvitation};
@@ -29,6 +30,9 @@ struct ApiResponse<T> {
 #[serde(deny_unknown_fields)]
 pub struct InviteRequest {
     pub email: String,
+    /// What the new Admin may do. Without a choice: only the content.
+    #[serde(default)]
+    pub level: AdminLevel,
     pub current_password: String,
 }
 
@@ -42,6 +46,7 @@ impl std::fmt::Debug for InviteRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("InviteRequest")
             .field("email", &"[redacted]")
+            .field("level", &self.level)
             .field("current_password", &"[redacted]")
             .finish()
     }
@@ -127,7 +132,8 @@ pub async fn invite(
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ManageAdminTeam)?;
     confirm_password(&state, &ctx, &payload.current_password).await?;
-    let result = AdminInvitationService::invite(&state, &ctx, &payload.email, None).await?;
+    let result =
+        AdminInvitationService::invite(&state, &ctx, &payload.email, payload.level, None).await?;
     Ok((
         axum::http::StatusCode::CREATED,
         Json(ApiResponse {

@@ -85,10 +85,10 @@ void main() {
       await tester.pumpWidget(page(server));
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('Amina M.'), findsNothing);
-      expect(find.text('Accept'), findsNothing);
+      expect(find.text('Accept Request'), findsNothing);
       server.go();
       await tester.pumpAndSettle();
-      expect(find.text('Accept'), findsNothing);
+      expect(find.text('Accept Request'), findsNothing);
       await tester.pumpWidget(_leave);
     });
 

@@ -492,6 +492,108 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  group('Peer chat on a weak network', () {
+    Future<_WeakRepo> open(WidgetTester tester) async {
+      _tall(tester);
+      final repo = _WeakRepo();
+      await tester.pumpWidget(_host(PatientPeerChatPage(
+          repo: repo,
+          bookingRepo: BookingRepository(_api()),
+          chatId: 'c2',
+          requestId: 'r2',
+          peerName: 'Neema K.',
+          requestStatus: 'ACCEPTED',
+          myUserId: 'me',
+          pickImage: (_) async =>
+              (Uint8List.fromList([1, 2, 3]), 'image/jpeg'))));
+      await tester.pumpAndSettle();
+      return repo;
+    }
+
+    testWidgets('what is typed while a message is sent stays', (tester) async {
+      final repo = await open(tester);
+      final box = find.byKey(const ValueKey('peer-message-input'));
+      repo.sending = Completer<void>();
+      await tester.enterText(box, 'One');
+      await tester.tap(find.byKey(const ValueKey('peer-send')));
+      await tester.pump();
+      await tester.enterText(box, 'One, two');
+      repo.sending!.complete();
+      await tester.pumpAndSettle();
+      expect(repo.sent, ['One']);
+      expect(find.text('One'), findsOneWidget);
+      expect(find.text('One, two'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('an older answer does not take a sent message away',
+        (tester) async {
+      final repo = await open(tester);
+      repo.reading = Completer<void>();
+      final asked = repo.asked;
+      for (var i = 0; i < 30 && repo.asked == asked; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(repo.asked, greaterThan(asked));
+      await tester.enterText(
+          find.byKey(const ValueKey('peer-message-input')), 'Karibu');
+      await tester.tap(find.byKey(const ValueKey('peer-send')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Karibu'), findsOneWidget);
+      repo.reading!.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Karibu'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the same photo after a lost answer is the same message',
+        (tester) async {
+      final repo = await open(tester)
+        ..photoError = const ApiException(null, 'offline');
+      Future<void> photo() async {
+        await tester.tap(find.byKey(const ValueKey('peer-attach')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('peer-attach-gallery')));
+        await tester.pumpAndSettle();
+      }
+
+      await photo();
+      // The message about it covers the button for a moment.
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      repo.photoError = null;
+      await photo();
+      expect(repo.keys, hasLength(2));
+      expect(repo.keys.last, repo.keys.first);
+      // Sent for sure: once more is meant.
+      await photo();
+      expect(repo.keys.last, isNot(repo.keys.first));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 10));
+    });
+
+    testWidgets('it asks less often while the server is away', (tester) async {
+      final repo = await open(tester);
+      Future<int> asksIn(int seconds) async {
+        final before = repo.asked;
+        for (var i = 0; i < seconds; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        return repo.asked - before;
+      }
+
+      final usual = await asksIn(180);
+      repo.away = true;
+      final away = await asksIn(180);
+      expect(usual, greaterThanOrEqualTo(12));
+      expect(away, lessThan(usual ~/ 2));
+      expect(find.text('Thank you!'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
   testWidgets(
       'peer chat matches the reference: header, banner, day chip, ticks, '
       'sending appends', (tester) async {
@@ -699,6 +801,38 @@ class _CountingRepo extends _Repo {
 
   @override
   Future<void> markRead(String chatId) async => reads++;
+}
+
+/// A peer chat on a weak network: answers come when the test says so.
+class _WeakRepo extends _Repo {
+  Completer<void>? sending, reading;
+  bool away = false;
+  int asked = 0;
+  final keys = <String>[];
+  Object? photoError;
+
+  @override
+  Future<List<PeerChatMessageDto>> messages(String chatId) async {
+    asked++;
+    if (away) throw const ApiException(null, 'offline');
+    final before = await super.messages(chatId);
+    await reading?.future;
+    return before;
+  }
+
+  @override
+  Future<PeerChatMessageDto> send(String chatId, String content) async {
+    await sending?.future;
+    return super.send(chatId, content);
+  }
+
+  @override
+  Future<PeerChatMessageDto> sendImage(
+      String chatId, Uint8List bytes, String mime, String key) async {
+    keys.add(key);
+    if (photoError != null) throw photoError!;
+    return super.sendImage(chatId, bytes, mime, key);
+  }
 }
 
 /// No requests of the patient's own to show.

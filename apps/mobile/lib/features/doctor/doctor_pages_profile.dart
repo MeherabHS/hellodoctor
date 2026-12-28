@@ -85,9 +85,16 @@ class _ProfileState extends State<ProfilePage> {
     if (name.text.trim().isEmpty || saving) return;
     setState(() => saving = true);
     try {
-      await context.read<DoctorCubit>().repo.updateProfile(name.text.trim());
+      final typed = name.text.trim();
+      final saved = await context.read<DoctorCubit>().repo.updateProfile(typed);
+      // A verified doctor's new name waits for an Admin; the old one again
+      // asks for nothing.
+      final waits = optionalText(saved['pending_name']) == typed;
       await load();
-      if (mounted) showMessage(context, 'Profile updated.');
+      if (mounted) {
+        showMessage(context,
+            waits ? 'Your new name was sent for review.' : 'Profile updated.');
+      }
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {
@@ -149,8 +156,16 @@ class _ProfileState extends State<ProfilePage> {
                 const SizedBox(height: 14),
                 TextField(
                     controller: name,
-                    maxLength: 150,
+                    maxLength: 120,
                     decoration: const InputDecoration(labelText: 'Full name')),
+                if (profile!.pendingName case final waiting?) ...[
+                  const SizedBox(height: 4),
+                  AfyaSecurityNote(
+                      'Your new name "$waiting" is being checked against the '
+                      'KMPDC register. Patients see your current name until '
+                      'then.'),
+                  const SizedBox(height: 4),
+                ],
                 const SizedBox(height: 12),
                 Appear(
                     index: 2,

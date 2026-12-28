@@ -180,6 +180,8 @@ pub(crate) fn doctor_rx_decision(
 /// The doctor-side refusal for a consultation that has not started.
 pub(crate) const RX_NOT_STARTED: &str = "A prescription can be sent once the consultation has started: after you and the patient have both joined the call, or both sent a message in the chat.";
 
+const NOT_TAKEN_PLACE: &str = "A consultation can be completed once it has started: after you and the patient have both joined the call, or both sent a message in the chat.";
+
 /// SQL for the two "started" facts of the appointment whose id is the SQL
 /// expression `appointment` and whose doctor's user id is `doctor_user`.
 /// Shared by [`PrescriptionService::load_rx_facts`] and the doctor queue so
@@ -282,6 +284,26 @@ impl PrescriptionService {
         } else {
             Err(AppError::Conflict(decision.message().into()))
         }
+    }
+
+    /// Refuses to complete a consultation that never took place: both have to
+    /// have joined the call, or both written in the chat. A visit nobody came
+    /// to is marked missed by itself (`notification_scheduler`).
+    pub(crate) async fn ensure_took_place(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        apt: &Appointment,
+    ) -> Result<(), AppError> {
+        if !matches!(
+            apt.status,
+            AppointmentStatus::Confirmed | AppointmentStatus::Waiting
+        ) {
+            return Ok(());
+        }
+        let facts = Self::load_rx_facts(tx, apt).await?;
+        if facts.both_joined || facts.both_messaged {
+            return Ok(());
+        }
+        Err(AppError::Conflict(NOT_TAKEN_PLACE.into()))
     }
 }
 
@@ -506,10 +528,10 @@ impl PrescriptionService {
         }
 
         if let Err(error) = tx.commit().await {
-            for document in &uploaded {
-                DocumentStorageService::delete(state, &document.object_key).await;
-            }
-            return Err(error.into());
+            let error = AppError::from(error);
+            let keys: Vec<&str> = uploaded.iter().map(|d| d.object_key.as_str()).collect();
+            DocumentStorageService::discard_after_failure(state, &keys, &error).await;
+            return Err(error);
         }
         Ok(uploaded)
     }
@@ -680,7 +702,7 @@ impl PrescriptionService {
         let rx_number = format!(
             "RX-{}-{}",
             Utc::now().format("%Y%m%d"),
-            rx_id.to_string()[0..4].to_uppercase()
+            rx_id.to_string()[0..8].to_uppercase()
         );
         let extension = match mime.as_str() {
             "application/pdf" => "pdf",
@@ -739,8 +761,9 @@ impl PrescriptionService {
             }
         }
         if let Err(error) = tx.commit().await {
-            DocumentStorageService::delete(state, key).await;
-            return Err(error.into());
+            let error = AppError::from(error);
+            DocumentStorageService::discard_after_failure(state, &[key], &error).await;
+            return Err(error);
         }
         Ok(prescription)
     }
@@ -803,11 +826,13 @@ impl PrescriptionService {
             ));
         }
 
+        Self::ensure_took_place(&mut tx, &apt).await?;
+
         let rx_id = Uuid::new_v4();
         let rx_number = format!(
             "NO-RX-{}-{}",
             Utc::now().format("%Y%m%d"),
-            rx_id.to_string()[0..4].to_uppercase()
+            rx_id.to_string()[0..8].to_uppercase()
         );
 
         let prescription = Prescription {
@@ -889,6 +914,19 @@ impl PrescriptionService {
             return Err(AppError::Conflict(format!(
                 "Correction notes can be added for {RX_CORRECTION_DAYS} days after the consultation."
             )));
+        }
+        // Sent again after a lost reply, or tapped twice: the note is there.
+        let sent: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT id, created_at FROM prescription_corrections \
+             WHERE appointment_id=$1 AND doctor_id=$2 AND note=$3 LIMIT 1",
+        )
+        .bind(appointment_id)
+        .bind(doctor_id)
+        .bind(&note)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((id, created_at)) = sent {
+            return Ok(serde_json::json!({"id": id, "note": note, "created_at": created_at}));
         }
         let count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM prescription_corrections WHERE appointment_id=$1",

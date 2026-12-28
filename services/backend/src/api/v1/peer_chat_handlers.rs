@@ -8,6 +8,7 @@
 //! to the conversation's two parties.
 
 use crate::abac::{self, Action};
+use crate::api::v1::peer_handlers::require_active_peer;
 use crate::auth_context::AuthContext;
 use crate::domain::ids::UserId;
 use crate::domain::models::UserRole;
@@ -33,14 +34,17 @@ fn ok<T: Serialize>(data: T) -> Json<serde_json::Value> {
     Json(json!({ "success": true, "data": data }))
 }
 
-fn require_party_role(ctx: &AuthContext) -> Result<(), AppError> {
+/// The patient, or the Peer Navigator while their account is approved. Reading
+/// needs it as much as writing: a chat holds what a patient told someone the
+/// team trusted.
+async fn require_party(state: &AppState, ctx: &AuthContext) -> Result<(), AppError> {
     abac::authorize(ctx, Action::AnyAuthenticated)?;
     if !matches!(ctx.role, UserRole::Patient | UserRole::Peer) {
         return Err(AppError::Forbidden(
             "Peer support chat is for the patient and their peer navigator.".into(),
         ));
     }
-    Ok(())
+    require_active_peer(state, ctx).await
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -118,7 +122,7 @@ pub async fn list(
     State(state): State<AppState>,
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
-    require_party_role(&ctx)?;
+    require_party(&state, &ctx).await?;
     let counterpart = if ctx.role == UserRole::Peer {
         "r.patient_display_name"
     } else {
@@ -180,7 +184,7 @@ pub async fn messages(
     Path(id): Path<Uuid>,
     Query(page): Query<MessagePage>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_party_role(&ctx)?;
+    require_party(&state, &ctx).await?;
     let mut tx = state.begin_authed(&ctx).await?;
     find_conversation(&mut tx, id).await?;
     let mut rows = sqlx::query_as::<_, PeerMessageRow>(&format!(
@@ -283,8 +287,8 @@ pub async fn refer(
     Json(body): Json<SendReferral>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::PeerSelf)?;
-    crate::api::v1::peer_handlers::require_active_peer(&state, &ctx).await?;
-    crate::rate_limit::check_chat_message_limit(&state.redis, &ctx.user_id.to_string()).await?;
+    require_active_peer(&state, &ctx).await?;
+    crate::rate_limit::check_chat_message_limit(&state, &ctx.user_id.to_string()).await?;
     let reason =
         crate::domain::validation::validate_text_field(&body.reason, "Referral reason", 250)?;
     if reason.chars().count() < 10 {
@@ -515,9 +519,8 @@ pub async fn send(
     headers: HeaderMap,
     Json(body): Json<SendPeerMessage>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_party_role(&ctx)?;
-    crate::api::v1::peer_handlers::require_active_peer(&state, &ctx).await?;
-    crate::rate_limit::check_chat_message_limit(&state.redis, &ctx.user_id.to_string()).await?;
+    require_party(&state, &ctx).await?;
+    crate::rate_limit::check_chat_message_limit(&state, &ctx.user_id.to_string()).await?;
     let content = crate::domain::validation::validate_text_field(&body.content, "Message", 2000)?;
     if content.is_empty() {
         return Err(AppError::Validation("Message must not be empty.".into()));
@@ -551,8 +554,7 @@ pub async fn upload_image(
     headers: HeaderMap,
     Json(body): Json<PeerImage>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_party_role(&ctx)?;
-    crate::api::v1::peer_handlers::require_active_peer(&state, &ctx).await?;
+    require_party(&state, &ctx).await?;
     // Checked before anything is stored: an invalid key used to leave the
     // stored photo behind (bug audit backend 13).
     let key = message_key(&headers)?;
@@ -609,7 +611,8 @@ pub async fn upload_image(
             Ok((StatusCode::CREATED, ok(public_message(&row))))
         }
         Err(error) => {
-            DocumentStorageService::delete(&state, &object_key).await;
+            let keys = [object_key.as_str()];
+            DocumentStorageService::discard_after_failure(&state, &keys, &error).await;
             Err(error)
         }
     }
@@ -622,7 +625,7 @@ pub async fn view_image(
     ctx: AuthContext,
     Path((id, message_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, AppError> {
-    require_party_role(&ctx)?;
+    require_party(&state, &ctx).await?;
     let mut tx = state.begin_authed(&ctx).await?;
     find_conversation(&mut tx, id).await?;
     let message = sqlx::query_as::<_, PeerMessageRow>(&format!(
@@ -657,7 +660,7 @@ pub async fn mark_read(
     ctx: AuthContext,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_party_role(&ctx)?;
+    require_party(&state, &ctx).await?;
     let mut tx = state.begin_authed(&ctx).await?;
     find_conversation(&mut tx, id).await?;
     let updated = sqlx::query(
@@ -680,7 +683,7 @@ pub async fn call_state(
     ctx: AuthContext,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_party_role(&ctx)?;
+    require_party(&state, &ctx).await?;
     let call = crate::services::peer_call_service::PeerCallService::state(&state, &ctx, id).await?;
     Ok(ok(call))
 }
@@ -692,8 +695,7 @@ pub async fn call_token(
     ctx: AuthContext,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_party_role(&ctx)?;
-    crate::api::v1::peer_handlers::require_active_peer(&state, &ctx).await?;
+    require_party(&state, &ctx).await?;
     let token =
         crate::services::peer_call_service::PeerCallService::mint_token(&state, &ctx, id).await?;
     // Same response shape as the doctor consultation token.

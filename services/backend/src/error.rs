@@ -274,6 +274,27 @@ fn schedule_conflict(e: &sqlx::Error) -> Option<AppError> {
         Some("peer_slot_no_overlap") => Some(AppError::Conflict(
             "This time overlaps one of your existing slots.".into(),
         )),
+        Some("no_overlapping_slots") => Some(AppError::Conflict(
+            "This time overlaps another slot of this doctor.".into(),
+        )),
+        _ => None,
+    }
+}
+
+/// Two sign-ups with the same email, phone or licence number at the same
+/// moment: both passed the check, and the unique index refused the second.
+fn account_conflict(e: &sqlx::Error) -> Option<AppError> {
+    let db = e.as_database_error()?;
+    if db.code().as_deref() != Some("23505") {
+        return None;
+    }
+    match db.constraint()? {
+        "users_email_key"
+        | "users_email_lower_key"
+        | "users_phone_number_key"
+        | "doctor_profiles_license_number_key" => Some(AppError::Conflict(
+            "These registration details are already in use.".into(),
+        )),
         _ => None,
     }
 }
@@ -291,10 +312,17 @@ fn is_lock_conflict(e: &sqlx::Error) -> bool {
     has_code(e, &["40P01", "55P03"])
 }
 
+/// PostgreSQL ended a statement at `statement_timeout`
+/// (`repository::with_request_limits`). Also rolled back whole; reported, as a
+/// query this slow needs a look.
+fn is_too_slow(e: &sqlx::Error) -> bool {
+    has_code(e, &["57014"])
+}
+
 impl From<sqlx::Error> for AppError {
     #[track_caller]
     fn from(e: sqlx::Error) -> Self {
-        if let Some(conflict) = schedule_conflict(&e) {
+        if let Some(conflict) = schedule_conflict(&e).or_else(|| account_conflict(&e)) {
             return conflict;
         }
         // PostgreSQL text cannot hold a null character. It can only come from
@@ -312,6 +340,27 @@ impl From<sqlx::Error> for AppError {
 }
 
 impl AppError {
+    /// Whether the database may have kept the work although this error came
+    /// back: the connection broke, so the answer to a COMMIT can be lost
+    /// after the COMMIT itself succeeded. A refusal from PostgreSQL is a
+    /// certain "no", except when it was closing the connection (class 57) or
+    /// reports a broken one (class 08).
+    pub fn outcome_unknown(&self) -> bool {
+        match self {
+            AppError::Database(sqlx::Error::Database(db)) => db
+                .code()
+                .is_some_and(|code| code.starts_with("08") || code.starts_with("57")),
+            AppError::Database(e) => matches!(
+                e,
+                sqlx::Error::Io(_)
+                    | sqlx::Error::Tls(_)
+                    | sqlx::Error::Protocol(_)
+                    | sqlx::Error::WorkerCrashed
+            ),
+            _ => false,
+        }
+    }
+
     /// Preferred way to construct `AppError::Internal` — captures the exact
     /// call site via `#[track_caller]` so the resulting `system_error_logs`
     /// row carries a real "file:line" `stack_trace` instead of `None`. Call
@@ -623,24 +672,39 @@ impl IntoResponse for AppError {
                     "Database error: {}",
                     crate::system_error::redact(&e.to_string())
                 );
+                let (incident, answer) = if is_too_slow(e) {
+                    (
+                        "DB_QUERY_TOO_SLOW",
+                        (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "SERVICE_UNAVAILABLE",
+                            "The service is busy. Please try again.".to_string(),
+                        ),
+                    )
+                } else {
+                    (
+                        "DB_QUERY_FAILED",
+                        (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "INTERNAL_SERVER_ERROR",
+                            "An unexpected error occurred.".to_string(),
+                        ),
+                    )
+                };
                 let mut event = crate::system_error::ErrorEvent::new(
                     crate::domain::models::ErrorSeverity::Error,
                     "DATABASE",
                     "AppError::Database",
-                    "DB_QUERY_FAILED",
+                    incident,
                     e.to_string(),
                     request_id.clone(),
                 )
-                .with_http_status(500);
+                .with_http_status(answer.0.as_u16());
                 if let Some(loc) = take_last_error_location() {
                     event = event.with_stack_trace(loc);
                 }
                 crate::system_error::report(event);
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "INTERNAL_SERVER_ERROR",
-                    "An unexpected error occurred.".into(),
-                )
+                answer
             }
         };
 

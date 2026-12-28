@@ -2,7 +2,7 @@
 
 import { tr } from './i18n/core.ts';
 import { createSoftReads } from './inflight.mjs';
-import { adminFetch } from './adminQueue.mjs';
+import { adminFetch, timeLimited } from './adminQueue.mjs';
 import { signedFetch } from './session-key.ts';
 import { clearStepUpExpiry, confirmStepUp, isReauthRequired } from './stepUp.mjs';
 // API client connecting HelloDoctor Admin Portal to the Axum Rust Backend.
@@ -89,6 +89,8 @@ export interface OpenBooking {
   appointment_number: string;
   patient_id: string;
   patient_name: string;
+  /** An older server leaves it out. */
+  doctor_name?: string;
   modality: string;
   status: string;
   start_time: string;
@@ -185,9 +187,6 @@ export interface AdminPatient {
   full_name: string;
   date_of_birth: string;
   gender: string;
-  blood_group: string | null;
-  weight_kg: string | null;
-  emergency_contact_phone: string | null;
   consultations_count: number;
   last_consult_at: string | null;
   created_at: string;
@@ -213,6 +212,11 @@ export interface PatientDossier {
     security_status: string;
     created_at: string;
   }>;
+  /** Null for a family member, who has no account of their own. */
+  account_active: boolean | null;
+  open_bookings_count: number;
+  /** Those of the account and its family, soonest first. An older server leaves it out. */
+  open_bookings?: OpenBooking[];
 }
 
 export interface PendingDoctorVerification {
@@ -309,7 +313,8 @@ async function performRequest<T>(path: string, options?: RequestInit, steppedUp 
   const url = `${API_BASE}${path}`;
   // Admin routes share the backend's two-request admission lane: queue them
   // (and retry reads it turned away) rather than racing into 503s.
-  const send = path.startsWith("/admin") ? adminFetch : signedFetch;
+  const send = path.startsWith("/admin") ? adminFetch
+    : (address: string, init: RequestInit) => signedFetch(address, timeLimited(init));
   const res = await send(url, {
     ...options,
     headers: {
@@ -445,8 +450,9 @@ export async function resolveConsultationRecovery(
   });
 }
 
-export async function getAdminSlots(): Promise<AdminSlot[]> {
-  return request<AdminSlot[]>("/admin/slots");
+/** One day (`YYYY-MM-DD`, Kenya), or the last 30 days and everything after. */
+export async function getAdminSlots(date: string): Promise<AdminSlot[]> {
+  return request<AdminSlot[]>(`/admin/slots${date ? `?date=${encodeURIComponent(date)}` : ''}`);
 }
 
 export async function toggleSlot(slot_id: string, action: "BLOCK" | "UNBLOCK"): Promise<{ slot_id: string; status: AdminSlot['status'] }> {

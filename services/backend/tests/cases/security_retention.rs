@@ -1,6 +1,8 @@
 //! Security-data retention purge (2026-11-21, "security data only").
 use super::*;
-use hellodoctor_backend::services::security_retention::run_security_retention_purge;
+use hellodoctor_backend::services::security_retention::{
+    run_security_retention_purge, TechnicalRows,
+};
 
 async fn count(pool: &PgPool, sql: &str) -> i64 {
     sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
@@ -162,4 +164,112 @@ async fn session_purge_refuses_a_shorter_period_than_approved(pool: PgPool) {
         .fetch_one(&state.db)
         .await;
     assert!(denied.is_err());
+}
+
+/// Migration 20261228000009: rows only the machinery needed go after their
+/// time. What is younger, unfinished or of another kind stays.
+#[sqlx::test(migrations = "./migrations")]
+async fn old_technical_rows_go_and_everything_else_stays(pool: PgPool) {
+    let (_app, pool, state) = test_app_and_state(pool).await;
+    let user = uid(PATIENT_USER_ID);
+
+    for (key, expired) in [("goes", 8), ("stays", 6)] {
+        sqlx::query(
+            "INSERT INTO idempotency_records (key_hash, route, request_hash, response_status, expires_at) \
+             VALUES ($1, 'retention', 'h', 200, now() - make_interval(days => $2))",
+        )
+        .bind(key)
+        .bind(expired)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    for (key, status, days) in [
+        ("goes-1", "SENT_TO_PROVIDER", 91),
+        ("goes-2", "FAILED", 91),
+        ("stays-recent", "SENT_TO_PROVIDER", 89),
+        ("stays-unfinished", "CREATED", 91),
+    ] {
+        sqlx::query(
+            "INSERT INTO email_outbox (email_type, recipient_email, dedup_key, delivery_status, updated_at, expires_at) \
+             VALUES ('PATIENT_OTP', 'retention@example.test', $1, $2, now() - make_interval(days => $3), now())",
+        )
+        .bind(key)
+        .bind(status)
+        .bind(days)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    for (key, kind, days) in [
+        ("goes", "POSITIVE_MESSAGE", 31),
+        ("stays-recent", "POSITIVE_MESSAGE", 29),
+        ("stays-welcome", "WELCOME_GREETING", 31),
+        ("stays-decision", "REGISTRATION_VERIFIED", 400),
+    ] {
+        sqlx::query(
+            "INSERT INTO notifications (user_id, type, title, body, dedup_key, created_at) \
+             VALUES ($1, $2, 't', 'b', 'retention-' || $3, now() - make_interval(days => $4))",
+        )
+        .bind(user)
+        .bind(kind)
+        .bind(key)
+        .bind(days)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    for (key, status, logged, resolved) in [
+        ("goes", "RESOLVED", 300, Some(181)),
+        ("stays-just-closed", "RESOLVED", 300, Some(179)),
+        ("stays-open", "OPEN", 300, None),
+    ] {
+        sqlx::query(
+            "INSERT INTO system_error_logs (trace_id, subsystem, component, severity, action_attempted, \
+                    error_message, status, logged_at, resolved_at) \
+             VALUES ('retention-' || $1, 's', 'c', 'ERROR', 'a', 'm', $2, \
+                     now() - make_interval(days => $3), now() - make_interval(days => $4))",
+        )
+        .bind(key)
+        .bind(status)
+        .bind(logged)
+        .bind(resolved)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let removed = run_security_retention_purge(&state).await.unwrap();
+    let expected = TechnicalRows {
+        answers: 1,
+        emails: 2,
+        greetings: 1,
+        incidents: 1,
+    };
+    assert_eq!(removed.technical, expected);
+    let left: Vec<String> = sqlx::query_scalar(
+        "SELECT key_hash FROM idempotency_records WHERE route='retention' \
+         UNION ALL SELECT dedup_key FROM email_outbox WHERE recipient_email='retention@example.test' \
+         UNION ALL SELECT dedup_key FROM notifications WHERE dedup_key LIKE 'retention-%' \
+         UNION ALL SELECT trace_id FROM system_error_logs WHERE trace_id LIKE 'retention-%'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left.len(), 8, "{left:?}");
+    assert!(left.iter().all(|key| key.contains("stays")), "{left:?}");
+    let again = run_security_retention_purge(&state).await.unwrap();
+    assert_eq!(again.technical.total(), 0);
+
+    // The size of one step has limits, and the API role cannot call it at all.
+    let call = |pool: PgPool, rows: i32| async move {
+        sqlx::query("SELECT purge_old_technical_rows($1)")
+            .bind(rows)
+            .execute(&pool)
+            .await
+    };
+    assert!(call(state.auth_db.clone(), 0).await.is_err());
+    assert!(call(state.auth_db.clone(), 5001).await.is_err());
+    assert!(call(state.auth_db.clone(), 5000).await.is_ok());
+    assert!(call(state.db.clone(), 100).await.is_err());
 }

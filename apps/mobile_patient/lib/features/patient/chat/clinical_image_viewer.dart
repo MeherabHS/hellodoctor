@@ -45,7 +45,9 @@ class _ClinicalImageViewerState extends State<ClinicalImageViewer> {
                       child: Column(mainAxisSize: MainAxisSize.min, children: [
                     Text(AppLocalizations.of(context).clinicalImageOpenError),
                     TextButton(
-                        onPressed: () => setState(() => _image = widget.load()),
+                        onPressed: () => setState(() {
+                              _image = widget.load()..ignore();
+                            }),
                         child: const Text('Retry'))
                   ]));
                 }

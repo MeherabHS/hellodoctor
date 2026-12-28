@@ -77,6 +77,13 @@ rpassword = "7"
 # Request-body wrapper in admission::settle_unread_rejections.
 http-body = "1"
 
+# Tests open many large pictures; without this that takes minutes.
+[profile.dev.package]
+image = { opt-level = 3 }
+zune-jpeg = { opt-level = 3 }
+png = { opt-level = 3 }
+fdeflate = { opt-level = 3 }
+
 [dev-dependencies]
 tower = { version = "0.4", features = ["util"] }
 http-body-util = "0.1"

@@ -122,7 +122,7 @@ async fn investigate_admin_doctor_grievance_queries(pool: PgPool) {
     // --- 1. EXPLAIN ANALYZE on the actual whole-table SELECT statements ----
     explain_analyze(
         &pool,
-        "appointment_repo::list_all underlying SELECT",
+        "every appointment",
         "SELECT id, appointment_number, patient_id, doctor_id, slot_id, modality, status, clinical_outcome, completed_at, created_at, updated_at FROM appointments",
     )
     .await;
@@ -135,16 +135,6 @@ async fn investigate_admin_doctor_grievance_queries(pool: PgPool) {
 
     // --- 2. Wall-clock timing of the actual repo functions as currently written ---
     let t = Instant::now();
-    let appts = hellodoctor_backend::repository::appointment_repo::list_all(&pool)
-        .await
-        .unwrap();
-    eprintln!(
-        "appointment_repo::list_all -> {} rows in {:?}",
-        appts.len(),
-        t.elapsed()
-    );
-
-    let t = Instant::now();
     let docs = hellodoctor_backend::repository::doctor_repo::list(&pool)
         .await
         .unwrap();
@@ -155,11 +145,11 @@ async fn investigate_admin_doctor_grievance_queries(pool: PgPool) {
     );
 
     let t = Instant::now();
-    let patients = hellodoctor_backend::repository::patient_repo::list(&pool)
+    let patients = hellodoctor_backend::repository::patient_repo::list_for_admin(&pool)
         .await
         .unwrap();
     eprintln!(
-        "patient_repo::list -> {} rows in {:?}",
+        "patient_repo::list_for_admin -> {} rows in {:?}",
         patients.len(),
         t.elapsed()
     );

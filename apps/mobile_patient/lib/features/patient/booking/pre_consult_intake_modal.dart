@@ -8,6 +8,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../core/media/camera_return.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/validation/upload_validation.dart';
@@ -104,6 +105,12 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
   List<IntakeUploadDto> _uploaded = const [];
   bool _editable = true;
 
+  /// How many pages the server has for this consultation, once it said so.
+  int? _onServer;
+
+  /// Files sent without an answer, and how many pages the server had before.
+  ({List<_PickedFile> files, int had})? _unanswered;
+
   /// Files can be added or removed only while no upload is running, so what
   /// is uploaded is exactly what is listed (bug audit F7).
   bool get _canChange => _editable && !_uploading;
@@ -115,16 +122,40 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
   @override
   void initState() {
     super.initState();
-    _loadUploaded();
+    _openWithPhoto();
+  }
+
+  CameraReturn get _camera => CameraReturn(widget.repo.api);
+  String get _photoPlace => 'intake:${widget.appointmentId}';
+
+  /// With the photo taken here when Android closed the app behind the camera.
+  Future<void> _openWithPhoto() async {
+    await _loadUploaded();
+    final photos = await _camera.collect(_photoPlace);
+    if (photos.isEmpty || !mounted || !_canChange) return;
+    await _pick(() => _addXFile(photos.first));
   }
 
   Future<void> _loadUploaded() async {
     try {
       final result = await widget.repo.intakeUploads(widget.appointmentId);
       if (!mounted) return;
+      final sent = _unanswered;
       setState(() {
         _uploaded = result.documents;
         _editable = result.editable;
+        _onServer = result.documents.length;
+        // The files arrived and only the answer was lost: sending them again,
+        // together with others or without one of them, would store them twice.
+        if (sent != null &&
+            result.documents.length >= sent.had + sent.files.length) {
+          _unanswered = null;
+          _files.removeWhere(sent.files.contains);
+          if (_files.isEmpty) {
+            _error = null;
+            _done = true;
+          }
+        }
       });
     } catch (_) {
       // Non-blocking: the sheet still works as an upload-only form.
@@ -149,8 +180,12 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
     try {
       await widget.repo.removeIntake(widget.appointmentId, doc.id);
       if (!mounted) return;
-      setState(
-          () => _uploaded = _uploaded.where((d) => d.id != doc.id).toList());
+      final sent = _unanswered;
+      setState(() {
+        _uploaded = _uploaded.where((d) => d.id != doc.id).toList();
+        if (_onServer != null) _onServer = _onServer! - 1;
+        if (sent != null) _unanswered = (files: sent.files, had: sent.had - 1);
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = e is ApiException
@@ -229,11 +264,7 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
   }
 
   Future<void> _pickCamera() async {
-    final picked = await ImagePicker().pickImage(
-        source: ImageSource.camera,
-        imageQuality: 85,
-        maxWidth: 2000,
-        maxHeight: 2000);
+    final picked = await _camera.pick(_photoPlace, ImageSource.camera);
     if (picked != null) await _addXFile(picked);
   }
 
@@ -268,8 +299,6 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
 
   Future<void> _submit() async {
     if (_files.isEmpty || _uploading) return;
-    final all = _files.fold(0, (sum, f) => sum + f.bytes.length);
-    var arrived = 0;
     setState(() {
       _uploading = true;
       _error = null;
@@ -277,7 +306,15 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
       _sending = 1;
       _sendingOf = _files.length;
     });
+    if (_unanswered != null) {
+      await _loadUploaded();
+      if (!mounted) return;
+      setState(() => _sendingOf = _files.length);
+    }
+    final all = _files.fold(0, (sum, f) => sum + f.bytes.length);
+    var arrived = 0;
     var sentSome = false;
+    var group = const <_PickedFile>[];
     try {
       // In requests that fit the server's limit (bug audit backend 3) and
       // this connection. Each request that arrives leaves the list, so after
@@ -286,7 +323,7 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
       while (_files.isNotEmpty) {
         final take = intakeBatchLength(_files.map((f) => f.bytes.length),
             limit: _requestLimit);
-        final group = _files.take(take).toList();
+        group = _files.take(take).toList();
         final size = group.fold(0, (sum, f) => sum + f.bytes.length);
         final payload = group
             .map((f) => encodeIntakeFile(mimeType: f.mimeType, bytes: f.bytes))
@@ -303,6 +340,8 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
         setState(() {
           _files.removeRange(0, take);
           _sending += take;
+          _unanswered = null;
+          if (_onServer != null) _onServer = _onServer! + take;
         });
         sentSome = true;
       }
@@ -315,6 +354,10 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
       if (!mounted) return;
       // It never arrived whole, so the retry may go one file at a time.
       if (e is ApiException && e.uploadNotReceived) _requestLimit = 1;
+      final had = _onServer;
+      if (e is ApiException && e.outcomeUnknown && had != null) {
+        _unanswered = (files: group, had: had);
+      }
       setState(() {
         _uploading = false;
         _error = e is ApiException
@@ -322,7 +365,7 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
             : AppLocalizations.of(context).intakeUploadError;
       });
       // What did arrive is listed under "Already uploaded".
-      if (sentSome) unawaited(_loadUploaded());
+      if (sentSome || _unanswered != null) unawaited(_loadUploaded());
     }
   }
 

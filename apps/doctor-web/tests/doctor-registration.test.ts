@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { KENYA_COUNTIES, REGISTRATION_FIELDS, dateOfBirthProblem, documentLabel, latestDateOfBirth, legalWebPagesFor, readableList, registrationBody, registrationProblem } from '../src/lib/doctorRegistration.ts';
+import { KENYA_COUNTIES, REGISTRATION_FIELDS, dateOfBirthProblem, documentLabel, latestDateOfBirth, legalWebPagesFor, readableList, registrationBody, registrationFailure, registrationProblem } from '../src/lib/doctorRegistration.ts';
 
 // The keys the BFF forwards for /api/auth/register (src/lib/server.ts); any
 // other key is refused there with 422, so the body must never carry one.
@@ -121,4 +121,17 @@ test('each Doctor document links its afyamkononi.app page', () => {
   assert.deepEqual(legalWebPagesFor('PRIVACY_NOTICE').map(p => p.url), ['https://afyamkononi.app/doctor-privacy', 'https://afyamkononi.app/data-retention']);
   assert.deepEqual(legalWebPagesFor('DOCTOR_TERMS').map(p => p.url), ['https://afyamkononi.app/doctor-terms']);
   assert.equal(legalWebPagesFor('MARKETING_COMMUNICATIONS').length, 0);
+});
+
+test('an application whose answer was lost points to signing in', () => {
+  const unsure = 'We could not confirm this. Your account may already exist: try signing in.';
+  assert.equal(registrationFailure(0, 'NETWORK_UNAVAILABLE', true), unsure);
+  assert.equal(registrationFailure(503, 'BACKEND_UNAVAILABLE', true), unsure);
+  assert.equal(registrationFailure(502, 'RESPONSE_INVALID', true), unsure);
+  assert.match(registrationFailure(409, 'CONFLICT', true) ?? '', /already in use.*sign in/);
+  // These never made an account, so the usual message stays.
+  assert.equal(registrationFailure(0, 'NETWORK_UNAVAILABLE', false), null);
+  assert.equal(registrationFailure(503, 'CAPACITY_LIMIT_REACHED', true), null);
+  assert.equal(registrationFailure(422, 'VALIDATION_ERROR', true), null);
+  assert.equal(registrationFailure(429, 'RATE_LIMITED', true), null);
 });

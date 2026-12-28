@@ -1,5 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/time/kenya_time.dart';
+import '../../core/time/server_clock.dart';
 import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/theme/care_colors.dart';
 import 'package:flutter/foundation.dart' show SynchronousFuture;
@@ -16,7 +18,8 @@ export '../../core/theme/peer_tokens.dart';
 // ---------------------------------------------------------------------------
 
 String _two(int v) => v.toString().padLeft(2, '0');
-String peerTime(DateTime t) {
+String peerTime(DateTime instant) {
+  final t = kenyaTime(instant);
   final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
   return '$h:${_two(t.minute)} ${t.hour < 12 ? 'AM' : 'PM'}';
 }
@@ -27,13 +30,20 @@ const peerMonths = [
 ];
 const peerWeekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-DateTime peerDay(DateTime t) => DateTime(t.year, t.month, t.day);
+/// Midnight in Kenya of the Kenyan day [instant] falls on, whatever zone the
+/// phone is set to.
+DateTime peerDay(DateTime instant) {
+  final t = kenyaTime(instant);
+  return kenyaWallTime(t.year, t.month, t.day, 0, 0);
+}
+
 bool peerSameDay(DateTime a, DateTime b) =>
-    a.year == b.year && a.month == b.month && a.day == b.day;
+    peerDay(a).isAtSameMomentAs(peerDay(b));
 
 /// "Today", "Tomorrow", "Yesterday" or "Mon 16 Nov".
-String peerDayLabel(DateTime t, {DateTime? now}) {
-  final today = peerDay(now ?? DateTime.now());
+String peerDayLabel(DateTime instant, {DateTime? now}) {
+  final t = kenyaTime(instant);
+  final today = peerDay(now ?? ServerClock.now());
   final diff = peerDay(t).difference(today).inDays;
   if (diff == 0) return 'Today';
   if (diff == 1) return 'Tomorrow';
@@ -42,12 +52,15 @@ String peerDayLabel(DateTime t, {DateTime? now}) {
 }
 
 /// "Sun, 15 Nov 2026".
-String peerLongDate(DateTime t) =>
-    '${peerWeekdays[t.weekday - 1]}, ${t.day} ${peerMonths[t.month - 1]} ${t.year}';
+String peerLongDate(DateTime instant) {
+  final t = kenyaTime(instant);
+  return '${peerWeekdays[t.weekday - 1]}, ${t.day} ${peerMonths[t.month - 1]} ${t.year}';
+}
 
 /// Chat-list time: clock time today, "Yesterday", weekday this week, else date.
-String peerListTime(DateTime t, {DateTime? now}) {
-  final today = peerDay(now ?? DateTime.now());
+String peerListTime(DateTime instant, {DateTime? now}) {
+  final t = kenyaTime(instant);
+  final today = peerDay(now ?? ServerClock.now());
   final diff = today.difference(peerDay(t)).inDays;
   if (diff <= 0) return peerTime(t);
   if (diff == 1) return 'Yesterday';
@@ -56,8 +69,9 @@ String peerListTime(DateTime t, {DateTime? now}) {
 }
 
 /// "5 min ago", "3 h ago", else "Yesterday, 3:30 PM" / "12 Nov, 3:30 PM".
-String peerAgo(DateTime t, {DateTime? now}) {
-  final n = now ?? DateTime.now();
+String peerAgo(DateTime instant, {DateTime? now}) {
+  final t = kenyaTime(instant);
+  final n = now ?? ServerClock.now();
   final d = n.difference(t);
   if (d.inMinutes < 1) return 'Just now';
   if (d.inMinutes < 60) return '${d.inMinutes} min ago';

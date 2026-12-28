@@ -18,10 +18,13 @@ pub(super) fn chosen(doc: &Value) -> Value {
         doc["draft"].clone()
     }
 }
+/// The answer to an Admin's step. The server takes eight Admin requests a
+/// second (`admission`), and a quick machine sends these steps faster.
 pub(super) async fn data(response: axum::http::Response<Body>) -> Value {
     let status = response.status();
     let body = json_body(response).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    tokio::time::sleep(std::time::Duration::from_millis(125)).await;
     body["data"].clone()
 }
 pub(super) async fn article_step(

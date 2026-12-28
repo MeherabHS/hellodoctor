@@ -13,7 +13,7 @@ disk use stays bounded.
 | Resources | nothing between runs (a oneshot service started by a systemd timer); a few seconds a night at low CPU and disk priority (`nice`, `ionice` idle class) |
 | After downtime | runs once when the VM is back, waiting up to 5 minutes for the database to start (`BACKUP_WAIT_SECONDS`) |
 | Roles | `hellodoctor-…globals.sql` each night (roles without passwords), so a restore onto a new server works |
-| Proof | every Sunday it restores the new dump into a throwaway database, checks it, and drops it (`BACKUP_RESTORE_TEST_DAY`) |
+| Proof | every Sunday it restores the new dump into a throwaway database, compares the rows of five main tables with the live ones, and drops it (`BACKUP_RESTORE_TEST_DAY`) |
 | Alerts | optional `BACKUP_ALERT_WEBHOOK_URL` receives any failure; failures always show in `systemctl status` and the journal |
 | Guards | readable by root only; refuses to run with under 2 GB free; verified with `pg_restore --list` before it counts; no overlapping runs; failed runs leave no partial file |
 
@@ -111,27 +111,24 @@ sudo sha256sum -c hellodoctor-2026-11-24_0300.dump.sha256
 
 ## Restore
 
-On a **new** server, create the roles first (the backend sets their passwords when it starts):
-
-```bash
-sudo docker exec -i hellodoctor-vm-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d postgres' < /var/backups/hellodoctor/hellodoctor-2026-11-24_0300.globals.sql
-```
-
-"Role already exists" errors for the owner role are expected and harmless.
+On a **new** server, follow [`../offsite-pull/README.md`](../offsite-pull/README.md#restore-on-a-new-server).
 
 **Practise on a scratch database first.** This restores into a new database named
 `restore_test` and leaves production untouched:
 
 ```bash
 F=/var/backups/hellodoctor/hellodoctor-2026-11-24_0300.dump
-sudo docker exec hellodoctor-vm-postgres-1 sh -c 'createdb -U "$POSTGRES_USER" restore_test'
-sudo docker exec -i hellodoctor-vm-postgres-1 sh -c 'pg_restore -U "$POSTGRES_USER" -d restore_test --no-owner' < "$F"
-sudo docker exec hellodoctor-vm-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d restore_test -c "select count(*) from appointments;"'
-sudo docker exec hellodoctor-vm-postgres-1 sh -c 'dropdb -U "$POSTGRES_USER" restore_test'
+pg() { sudo docker exec -i hellodoctor-vm-postgres-1 sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; $1"; }
+pg 'createdb -U "$POSTGRES_USER" restore_test'
+pg 'pg_restore -U "$POSTGRES_USER" -d restore_test --no-owner --exit-on-error' < "$F"
+pg 'psql -U "$POSTGRES_USER" -d restore_test -c "select count(*) from appointments;"'
+pg 'dropdb -U "$POSTGRES_USER" restore_test'
 ```
 
 Restoring over production is a deliberate outage: stop the backend
 (`sudo docker stop hellodoctor-vm-backend-1`), take a fresh dump of the current state first,
-restore with `pg_restore --clean --if-exists`, then start the backend again.
+restore with `pg_restore --clean --if-exists`, then go on with steps 5 and 6 of
+[`../offsite-pull/README.md`](../offsite-pull/README.md#restore-on-a-new-server), or people erased since that
+night come back.
 
 Never copy a dump to a personal computer: it contains patient data.

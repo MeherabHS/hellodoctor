@@ -6,7 +6,7 @@ import type {KeyboardEvent} from 'react';
  * reaches the buttons of the page behind. */
 export function tabInside(e:KeyboardEvent<HTMLElement>){
   if(e.key!=='Tab')return;
-  const stops=[...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled)')];
+  const stops=[...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled)')];
   const at=stops.indexOf(document.activeElement as HTMLElement);
   if(at>0&&at<stops.length-1)return;
   const next=e.shiftKey?(at===0||at<0?stops.length-1:at-1):(at===stops.length-1?0:at+1);

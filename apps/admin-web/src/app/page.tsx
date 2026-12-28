@@ -2,8 +2,9 @@
 
 'use client';
 import { tr, LanguageSwitch, useT } from '@/lib/i18n';
-import { apiErrorMessage } from '@/lib/i18n/apiErrors';
+import { apiErrorMessage, outcomeUnknown } from '@/lib/i18n/apiErrors';
 import { dataRightsNotice } from '../lib/dataRightsOutcome';
+import { executePeerDataRights } from '../lib/peopleApi';
 
 import { GrievanceInvestigation } from '@/components/GrievanceInvestigation';
 import { CampaignManager } from '@/components/campaigns/CampaignManager';
@@ -11,9 +12,10 @@ import { BlogManager } from '@/components/blogs/BlogManager';
 import { TopicsPage } from '@/components/blogs/CategoryManager';
 import { AdminTeamPage } from '@/components/team/AdminTeamPage';
 import { ActivityLogPage } from '@/components/team/ActivityLogPage';
-import { AdminProfilePage, initialsOf } from '@/components/team/AdminProfilePage';
-import { getMe, getMyPhoto } from '@/lib/profileApi';
-import { forgetSessionKey } from '@/lib/session-key';
+import { AdminProfilePage } from '@/components/team/AdminProfilePage';
+import { getMe, type AdminMe } from '@/lib/profileApi';
+import { ContentAdminPortal } from '@/components/shell/ContentAdminPortal';
+import { TopBar, useMyPhoto } from '@/components/shell/TopBar';
 import { SessionTime } from '@/components/shell/SessionTime';
 import { NotificationCenter } from '@/components/shell/NotificationCenter';
 import { StepUpDialog, StepUpTimer } from '@/components/shell/StepUpDialog';
@@ -22,6 +24,7 @@ import { DirectoryPdfButton } from '@/components/people/DirectoryPdfButton';
 import { ExportPasswordDialog, type ExportRequest } from '@/components/people/ExportPasswordDialog';
 import { doctorsReport } from '@/lib/directoryPdf';
 import { PatientRecord } from '@/components/people/PatientRecord';
+import { AccountAccessDialog, type AccessChange } from '@/components/people/AccountAccessDialog';
 import { PeerDirectory } from '@/components/people/PeerDirectory';
 import { DoctorVerification } from '@/components/people/DoctorVerification';
 import { birthDateText } from '@/components/people/birthDate';
@@ -38,8 +41,8 @@ import { QuizManager } from '@/components/blogs/QuizManager';
 import { VideoManager } from '@/components/blogs/VideoManager';
 import {NavigationGuard,useAdminNavigation} from '@/components/navigation/NavigationGuard';
 import { TableLabels } from '@/components/ui/TableLabels';
-import { AdminSidebar, pageTrail, type AdminPageId } from '@/components/shell/AdminSidebar';
-import { ChevronRight, LogOut, Menu, Search } from 'lucide-react';
+import { AdminSidebar, type AdminPageId } from '@/components/shell/AdminSidebar';
+import { Search } from 'lucide-react';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useBackendSync, type LoadState, type ModalitySplit, type SyncedList } from '@/lib/useBackendSync';
@@ -47,7 +50,6 @@ import { LoadFailed } from '@/components/ui/afya';
 import { useSlotSync } from '@/lib/useSlotSync';
 import { scheduleDay, scheduleLabel } from '@/lib/schedule';
 import {
-  clearAdminRuntime,
   verifyDoctorProfessionalRegistration,
   rejectDoctorProfessionalRegistration,
   acknowledgeSystemError,
@@ -85,26 +87,28 @@ interface ToastNotice {
   type: 'success' | 'urgent' | 'warning' | 'info';
 }
 
-export default function AdminPortalPage(){return <NavigationGuard><AdminPortalContent/></NavigationGuard>;}
+/** Which portal opens depends on the level of the signed-in Admin, so it is
+ * asked for first. */
+export default function AdminPortalPage() {
+  useT(); // re-render this screen when the language changes
+  const [me, setMe] = useState<AdminMe | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    getMe().then(m => { if (active) setMe(m); }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [attempt]);
+  if (!me) return failed ? <main style={{ padding: 24 }}><LoadFailed onRetry={() => { setFailed(false); setAttempt(n => n + 1); }}>{tr('profile.loadFailed')}</LoadFailed></main> : null;
+  return <NavigationGuard>{me.level === 'CONTENT' ? <ContentAdminPortal me={me} /> : <AdminPortalContent me={me} />}</NavigationGuard>;
+}
 
-function AdminPortalContent() {
+function AdminPortalContent({ me }: { me: AdminMe }) {
   useT(); // re-render this screen when the language changes
   // Navigation State
   const [activeAdminPage, setActiveAdminPage] = useState<AdminPageId>('command');
-  // The signed-in Admin's email and photo for the top-bar account pill.
-  const [myEmail, setMyEmail] = useState<string | null>(null);
-  const [myPhoto, setMyPhoto] = useState<string | null>(null);
-  const [photoRevision, setPhotoRevision] = useState(0);
-  useEffect(() => {
-    let active = true;
-    getMe().then(me => { if (active) setMyEmail(me.email); }).catch(() => { /* the pill keeps its generic label */ });
-    return () => { active = false; };
-  }, []);
-  useEffect(() => {
-    let active = true;
-    getMyPhoto().then(photo => { if (active) setMyPhoto(photo); }).catch(() => { /* initials stay */ });
-    return () => { active = false; };
-  }, [photoRevision]);
+  const myEmail = me.email ?? null;
+  const [myPhoto, reloadMyPhoto] = useMyPhoto();
   const {requestNavigation}=useAdminNavigation();
   // The menu of a phone; a wide screen always shows the sidebar.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -143,8 +147,8 @@ function AdminPortalContent() {
   const [verificationQueue, setVerificationQueue] = useState<PendingDoctorVerification[]>([]);
   const [modalitySplit, setModalitySplit] = useState<ModalitySplit>({ videoCount: 0, chatCount: 0 });
   const [adminSlots, setAdminSlots] = useState<AdminSlot[]>([]);
-  const slotSync = useSlotSync(setAdminSlots,activeAdminPage==='slots');
   const [slotDate, setSlotDate] = useState(() => scheduleDay(new Date().toISOString()));
+  const slotSync = useSlotSync(setAdminSlots,slotDate,activeAdminPage==='slots');
   const visibleSlots = adminSlots.filter(slot => !slotDate || scheduleDay(slot.start_time) === slotDate);
   const [complianceAlerts, setComplianceAlerts] = useState<ComplianceAlert[]>([]);
   const [verificationBusy, setVerificationBusy] = useState(false);
@@ -152,6 +156,7 @@ function AdminPortalContent() {
   const [logActionBusy, setLogActionBusy] = useState<string | null>(null);
   const [dataRightsBusy, setDataRightsBusy] = useState<string | null>(null);
   const [exportRequest, setExportRequest] = useState<ExportRequest | null>(null);
+  const [accessChange, setAccessChange] = useState<AccessChange | null>(null);
   const [adjudicationBusy, setAdjudicationBusy] = useState(false);
 
   // Modals Active State
@@ -276,28 +281,27 @@ function AdminPortalContent() {
 
     setVerificationBusy(true);
     try {
-      if (action === 'approve') {
-        try {
-          await verifyDoctorProfessionalRegistration(candidate.id, `${candidate.license_number} approved by admin`);
-          showToast(`${candidate.full_name} Approved ✓`, `${candidate.license_number} credentialed by the backend.`, '✓', 'success');
+      const approving = action === 'approve';
+      try {
+        await (approving
+          ? verifyDoctorProfessionalRegistration(candidate.id, `${candidate.license_number} approved by admin`)
+          : rejectDoctorProfessionalRegistration(candidate.id, 'Application declined by admin'));
+      } catch (e) {
+        // A lost answer or "already decided": the record says what counts.
+        const decided = outcomeUnknown(e) && await getDoctorDossier(candidate.id)
+          .then((d) => d.professional_verification_status === (approving ? 'VERIFIED' : 'REJECTED'), () => false);
+        if (!decided) {
+          showToast(tr(approving ? 'ui.approvalFailed' : 'ui.rejectionFailed'),
+            apiErrorMessage(e, tr(approving ? 'ui.theBackendDidNotVerifyThis' : 'ui.theBackendDidNotRejectThis')), '⚠️', 'warning');
+          console.warn('Professional registration decision API notice:', e);
           await refreshBackend();
-          return true;
-        } catch (e) {
-          showToast(tr('ui.approvalFailed'), tr('ui.theBackendDidNotVerifyThis'), '⚠️', 'warning');
-          console.warn('Professional registration verify API notice:', e);
-        }
-      } else {
-        try {
-          await rejectDoctorProfessionalRegistration(candidate.id, 'Application declined by admin');
-          showToast(tr('ui.applicationDeclined'), `${candidate.full_name}'s application was rejected.`, '✕', 'warning');
-          await refreshBackend();
-          return true;
-        } catch (e) {
-          showToast(tr('ui.rejectionFailed'), tr('ui.theBackendDidNotRejectThis'), '⚠️', 'warning');
-          console.warn('Professional registration reject API notice:', e);
+          return false;
         }
       }
-      return false;
+      if (approving) showToast(`${candidate.full_name} Approved ✓`, `${candidate.license_number} credentialed by the backend.`, '✓', 'success');
+      else showToast(tr('ui.applicationDeclined'), `${candidate.full_name}'s application was rejected.`, '✕', 'warning');
+      await refreshBackend();
+      return true;
     } finally {
       setVerificationBusy(false);
     }
@@ -313,7 +317,10 @@ function AdminPortalContent() {
       setAdminSlots(rows => rows.map(slot => slot.id === result.slot_id ? { ...slot, status: result.status } : slot));
       await slotSync.refresh();
     } catch (e) {
-      showToast(tr('ui.slotUpdateFailed'), tr('ui.theBackendDidNotToggleThis'), '⚠️', 'warning');
+      // The table shows the server's state again, also after a lost answer.
+      const rows = await slotSync.refresh();
+      const done = outcomeUnknown(e) && rows?.some((slot) => slot.id === slotId && slot.status === (action === 'BLOCK' ? 'BLOCKED' : 'AVAILABLE'));
+      if (!done) showToast(tr('ui.slotUpdateFailed'), apiErrorMessage(e, tr('ui.theBackendDidNotToggleThis')), '⚠️', 'warning');
       console.warn('Slot toggle API notice:', e);
     } finally {
       setSlotBusy(null);
@@ -341,6 +348,8 @@ function AdminPortalContent() {
       showToast(tr('ui2.decisionRecorded'), tr('ui2.theBackendConfirmedTheDecision'), '✓', 'success');
     } catch (error) {
       showToast(tr('ui.decisionNotConfirmed'), apiErrorMessage(error, tr('ui.retryAfterCheckingTheServerState')), '!', 'warning');
+      // It may be decided already; the typed notes stay.
+      if (outcomeUnknown(error)) await refreshBackend();
     } finally {
       setAdjudicationBusy(false);
     }
@@ -407,27 +416,32 @@ function AdminPortalContent() {
     });
   }
 
-  async function handleEraseDoctorData(doctorId: string, displayName: string) {
-    if (dataRightsBusy) return;
+  /** A Doctor or a Peer Navigator. Answers whether the server took it on. */
+  async function handleEraseStaffData(subject: 'Doctor' | 'Peer', id: string, displayName: string): Promise<boolean> {
+    if (dataRightsBusy) return false;
+    const doctor = subject === 'Doctor';
     const reason = window.prompt(
-      tr('tpl.eraseDoctorPrompt', { name: displayName })
+      tr(doctor ? 'tpl.eraseDoctorPrompt' : 'tpl.erasePeerPrompt', { name: displayName })
     );
-    if (!reason || !reason.trim()) return;
+    if (!reason || !reason.trim()) return false;
     const trimmed = reason.trim();
     if (trimmed.length < 8 || trimmed.length > 300) {
       showToast(tr('ui.invalidReason'), tr('ui.justificationMustBe8300Characters'), '⚠️', 'warning');
-      return;
+      return false;
     }
-    if (!window.confirm(tr('tpl.eraseConfirm', { name: displayName }))) return;
-    setDataRightsBusy(doctorId);
+    if (!window.confirm(tr('tpl.eraseConfirm', { name: displayName }))) return false;
+    setDataRightsBusy(id);
     try {
-      const result = await executeDoctorDataRights(doctorId, trimmed);
-      const refreshed = await refreshBackend().catch(() => false);
-      setSelectedDoctorKey(null);
-      const notice = dataRightsNotice(result, 'Doctor', refreshed);
+      const result = await (doctor ? executeDoctorDataRights : executePeerDataRights)(id, trimmed);
+      // The Peer Directory loads its own list.
+      const refreshed = !doctor || await refreshBackend().catch(() => false);
+      if (doctor) setSelectedDoctorKey(null);
+      const notice = dataRightsNotice(result, subject, refreshed);
       showToast(notice.title, notice.message, notice.icon, notice.level);
+      return true;
     } catch (error) {
       showToast(tr('ui.requestFailed'), apiErrorMessage(error, tr('ui.theBackendRejectedThisRequest')), '⚠️', 'warning');
+      return false;
     } finally {
       setDataRightsBusy(null);
     }
@@ -571,81 +585,34 @@ function AdminPortalContent() {
       {/* Main Wrapper (Topbar + Content Area) */}
       <div className="admin-main-wrapper" id="adminMain">
         <TableLabels />
-        <header className="admin-topbar">
-          <button type="button" className="admin-top-icon-btn admin-menu-button" aria-label={tr('common.openMenu')} aria-expanded={menuOpen} aria-controls="adminMenu" onClick={() => setMenuOpen(true)}>
-            <Menu size={20} aria-hidden />
-            {verificationQueue.length + operationsWaiting > 0 && <span className="badge-dot" />}
-          </button>
-          <nav className="admin-topbar-left admin-trail" aria-label={tr('ui.breadcrumb')}>
-            {pageTrail(activeAdminPage).slice(0, -1).map(part => (
-              <span key={part} className="admin-trail-part">{part}<ChevronRight size={14} aria-hidden /></span>
-            ))}
-            <h1 className="admin-page-title" id="adminPageHeaderTitle" title={PAGE_METADATA[activeAdminPage].breadcrumb}>
-              {pageTrail(activeAdminPage).at(-1) ?? PAGE_METADATA[activeAdminPage].title}
-            </h1>
-          </nav>
-
-          <div className="admin-topbar-right">
-            <div className="admin-search-box">
-              <Search size={16} color="var(--afya-faint)" aria-hidden />
-              <input
-                type="text"
-                id="adminGlobalSearchInput"
-                aria-label={tr('ui.searchDoctorsPatientsAndIncidents')}
-                maxLength={150}
-                placeholder={tr('ui.searchDoctorsPatientsIncidents')}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setDoctorSearchQuery(val);
-                  setPatientSearchQuery(val);
-                  setLogSearchQuery(val);
-                }}
-              />
-            </div>
-
-            <LanguageSwitch />
-
-            <NotificationCenter pendingApplications={verificationQueue.length} openDataRequests={openDataRequests} onDataRequests={setOpenDataRequests} onOpen={(page) => navigateAdmin(page)} />
-
-            <button
-              type="button"
-              className="admin-user-pill"
-              title={tr('profile.open')}
-              aria-label={tr('profile.open')}
-              aria-current={activeAdminPage === 'profile' ? 'page' : undefined}
-              onClick={() => navigateAdmin('profile')}
-            >
-              <div className="admin-avatar" aria-hidden>
-                {/* eslint-disable-next-line @next/next/no-img-element -- a same-origin data: URL */}
-                {myPhoto ? <img src={myPhoto} alt="" /> : initialsOf(myEmail)}
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                <span className="admin-user-name">{myEmail ?? tr('ui.adminAccount')}</span>
-                <span className="admin-user-role">{tr('ui.administrator')}</span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              className="admin-top-icon-btn"
-              title={tr('ui.signOut')}
-              aria-label={tr('ui.signOut')}
-              onClick={() => requestNavigation(async () => {
-                try {
-                  clearAdminRuntime();
-                  // Without its key this browser is signed out, also when it is offline.
-                  await forgetSessionKey();
-                  const result = await fetch('/api/logout', { method: 'POST' });
-                  if (!result.ok) window.alert(tr('ui.signedOutLocallyServerRevocationCould'));
-                } catch { window.alert(tr('ui.unableToReachTheServerServer')); }
-                // A full document navigation discards the authenticated runtime.
-                window.location.assign(new URL('/login', window.location.origin).href);
-              })}
-            >
-              <LogOut size={18} aria-hidden />
-            </button>
-          </div>
-        </header>
+        <TopBar
+          active={activeAdminPage}
+          title={PAGE_METADATA[activeAdminPage].title}
+          hint={PAGE_METADATA[activeAdminPage].breadcrumb}
+          me={me}
+          photo={myPhoto}
+          menuOpen={menuOpen}
+          onOpenMenu={() => setMenuOpen(true)}
+          menuDot={verificationQueue.length + operationsWaiting > 0}
+          onOpenProfile={() => navigateAdmin('profile')}
+          search={<div className="admin-search-box">
+            <Search size={16} color="var(--afya-faint)" aria-hidden />
+            <input
+              type="text"
+              id="adminGlobalSearchInput"
+              aria-label={tr('ui.searchDoctorsPatientsAndIncidents')}
+              maxLength={150}
+              placeholder={tr('ui.searchDoctorsPatientsIncidents')}
+              onChange={(e) => {
+                const val = e.target.value;
+                setDoctorSearchQuery(val);
+                setPatientSearchQuery(val);
+                setLogSearchQuery(val);
+              }}
+            />
+          </div>}
+          notices={<NotificationCenter pendingApplications={verificationQueue.length} openDataRequests={openDataRequests} onDataRequests={setOpenDataRequests} onOpen={(page) => navigateAdmin(page)} />}
+        />
 
         {/* Scrollable Canvas Area */}
         <main className="admin-content-area">
@@ -744,6 +711,7 @@ function AdminPortalContent() {
                   onBack={() => setSelectedPatientKey(null)}
                   onExport={() => handleExportPatientData(selectedPatientKey, selectedPatObj.name)}
                   onErase={() => handleErasePatientData(selectedPatientKey, selectedPatObj.name || 'this patient')}
+                  onAccess={(on) => selectedPatObj.userId && setAccessChange({ userId: selectedPatObj.userId, kind: 'PATIENT', what: `${selectedPatObj.name} · ${selectedPatObj.id}`, on, openBookings: selectedPatObj.openBookings })}
                   busy={dataRightsBusy === selectedPatientKey}
                   load={recordState.patient}
                   onRetry={retryRecord}
@@ -812,9 +780,9 @@ function AdminPortalContent() {
           {activeAdminPage === 'topics' && <div className="admin-page-view active" id="adminPage_topics"><TopicsPage /></div>}
           {activeAdminPage === 'team' && <div className="admin-page-view active" id="adminPage_team"><AdminTeamPage /></div>}
           {activeAdminPage === 'peers' && <div className="admin-page-view active" id="adminPage_peers"><PeerNavigators /></div>}
-          {activeAdminPage === 'peerDirectory' && <div className="admin-page-view active" id="adminPage_peerDirectory"><PeerDirectory madeBy={myEmail} onOpenPatient={openPatientRecord} /></div>}
+          {activeAdminPage === 'peerDirectory' && <div className="admin-page-view active" id="adminPage_peerDirectory"><PeerDirectory madeBy={myEmail} onOpenPatient={openPatientRecord} busyId={dataRightsBusy} onErase={(id, name) => handleEraseStaffData('Peer', id, name)} /></div>}
           {activeAdminPage === 'activity' && <div className="admin-page-view active" id="adminPage_activity"><ActivityLogPage /></div>}
-          {activeAdminPage === 'profile' && <div className="admin-page-view active" id="adminPage_profile"><AdminProfilePage email={myEmail} photo={myPhoto} onPhotoChanged={() => setPhotoRevision(v => v + 1)} /></div>}
+          {activeAdminPage === 'profile' && <div className="admin-page-view active" id="adminPage_profile"><AdminProfilePage email={myEmail} photo={myPhoto} onPhotoChanged={reloadMyPhoto} /></div>}
           {activeAdminPage === 'campaigns' && (
             <div className="admin-page-view active" id="adminPage_campaigns">
               <CampaignManager />
@@ -926,7 +894,7 @@ function AdminPortalContent() {
                   className="admin-btn-sec"
                   style={{ color: '#DC2626', borderColor: '#FCA5A5' }}
                   disabled={dataRightsBusy === selectedDoctorKey}
-                  onClick={() => selectedDoctorKey && handleEraseDoctorData(selectedDoctorKey, selectedDocObj?.name || 'this doctor')}
+                  onClick={() => selectedDoctorKey && void handleEraseStaffData('Doctor', selectedDoctorKey, selectedDocObj?.name || 'this doctor')}
                 >
                   {tr('ui.eraseAnonymizeData')}
                 </button>
@@ -947,6 +915,7 @@ function AdminPortalContent() {
 
       {/* After the doctor's window, so that it opens on top of it. */}
       {exportRequest && <ExportPasswordDialog request={exportRequest} onClose={() => setExportRequest(null)} />}
+      {accessChange && <AccountAccessDialog key={accessChange.userId} change={accessChange} onClose={() => setAccessChange(null)} onChanged={retryRecord} />}
 
       {/* ── MODAL 3: LOG DETAIL MODAL ── */}
       {selectedLogObj && (

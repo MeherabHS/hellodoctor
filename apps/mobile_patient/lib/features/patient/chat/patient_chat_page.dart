@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/time/server_clock.dart';
 import '../../../core/network/chat_live.dart';
 import '../../../core/network/screen_refresh.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
@@ -13,6 +14,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/time_format.dart';
+import '../../../core/media/camera_return.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/notifications/battery_optimization.dart';
 import '../../../core/widgets/patient_widgets.dart';
@@ -126,6 +128,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
       ..load();
     unawaited(_ack('CHAT_OPENED'));
     unawaited(_ack('CONSULTATION_OPENED'));
+    unawaited(_collectPhoto());
     var serverLocked = false;
     _stateSubscription = _cubit.stream.listen((state) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -150,6 +153,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
         // 3 s while the conversation is active, easing to 30 s when quiet;
         // 30 s throughout while live nudges arrive.
         intervalFor: () => _live.pollEvery(_cubit.pollInterval(DateTime.now())),
+        hasError: () => _refreshFailure != null,
         networkChanges: widget.repo.connectivity?.changes,
         enabled: () => !_conversation.isExpired && !_cubit.state.serverLocked);
     _planExpiry();
@@ -302,13 +306,26 @@ class _PatientChatPageState extends State<PatientChatPage> {
     if (source == null || !mounted) return;
     final XFile? file;
     try {
-      file = await ImagePicker().pickImage(
-          source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
+      file = await _camera.pick(_photoPlace, source);
     } catch (_) {
       if (mounted) _attachProblem(l10n.chatAttachInvalid);
       return;
     }
-    if (file == null || !mounted) return;
+    if (file != null) await _sendPhoto(file);
+  }
+
+  CameraReturn get _camera => CameraReturn(widget.repo.api);
+  String get _photoPlace => 'chat:${widget.conversation.id}';
+
+  /// Taken for this chat when Android closed the app behind the camera.
+  Future<void> _collectPhoto() async {
+    final photos = await _camera.collect(_photoPlace);
+    if (photos.isNotEmpty) await _sendPhoto(photos.first);
+  }
+
+  Future<void> _sendPhoto(XFile file) async {
+    if (!mounted) return deletePickedSourceFile(file.path);
+    final l10n = AppLocalizations.of(context);
     final name = file.name.toLowerCase();
     final mime = name.endsWith('.png')
         ? 'image/png'
@@ -782,7 +799,7 @@ class _ExpiryBar extends StatelessWidget {
     // A chat consultation closes when its booked time ends; a video
     // consultation keeps a 24-hour follow-up chat (2026-11-20).
     final label = closed
-        ? expiresAt.isBefore(DateTime.now())
+        ? expiresAt.isBefore(ServerClock.now())
             ? l10n.chatClosedAt(consultationChatTime(l10n, expiresAt))
             : l10n.chatTimeOver
         : l10n.chatActiveUntil(patientDoctorName(doctorName),

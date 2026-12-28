@@ -33,7 +33,8 @@ test('request outcomes count accepted, declined, cancelled and completed like a 
     session('r5','d','D','CANCELLED','2026-11-11T07:00:00Z'),
     session('r6','e','E','PENDING','2026-11-20T07:00:00Z'),
   ];
-  const expected={received:6,accepted:3,declined:1,cancelled:2,completed:1,waiting:1,chat:3,call:1};
+  // r4 was cancelled after the answer, which only an Admin can do.
+  const expected={received:6,accepted:3,declined:1,cancelled:1,completed:1,waiting:1,chat:3,call:1};
   assert.deepEqual(requestOutcomes(sessions,Date.parse('2026-11-20T06:59:59Z')),expected);
   // At its start time an unanswered request stops waiting; nothing else changes.
   const start=Date.parse('2026-11-20T07:00:00Z');

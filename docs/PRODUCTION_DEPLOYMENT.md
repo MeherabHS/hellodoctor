@@ -1,5 +1,7 @@
 # Production deployment checklist
 
+> **Not how the live server works.** An early checklist. The live server is set up as in [deployment/DIGITALOCEAN_DROPLET_RUNBOOK.md](deployment/DIGITALOCEAN_DROPLET_RUNBOOK.md); the backend changes its database itself when it starts. For the server that runs today see [SERVER_RECOVERY.md](SERVER_RECOVERY.md).
+
 This repository contains development and capacity compose files only. Before
 production deployment, create a separate deployment configuration with:
 

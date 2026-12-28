@@ -611,6 +611,7 @@ async fn review_accounts_and_real_users_never_mix(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn the_migration_can_be_undone_until_a_peer_is_asked(pool: PgPool) {
     const BEFORE: i64 = 20261224000001;
+    const ITSELF: i64 = 20261224000002;
     const RULES: &str = "SELECT jsonb_build_object(\
         'policies', (SELECT jsonb_agg(to_jsonb(p) ORDER BY tablename, policyname) FROM pg_policies p \
             WHERE tablename IN ('health_questions','health_answers')), \
@@ -649,8 +650,85 @@ async fn the_migration_can_be_undone_until_a_peer_is_asked(pool: PgPool) {
     assert!(listed(&app, &patient, ASK, &kept).await.is_some());
 
     let asked = ask_peers(&app, &patient).await;
+    // Each newer migration is undone on its own before this one refuses.
+    migrator.undo(&pool, ITSELF).await.unwrap();
+    let rules: Value = sqlx::query_scalar(RULES).fetch_one(&pool).await.unwrap();
     assert!(migrator.undo(&pool, BEFORE).await.is_err());
     assert_eq!(stored_answers(&pool, &asked).await, (0, "OPEN".into()));
     let refused: Value = sqlx::query_scalar(RULES).fetch_one(&pool).await.unwrap();
     assert_eq!(refused, rules);
+}
+
+/// The database's own lock (`20261228000003`): whatever the server code asks
+/// for, a Doctor who is not verified and a Peer Navigator who is not approved
+/// read no question. The others read what they read before.
+#[sqlx::test(migrations = "./migrations")]
+async fn the_database_shows_questions_only_to_checked_people(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let (_, peer_id, _) =
+        approved_peer_with_slots(&app, &pool, "peer.lock@example.test", "+254711230009", 0).await;
+    let peer_user: Uuid = sqlx::query_scalar("SELECT user_id FROM peer_profiles WHERE id=$1")
+        .bind(uid(&peer_id))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    ask_peers(&app, &patient).await;
+    ask(
+        &app,
+        &patient,
+        json!({"question_text": "Is one missed dose dangerous?"}),
+    )
+    .await;
+    let api = role_pool(&pool, "hellodoctor_api").await;
+    let doctor = uid(DOCTOR1_USER_ID);
+
+    for (standing, sees) in [
+        ("VERIFIED", true),
+        ("PENDING", false),
+        ("REJECTED", false),
+        ("REVOKED", false),
+    ] {
+        sqlx::query(
+            "UPDATE doctor_profiles SET professional_verification_status=\
+             $2::professional_verification_status_enum WHERE user_id=$1",
+        )
+        .bind(doctor)
+        .bind(standing)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(seen(&api, "DOCTOR", doctor).await > 0, sees, "{standing}");
+    }
+    for (standing, sees) in [
+        ("APPROVED", true),
+        ("PENDING", false),
+        ("REJECTED", false),
+        ("SUSPENDED", false),
+    ] {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('app.current_role','ADMIN',true)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE peer_profiles SET approval_status=$2 WHERE user_id=$1")
+            .bind(peer_user)
+            .bind(standing)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(seen(&api, "PEER", peer_user).await > 0, sees, "{standing}");
+    }
+    assert!(seen(&api, "PATIENT", uid(PATIENT_USER_ID)).await > 0);
+    assert!(seen(&api, "ADMIN", uid(ADMIN_USER_ID)).await > 1);
+}
+
+/// How many questions the API's own database account shows this caller.
+async fn seen(api: &PgPool, role: &str, user: Uuid) -> i64 {
+    let mut tx = as_caller(api, role, user).await;
+    sqlx::query_scalar("SELECT count(id) FROM health_questions")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap()
 }

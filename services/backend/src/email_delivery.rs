@@ -299,7 +299,7 @@ async fn deliver_otp_email(
                     "Email OTP delivery is not configured.".into(),
                 ));
             }
-            EmailOutcome::Permanent { reason } => {
+            EmailOutcome::Permanent { reason } | EmailOutcome::QuotaReached { reason } => {
                 tracing::error!(
                     status_class = "permanent",
                     attempts,
@@ -365,6 +365,7 @@ pub async fn run_email_outbox_expiry_sweep(state: &AppState) -> Result<u64, sqlx
 pub enum TransactionalEmailKind {
     PatientWelcome,
     DoctorApplicationReceived,
+    PeerApplicationReceived,
     DoctorApproved,
     DoctorRejected,
     ConsultationConfirmed,
@@ -379,6 +380,7 @@ impl TransactionalEmailKind {
         match self {
             Self::PatientWelcome => "PATIENT_WELCOME",
             Self::DoctorApplicationReceived => "DOCTOR_APPLICATION_RECEIVED",
+            Self::PeerApplicationReceived => "PEER_APPLICATION_RECEIVED",
             Self::DoctorApproved => "DOCTOR_APPROVED",
             Self::DoctorRejected => "DOCTOR_REJECTED",
             Self::ConsultationConfirmed => "CONSULTATION_CONFIRMED",
@@ -549,7 +551,7 @@ pub async fn send_templated_email(
                 .await;
                 return false;
             }
-            EmailOutcome::Permanent { reason } => {
+            EmailOutcome::Permanent { reason } | EmailOutcome::QuotaReached { reason } => {
                 tracing::error!(
                     email_type = kind.as_db_value(),
                     status_class = "permanent",
@@ -614,6 +616,36 @@ pub async fn send_templated_email_within(
         send_templated_email(&state, &recipient, &rendered, kind, &dedup_key).await
     });
     tokio::time::timeout(wait, task).await.ok()?.ok()
+}
+
+/// How many "you already have an account" emails one address gets in a day.
+/// Anyone can type any address into a sign-up form, so few are enough.
+const SIGN_UP_NOTICES_A_DAY: u32 = 3;
+
+/// Tells the owner of `recipient` that a doctor's or peer's sign-up made no
+/// account. On its own task: the answer to the sign-up never waits for it.
+pub fn tell_sign_up_not_finished(
+    state: &AppState,
+    recipient: String,
+    taken: crate::services::email_templates::AlreadyTaken,
+    kind: TransactionalEmailKind,
+) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        let address = crate::crypto::hash_code(&recipient);
+        let key = format!("ratelimit:sign-up-notice:{address}");
+        let limit = SIGN_UP_NOTICES_A_DAY;
+        let sending = crate::rate_limit::check_and_increment(&state.redis, &key, limit, 86_400);
+        if sending.await.is_err() {
+            return;
+        }
+        let rendered = crate::services::email_templates::render_sign_up_not_finished(
+            taken,
+            &state.email_assets,
+        );
+        let dedup_key = format!("sign-up-not-finished:{}", Uuid::new_v4());
+        send_templated_email(&state, &recipient, &rendered, kind, &dedup_key).await;
+    });
 }
 
 #[cfg(test)]

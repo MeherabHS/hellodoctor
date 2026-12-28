@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Restarts a part of the service that is running but no longer answers.
+#
+# Docker starts a container again when its process ends, not when its health
+# check fails, so a server that hangs would stay hung. Run every minute by
+# hellodoctor-watchdog.timer. The health check itself needs several failures
+# in a row (../compose.yml), so one slow moment changes nothing.
+#
+# - A part is restarted at most once in WATCHDOG_PAUSE_MINUTES: if that does
+#   not help, a person has to look.
+# - PostgreSQL and Redis are never restarted here, only reported. While one of
+#   them is unhealthy nothing is restarted: the others cannot work without it.
+# - Each step rings the operator's phone on Telegram, if that is set up.
+set -euo pipefail
+
+PROJECT="${COMPOSE_PROJECT:-hellodoctor-vm}"
+PAUSE_MINUTES="${WATCHDOG_PAUSE_MINUTES:-30}"
+STATE_DIR="${WATCHDOG_STATE_DIR:-/run/hellodoctor-watchdog}"
+TELEGRAM_BOT_TOKEN="${TELEGRAM_BOT_TOKEN:-}"
+TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-}"
+
+tell() {
+  echo "$1"
+  [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ] || return 0
+  curl -fsS -m 10 -o /dev/null --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" --data-urlencode "text=$1" \
+    "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" 2>/dev/null || echo "could not reach Telegram"
+}
+# True once per pause for each part; the note survives until the next reboot.
+first_time() {
+  [ -z "$(find "$STATE_DIR/$1" -mmin "-$PAUSE_MINUTES" 2>/dev/null)" ] || return 1
+  touch "$STATE_DIR/$1"
+}
+
+mkdir -p "$STATE_DIR"
+sick="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --filter health=unhealthy \
+  --format '{{.Label "com.docker.compose.service"}} {{.Names}}' | sort)"
+[ -n "$sick" ] || exit 0
+
+if stores="$(grep -E '^(postgres|redis) ' <<< "$sick" | cut -d' ' -f1 | paste -sd ' ')" && [ -n "$stores" ]; then
+  ! first_time stores || tell "🚨 AfyaMkononi: $stores on $(hostname) is not healthy. Nothing was restarted; please look at the server."
+  exit 0
+fi
+while read -r part container; do
+  if first_time "$part"; then
+    docker restart "$container" > /dev/null
+    tell "⚠️ AfyaMkononi: $part on $(hostname) stopped answering and was restarted."
+  elif first_time "$part-again"; then
+    tell "🚨 AfyaMkononi: $part on $(hostname) is still not answering after a restart. Please look at the server."
+  fi
+done <<< "$sick"

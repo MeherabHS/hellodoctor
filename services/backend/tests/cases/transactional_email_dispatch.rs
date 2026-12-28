@@ -470,6 +470,51 @@ async fn retryable_outcome_schedules_backoff_and_is_not_immediately_reclaimed(po
     );
 }
 
+/// The provider takes no more emails today: the email waits for the next day
+/// without losing one of its attempts, and is given up only after two days.
+#[sqlx::test(migrations = "./migrations")]
+async fn an_email_over_the_daily_quota_waits_for_the_next_day(pool: PgPool) {
+    let (_, pool, mut state) = test_app_and_state(pool).await;
+    let quota = || EmailOutcome::QuotaReached {
+        reason: "synthetic daily quota".into(),
+    };
+    state.email_transport = scripted(vec![quota(), quota()]);
+    let (outbox_id, entity_id) = (Uuid::new_v4(), uid(PATIENT_USER_ID));
+    email_outbox_repo::enqueue_transactional(
+        &state.system_db,
+        outbox_id,
+        "PATIENT_WELCOME",
+        "quota@example.invalid",
+        &format!("quota-test:{entity_id}"),
+        "USER",
+        entity_id,
+        email_outbox_repo::transactional_email_expiry(),
+    )
+    .await
+    .unwrap();
+
+    email_dispatch_worker::dispatch_now(&state, outbox_id).await;
+    let row = outbox_row(&pool, "PATIENT_WELCOME", entity_id)
+        .await
+        .unwrap();
+    assert_eq!(row.delivery_status, "CREATED");
+    assert_eq!(row.delivery_attempts, 0);
+    assert!(row.next_attempt_at.date_naive() > Utc::now().date_naive());
+
+    sqlx::query(
+        "UPDATE email_outbox SET created_at=now()-interval '3 days',next_attempt_at=now() WHERE id=$1",
+    )
+    .bind(outbox_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    email_dispatch_worker::dispatch_now(&state, outbox_id).await;
+    let row = outbox_row(&pool, "PATIENT_WELCOME", entity_id)
+        .await
+        .unwrap();
+    assert_eq!(row.delivery_status, "FAILED");
+}
+
 /// Stale-lease recovery: a claim abandoned by a crashed worker (lease
 /// expired, row never reached a terminal status) must be reclaimable by a
 /// later pass.

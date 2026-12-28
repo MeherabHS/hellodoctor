@@ -29,6 +29,21 @@ export async function withAdminSlot(task) {
   }
 }
 
+/** Longer than this site's own server waits for the service, renewing the
+ * session included, so its answer normally comes first. */
+export const REQUEST_LIMIT_MS = 35_000;
+
+/**
+ * A request without an answer ends after a while instead of leaving the page
+ * waiting. Files have no limit here: they take as long as the connection needs.
+ * @param {RequestInit} init
+ * @returns {RequestInit}
+ */
+export function timeLimited(init, limitMs = REQUEST_LIMIT_MS) {
+  if (init.signal || (init.body && typeof init.body !== 'string')) return init;
+  return { ...init, signal: AbortSignal.timeout(limitMs) };
+}
+
 /** @param {number} ms */
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -45,7 +60,7 @@ export async function adminFetch(input, init = {}, retries = 2, backoffMs = 400)
   const method = (init.method ?? 'GET').toUpperCase();
   const idempotent = method === 'GET' || method === 'HEAD';
   for (let attempt = 0; ; attempt++) {
-    const response = await withAdminSlot(() => signedFetch(input, init));
+    const response = await withAdminSlot(() => signedFetch(input, timeLimited(init)));
     if (response.status !== 503 || !idempotent || attempt >= retries) return response;
     await pause(backoffMs * (attempt + 1));
   }

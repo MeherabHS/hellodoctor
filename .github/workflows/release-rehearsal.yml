@@ -1,0 +1,60 @@
+name: Release rehearsal (invented data)
+
+# The live version, then this one with its database changes, then back without
+# restoring anything, then forward again, with invented people only
+# (deploy/single-vm/restore-rehearsal/release.sh). No secrets, read-only
+# token, and nothing here reaches the live server.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "deploy/single-vm/restore-rehearsal/**"
+      - "services/backend/migrations/**"
+      - "services/backend/src/main.rs"
+      - "services/backend/src/migration_status.rs"
+      - ".github/workflows/release-rehearsal.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearsal:
+    name: Update the server, step back, update again
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      # Move both forward after each production release: the version that runs
+      # there, and the one to go back to.
+      LIVE_REVISION: cb51ae15eace56aa53d858e7cfa6c873133a5ee4
+      BACK_REVISION: 3dd0e6628c8ae2cceba5b4356ecfd94b2116fc7a
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Build the three server images
+        run: |
+          set -euo pipefail
+          for v in "live $LIVE_REVISION" "back $BACK_REVISION" "new HEAD"; do
+            set -- $v
+            echo "::group::$1 ($(git rev-parse --short "$2"))"
+            git archive "$2:services/backend" | docker build -t "hellodoctor-backend:$1" -
+            echo "::endgroup::"
+          done
+
+      - name: Rehearse
+        env:
+          LIVE_IMAGE: hellodoctor-backend:live
+          BACK_IMAGE: hellodoctor-backend:back
+          NEW_IMAGE: hellodoctor-backend:new
+        run: bash deploy/single-vm/restore-rehearsal/release.sh
+
+      - name: Server log on failure
+        if: failure()
+        run: docker logs --tail 200 hellodoctor-vm-backend-1 || true

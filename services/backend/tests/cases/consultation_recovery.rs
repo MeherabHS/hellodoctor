@@ -350,6 +350,7 @@ async fn test_interrupted_completion_is_rejected_and_normal_completion_succeeds(
 
     let normal_patient = fresh_patient_token(&pool).await;
     let (normal_appointment, _) = book_and_confirm(&app, &normal_patient).await;
+    start_consultation(&pool, normal_appointment).await;
     let accepted = post(
         &app,
         &format!("/api/v1/consultations/{normal_appointment}/complete"),
@@ -730,7 +731,14 @@ async fn test_consultation_interrupted_on_grace_expiry_asks_no_admin(pool: PgPoo
     .await
     .unwrap();
     assert_eq!(interrupted.len(), 2, "both Doctor and Patient notified");
-    for (_, body) in &interrupted {
+    for (user, body) in &interrupted {
+        if *user == uid(DOCTOR1_USER_ID) {
+            assert_eq!(
+                body,
+                "The call was cut off. You can still write the prescription and finish the consultation."
+            );
+            continue;
+        }
         let lower = body.to_lowercase();
         assert!(lower.contains("interrupted"));
         assert!(
@@ -958,6 +966,7 @@ async fn test_consultation_completed_notifies_once_and_is_idempotent(pool: PgPoo
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
     let (appointment_id, _) = book_and_confirm(&app, &patient).await;
+    start_consultation(&pool, appointment_id).await;
 
     let complete = |app: axum::Router| {
         let doctor = doctor.clone();

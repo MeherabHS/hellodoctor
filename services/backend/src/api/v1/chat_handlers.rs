@@ -35,8 +35,7 @@ pub async fn send_chat_message(
     Json(payload): Json<SendMessageRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::AnyAuthenticated)?;
-    if let Err(error) =
-        rate_limit::check_chat_message_limit(&state.redis, &ctx.user_id.to_string()).await
+    if let Err(error) = rate_limit::check_chat_message_limit(&state, &ctx.user_id.to_string()).await
     {
         let reason = if matches!(&error, AppError::RateLimitExceeded(_)) {
             "RATE_LIMITED"

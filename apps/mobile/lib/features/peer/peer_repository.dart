@@ -1,12 +1,13 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import 'dart:convert';
-import 'dart:math';
 import 'dart:typed_data';
 
+import '../../core/time/server_clock.dart';
 import '../../core/cache/saved_content.dart';
 import '../../core/cache/saved_photos.dart';
 import '../../core/network/api_client.dart';
+import '../../core/network/retry_key.dart';
 import '../../core/notifications/unread_chats.dart';
 import '../../core/video/join_eligibility.dart';
 import '../doctor/doctor_models.dart' show QnaDto;
@@ -20,7 +21,7 @@ dynamic _data(dynamic response) => (response.data as Map)['data'];
 
 String _text(Object? v) => v?.toString() ?? '';
 DateTime? _time(Object? v) =>
-    v == null ? null : DateTime.tryParse(v.toString())?.toLocal();
+    v == null ? null : DateTime.tryParse(v.toString())?.toUtc();
 
 /// The signed-in Peer Navigator's own profile.
 class PeerProfile {
@@ -73,7 +74,7 @@ class PeerInboxItem {
   /// list on the screen can be older than that moment.
   bool get isExpired =>
       status == 'EXPIRED' ||
-      (status == 'PENDING' && !start.isAfter(DateTime.now()));
+      (status == 'PENDING' && !start.isAfter(ServerClock.now()));
 
   /// Still waiting for this peer's answer.
   bool get isPending => status == 'PENDING' && !isExpired;
@@ -117,7 +118,7 @@ class PeerSlot {
 
   /// Asked for, but nobody answered before it began.
   bool get isUnanswered =>
-      status == 'REQUESTED' && !start.isAfter(DateTime.now());
+      status == 'REQUESTED' && !start.isAfter(ServerClock.now());
   factory PeerSlot.fromJson(Json j) => PeerSlot(
       id: _text(j['id']),
       start: _time(j['start_time']) ?? DateTime.now(),
@@ -233,7 +234,7 @@ class ReferralDoctor {
       name: _text(j['full_name']),
       specialty: _text(j['primary_specialty']),
       hasPhoto: j['profile_picture_updated_at'] != null,
-      nextAvailable: _time(j['next_available'])?.toLocal());
+      nextAvailable: _time(j['next_available']));
 }
 
 /// The Care app's Peer Navigator API (backend Phase 1-3).
@@ -400,27 +401,18 @@ class PeerRepository {
   }
 
   /// A send whose answer was lost keeps its key: sending the same text
-  /// again reuses it, so the server returns the first copy instead of
+  /// again soon reuses it, so the server returns the first copy instead of
   /// storing a second (bug audit Care L11: every call had a new key). As
   /// the doctor chat does.
-  final _pendingSends = <String, ({String content, String key})>{};
+  final _sends = <String, RetryKey>{};
 
   Future<PeerChatMessage> send(String chatId, String content) async {
-    if (_pendingSends[chatId]?.content != content) {
-      final key = List.generate(
-          16,
-          (_) => Random.secure()
-              .nextInt(256)
-              .toRadixString(16)
-              .padLeft(2, '0')).join();
-      _pendingSends[chatId] = (content: content, key: key);
-    }
+    final send = _sends[chatId] ??= RetryKey();
     final message = PeerChatMessage.fromJson(_sent(
         chatId,
         await api.post('/peer-chats/$chatId/messages',
-            data: {'content': content},
-            idempotencyKey: _pendingSends[chatId]!.key)));
-    _pendingSends.remove(chatId);
+            data: {'content': content}, idempotencyKey: send.of(content))));
+    send.answered();
     return message;
   }
 

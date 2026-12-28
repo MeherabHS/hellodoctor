@@ -25,8 +25,8 @@
 //!    database's live `users` state, re-applies deactivation/session
 //!    revocation/device-token disabling for any drifted (resurrected)
 //!    account through the *existing* authorized mutation functions in
-//!    `data_rights_service`, and only then marks the recovery instance
-//!    PASSED.
+//!    `data_rights_service`, erases its profile and photo again, and only
+//!    then marks the recovery instance PASSED.
 //!
 //! LIMITATION, stated plainly for the report: an erasure whose outbox row
 //! has not yet been synced to the external journal at the moment a backup is
@@ -250,7 +250,7 @@ impl From<sqlx::Error> for ReconciliationError {
 }
 
 /// The corrective pass. Only ever invoked by the operator-run `dr_reconcile`
-/// binary (see `examples/dr_reconcile.rs`), which independently re-checks
+/// binary (see `src/bin/dr_reconcile.rs`), which independently re-checks
 /// the recovery-operator token before calling this — there is no HTTP route
 /// that reaches this function.
 ///
@@ -288,9 +288,11 @@ pub async fn reconcile_after_restore(
         .unwrap_or_else(|| "0".repeat(64));
 
     let ctx = AuthContext::system();
-    let active_users: Vec<(Uuid,)> = {
+    // Not only accounts that can sign in: one that was switched off before it
+    // was erased also comes back with its details.
+    let restored_users: Vec<(Uuid,)> = {
         let mut tx = state.begin_authed_as(&ctx, DbRole::SystemWorker).await?;
-        let rows = sqlx::query_as("SELECT id FROM users WHERE is_active=true")
+        let rows = sqlx::query_as("SELECT id FROM users WHERE deleted_at IS NULL")
             .fetch_all(&mut *tx)
             .await?;
         tx.commit().await?;
@@ -298,7 +300,7 @@ pub async fn reconcile_after_restore(
     };
 
     let mut reconciled_accounts = Vec::new();
-    for (user_id,) in active_users {
+    for (user_id,) in restored_users {
         let subject_ref =
             dr_erasure_journal::pseudonymous_subject_ref(&user_id.to_string(), "hellodoctor-user");
         if completed_erased.contains(&subject_ref) {
@@ -307,6 +309,8 @@ pub async fn reconcile_after_restore(
             reconciled_accounts.push(user_id);
         }
     }
+    // A step that fails keeps its job, which the running server tries again.
+    while super::data_rights_service::retry_pending_erasures(state).await? > 0 {}
 
     let status: &'static str = if !review_required.is_empty() {
         "REVIEW_REQUIRED"
@@ -352,8 +356,8 @@ pub async fn reconcile_after_restore(
 async fn data_rights_reapply(state: &AppState, user: UserId) -> Result<(), AppError> {
     super::data_rights_service::reapply_erasure_deactivation_for_resurrected_account(state, user)
         .await?;
-    super::data_rights_service::disable_device_tokens_for_resurrected_account(state, user).await?;
-    Ok(())
+    super::data_rights_service::disable_device_tokens(state, user).await?;
+    super::data_rights_service::queue_erasure_of_resurrected_account(state, user).await
 }
 
 #[cfg(test)]

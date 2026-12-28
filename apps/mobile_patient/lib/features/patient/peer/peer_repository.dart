@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../../../core/time/server_clock.dart';
 import '../../../core/cache/saved_content.dart';
 import '../../../core/cache/saved_photos.dart';
 import '../../../core/network/api_client.dart';
@@ -80,7 +81,7 @@ class PatientPeerRequestDto {
   /// list on the screen can be older than that moment.
   bool get isExpired =>
       status == 'EXPIRED' ||
-      (status == 'PENDING' && !start.isAfter(DateTime.now()));
+      (status == 'PENDING' && !start.isAfter(ServerClock.now()));
 
   /// The status to show: an accepted session that was missed reads MISSED.
   String get displayStatus => isExpired

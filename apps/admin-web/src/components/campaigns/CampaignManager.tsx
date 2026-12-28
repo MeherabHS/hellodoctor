@@ -2,7 +2,7 @@
 
 'use client';
 import { tr } from '@/lib/i18n';
-import { apiErrorMessage } from '@/lib/i18n/apiErrors';
+import { apiErrorMessage, outcomeUnknown } from '@/lib/i18n/apiErrors';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Campaign,
@@ -68,6 +68,9 @@ const textOf = ({ title_en, title_sw, body_en, body_sw, audience }: CampaignCont
 /** When a campaign will be (or was) sent. A draft keeps an old time on the
  *  server, but nothing is sent then, so no time is shown for it. */
 const sendTime = (c: Campaign): Date | null => (c.scheduled_for && !isUnpublished(c.status) ? new Date(c.scheduled_for) : null);
+
+/** Whether `c` was accepted for sending at `time`. */
+const goesOutAt = (c: Campaign, time: string): boolean => sendTime(c)?.getTime() === Date.parse(time);
 
 function errorMessage(e: unknown): string {
   return apiErrorMessage(e, tr('ui.somethingWentWrongPleaseRetry'));
@@ -230,6 +233,20 @@ export function CampaignManager() {
     selectedId === 'new' ||
     (selected !== null && ['DRAFT', 'PENDING_REVIEW', 'APPROVED', 'SCHEDULED'].includes(selected.status));
 
+  /** After a lost answer or a conflict: true when the campaign is already as
+   * wanted. The page goes on from the server's version unless somebody else
+   * changed the text; that is never taken over unseen. */
+  async function alreadyDone(e: unknown, wanted: (fresh: Campaign) => boolean): Promise<boolean> {
+    if (!selected || !outcomeUnknown(e)) return false;
+    const fresh = await getCampaign(selected.id).catch(() => null);
+    if (!fresh || showing.current !== selected.id) return false;
+    if (hasUnsavedEdits(fresh, content) && hasUnsavedEdits(fresh, selected)) return false;
+    setSelected(fresh);
+    await loadList();
+    if (fresh.status !== 'DRAFT') void loadStats(fresh.id);
+    return wanted(fresh);
+  }
+
   async function saveDraft() {
     if (validationErrors.length > 0) {
       setTouched(true);
@@ -254,7 +271,7 @@ export function CampaignManager() {
       }
       await loadList();
     } catch (e) {
-      setActionError(errorMessage(e));
+      if (!await alreadyDone(e, (fresh) => !hasUnsavedEdits(fresh, content) && !sendTime(selected ?? fresh))) setActionError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -280,7 +297,7 @@ export function CampaignManager() {
       await loadList();
       if (updated.status !== 'DRAFT') void loadStats(updated.id);
     } catch (e) {
-      setActionError(errorMessage(e));
+      if (!await alreadyDone(e, (fresh) => fresh.status !== selected.status)) setActionError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -317,19 +334,20 @@ export function CampaignManager() {
 
   async function publishCampaignNow() {
     if (!selected) return;
+    const now = new Date().toISOString();
     setBusy(true);
     setActionError('');
     try {
       const saved = await saveEditsFirst(selected);
       if (!saved) return;
       let updated = await readyToSchedule(saved);
-      updated = await scheduleCampaign(updated.id, updated.version, new Date().toISOString());
+      updated = await scheduleCampaign(updated.id, updated.version, now);
       setSelected(updated);
       setContent(textOf(updated));
       await loadList();
       void loadStats(updated.id);
     } catch (e) {
-      setActionError(errorMessage(e));
+      if (!await alreadyDone(e, (fresh) => goesOutAt(fresh, now))) setActionError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -356,7 +374,7 @@ export function CampaignManager() {
       setSelected(updated);
       await loadList();
     } catch (e) {
-      setActionError(errorMessage(e));
+      if (!await alreadyDone(e, (fresh) => goesOutAt(fresh, scheduledForUtc))) setActionError(errorMessage(e));
     } finally {
       setBusy(false);
     }

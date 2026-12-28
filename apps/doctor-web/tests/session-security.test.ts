@@ -155,6 +155,19 @@ test('a prescription photo refused for its signature is signed again once, not l
   } finally { delete g.indexedDB; delete g.XMLHttpRequest; }
 });
 
+test('an open call says that it is still there, and losing that is no error', async () => {
+  const { stillInCall } = await import('../src/lib/client.ts'); const sent: unknown[] = [];
+  g.fetch = async (url: string, init: RequestInit = {}) => {
+    sent.push([url, init.body]);
+    if (sent.length > 1) throw new TypeError('offline');
+    return Response.json({ success: true, data: { accepted: 0 } });
+  };
+  await keepSessionKey(await newSessionKey());
+  assert.deepEqual(await stillInCall('a1'), { accepted: 0 });
+  assert.equal(await stillInCall('a1'), undefined);
+  assert.deepEqual(sent[0], ['/api/proxy/consultations/a1/telemetry/events', '{"events":[]}']);
+});
+
 test('Restore session asks whether a page was still open, like opening the website', () => {
   const app = readFileSync(new URL('../src/components/DoctorApplication.tsx', import.meta.url), 'utf8');
   assert.match(app, /!profileRef\.current \? \{ headers: \{ 'X-Page-Opened': '1' \} \}/);

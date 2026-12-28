@@ -104,6 +104,13 @@ pub async fn submit(
     for doc in payload.documents {
         prepared.push(sanitize(doc).await?);
     }
+    // A refused submission may be sent again as it was.
+    if status == "PENDING" {
+        let earlier = already_sent(&state, &ctx, doctor_id, &message, &prepared).await?;
+        if let Some(id) = earlier {
+            return Ok(submitted(id, prepared.len()));
+        }
+    }
     let submission_id = Uuid::new_v4();
     let mut stored: Vec<(Uuid, String, String, String, i32)> = Vec::new();
     for (mime, bytes) in &prepared {
@@ -123,13 +130,55 @@ pub async fn submit(
             bytes.len() as i32,
         ));
     }
-    let result = record(&state, &ctx, doctor_id, submission_id, message, &stored).await;
-    if result.is_err() {
-        for (_, key, ..) in &stored {
-            DocumentStorageService::delete(&state, key).await;
+    match record(&state, &ctx, doctor_id, submission_id, message, &stored).await {
+        Ok(response) => Ok(response),
+        Err(error) => {
+            let keys: Vec<&str> = stored.iter().map(|(_, key, ..)| key.as_str()).collect();
+            DocumentStorageService::discard_after_failure(&state, &keys, &error).await;
+            Err(error)
         }
     }
-    result
+}
+
+fn submitted(submission_id: Uuid, documents: usize) -> axum::response::Response {
+    (
+        axum::http::StatusCode::CREATED,
+        Json(json!({"success": true, "data": {"submission_id": submission_id, "professional_verification_status": "PENDING", "documents": documents}})),
+    )
+        .into_response()
+}
+
+/// The same documents with the same message, sent again within the hour (a
+/// lost reply): the submission that already has them. Uploads of one account
+/// run one at a time, so two at once cannot both miss it.
+async fn already_sent(
+    state: &AppState,
+    ctx: &AuthContext,
+    doctor_id: DoctorProfileId,
+    message: &Option<String>,
+    documents: &[(String, Vec<u8>)],
+) -> Result<Option<Uuid>, AppError> {
+    let mut hashes: Vec<String> = documents
+        .iter()
+        .map(|(_, bytes)| hex::encode(Sha256::digest(bytes)))
+        .collect();
+    hashes.sort();
+    let mut tx = state.begin_authed(ctx).await?;
+    let earlier = sqlx::query_scalar(
+        "SELECT s.id FROM doctor_verification_submissions s \
+         WHERE s.doctor_id=$1 AND s.message IS NOT DISTINCT FROM $2 \
+           AND s.created_at > now() - interval '1 hour' \
+           AND $3::text[] = (SELECT array_agg(d.content_hash::text ORDER BY d.content_hash::text COLLATE \"C\") \
+                               FROM doctor_verification_documents d WHERE d.submission_id=s.id) \
+         LIMIT 1",
+    )
+    .bind(doctor_id)
+    .bind(message)
+    .bind(&hashes)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(earlier)
 }
 
 async fn current_status(
@@ -182,11 +231,7 @@ async fn record(
     )
     .await?;
     tx.commit().await?;
-    Ok((
-        axum::http::StatusCode::CREATED,
-        Json(json!({"success": true, "data": {"submission_id": submission_id, "professional_verification_status": "PENDING", "documents": stored.len()}})),
-    )
-        .into_response())
+    Ok(submitted(submission_id, stored.len()))
 }
 
 fn submissions_json(rows: Vec<sqlx::postgres::PgRow>) -> Vec<Value> {

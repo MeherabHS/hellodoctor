@@ -14,7 +14,7 @@ const BASE_INTERVAL_MS = 15000;
 // jitter) instead of retrying at a fixed 15s cadence forever, so recovery
 // from a shared backend outage doesn't produce a synchronized retry storm
 // across every open admin session. A successful refresh resets the cadence.
-export function useSlotSync(onUpdate: (rows: AdminSlot[]) => void, enabled=true) {
+export function useSlotSync(onUpdate: (rows: AdminSlot[]) => void, date: string, enabled=true) {
   const callback = useRef(onUpdate);
   useEffect(() => { callback.current = onUpdate; }, [onUpdate]);
   const epoch = useRef(0);
@@ -24,18 +24,19 @@ export function useSlotSync(onUpdate: (rows: AdminSlot[]) => void, enabled=true)
     const job = ++epoch.current;
     setSync(previous => ({ ...previous, loading: true }));
     try {
-      const rows = await getAdminSlots();
-      if (job !== epoch.current) return;
+      const rows = await getAdminSlots(date);
+      if (job !== epoch.current) return rows;
       callback.current(rows);
       hasError.current = false;
       setSync({ loading: false, error: '', updatedAt: new Date().toISOString() });
+      return rows;
     } catch {
       if (job === epoch.current) {
         hasError.current = true;
         setSync(previous => ({ ...previous, loading: false, error: tr('lib.scheduleRefreshFailed') }));
       }
     }
-  }, []);
+  }, [date]);
   useEffect(() => {
     if(!enabled)return;
     const activeEpoch = epoch;

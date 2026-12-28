@@ -45,6 +45,14 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(subject.startswith(d.ICON["error"]))
         self.assertNotIn("<script>", body)
 
+    def test_a_failure_that_goes_on_for_days_is_still_in_the_report(self):
+        row = ["REDIS", "RateLimitStore", "ERROR", "42", "2026-12-28 02:00:00", "unavailable", "26 Dec"]
+        with mock.patch.object(d, "psql", return_value=[row]) as psql:
+            section = d.app_errors()
+        self.assertIn("last_seen_at >", psql.call_args.args[0])
+        self.assertEqual(section.status, "error")
+        self.assertIn("42× since 26 Dec [ERROR] REDIS/RateLimitStore", section.lines[1])
+
     def test_a_failing_source_does_not_stop_the_report(self):
         def boom():
             raise RuntimeError("cannot reach jane@example.com")

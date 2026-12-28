@@ -58,10 +58,38 @@ pub async fn update_profile_picture<'e, E: PgExecutor<'e>>(
     Ok(result.rows_affected())
 }
 
-pub async fn list<'e, E: PgExecutor<'e>>(executor: E) -> Result<Vec<PatientProfile>, sqlx::Error> {
-    sqlx::query_as::<_, PatientProfile>(&format!(
-        "SELECT {PATIENT_PROFILE_COLUMNS} FROM patient_profiles ORDER BY created_at DESC"
-    ))
+/// One row of the Admin's patient directory. Admins see no medical facts, so
+/// none are read here; the phone and the rest of the profile are not either.
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct AdminPatient {
+    pub id: PatientProfileId,
+    pub user_id: Option<UserId>,
+    pub full_name: String,
+    pub date_of_birth: NaiveDate,
+    pub gender: Gender,
+    pub consultations_count: i64,
+    pub video_count: i64,
+    pub chat_count: i64,
+    pub last_consult_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+pub async fn list_for_admin<'e, E: PgExecutor<'e>>(
+    executor: E,
+) -> Result<Vec<AdminPatient>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT p.id, p.user_id, p.full_name, p.date_of_birth, p.gender, p.created_at, \
+                COALESCE(a.total, 0) AS consultations_count, \
+                COALESCE(a.video, 0) AS video_count, COALESCE(a.chat, 0) AS chat_count, \
+                a.newest AS last_consult_at \
+         FROM patient_profiles p \
+         LEFT JOIN (SELECT patient_id, COUNT(*) AS total, \
+                           COUNT(*) FILTER(WHERE modality='VIDEO') AS video, \
+                           COUNT(*) FILTER(WHERE modality='CHAT') AS chat, \
+                           MAX(created_at) AS newest \
+                      FROM appointments GROUP BY patient_id) a ON a.patient_id = p.id \
+         ORDER BY p.created_at DESC",
+    )
     .fetch_all(executor)
     .await
 }

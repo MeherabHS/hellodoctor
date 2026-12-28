@@ -119,13 +119,17 @@ async fn peer_signs_up_waits_for_approval_then_opens_slots_patients_can_see(pool
     .await
     .unwrap();
     assert_eq!(accepted, 3, "each Peer document acceptance is recorded");
-    assert_eq!(
-        register_peer(&app, &peer_docs(&pool).await, PEER_EMAIL, "+254711220002")
+    // The same email cannot register twice, and the answer does not say so.
+    let again = register_peer(&app, &peer_docs(&pool).await, PEER_EMAIL, "+254711220002").await;
+    assert_eq!(again.status(), StatusCode::CREATED);
+    let accounts: Vec<String> =
+        sqlx::query_scalar("SELECT phone_number FROM users WHERE email = $1 OR phone_number = $2")
+            .bind(PEER_EMAIL)
+            .bind("+254711220002")
+            .fetch_all(&pool)
             .await
-            .status(),
-        StatusCode::CONFLICT,
-        "the same email cannot register twice"
-    );
+            .unwrap();
+    assert_eq!(accounts, ["+254711220001"], "the first account only");
 
     let peer = peer_login(&app).await;
     let profile = json_body(get(&app, "/api/v1/peer/profile", Some(&peer)).await).await;
@@ -1348,12 +1352,19 @@ async fn peer_emails_are_queued_and_account_names_resolve(pool: PgPool) {
         first_name(rendered_from.user_id.into_inner()).await,
         "Neema"
     );
+    // A verified doctor's name changes only as an Admin.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.current_role','ADMIN',true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     let doctor_user: Uuid = sqlx::query_scalar(
         "UPDATE doctor_profiles SET full_name = 'Dr. Jane Mwangi'          WHERE id = (SELECT id FROM doctor_profiles WHERE deleted_at IS NULL LIMIT 1) RETURNING user_id",
     )
-    .fetch_one(&pool)
+    .fetch_one(&mut *tx)
     .await
     .unwrap();
+    tx.commit().await.unwrap();
     assert_eq!(first_name(doctor_user).await, "Jane");
     let (patient_user, patient_name): (Uuid, String) = sqlx::query_as(
         "SELECT user_id, full_name FROM patient_profiles          WHERE user_id IS NOT NULL AND guardian_patient_id IS NULL LIMIT 1",
@@ -1840,7 +1851,17 @@ async fn peer_photo_and_request_counterpart_photos(pool: PgPool) {
         .to_string();
     let url = format!("/api/v1/peer-requests/{request}/counterpart-photo");
 
-    // Pending already: the peer sees the patient's photo, the patient the peer's.
+    // Only asked for: the patient sees the peer's photo, the peer none.
+    assert_eq!(
+        photo_bytes(&app, &url, &peer).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(photo_bytes(&app, &url, &patient).await.0, StatusCode::OK);
+
+    // Accepted: both see each other.
+    let accept = format!("/api/v1/peer/requests/{request}/accept");
+    let accepted = post(&app, &accept, Some(&peer), &serde_json::json!({})).await;
+    assert_eq!(accepted.status(), StatusCode::OK);
     let (status, bytes) = photo_bytes(&app, &url, &peer).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bytes, patient_photo);
@@ -1862,6 +1883,23 @@ async fn peer_photo_and_request_counterpart_photos(pool: PgPool) {
         photo_bytes(&app, &url, &admin).await.0,
         StatusCode::NOT_FOUND
     );
+
+    // Any other state hides the patient's photo from the peer again.
+    for state in ["DECLINED", "CANCELLED", "COMPLETED"] {
+        let mut changed = pool.begin().await.unwrap();
+        for sql in [
+            "SET LOCAL session_replication_role = replica".to_string(),
+            format!("UPDATE peer_requests SET status='{state}' WHERE id='{request}'"),
+        ] {
+            sqlx::query(&sql).execute(&mut *changed).await.unwrap();
+        }
+        changed.commit().await.unwrap();
+        assert_eq!(
+            photo_bytes(&app, &url, &peer).await.0,
+            StatusCode::NOT_FOUND,
+            "{state}"
+        );
+    }
 
     // Removing the peer photo turns the patient's view back into a 404.
     let removed = send(&app, "DELETE", own, Some(&peer), None, None).await;
@@ -2474,7 +2512,7 @@ async fn programme_kpis_record_missed_sessions_and_explicit_referrals(pool: PgPo
 // Bug audit backend 7 (2026-12-23): a suspended Peer Navigator could still
 // message, send photos, refer, complete a session and join its call.
 #[sqlx::test(migrations = "./migrations")]
-async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
+async fn a_suspended_peer_can_no_longer_act_or_read(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
     let (peer, peer_id, slots) =
         approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220051", 1).await;
@@ -2508,6 +2546,30 @@ async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
     )
     .await;
     assert_eq!(before.status(), StatusCode::CREATED);
+    let picture = json_body(
+        post(
+            &app,
+            &format!("/api/v1/peer-chats/{chat}/attachments"),
+            Some(&patient),
+            &serde_json::json!({"mime_type": "image/png", "base64_content": tiny_png_base64()}),
+        )
+        .await,
+    )
+    .await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let pages = [
+        "/api/v1/peer/requests".to_string(),
+        "/api/v1/peer-chats".to_string(),
+        messages.clone(),
+        format!("/api/v1/peer-chats/{chat}/messages/{picture}/attachment"),
+        format!("/api/v1/peer-requests/{request}/call"),
+    ];
+    for uri in &pages {
+        let status = get(&app, uri, Some(&peer)).await.status();
+        assert_eq!(status, StatusCode::OK, "{uri}");
+    }
 
     let suspended = post(
         &app,
@@ -2517,6 +2579,18 @@ async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
     )
     .await;
     assert_eq!(suspended.status(), StatusCode::OK);
+    let photo_of_patient = format!("/api/v1/peer-requests/{request}/counterpart-photo");
+    for uri in pages.iter().chain([&photo_of_patient]) {
+        let status = get(&app, uri, Some(&peer)).await.status();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    // Their own profile says why, and the patient keeps their side.
+    let own = get(&app, "/api/v1/peer/profile", Some(&peer)).await;
+    assert_eq!(own.status(), StatusCode::OK);
+    assert_eq!(
+        get(&app, &messages, Some(&patient)).await.status(),
+        StatusCode::OK
+    );
 
     let photo = serde_json::json!({"mime_type": "image/png", "base64_content": tiny_png_base64()});
     let referral = serde_json::json!({
@@ -2526,6 +2600,10 @@ async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
     let attempts = [
         (format!("/api/v1/peer-chats/{chat}/attachments"), photo),
         (format!("/api/v1/peer-chats/{chat}/referrals"), referral),
+        (
+            format!("/api/v1/peer-chats/{chat}/read"),
+            serde_json::json!({}),
+        ),
         (
             format!("/api/v1/peer/requests/{request}/complete"),
             serde_json::json!({}),
@@ -2555,7 +2633,20 @@ async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(stored, 1, "nothing was stored after the suspension");
+    assert_eq!(stored, 2, "nothing was stored after the suspension");
+
+    let back = post(
+        &app,
+        &format!("/api/v1/admin/peers/{peer_id}/reinstate"),
+        Some(&admin),
+        &serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(back.status(), StatusCode::OK);
+    for uri in &pages {
+        let status = get(&app, uri, Some(&peer)).await.status();
+        assert_eq!(status, StatusCode::OK, "{uri} after the account is back");
+    }
 }
 
 // Bug audit backend 9 (2026-12-23): Peer Navigators use the Care app, which

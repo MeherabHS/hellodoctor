@@ -10,6 +10,8 @@ use crate::repository::{
     doctor_repo, email_outbox_repo, legal_repo, notification_repo, patient_auth_repo, patient_repo,
     session_repo, user_repo, AppState,
 };
+use crate::services::email_templates::{render_sign_up_not_finished, AlreadyTaken};
+use crate::services::unconfirmed_sign_up;
 use chrono::{Duration, Utc};
 use rand::RngCore;
 use serde::Serialize;
@@ -135,22 +137,23 @@ impl AuthService {
         }
         let email = crate::domain::validation::normalize_email(email);
         let existing = user_repo::find_by_email(&state.auth_db, &email).await?;
-        let existing_id = existing.as_ref().map(|u| u.id);
+        let existing_id = existing.as_ref().map(|u| u.id).filter(|_| !register);
+        // A sign-up with an email or phone number that already has an account
+        // is answered, step by step, like any other: an outsider must not
+        // learn who has an account here. Its code can never match, and the
+        // email to that address says why instead.
+        let mut taken = None;
         if register {
-            if existing.is_some() {
-                return Err(AppError::Conflict(
-                    "Registration details are already in use.".into(),
-                ));
-            }
-            if let Some(phone) = phone {
-                if user_repo::find_by_phone(&state.auth_db, phone)
+            let phone_taken = match phone {
+                Some(phone) => user_repo::find_by_phone(&state.auth_db, phone)
                     .await?
-                    .is_some()
-                {
-                    return Err(AppError::Conflict(
-                        "Registration details are already in use.".into(),
-                    ));
-                }
+                    .is_some(),
+                None => false,
+            };
+            if existing.is_some() {
+                taken = Some(AlreadyTaken::Email);
+            } else if phone_taken {
+                taken = Some(AlreadyTaken::Phone);
             }
         } else {
             // Each fast-exit path below runs a dummy Argon2id verification
@@ -206,6 +209,9 @@ impl AuthService {
         }
         if register {
             abuse::registration_otp_delivery(state, &email).await?;
+            if taken.is_some() && unconfirmed_sign_up::give_way(state, &email, phone).await? {
+                taken = None;
+            }
         } else {
             abuse::otp_delivery(state, &email).await?;
         }
@@ -219,6 +225,10 @@ impl AuthService {
             None
         };
         let expires_at = Utc::now() + Duration::seconds(MFA_CHALLENGE_TTL_SECONDS);
+        let code_hash = match taken {
+            Some(_) => crypto::hash_code(&Uuid::new_v4().to_string()),
+            None => crypto::hash_code(&code),
+        };
         patient_auth_repo::insert(
             &state.auth_db,
             &token,
@@ -227,7 +237,7 @@ impl AuthService {
             password_hash.as_deref(),
             existing_id,
             if register { "REGISTER" } else { "LOGIN" },
-            &crypto::hash_code(&code),
+            &code_hash,
             expires_at,
             profile,
         )
@@ -269,12 +279,15 @@ impl AuthService {
                 None => String::new(),
             }
         };
-        let rendered = crate::services::email_templates::render_patient_login_otp(
-            &first_name,
-            &code,
-            MFA_CHALLENGE_TTL_SECONDS / 60,
-            &state.email_assets,
-        );
+        let rendered = match taken {
+            Some(taken) => render_sign_up_not_finished(taken, &state.email_assets),
+            None => crate::services::email_templates::render_patient_login_otp(
+                &first_name,
+                &code,
+                MFA_CHALLENGE_TTL_SECONDS / 60,
+                &state.email_assets,
+            ),
+        };
         if let Err(error) = crate::email_delivery::send_rendered_otp_email_tracked(
             state,
             &email,
@@ -853,6 +866,7 @@ impl AuthService {
         }
 
         session_repo::delete_pending_challenge(&mut *tx, session_token).await?;
+        user_repo::confirm_email(&mut *tx, user.id).await?;
         tx.commit().await?;
         ip_jail::record_success(&state.redis, &account_key).await?;
 

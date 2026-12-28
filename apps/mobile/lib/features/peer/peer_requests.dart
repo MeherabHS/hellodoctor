@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/time/server_clock.dart';
 import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
@@ -19,7 +20,7 @@ String _mode(PeerInboxItem r) => r.isCall ? 'Call' : 'Chat';
 
 /// "3 h 5 min left to reply": a request closes by itself at its start time.
 String _replyLeft(PeerInboxItem r) {
-  final left = r.start.difference(DateTime.now());
+  final left = r.start.difference(ServerClock.now());
   final time = left.inHours >= 24
       ? (left.inDays == 1 ? '1 day' : '${left.inDays} days')
       : left.inMinutes >= 60
@@ -106,9 +107,29 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
       }
       _reload();
     } catch (e) {
-      if (mounted) peerToast(context, peerErrorText(e));
+      if (mounted) {
+        final accepted = await _nowAccepted(r);
+        if (!mounted) return;
+        accepted
+            ? peerToast(context, 'Request accepted. The chat is open.',
+                success: true)
+            : peerToast(context, peerErrorText(e));
+        // It may have been answered or cancelled meanwhile.
+        _reload();
+      }
     } finally {
       if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  /// Whether [r] is accepted on the server after all: the reply to the first
+  /// try can be lost, and a second one is then refused as already answered.
+  Future<bool> _nowAccepted(PeerInboxItem r) async {
+    try {
+      final items = await widget.repo.requests();
+      return items.any((i) => i.id == r.id && i.status == 'ACCEPTED');
+    } catch (_) {
+      return false;
     }
   }
 

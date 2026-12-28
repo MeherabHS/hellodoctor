@@ -122,6 +122,7 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
                     !_cubit.state.doctorInCall
                 ? 5
                 : 15),
+        hasError: () => _cubit.pollFailed,
         networkChanges: widget.repo.connectivity?.changes,
         enabled: () => !_cubit.state.terminal);
   }

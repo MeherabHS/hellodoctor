@@ -15,7 +15,10 @@ use crate::error::{AppError, Refusal};
 use crate::repository::{idempotency_repo, peer_repo, user_repo, AppState, DbRole};
 use crate::services::audit_service::{AuditLogEntry, AuditService};
 use crate::services::auth_service::AuthService;
+use crate::services::email_templates::AlreadyTaken;
+use crate::services::name_change::{self, Person};
 use crate::services::qna::{self, QnaChannel};
+use crate::services::unconfirmed_sign_up;
 use crate::{crypto, ip_jail, rate_limit};
 use axum::{
     extract::{ConnectInfo, OriginalUri, Path, Query, State},
@@ -23,7 +26,7 @@ use axum::{
     response::IntoResponse,
 };
 use chrono::{DateTime, Duration, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::net::SocketAddr;
 use uuid::Uuid;
@@ -136,17 +139,12 @@ pub async fn register(
     validation::validate_password_strength(&payload.password)?;
     let email = validation::normalize_email(&payload.email);
 
-    let duplicate = user_repo::find_by_email(&state.auth_db, &email)
+    let mut email_taken = user_repo::find_by_email(&state.auth_db, &email)
         .await?
-        .is_some()
-        || user_repo::find_by_phone(&state.auth_db, &phone)
-            .await?
-            .is_some();
-    if duplicate {
-        return Err(AppError::Conflict(
-            "Registration details are already in use.".into(),
-        ));
-    }
+        .is_some();
+    let mut phone_taken = user_repo::find_by_phone(&state.auth_db, &phone)
+        .await?
+        .is_some();
     // The current version of each Peer document must be accepted; the hash is
     // taken from the server's own registry, never from the request.
     let current_documents: Vec<_> = crate::repository::legal_repo::list_current(&state.auth_db)
@@ -176,9 +174,37 @@ pub async fn register(
         ));
     }
 
+    if (email_taken || phone_taken)
+        && unconfirmed_sign_up::give_way(&state, &email, Some(&phone)).await?
+    {
+        email_taken = false;
+        phone_taken = false;
+    }
+
     let user_id = UserId::new();
+    let peer_id = Uuid::new_v4();
     let now = Utc::now();
     let password_hash = crypto::hash_password_async(payload.password.clone()).await?;
+    let registered = (
+        StatusCode::CREATED,
+        ok(json!({ "peer_id": peer_id, "approval_status": "PENDING" })),
+    );
+    // The same answer, after the same slow step, as for a new account: an
+    // outsider must not learn who has one. Only the email says it.
+    if email_taken || phone_taken {
+        let taken = if email_taken {
+            AlreadyTaken::Email
+        } else {
+            AlreadyTaken::Phone
+        };
+        crate::email_delivery::tell_sign_up_not_finished(
+            &state,
+            email,
+            taken,
+            crate::email_delivery::TransactionalEmailKind::PeerApplicationReceived,
+        );
+        return Ok(registered);
+    }
     let user = User {
         id: user_id,
         phone_number: phone,
@@ -208,7 +234,6 @@ pub async fn register(
     if let Some(date) = date_of_birth {
         user_repo::set_date_of_birth(&mut *tx, user_id, date).await?;
     }
-    let peer_id = Uuid::new_v4();
     peer_repo::insert(
         &mut *tx,
         peer_id,
@@ -276,10 +301,7 @@ pub async fn register(
             crate::services::email_dispatch_worker::dispatch_now(&state, outbox_id).await;
         });
     }
-    Ok((
-        StatusCode::CREATED,
-        ok(json!({ "peer_id": peer_id, "approval_status": "PENDING" })),
-    ))
+    Ok(registered)
 }
 
 #[derive(Deserialize)]
@@ -375,9 +397,8 @@ async fn own_profile(
 }
 
 /// Refuses a Peer Navigator whose account is not approved (pending, rejected
-/// or suspended): they may still read, never act (bug audit backend 7: a
-/// suspended peer could still message, send photos, refer, complete a
-/// session and join its call). Other roles pass.
+/// or suspended): what patients asked and wrote is not theirs to read or to
+/// answer. Their own profile stays open to them, it says why. Other roles pass.
 pub(crate) async fn require_active_peer(
     state: &AppState,
     ctx: &AuthContext,
@@ -400,7 +421,22 @@ pub async fn get_profile(
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::PeerSelf)?;
-    Ok(ok(own_profile(&state, &ctx).await?))
+    let profile = own_profile(&state, &ctx).await?;
+    let mut tx = state.begin_authed(&ctx).await?;
+    let pending_name = name_change::waiting(&mut tx, &ctx).await?;
+    tx.commit().await?;
+    Ok(ok(OwnProfile {
+        profile,
+        pending_name,
+    }))
+}
+
+#[derive(Serialize)]
+struct OwnProfile {
+    #[serde(flatten)]
+    profile: peer_repo::PeerProfile,
+    /// The new name that waits for an Admin; `full_name` is what Patients see.
+    pending_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -438,10 +474,14 @@ pub async fn update_profile(
     };
     let profile = own_profile(&state, &ctx).await?;
     let mut tx = state.begin_authed(&ctx).await?;
+    // An approved Peer Navigator's new name waits for an Admin.
+    let pending_name = match &full_name {
+        Some(name) => name_change::save(&mut tx, &ctx, Person::Peer, name).await?,
+        None => name_change::waiting(&mut tx, &ctx).await?,
+    };
     peer_repo::update_own(
         &mut *tx,
         profile.id,
-        full_name.as_deref(),
         county.as_deref(),
         organization.as_deref(),
         bio.as_deref(),
@@ -451,7 +491,10 @@ pub async fn update_profile(
         .await?
         .ok_or_else(|| AppError::NotFound("Peer profile not found.".into()))?;
     tx.commit().await?;
-    Ok(ok(updated))
+    Ok(ok(OwnProfile {
+        profile: updated,
+        pending_name,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -852,8 +895,9 @@ struct PatientPeerSessionRow {
 }
 
 /// `GET /admin/patients/:id/peer-sessions` — the patient's Peer Navigator
-/// sessions for their Admin record (the record view itself is audited by
-/// `POST /admin/audit/views`). Never the topic or any message.
+/// sessions for their Admin record. Never the topic or any message. Admin Web
+/// records the opening of the record (`POST /admin/audit/views`); a request
+/// without that leaves its own row here.
 pub async fn admin_patient_sessions(
     State(state): State<AppState>,
     ctx: AuthContext,
@@ -866,6 +910,23 @@ pub async fn admin_patient_sessions(
             .bind(patient_id)
             .fetch_all(&mut *tx)
             .await?;
+    let viewed = "PATIENT_RECORD_VIEWED";
+    if !crate::repository::audit_repo::done_recently(&mut *tx, ctx.user_id, viewed, patient_id)
+        .await?
+    {
+        AuditService::log_in_tx(
+            &mut *tx,
+            AuditLogEntry::new(
+                Some(ctx.user_id),
+                ctx.role,
+                viewed,
+                "PATIENT",
+                Some(patient_id),
+                "SUCCESS",
+            ),
+        )
+        .await?;
+    }
     tx.commit().await?;
     Ok(ok(rows))
 }
@@ -902,6 +963,7 @@ pub async fn admin_decide(
     let current = peer_repo::find_by_id(&mut *tx, peer_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Peer Navigator not found.".into()))?;
+    crate::services::data_rights_service::guard_peer_decision(&mut tx, peer_id).await?;
     if !allowed_from.contains(&current.approval_status.as_str()) {
         return Err(AppError::Conflict(format!(
             "A {} Peer Navigator cannot be {}.",
@@ -913,7 +975,22 @@ pub async fn admin_decide(
             }
         )));
     }
-    peer_repo::set_approval(&mut *tx, peer_id, target, note.as_deref(), ctx.user_id).await?;
+    // Another Admin may have decided since the status was read: the change
+    // itself applies to that status only.
+    let decided = peer_repo::set_approval(
+        &mut *tx,
+        peer_id,
+        &current.approval_status,
+        target,
+        note.as_deref(),
+        ctx.user_id,
+    )
+    .await?;
+    if !decided {
+        return Err(AppError::Conflict(
+            "Another Admin has just decided about this Peer Navigator. Refresh to see it.".into(),
+        ));
+    }
     // The decision email (never the note). `find_email_by_id`: the Admin
     // role has no grant on `users.password_hash`.
     let email_type = match action.as_str() {
@@ -1061,6 +1138,19 @@ async fn notify_peer_event(
                 "Your peer navigator couldn't take this request. Please choose another time or peer."
             },
         ),
+        "PEER_SESSION_CANCELLED" => (
+            "peer_session_cancelled",
+            if sw {
+                "Kipindi cha msaada kimeghairiwa"
+            } else {
+                "Support session cancelled"
+            },
+            if sw {
+                "Kipindi chako cha msaada kimeghairiwa. Unaweza kuchagua muda au mwelekezi rika mwingine katika programu."
+            } else {
+                "Your support session has been cancelled. You can choose another time or peer navigator in the app."
+            },
+        ),
         _ => (
             "peer_request_cancelled",
             if sw {
@@ -1088,7 +1178,12 @@ async fn notify_peer_event(
         &mut *conn,
         Uuid::new_v4(),
         recipient,
-        kind,
+        // One kind of notice for the apps, whoever cancelled.
+        if kind == "PEER_SESSION_CANCELLED" {
+            "PEER_REQUEST_CANCELLED"
+        } else {
+            kind
+        },
         &title,
         &body,
         Some("PEER_REQUEST"),
@@ -1227,6 +1322,7 @@ async fn insert_request(
     let profile = crate::repository::patient_repo::find_by_id(&mut *tx, patient_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Patient profile not found.".into()))?;
+    peer_repo::lock_patient_requests(&mut *tx, ctx.user_id).await?;
     if peer_repo::pending_count_for_patient(&mut *tx, ctx.user_id).await?
         >= MAX_PENDING_PEER_REQUESTS
     {
@@ -1273,6 +1369,8 @@ async fn insert_request(
         |e| match e.as_database_error().and_then(|d| d.code()).as_deref() {
             // Another request already holds this slot.
             Some("23505") => taken(),
+            // The database takes no request of an account that is being deleted.
+            Some("42501") => AppError::Forbidden("This account is being deleted.".into()),
             _ => e.into(),
         },
     )?;
@@ -1392,6 +1490,7 @@ pub async fn list_inbox(
         Some(s) if REQUEST_STATUSES.contains(&s) => Some(s.to_owned()),
         Some(_) => return Err(AppError::Validation("Unknown request status.".into())),
     };
+    require_active_peer(&state, &ctx).await?;
     let mut tx = state.begin_authed(&ctx).await?;
     let mut requests = peer_repo::peer_inbox(&mut *tx, ctx.user_id, status.as_deref()).await?;
     peer_repo::mark_call_closed(
@@ -1444,6 +1543,12 @@ pub async fn decide_request(
         return Err(AppError::Conflict(
             "This request has closed: its start time passed before it was answered.".into(),
         ));
+    }
+    if core.status == status {
+        // The same answer again: the first one arrived, its reply did not.
+        return answered_request(&state, &ctx, tx, id)
+            .await
+            .map(IntoResponse::into_response);
     }
     if core.status != "PENDING" {
         return Err(AppError::Conflict(
@@ -1535,12 +1640,33 @@ async fn complete_request(
         .await?
         .filter(|r| r.peer_user_id == ctx.user_id)
         .ok_or_else(|| AppError::NotFound("Request not found.".into()))?;
+    if core.status == "COMPLETED" {
+        return answered_request(state, ctx, tx, id).await;
+    }
     if core.status != "ACCEPTED" {
         return Err(AppError::Conflict(
             "Only an accepted session can be marked complete.".into(),
         ));
     }
+    // Completing closes the call for both, so not before it can open.
+    let opens = peer_repo::slot_start(&mut *tx, core.slot_id).await?
+        - Duration::minutes(state.config.agora_token_window_before_mins);
+    if Utc::now() < opens {
+        return Err(AppError::Conflict(
+            "This session has not started yet, so it cannot be marked complete.".into(),
+        ));
+    }
     peer_repo::set_request_status(&mut *tx, id, "COMPLETED", None).await?;
+    answered_request(state, ctx, tx, id).await
+}
+
+/// The peer's own view of a request as it stands now; ends the transaction.
+async fn answered_request(
+    state: &AppState,
+    ctx: &AuthContext,
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Uuid,
+) -> Result<Json<serde_json::Value>, AppError> {
     let mut updated = peer_repo::peer_request(&mut *tx, ctx.user_id, id)
         .await?
         .ok_or_else(|| AppError::NotFound("Request not found.".into()))?;
@@ -1699,13 +1825,22 @@ pub async fn admin_peer_session_timeline(
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ManagePeerNavigators)?;
     let mut tx = state.begin_authed(&ctx).await?;
-    let events: Vec<(DateTime<Utc>, String, String)> =
+    let mut events: Vec<(DateTime<Utc>, String, String)> =
         sqlx::query_as("SELECT at, event, actor FROM fn_admin_peer_session_timeline($1)")
             .bind(request_id)
             .fetch_all(&mut *tx)
             .await?;
     if events.is_empty() {
         return Err(AppError::NotFound("Peer session not found.".into()));
+    }
+    // A patient can only cancel before the answer, an Admin only after it.
+    if events.iter().any(|(_, event, _)| event == "ACCEPTED") {
+        for (_, _, actor) in events
+            .iter_mut()
+            .filter(|(_, event, _)| event == "CANCELLED")
+        {
+            *actor = "ADMIN".into();
+        }
     }
     AuditService::log_in_tx(
         &mut *tx,
@@ -1728,6 +1863,69 @@ pub async fn admin_peer_session_timeline(
             .map(|(at, event, actor)| json!({"at": at, "event": event, "actor": actor}))
             .collect::<Vec<_>>(),
     })))
+}
+
+/// `POST /admin/peer-sessions/:request_id/cancel` (2026-12-28): what
+/// `trace_handlers::cancel` is for a Doctor's booking. Only for an accepted
+/// session that has not ended and cannot take place: the Peer Navigator was
+/// suspended or deleted, or the patient's account is off. The rule itself is in
+/// the database (`fn_admin_cancel_peer_session`).
+pub async fn admin_cancel_session(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path(request_id): Path<Uuid>,
+    Json(body): Json<crate::api::v1::trace_handlers::Cancel>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::ManagePeerNavigators)?;
+    let reason = body.checked_reason()?;
+    let mut tx = state.begin_authed(&ctx).await?;
+    let (outcome, patient, peer, patient_here, peer_here): (String, UserId, UserId, bool, bool) =
+        sqlx::query_as("SELECT * FROM fn_admin_cancel_peer_session($1)")
+            .bind(request_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Peer session not found.".into()))?;
+    match outcome.as_str() {
+        "CANCELLED" => {}
+        "BOTH_CAN_ATTEND" => {
+            return Err(AppError::Conflict(
+                "Both people can still attend this session.".into(),
+            ))
+        }
+        _ => {
+            return Err(AppError::Conflict(
+                "Only an accepted session that has not ended yet can be cancelled.".into(),
+            ))
+        }
+    }
+    let told = "PEER_SESSION_CANCELLED";
+    notify_peer_event(&state, &mut tx, patient, told, request_id).await?;
+    if peer_here {
+        notify_peer_event(&state, &mut tx, peer, "PEER_REQUEST_CANCELLED", request_id).await?;
+    }
+    let email = queue_session_email(&state, &mut tx, patient, told, request_id).await?;
+    AuditService::log_in_tx(
+        &mut *tx,
+        AuditLogEntry::new(
+            Some(ctx.user_id),
+            ctx.role,
+            "ADMIN_CANCELLED_PEER_SESSION",
+            "PEER_REQUEST",
+            Some(request_id),
+            "SUCCESS",
+        )
+        .with_reason(Some(reason))
+        .with_before(json!({ "status": "ACCEPTED" }))
+        .with_after(json!({
+            "status": "CANCELLED",
+            "peer_navigator_suspended": !peer_here,
+            "patient_switched_off": !patient_here,
+        })),
+    )
+    .await?;
+    tx.commit().await?;
+    send_queued_emails(&state, email.into_iter().collect());
+    Ok(ok(json!({"request_id": request_id, "status": "CANCELLED"})))
 }
 
 #[cfg(test)]

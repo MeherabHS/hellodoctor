@@ -20,6 +20,7 @@ async function forward(req: NextRequest, path: string[]): Promise<NextResponse> 
   const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
   let body: Promise<string> | undefined;
   let backendRes: Response;
+  let answer: string;
   try {
     backendRes = await withAdminSession(req, async token => fetch(targetUrl, {
       method: req.method,
@@ -31,6 +32,7 @@ async function forward(req: NextRequest, path: string[]): Promise<NextResponse> 
       body: hasBody ? await (body ??= req.text()) : undefined,
       cache:'no-store', redirect:'error', signal:AbortSignal.timeout(15000),
     }));
+    answer = await backendRes.text();
   } catch (error) {
     // The backend never answered: say so in the usual envelope instead of a
     // bare 500, so the browser can show a network error and report it.
@@ -39,7 +41,7 @@ async function forward(req: NextRequest, path: string[]): Promise<NextResponse> 
     return NextResponse.json({ success: false, error: { code: timeout ? 'BACKEND_TIMEOUT' : 'BACKEND_UNAVAILABLE',
       message: 'Unable to reach the service. Please retry.' } }, { status: timeout ? 504 : 503, headers: { 'Cache-Control': 'no-store' } });
   }
-  return new NextResponse(await backendRes.text(), { status:backendRes.status,
+  return new NextResponse(answer, { status:backendRes.status,
     headers:{'X-Request-Id':backendRes.headers.get('X-Request-Id')||'',
       'Content-Type':backendRes.headers.get('Content-Type')||'application/json',
       'Cache-Control':'private, no-store',

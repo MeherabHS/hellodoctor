@@ -50,6 +50,8 @@ mod admin_campaigns;
 mod admin_content_sanitization;
 #[path = "cases/admin_invitations.rs"]
 mod admin_invitations;
+#[path = "cases/admin_levels.rs"]
+mod admin_levels;
 #[path = "cases/admin_profile.rs"]
 mod admin_profile;
 #[path = "cases/admin_query_g20_investigation.rs"]
@@ -62,6 +64,8 @@ mod admin_step_up;
 mod admission_capacity_bench;
 #[path = "cases/admission_control_fairness.rs"]
 mod admission_control_fairness;
+#[path = "cases/booking_cancelled.rs"]
+mod booking_cancelled;
 #[path = "cases/consultation_join_window.rs"]
 mod consultation_join_window;
 #[path = "cases/consultation_live_fields.rs"]
@@ -94,10 +98,14 @@ mod facilities;
 mod free_booking;
 #[path = "cases/grievance_appeals.rs"]
 mod grievance_appeals;
+#[path = "cases/heavy_pages.rs"]
+mod heavy_pages;
 #[path = "cases/incident_noise.rs"]
 mod incident_noise;
 #[path = "cases/intake_removal_and_doctor_window.rs"]
 mod intake_removal_and_doctor_window;
+#[path = "cases/name_changes.rs"]
+mod name_changes;
 #[path = "cases/notification_localization_preferences.rs"]
 mod notification_localization_preferences;
 #[path = "cases/one_email_one_role.rs"]
@@ -114,6 +122,8 @@ mod patient_quizzes;
 mod peer_navigators;
 #[path = "cases/peer_questions.rs"]
 mod peer_questions;
+#[path = "cases/peer_session_cancelled.rs"]
+mod peer_session_cancelled;
 #[path = "cases/play_review_accounts.rs"]
 mod play_review_accounts;
 #[path = "cases/play_review_provisioning.rs"]
@@ -132,8 +142,12 @@ mod race_conditions;
 mod release_safety;
 #[path = "cases/remediation_a.rs"]
 mod remediation_a;
+#[path = "cases/repeated_actions.rs"]
+mod repeated_actions;
 #[path = "cases/security_retention.rs"]
 mod security_retention;
+#[path = "cases/without_redis.rs"]
+mod without_redis;
 
 #[path = "cases/remediation_d.rs"]
 mod remediation_d;
@@ -163,6 +177,8 @@ mod transactional_email_dispatch;
 mod transactional_email_triggers;
 #[path = "cases/web_session_limit.rs"]
 mod web_session_limit;
+#[path = "cases/whole_account_deletion.rs"]
+mod whole_account_deletion;
 
 // ============================================================================
 // Test configuration & fixed test secrets (never real secrets — same shape as
@@ -1810,7 +1826,7 @@ async fn through_tls_proxy(
 
 async fn token_for_real_role(pool: &PgPool, role: &str) -> String {
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO users(id,phone_number,role,is_active,is_verified,created_at,updated_at) VALUES($1,$2,$3::user_role_enum,true,true,NOW(),NOW())")
+    sqlx::query("INSERT INTO users(id,phone_number,role,is_active,is_verified,created_at,updated_at,admin_level) VALUES($1,$2,$3::user_role_enum,true,true,NOW(),NOW(),CASE WHEN $3='ADMIN' THEN 'FOUNDING' END)")
         .bind(id).bind(format!("+2547{:08}", rand::thread_rng().gen_range(0..100_000_000)))
         .bind(role).execute(pool).await.unwrap();
     fixture_session(pool, id).await;
@@ -2811,8 +2827,30 @@ async fn test_identity_patient_email_registration_atomic_and_doctor_phone_cannot
         .fetch_one(&pool)
         .await
         .unwrap();
+    // The answer does not say so, and no code finishes the sign-up.
     let reused = patient_email_registration(&app, "doctor.phone@example.test", &doctor_phone).await;
-    assert_eq!(reused.status(), StatusCode::CONFLICT);
+    assert_eq!(reused.status(), StatusCode::OK);
+    let reused = json_body(reused).await;
+    let finished = post(
+        &app,
+        "/api/v1/auth/patient/verify-otp",
+        None,
+        &serde_json::json!({
+            "challenge_token": reused["data"]["challenge_token"],
+            "otp_code": reused["data"]["debug_otp_code"].as_str().unwrap(),
+            "accepted_documents": acceptances
+        }),
+    )
+    .await;
+    assert_eq!(finished.status(), StatusCode::UNAUTHORIZED);
+    let holders: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE phone_number=$1 OR email='doctor.phone@example.test'",
+    )
+    .bind(&doctor_phone)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(holders, [uid(DOCTOR1_USER_ID)]);
     let doctor_patient_profiles: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM patient_profiles WHERE user_id=$1")
             .bind(uid(DOCTOR1_USER_ID))
@@ -4630,13 +4668,18 @@ async fn test_prescription_correction_note_reaches_the_patient_only(pool: PgPool
         .status(),
         StatusCode::UNPROCESSABLE_ENTITY
     );
-    assert_eq!(
-        post(&app, &notes, Some(&doctor), &note).await.status(),
-        StatusCode::CREATED
-    );
+    // Sent twice, as after a lost reply: one note, one notice.
+    let mut sent = Vec::new();
+    for _ in 0..2 {
+        let answer = post(&app, &notes, Some(&doctor), &note).await;
+        assert_eq!(answer.status(), StatusCode::CREATED);
+        sent.push(json_body(answer).await["data"]["id"].clone());
+    }
+    assert_eq!(sent[0], sent[1]);
 
     // The patient reads it, in the list and in Health Records.
     let read = json_body(get(&app, &notes, Some(&patient)).await).await;
+    assert_eq!(read["data"].as_array().unwrap().len(), 1);
     assert_eq!(read["data"][0]["note"], note["note"]);
     let records = json_body(get(&app, "/api/v1/patients/me/documents", Some(&patient)).await).await;
     let rx = records["data"]
@@ -5698,6 +5741,7 @@ async fn test_video_chat_closes_one_hour_after_completion(pool: PgPool) {
 
     sqlx::query("UPDATE doctor_schedule_slots SET start_time=NOW()+INTERVAL '5 minutes',end_time=NOW()+INTERVAL '15 minutes' WHERE id=(SELECT slot_id FROM appointments WHERE id=$1)")
         .bind(apt_id).execute(&pool).await.unwrap();
+    start_consultation(&pool, apt_id).await;
     let res = post(
         &app,
         &format!("/api/v1/consultations/{apt_id}/complete-no-rx"),
@@ -5743,6 +5787,39 @@ async fn test_complete_consultation_without_prescription(pool: PgPool) {
     assert_eq!(decision_count, 0);
     sqlx::query("UPDATE doctor_schedule_slots SET start_time=NOW()+INTERVAL '5 minutes',end_time=NOW()+INTERVAL '15 minutes' WHERE id=(SELECT slot_id FROM appointments WHERE id=$1)")
         .bind(apt_id).execute(&pool).await.unwrap();
+    // Minutes before the start, on a visit nobody has joined yet.
+    let not_started = post(
+        &app,
+        &format!("/api/v1/consultations/{}/complete-no-rx", apt_id),
+        Some(&doctor1_token),
+        &no_rx_payload,
+    )
+    .await;
+    assert_eq!(not_started.status(), StatusCode::CONFLICT);
+    for (outcome, answer) in [
+        ("COMPLETED_NO_RX", StatusCode::CONFLICT),
+        ("REFERRED", StatusCode::UNPROCESSABLE_ENTITY),
+        ("ESCALATED", StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let refused = post(
+            &app,
+            &format!("/api/v1/consultations/{apt_id}/complete"),
+            Some(&doctor1_token),
+            &serde_json::json!({ "outcome": outcome }),
+        )
+        .await;
+        assert_eq!(refused.status(), answer, "{outcome}");
+    }
+    let untouched: (String, i64) = sqlx::query_as(
+        "SELECT status::text, (SELECT count(*) FROM prescriptions WHERE appointment_id=a.id) \
+         FROM appointments a WHERE id=$1",
+    )
+    .bind(apt_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(untouched, ("CONFIRMED".to_string(), 0));
+    start_consultation(&pool, apt_id).await;
     let res = post(
         &app,
         &format!("/api/v1/consultations/{}/complete-no-rx", apt_id),
@@ -7256,17 +7333,17 @@ async fn test_client_incident_existing_backend_http_failure_reaches_admin(pool: 
         get(&app, "/__test_failure", None).await.status(),
         StatusCode::INTERNAL_SERVER_ERROR
     );
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
-    let feed = json_body(
-        get(
-            &app,
-            "/api/v1/admin/system-errors?subsystem=INTERNAL",
-            Some(&admin),
-        )
-        .await,
-    )
-    .await;
+    // The incident is written after the answer; a busy machine needs longer.
+    let uri = "/api/v1/admin/system-errors?subsystem=INTERNAL";
+    let mut feed = Value::Null;
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        feed = json_body(get(&app, uri, Some(&admin)).await).await;
+        if !feed["data"]["items"][0].is_null() {
+            break;
+        }
+    }
     assert_eq!(feed["data"]["items"][0]["error_code"], "INTERNAL_ERROR");
     assert_eq!(
         feed["data"]["items"][0]["error_message"],
@@ -9863,14 +9940,19 @@ async fn test_reschedule_cancels_stale_t15_reminder(pool: PgPool) {
     .await
     .unwrap();
 
-    let response = post(
-        &app,
-        &format!("/api/v1/admin/appointments/{apt_id}/reschedule"),
-        Some(&admin),
-        &serde_json::json!({"slot_id": new_slot_id, "reason": "Doctor emergency unavailability"}),
-    )
-    .await;
+    let uri = format!("/api/v1/admin/appointments/{apt_id}/reschedule");
+    let mut moved =
+        serde_json::json!({"slot_id": new_slot_id, "reason": "Doctor emergency unavailability"});
+    let response = post(&app, &uri, Some(&admin), &moved).await;
     assert_eq!(response.status(), StatusCode::OK);
+    // The same request again gets the same answer; another one is refused.
+    let first = json_body(response).await;
+    let again = post(&app, &uri, Some(&admin), &moved).await;
+    assert_eq!(again.status(), StatusCode::OK);
+    assert_eq!(json_body(again).await, first);
+    moved["reason"] = serde_json::json!("Another reason than before");
+    let other = post(&app, &uri, Some(&admin), &moved).await;
+    assert_eq!(other.status(), StatusCode::CONFLICT);
 
     let (after,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM notifications WHERE related_entity_id = $1 AND type = 'CONSULTATION_REMINDER_15M'",
@@ -10674,6 +10756,7 @@ async fn test_doctor_patient_history_requires_current_treatment_context(pool: Pg
     // Historical completion must occur inside its authorized clinical window.
     sqlx::query("UPDATE doctor_schedule_slots SET start_time=CURRENT_TIMESTAMP - INTERVAL '1 day', end_time=CURRENT_TIMESTAMP - INTERVAL '23 hours' WHERE id=(SELECT slot_id FROM appointments WHERE id=$1)")
         .bind(historical_appointment).execute(&pool).await.unwrap();
+    start_consultation(&pool, historical_appointment).await;
     let completed = post(
         &app,
         &format!("/api/v1/consultations/{historical_appointment}/complete-no-rx"),
@@ -10788,6 +10871,7 @@ async fn test_doctor_history_window_pagination_and_cutoff(pool: PgPool) {
     }
     let empty = json_body(get(&app, &path, Some(&doctor)).await).await;
     assert_eq!(empty["data"], serde_json::json!([]));
+    start_consultation(&pool, apt).await;
     post(
         &app,
         &format!("/api/v1/consultations/{apt}/complete"),
@@ -14311,6 +14395,7 @@ async fn test_patient_synthetic_api_journey_articles_booking_completion_grievanc
         StatusCode::OK
     );
     open_clinical_window(&pool, appointment).await;
+    start_consultation(&pool, appointment).await;
     assert_eq!(
         post(
             &app,
@@ -15174,6 +15259,7 @@ async fn test_health_vault_excludes_no_rx_decision_records(pool: PgPool) {
     let (apt_id, _) = book_and_confirm(&app, &patient).await;
 
     open_clinical_window(&pool, apt_id).await;
+    start_consultation(&pool, apt_id).await;
     let res_no_rx = post(
         &app,
         &format!("/api/v1/consultations/{apt_id}/complete-no-rx"),
@@ -17285,8 +17371,17 @@ async fn test_milestone_admin_reschedule_preserves_time_account_and_conversation
             .await
             .unwrap();
     assert_eq!(after.expires_at, new_end + Duration::hours(24));
+    // The same request again (its reply was lost) gets the same answer; any
+    // other request for the time it already has is refused.
+    let again = post(&app, &path, Some(&admin), &payload).await;
+    assert_eq!(again.status(), StatusCode::OK);
     assert_eq!(
-        post(&app, &path, Some(&admin), &payload).await.status(),
+        json_body(again).await["data"]["reschedule_id"],
+        body["data"]["reschedule_id"]
+    );
+    let other = serde_json::json!({"slot_id":new_slot,"reason":"A different synthetic reason"});
+    assert_eq!(
+        post(&app, &path, Some(&admin), &other).await.status(),
         StatusCode::CONFLICT
     );
     let count: i64 =
@@ -18161,6 +18256,38 @@ async fn test_traffic_admin_aggregate_summaries_match_existing_appointment_value
     assert_eq!(row["video_count"], 1);
     assert_eq!(row["chat_count"], 0);
     assert!(row.get("consultation_fee_total").is_none());
+    // Exactly what the page shows: no medical fact, no phone.
+    let mut fields: Vec<_> = row.as_object().unwrap().keys().cloned().collect();
+    fields.sort();
+    assert_eq!(
+        fields,
+        [
+            "chat_count",
+            "consultations_count",
+            "created_at",
+            "date_of_birth",
+            "full_name",
+            "gender",
+            "id",
+            "last_consult_at",
+            "user_id",
+            "video_count",
+        ]
+    );
+    let record = format!("/api/v1/admin/patients/{PATIENT_PROFILE_ID}/dossier");
+    let record = json_body(get(&app, &record, Some(&admin)).await).await;
+    assert_eq!(record["data"]["encounters"].as_array().unwrap().len(), 1);
+    assert_eq!(record["data"]["patient"]["id"], PATIENT_PROFILE_ID);
+    let text = record.to_string();
+    for hidden in [
+        "blood_group",
+        "weight_kg",
+        "emergency",
+        "object_key",
+        "content_hash",
+    ] {
+        assert!(!text.contains(hidden), "{hidden}");
+    }
 }
 
 #[sqlx::test(migrations = "./migrations")]

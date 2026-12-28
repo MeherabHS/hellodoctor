@@ -28,6 +28,16 @@ export function parseApiError(error: unknown): ParsedApiError {
   }
 }
 
+const noAnswer = (error: unknown) =>
+  error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError');
+
+/** The action may have been done although this page was not told: no answer
+ * came, it failed on the way, or it was already done (perhaps by this click). */
+export function outcomeUnknown(error: unknown): boolean {
+  const { status = 0 } = parseApiError(error);
+  return noAnswer(error) || status === 409 || status >= 500;
+}
+
 const CODE_KEYS: Record<string, MessageKey> = {
   VALIDATION_FAILED: 'errors.VALIDATION_FAILED',
   RESOURCE_NOT_FOUND: 'errors.RESOURCE_NOT_FOUND',
@@ -64,7 +74,7 @@ function keyForStatus(status?: number): MessageKey | undefined {
  * followed by the server's specific detail, so nothing is lost.
  */
 export function apiErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof TypeError) return tr('errors.network');
+  if (noAnswer(error)) return tr('errors.network');
   const parsed = parseApiError(error);
   // Server failures read as a network problem; the real cause is in the
   // backend incident log and this app's client incident report.

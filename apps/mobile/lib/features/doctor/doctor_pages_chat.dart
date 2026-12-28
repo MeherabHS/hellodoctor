@@ -22,10 +22,12 @@ class _ChatListState extends State<ChatListPage> {
   @override
   void initState() {
     super.initState();
-    _refresh = ScreenRefresh(() => context.read<DoctorCubit>().refreshChats(),
+    final cubit = context.read<DoctorCubit>();
+    _refresh = ScreenRefresh(cubit.refreshChats,
         interval: const Duration(seconds: 30),
         enabled: () => filter != 'closed',
-        networkChanges: context.read<DoctorCubit>().connectivity?.changes);
+        hasError: () => cubit.state.error != null,
+        networkChanges: cubit.connectivity?.changes);
     // New messages update the list at once.
     _live = LiveChatHook(
         wants: (nudge) => nudge.isResync || nudge.kind == 'CHAT',
@@ -339,7 +341,7 @@ class _ConvCard extends StatelessWidget {
     final last = DateTime.tryParse(chat.lastMessageAt ?? '')
         ?.toUtc()
         .add(const Duration(hours: 3));
-    final now = DateTime.now().toUtc().add(const Duration(hours: 3));
+    final now = ServerClock.now().add(const Duration(hours: 3));
     return GlassCard(
         key: ValueKey('doctor-chat-${chat.id}'),
         onTap: onTap,
@@ -517,6 +519,9 @@ class _ChatThreadState extends State<ChatThreadPage> {
     load();
     unawaited(ack('CHAT_OPENED'));
     unawaited(ack('CONSULTATION_OPENED'));
+    // Taken for this chat when Android closed the app behind the camera.
+    unawaited(_attachPhoto(
+        () async => (await _camera.collect(_photoPlace)).firstOrNull));
     // A live nudge for this conversation fetches it at once.
     _live = LiveChatHook(
         wants: (nudge) => nudge.concerns(widget.chat.id),
@@ -561,7 +566,7 @@ class _ChatThreadState extends State<ChatThreadPage> {
         hasError: () => _refreshFailure != null,
         networkChanges: context.read<DoctorCubit>().connectivity?.changes);
     final expiresAt = DateTime.tryParse(widget.chat.expiresAt ?? '');
-    final untilExpiry = expiresAt?.difference(DateTime.now().toUtc());
+    final untilExpiry = expiresAt?.difference(ServerClock.now());
     if (untilExpiry != null && !untilExpiry.isNegative) {
       _expiryTimer = Timer(untilExpiry + const Duration(seconds: 1), () {
         if (mounted) setState(() {});
@@ -676,7 +681,8 @@ class _ChatThreadState extends State<ChatThreadPage> {
     final text = input.text.trim();
     if (text.isEmpty || sending || widget.chat.isClosed || serverClosed) return;
     await _sendText(text);
-    if (!notSent) input.clear();
+    // What was typed while it was on its way stays.
+    if (!notSent && input.text.trim() == text) input.clear();
   }
 
   /// Shared by the text-field send button and the canned-reply pills below —
@@ -771,8 +777,9 @@ class _ChatThreadState extends State<ChatThreadPage> {
                     ]))));
     if (select == null || !mounted) return;
     if (select != 'file') {
-      await _attachPhoto(
-          select == 'camera' ? ImageSource.camera : ImageSource.gallery);
+      final source =
+          select == 'camera' ? ImageSource.camera : ImageSource.gallery;
+      await _attachPhoto(() => _camera.pick(_photoPlace, source));
       return;
     }
     try {
@@ -813,12 +820,15 @@ class _ChatThreadState extends State<ChatThreadPage> {
     }
   }
 
+  CameraReturn get _camera =>
+      CameraReturn(context.read<DoctorCubit>().repo.api);
+  String get _photoPlace => 'chat:${widget.chat.id}';
+
   /// Camera or gallery. The picker's own copy is deleted once read, so the
   /// clinical photo is not left in a generic disk cache.
-  Future<void> _attachPhoto(ImageSource source) async {
+  Future<void> _attachPhoto(Future<XFile?> Function() take) async {
     try {
-      final file = await ImagePicker().pickImage(
-          source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
+      final file = await take();
       if (file == null || !mounted) return;
       final name = file.name.toLowerCase();
       final png = name.endsWith('.png');
@@ -1345,7 +1355,7 @@ class _ChatExpiryBar extends StatelessWidget {
   Widget build(BuildContext c) {
     final locked = chat.isClosed;
     final expiresAt = DateTime.tryParse(chat.expiresAt ?? '');
-    final remaining = expiresAt?.difference(DateTime.now().toUtc());
+    final remaining = expiresAt?.difference(ServerClock.now());
     final label = locked
         ? 'Consultation time is over.'
         : (remaining == null || remaining.isNegative)

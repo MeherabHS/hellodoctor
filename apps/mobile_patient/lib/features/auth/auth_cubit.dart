@@ -4,6 +4,7 @@ import '../../core/l10n/app_words.dart';
 import '../../core/notifications/local_notification_service.dart';
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/network/api_client.dart';
 import '../../core/cache/offline_documents.dart';
@@ -56,14 +57,21 @@ class SignedIn extends AuthState {
 
 class AuthFailure extends AuthState {
   const AuthFailure(this.message,
-      {this.problem, this.retryAt, this.codeJustSent = false});
+      {this.problem,
+      this.retryAt,
+      this.codeJustSent = false,
+      this.unanswered = false});
 
   /// A failure the app itself describes; screens show it in the patient's
   /// language ([message] stays the English text).
   AuthFailure.of(AuthProblem this.problem)
       : message = authProblemEnglish[problem]!,
         retryAt = null,
-        codeJustSent = false;
+        codeJustSent = false,
+        unanswered = false;
+
+  /// It was sent and may have worked: no answer came, or a server error.
+  final bool unanswered;
 
   /// English, or the server's own words when [problem] is null.
   final String message;
@@ -250,6 +258,22 @@ class AuthCubit extends Cubit<AuthState> {
   /// When this app last had a sign-in or reset code sent (the server sends
   /// one per email per minute).
   DateTime? _codeSentAt;
+  @visibleForTesting
+  set codeSentAt(DateTime at) => _codeSentAt = at;
+
+  /// The request that had the last code sent, for "Send a new code". Kept
+  /// only until the patient is signed in or back at the form.
+  Future<void> Function()? _askAgain;
+  Future<void> sendNewCode() async => _askAgain?.call();
+  void forgetCodeRequest() => _askAgain = null;
+
+  /// Until the server sends another code to this address.
+  Duration get newCodeWait {
+    final sent = _codeSentAt;
+    if (sent == null) return Duration.zero;
+    final left = const Duration(seconds: 60) - DateTime.now().difference(sent);
+    return left.isNegative ? Duration.zero : left;
+  }
 
   Future<void> requestPatientLogin(String email, String password) async {
     if (_busy) return;
@@ -259,6 +283,7 @@ class AuthCubit extends Cubit<AuthState> {
       final result = await repository.requestPatientLogin(
           email: email.trim().toLowerCase(), password: password);
       _codeSentAt = DateTime.now();
+      _askAgain = () => requestPatientLogin(email, password);
       emit(EmailChallengeSent(
           challengeToken: result.challengeToken,
           expiresInSeconds: result.expiresInSeconds,
@@ -313,6 +338,12 @@ class AuthCubit extends Cubit<AuthState> {
           gender: gender,
           residentialAddress: residentialAddress.trim());
       _codeSentAt = DateTime.now();
+      _askAgain = () => requestPatientRegistration(email, phone, password,
+          fullName: fullName,
+          dateOfBirth: dateOfBirth,
+          gender: gender,
+          residentialAddress: residentialAddress,
+          acceptedDocuments: acceptedDocuments);
       emit(EmailChallengeSent(
           challengeToken: result.challengeToken,
           expiresInSeconds: result.expiresInSeconds,
@@ -393,10 +424,13 @@ class AuthCubit extends Cubit<AuthState> {
           codeJustSent: sent != null && now.difference(sent).inSeconds < 60);
     }
     if (status == null) {
-      return AuthFailure(e.userMessage, problem: AuthProblem.offline);
+      return AuthFailure(e.userMessage,
+          problem: AuthProblem.offline,
+          unanswered: const {'TIMEOUT', 'UNREACHABLE'}.contains(e.clientKind));
     }
     if (status >= 500) {
-      return AuthFailure(e.userMessage, problem: AuthProblem.server);
+      return AuthFailure(e.userMessage,
+          problem: AuthProblem.server, unanswered: true);
     }
     return AuthFailure(e.userMessage);
   }

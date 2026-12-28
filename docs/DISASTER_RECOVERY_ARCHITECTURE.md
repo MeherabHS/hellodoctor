@@ -1,5 +1,7 @@
 # HelloDoctor disaster recovery architecture
 
+> **Not how the live server works.** It describes the planned Azure setup. For the server that runs today see [SERVER_RECOVERY.md](SERVER_RECOVERY.md).
+
 ## Decision
 
 The production design selects **Azure Database for PostgreSQL Flexible Server**

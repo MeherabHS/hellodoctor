@@ -201,6 +201,15 @@ For an update that went wrong on a running system. The previous image digests ar
    `SELECT version, description FROM _sqlx_migrations ORDER BY version DESC LIMIT 10;`
 3. **No new line, or every new line starts with "additive":** put the previous digests back into
    `compose.env`, run `$C up -d`, then V1 to V3 of section 8. Nothing entered since the update is lost.
+   **When going back past `additive admin levels`,** first switch every Content Admin off (Admin Team), because
+   the older version gives every Admin all rights. Switch them on again after the next update.
+   Past `additive name change requests`, a checked Doctor or Peer Navigator who saves a new name gets
+   an error; names that wait for an Admin go on waiting. Past `additive peer erasure`, an unfinished
+   deletion of a Peer Navigator waits, too. Both go on after the next update.
+   Past `additive peer request admin`, an Admin cannot cancel a support session, and a Patient deleted
+   meanwhile keeps their first name in old support requests: open their deletion again after the next update.
+   Past `additive missed visit files`, a doctor's lists go on leaving out the files of a missed visit after
+   20 days. Past `additive old technical rows`, old rows just stay.
 4. **Any other new line:** the previous version refuses to start, on purpose. Fix the new version and
    release again. Restore the dump from before the update only when that cannot wait: everything
    entered since then is lost.
@@ -212,5 +221,29 @@ refuses every database change it does not know.
 version can live with is named `<version>_additive_<what>.up.sql`. It adds tables, columns that are
 optional or have a default, indexes, wider rules, or functions under a new name. It does not remove or rename
 anything, narrow a rule, add a value the previous version cannot read, or change what a function the
-previous version calls does. What is no longer used goes in the next release, without that name. A
-unit test refuses the obvious mistakes; the rest is for the reviewer.
+previous version calls does. The one exception is a lock on something nobody may do anyway; what the
+previous version then refuses is written under step 3. What is no longer used goes in the next release, without that name. A
+unit test refuses the obvious mistakes; the rest is for the reviewer. A trigger may be replaced only by one
+that does the same for everything the previous version does.
+
+**Locks.** A change waits at most 5 seconds for a table another query is using. Then it stops, nothing of
+that migration is kept, and the backend starts again and tries once more by itself. If it keeps restarting,
+`$C logs backend` names the change that waits: release it at a quieter moment.
+On a table with many rows, add a rule as `NOT VALID` and check it with `VALIDATE CONSTRAINT` in the next
+migration, so nobody waits while the old rows are read.
+
+### The seconds while the server restarts
+
+The proxy can hold a request for a moment instead of answering 502. In the live
+`/etc/hellodoctor/Caddyfile.digitalocean` (not the repository's Caddyfile), inside the `reverse_proxy` of the API:
+
+```
+lb_try_duration 5s
+lb_try_interval 250ms
+```
+
+Keep a copy of the file and run `caddy validate` on the new one. Then restart the proxy container, which takes
+about a second: the file says `admin off`, so `caddy reload` does not work. Write into the existing file
+(`cat new > file`), because a replaced file is not seen inside the container until it is created again.
+
+If the server or its disk is lost, see [SERVER_RECOVERY.md](../SERVER_RECOVERY.md).

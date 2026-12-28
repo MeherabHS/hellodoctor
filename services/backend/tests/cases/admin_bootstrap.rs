@@ -96,6 +96,12 @@ async fn creates_the_first_admin_on_an_empty_database(pool: PgPool) {
         "bootstrap must not attribute creation to an authenticated actor"
     );
     assert_eq!(action, "ADMIN_BOOTSTRAP_INITIAL_ACCOUNT_CREATED");
+    let level: Option<String> = sqlx::query_scalar("SELECT admin_level FROM users WHERE id=$1")
+        .bind(outcome.user_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(level.as_deref(), Some("FOUNDING"));
     assert_eq!(resource_id, Some(outcome.user_id));
     assert_eq!(result, "SUCCESS");
 }

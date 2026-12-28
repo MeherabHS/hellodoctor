@@ -198,6 +198,7 @@ pub struct ClaimedTransactionalEmail {
     pub related_entity_type: String,
     pub related_entity_id: Uuid,
     pub delivery_attempts: i32,
+    pub created_at: DateTime<Utc>,
 }
 
 /// Claims up to `limit` due transactional rows — `CREATED`, `next_attempt_at`
@@ -227,7 +228,7 @@ pub async fn claim_due_transactional(
          ) \
          UPDATE email_outbox SET claimed_until = clock_timestamp() + make_interval(secs => $1) \
           WHERE id IN (SELECT id FROM due) \
-          RETURNING id, email_type, recipient_email, related_entity_type, related_entity_id, delivery_attempts",
+          RETURNING id, email_type, recipient_email, related_entity_type, related_entity_id, delivery_attempts, created_at",
     )
     .bind(lease_seconds)
     .bind(limit)
@@ -256,7 +257,7 @@ pub async fn claim_specific_transactional(
          ) \
          UPDATE email_outbox SET claimed_until = clock_timestamp() + make_interval(secs => $1) \
           WHERE id IN (SELECT id FROM due) \
-          RETURNING id, email_type, recipient_email, related_entity_type, related_entity_id, delivery_attempts",
+          RETURNING id, email_type, recipient_email, related_entity_type, related_entity_id, delivery_attempts, created_at",
     )
     .bind(lease_seconds)
     .bind(id)
@@ -297,6 +298,26 @@ pub async fn mark_transactional_retry<'e, E: PgExecutor<'e>>(
         "UPDATE email_outbox SET delivery_attempts=delivery_attempts+1, \
             last_delivery_error=$2, claimed_until=NULL, next_attempt_at=$3, updated_at=now() \
          WHERE id=$1",
+    )
+    .bind(id)
+    .bind(reason.chars().take(500).collect::<String>())
+    .bind(next_attempt_at)
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+/// Puts an email off without using up one of its attempts: it did not fail,
+/// the provider takes nothing today.
+pub async fn put_off_transactional<'e, E: PgExecutor<'e>>(
+    executor: E,
+    id: Uuid,
+    reason: &str,
+    next_attempt_at: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE email_outbox SET last_delivery_error=$2, claimed_until=NULL, \
+            next_attempt_at=$3, updated_at=now() WHERE id=$1",
     )
     .bind(id)
     .bind(reason.chars().take(500).collect::<String>())

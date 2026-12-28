@@ -12,7 +12,7 @@ fn png() -> Vec<u8> {
     out.into_inner()
 }
 
-fn complete(name: &str, county: &str, services: &[&str]) -> Value {
+pub(super) fn complete(name: &str, county: &str, services: &[&str]) -> Value {
     json!({
         "name": name,
         "description": "Youth-friendly HIV testing and counselling.",

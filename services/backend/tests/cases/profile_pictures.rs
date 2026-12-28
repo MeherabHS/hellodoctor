@@ -816,6 +816,21 @@ async fn test_appointment_counterpart_photo_is_scoped_to_its_doctor_and_patient(
         get(&app, &url, Some(&admin)).await.status(),
         StatusCode::NOT_FOUND
     );
+    // Once the booking is cancelled the doctor sees no photo any more; the
+    // patient still sees whom they had booked.
+    sqlx::query("UPDATE appointments SET status='CANCELLED' WHERE id=$1")
+        .bind(apt_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        get(&app, &url, Some(&doctor)).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        get(&app, &url, Some(&patient_token)).await.status(),
+        StatusCode::OK
+    );
     // An unknown appointment is a 404 too.
     let unknown = format!("/api/v1/appointments/{}/counterpart-photo", Uuid::new_v4());
     assert_eq!(

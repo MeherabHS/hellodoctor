@@ -11,6 +11,8 @@ use crate::error::{AppError, Refusal};
 use crate::ip_jail;
 use crate::rate_limit;
 use crate::repository::{doctor_repo, legal_repo, AppState, DbRole};
+use crate::services::email_templates::AlreadyTaken;
+use crate::services::unconfirmed_sign_up;
 use crate::services::AuthService;
 use axum::{
     extract::{ConnectInfo, OriginalUri, State},
@@ -463,20 +465,12 @@ pub async fn doctor_register(
     let license = payload.license_number.trim().to_string();
     let email = crate::domain::validation::normalize_email(&payload.email);
 
-    let duplicate_license = doctor_repo::find_by_license(&state.auth_db, &license)
+    let mut duplicate_phone = crate::repository::user_repo::find_by_phone(&state.auth_db, &phone)
         .await?
         .is_some();
-    let duplicate_phone = crate::repository::user_repo::find_by_phone(&state.auth_db, &phone)
+    let mut duplicate_email = crate::repository::user_repo::find_by_email(&state.auth_db, &email)
         .await?
         .is_some();
-    let duplicate_email = crate::repository::user_repo::find_by_email(&state.auth_db, &email)
-        .await?
-        .is_some();
-    if duplicate_license || duplicate_phone || duplicate_email {
-        return Err(AppError::Conflict(
-            "Registration details are already in use.".into(),
-        ));
-    }
 
     let active_count = crate::repository::user_repo::count_active(&state.auth_db).await?;
     if active_count as u32 >= state.config.max_active_users {
@@ -509,10 +503,44 @@ pub async fn doctor_register(
         ));
     }
 
+    if (duplicate_email || duplicate_phone)
+        && unconfirmed_sign_up::give_way(&state, &email, Some(&phone)).await?
+    {
+        duplicate_email = false;
+        duplicate_phone = false;
+    }
+    // A licence number is public (the KMPDC register), so this answer may say
+    // it. An email address or phone number may not: see below. Asked after an
+    // abandoned sign-up made room, for it may hold the same licence.
+    if doctor_repo::find_by_license(&state.auth_db, &license)
+        .await?
+        .is_some()
+    {
+        return Err(AppError::Conflict(
+            "Registration details are already in use.".into(),
+        ));
+    }
+
     let user_id = UserId::new();
     let doctor_id = DoctorProfileId::new();
     let now = Utc::now();
     let password_hash = crypto::hash_password_async(payload.password.clone()).await?;
+    // The same answer, after the same slow step, as for a new account: an
+    // outsider must not learn who has one. Only the email says it.
+    if duplicate_email || duplicate_phone {
+        let taken = if duplicate_email {
+            AlreadyTaken::Email
+        } else {
+            AlreadyTaken::Phone
+        };
+        crate::email_delivery::tell_sign_up_not_finished(
+            &state,
+            email,
+            taken,
+            crate::email_delivery::TransactionalEmailKind::DoctorApplicationReceived,
+        );
+        return Ok(doctor_registered(doctor_id));
+    }
     let user = User {
         id: user_id,
         phone_number: phone.clone(),
@@ -632,7 +660,11 @@ pub async fn doctor_register(
         });
     }
 
-    Ok((
+    Ok(doctor_registered(doctor_id))
+}
+
+fn doctor_registered(doctor_id: DoctorProfileId) -> impl IntoResponse {
+    (
         axum::http::StatusCode::CREATED,
         Json(ApiResponse {
             success: true,
@@ -645,7 +677,7 @@ pub async fn doctor_register(
                 "message": "Registration submitted for verification."
             }),
         }),
-    ))
+    )
 }
 
 /// Doctor and admin password-based logins are the targets of brute-force
@@ -873,6 +905,7 @@ pub async fn change_password(
     let session_id = ctx.session_id.ok_or_else(|| {
         AppError::internal("Authenticated request is missing a session id.".into())
     })?;
+    crate::repository::session_repo::delete_pending_sign_ins(&mut tx, ctx.user_id).await?;
     let revoked = crate::repository::session_repo::revoke_all_other_sessions_for_user(
         &mut *tx,
         ctx.user_id,

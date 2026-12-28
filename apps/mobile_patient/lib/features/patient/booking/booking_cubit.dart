@@ -335,25 +335,31 @@ class BookingCubit extends Cubit<BookingState> {
   Future<bool> submit({String? profileId}) async {
     if (!state.canProceed) return false;
     final slotId = state.selectedSlotId!;
+    final slot = state.slots.where((slot) => slot.id == slotId).firstOrNull;
     emit(state.copyWith(submitting: true, submitError: null, slotNote: null));
+    bool booked(BookingResultDto result) {
+      _unanswered = null;
+      _forgetHold();
+      if (!isClosed) emit(state.copyWith(submitting: false, result: result));
+      return true;
+    }
+
     try {
-      final result = await repo.book(
+      return booked(await repo.book(
         doctorId: doctorId,
         slotId: slotId,
         modality: modality,
         chiefComplaint: state.chiefComplaint,
         profileId: profileId,
-      );
-      _unanswered = null;
-      _forgetHold();
-      if (isClosed) return true;
-      emit(state.copyWith(submitting: false, result: result));
-      return true;
+      ));
     } catch (e) {
-      _unanswered = e is ApiException && e.outcomeUnknown
-          ? state.slots.where((slot) => slot.id == slotId).firstOrNull
-          : null;
-      final refused = e is ApiException && e.status == 409 && !e.outcomeUnknown;
+      final unknown = e is ApiException && e.outcomeUnknown;
+      final refused = e is ApiException && e.status == 409 && !unknown;
+      if (slot != null && (unknown || refused)) {
+        final own = await _ownBooking(slot, profileId);
+        if (own != null) return booked(own);
+      }
+      _unanswered = unknown ? slot : null;
       // Taken, or perhaps booked: either way no longer a time that is kept.
       if (refused || _unanswered != null) _forgetHold();
       if (isClosed) return false;
@@ -369,6 +375,27 @@ class BookingCubit extends Cubit<BookingState> {
       if (refused) unawaited(loadSlots(quiet: true));
       return false;
     }
+  }
+
+  /// This patient's own booking of [slot], if there is one: made although its
+  /// answer never came, or by an earlier try with other words.
+  Future<BookingResultDto?> _ownBooking(
+      DoctorSlotDto slot, String? profileId) async {
+    try {
+      final upcoming = await repo
+          .myAppointments('upcoming', profileId: profileId)
+          .timeout(const Duration(seconds: 10));
+      for (final a in upcoming) {
+        if (a.doctorId == doctorId &&
+            a.startTime.isAtSameMomentAs(slot.startTime)) {
+          return BookingResultDto(
+              appointmentId: a.id,
+              appointmentNumber: a.appointmentNumber,
+              status: a.status);
+        }
+      }
+    } catch (_) {/* Not known: the message about the booking stays. */}
+    return null;
   }
 
   Future<bool> uploadIntake(List<Map<String, String>> files) async {

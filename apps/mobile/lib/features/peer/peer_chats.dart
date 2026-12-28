@@ -4,15 +4,18 @@ import '../../core/theme/care_colors.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/media/camera_return.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/chat_live.dart';
 import '../../core/network/keep_fresh.dart';
+import '../../core/network/retry_key.dart';
+import '../../core/network/screen_refresh.dart';
 import '../../core/widgets/motion.dart';
 import '../../core/widgets/person_photo.dart';
 import '../../core/widgets/unread_badge.dart';
@@ -354,29 +357,42 @@ class _PeerChatPageState extends State<PeerChatPage> {
   /// the only one that slides in.
   String? _arrived;
   bool _sending = false;
-  Timer? _poll;
+  late final ScreenRefresh _refresh;
   late final LiveChatHook _live;
+
+  /// The last look for new messages got no answer: the next ones wait longer.
+  bool _pollFailed = false;
+
+  /// The same photo picked again after a lost answer is the same message.
+  final _photoSend = RetryKey();
 
   @override
   void initState() {
     super.initState();
     _openSaved();
     _load();
-    // Every 10 s, or every 30 s while live nudges arrive (a nudge for this
-    // chat fetches it at once).
-    _poll = Timer.periodic(const Duration(seconds: 10), (timer) {
-      if (_live.live && timer.tick % 3 != 0) return;
-      _load(quiet: true);
-    });
     _live = LiveChatHook(
         wants: (nudge) => nudge.concerns(widget.chatId),
         onNudge: () => _load(quiet: true));
+    // Every 10 s, or every 30 s while live nudges arrive (a nudge for this
+    // chat fetches it at once), and less often while the server is away.
+    _refresh = ScreenRefresh(() => _load(quiet: true),
+        interval: const Duration(seconds: 10),
+        intervalFor: () => _live.pollEvery(const Duration(seconds: 10)),
+        hasError: () => _pollFailed);
+    unawaited(_collectPhoto());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _refresh.attach(context);
   }
 
   @override
   void dispose() {
     _live.dispose();
-    _poll?.cancel();
+    _refresh.dispose();
     _text.dispose();
     super.dispose();
   }
@@ -405,6 +421,7 @@ class _PeerChatPageState extends State<PeerChatPage> {
     try {
       final added = _added;
       final messages = await widget.repo.messages(widget.chatId);
+      _pollFailed = false;
       _me ??= peerUserIdFromToken(await widget.repo.api.read('access_token'));
       if (!mounted || added != _added) return;
       final shown = _messages;
@@ -425,6 +442,7 @@ class _PeerChatPageState extends State<PeerChatPage> {
         } catch (_) {}
       }
     } catch (e) {
+      _pollFailed = true;
       if (mounted && !quiet) setState(() => _error = peerErrorText(e));
     }
   }
@@ -441,8 +459,10 @@ class _PeerChatPageState extends State<PeerChatPage> {
     setState(() => _sending = true);
     try {
       final message = await widget.repo.send(widget.chatId, content);
-      _text.clear();
-      if (mounted) _add(message);
+      if (!mounted) return;
+      // What was typed while it was on its way stays.
+      if (_text.text.trim() == content) _text.clear();
+      _add(message);
     } catch (e) {
       if (mounted) peerToast(context, peerErrorText(e));
     } finally {
@@ -453,18 +473,30 @@ class _PeerChatPageState extends State<PeerChatPage> {
   /// The picked photo, after the person has checked it and turned it upright
   /// if needed (product owner, 2026-12-23).
   Future<(Uint8List, String)?> _pick(ImageSource source) async {
-    final picked = await _read(source);
-    if (picked == null || !mounted) return null;
+    final file = await _camera.pick(_photoPlace, source);
+    return file == null ? null : _checked(file);
+  }
+
+  CameraReturn get _camera => CameraReturn(widget.repo.api);
+  String get _photoPlace => 'peer-chat:${widget.chatId}';
+
+  /// Taken for this chat when Android closed the app behind the camera.
+  Future<void> _collectPhoto() async {
+    final photos = await _camera.collect(_photoPlace);
+    if (photos.isEmpty || !mounted) return;
+    await _sendPhoto(() => _checked(photos.first));
+  }
+
+  Future<(Uint8List, String)?> _checked(XFile file) async {
+    final picked = await _read(file);
+    if (!mounted) return null;
     final photo = await reviewPhoto(context, picked.$1, picked.$2);
     return photo == null ? null : (photo.bytes, photo.mimeType);
   }
 
-  /// Camera or gallery; the picker's own copy is deleted once read so the
-  /// photo is not left in a generic disk cache.
-  Future<(Uint8List, String)?> _read(ImageSource source) async {
-    final file = await ImagePicker().pickImage(
-        source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
-    if (file == null) return null;
+  /// The picker's own copy is deleted once read so the photo is not left in a
+  /// generic disk cache.
+  Future<(Uint8List, String)> _read(XFile file) async {
     final name = file.name.toLowerCase();
     final png = name.endsWith('.png');
     try {
@@ -565,18 +597,18 @@ class _PeerChatPageState extends State<PeerChatPage> {
     if (choice == 'refer') return _refer();
     final source =
         choice == 'camera' ? ImageSource.camera : ImageSource.gallery;
+    await _sendPhoto(() => (widget.pickImage ?? _pick)(source));
+  }
+
+  Future<void> _sendPhoto(Future<(Uint8List, String)?> Function() take) async {
     setState(() => _sending = true);
     try {
-      final picked = await (widget.pickImage ?? _pick)(source);
+      final picked = await take();
       if (picked == null) return;
-      final key = List.generate(
-          16,
-          (_) => Random.secure()
-              .nextInt(256)
-              .toRadixString(16)
-              .padLeft(2, '0')).join();
+      final key = _photoSend.of('${sha256.convert(picked.$1)}');
       final message =
           await widget.repo.sendImage(widget.chatId, picked.$1, picked.$2, key);
+      _photoSend.answered();
       if (mounted) _add(message);
     } catch (e) {
       if (mounted) peerToast(context, peerErrorText(e));

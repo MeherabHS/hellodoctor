@@ -3,12 +3,12 @@
 import 'package:dio/dio.dart' show CancelToken;
 import 'dart:convert';
 import 'dart:typed_data';
-import 'dart:math';
 import '../../../core/cache/saved_content.dart';
 import '../../../core/cache/saved_photos.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/client_error_reporter.dart';
 import '../../../core/network/connectivity_service.dart';
+import '../../../core/network/retry_key.dart';
 import '../../../core/notifications/unread_chats.dart';
 import 'chat_models.dart';
 import '../home/home_models.dart';
@@ -24,7 +24,7 @@ class ChatRepository {
   ChatRepository(this.api, {this.connectivity});
   final ApiClient api;
   final ConnectivityService? connectivity;
-  final _pendingMessages = <String, ({String content, String key})>{};
+  final _sends = <String, RetryKey>{};
 
   /// Per conversation: the time up to which the other party has read it, from
   /// the `X-Chat-Read-Up-To` header of every messages fetch (no extra request).
@@ -284,19 +284,10 @@ class ChatRepository {
       String conversationId, String content) async {
     try {
       requireOnline();
-      if (_pendingMessages[conversationId]?.content != content) {
-        final key = List.generate(
-            16,
-            (_) => Random.secure()
-                .nextInt(256)
-                .toRadixString(16)
-                .padLeft(2, '0')).join();
-        _pendingMessages[conversationId] = (content: content, key: key);
-      }
+      final send = _sends[conversationId] ??= RetryKey();
       final raw = _data(await api.post('/chat/$conversationId/messages',
-          idempotencyKey: _pendingMessages[conversationId]!.key,
-          data: {'content': content}));
-      _pendingMessages.remove(conversationId);
+          idempotencyKey: send.of(content), data: {'content': content}));
+      send.answered();
       _keepNew(conversationId, [raw]);
       return ChatMessageDto.fromJson(Map<String, dynamic>.from(raw as Map));
     } catch (error, stack) {

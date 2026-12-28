@@ -188,6 +188,7 @@ async fn test_free_booking_can_join_agora_and_complete(pool: PgPool) {
         .unwrap()
         .starts_with("rtc_"));
 
+    start_consultation(&pool, apt_id).await;
     let res_comp = post(
         &app,
         &format!("/api/v1/consultations/{apt_id}/complete"),

@@ -61,6 +61,33 @@ impl UserRole {
     }
 }
 
+/// What an Admin may do (migrations/20261228000001). A Founding Admin has
+/// every Admin right; a Content Admin sees the number cards and manages the
+/// content. Anything unclear counts as Content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AdminLevel {
+    Founding,
+    #[default]
+    Content,
+}
+
+impl AdminLevel {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AdminLevel::Founding => "FOUNDING",
+            AdminLevel::Content => "CONTENT",
+        }
+    }
+
+    pub fn parse(stored: Option<&str>) -> Self {
+        match stored {
+            Some("FOUNDING") => AdminLevel::Founding,
+            _ => AdminLevel::Content,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct User {
     pub id: UserId,
@@ -441,8 +468,12 @@ pub struct Prescription {
     pub doctor_id: DoctorProfileId,
     pub patient_id: PatientProfileId,
     pub rx_number: String,
+    // Where the image is kept is nobody's business outside the server.
+    #[serde(skip_serializing, default)]
     pub integrity_verification_hash: Option<String>,
+    #[serde(skip_serializing, default)]
     pub rx_image_object_bucket: Option<String>,
+    #[serde(skip_serializing, default)]
     pub rx_image_object_key: Option<String>,
     pub doctor_notes: Option<String>,
     pub is_no_rx_required: bool,

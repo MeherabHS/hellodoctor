@@ -24,7 +24,12 @@ export function birthDateText(dob:string|null|undefined,now=Date.now()):string{
  * an answer is never shown for somebody else.
  */
 export function useBirthDate(id:string,load:(id:string)=>Promise<{date_of_birth?:string|null}>):string|null|undefined{
-  const [answer,setAnswer]=useState<{id:string;dob:string|null}|null>(null);
-  useEffect(()=>{let active=true;load(id).then(r=>{if(active)setAnswer({id,dob:r.date_of_birth??null});}).catch(()=>{/* stays unknown; the page still works */});return()=>{active=false;};},[id,load]);
-  return answer?.id===id?answer.dob:undefined;
+  return birthDateIn(usePersonRecord(id,load));
+}
+export const birthDateIn=(record:{date_of_birth?:string|null}|undefined)=>record&&(record.date_of_birth??null);
+/** The whole answer of that request, for a page that shows more of it. */
+export function usePersonRecord<T>(id:string,load:(id:string)=>Promise<T>):T|undefined{
+  const [answer,setAnswer]=useState<{id:string;record:T}|null>(null);
+  useEffect(()=>{let active=true;load(id).then(record=>{if(active)setAnswer({id,record});}).catch(()=>{/* stays unknown; the page still works */});return()=>{active=false;};},[id,load]);
+  return answer?.id===id?answer.record:undefined;
 }

@@ -2,7 +2,7 @@
 
 use crate::auth_context::AuthContext;
 use crate::crypto;
-use crate::domain::models::UserRole;
+use crate::domain::models::{AdminLevel, UserRole};
 use crate::error::AppError;
 use crate::repository::AppState;
 use axum::{
@@ -43,21 +43,19 @@ pub async fn auth_middleware(
                 crate::admission::Cost::Expensive => 60,
                 _ => 120,
             };
-            if let Err(error) = crate::rate_limit::check_and_increment(
-                &state.redis,
-                &format!("ratelimit:authenticated:{}:{}", ctx.user_id, cost.label()),
-                limit,
-                60,
-            )
-            .await
+            let key = format!("ratelimit:authenticated:{}:{}", ctx.user_id, cost.label());
+            let without_redis =
+                crate::admission::WithoutRedis::signed_in(&proof_method, proof_uri.path());
+            if let Err(error) = state
+                .admission
+                .check_budget(&state.redis, &key, limit, 60, &without_redis)
+                .await
             {
                 let status = if matches!(error, AppError::RateLimitExceeded(_)) {
                     axum::http::StatusCode::TOO_MANY_REQUESTS
                 } else {
-                    // The store behind this budget is down, not busy: report
-                    // the outage (throttled) instead of leaving only a
-                    // load-shedding row. The response is unchanged.
-                    state.admission.report_limiter_outage();
+                    // The store behind this budget is down, not busy; the
+                    // check has reported the outage.
                     axum::http::StatusCode::SERVICE_UNAVAILABLE
                 };
                 return crate::admission::reject(status, cost, "account_budget");
@@ -153,8 +151,8 @@ async fn check_active_session(
     }
     // No positive cache: logout/reuse revocation is authoritative at the next
     // authentication check. Rotation preserves the family and its active leaf.
-    let active: Option<(Uuid, String, Option<String>)> = sqlx::query_as(
-        "SELECT s.id,u.role::text,k.key_thumbprint FROM auth_sessions s JOIN users u ON u.id=s.user_id \
+    let active: Option<(Uuid, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT s.id,u.role::text,k.key_thumbprint,u.admin_level FROM auth_sessions s JOIN users u ON u.id=s.user_id \
          LEFT JOIN auth_session_device_keys k ON k.token_family_id=s.token_family_id \
          WHERE s.token_family_id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL \
          AND s.rotated_at IS NULL AND s.expires_at>NOW() AND u.is_active \
@@ -167,7 +165,7 @@ async fn check_active_session(
     .map_err(|error| {
         AppError::service_unavailable(format!("Session validation unavailable: {error}"))
     })?;
-    let (session, actual_role, device_key) = active.ok_or_else(|| {
+    let (session, actual_role, device_key, admin_level) = active.ok_or_else(|| {
         AppError::Unauthorized("This session is no longer available. Please sign in again.".into())
     })?;
     if let Some(thumbprint) = device_key {
@@ -209,6 +207,11 @@ async fn check_active_session(
         return Err(AppError::Unauthorized(
             "This session is no longer available. Please sign in again.".into(),
         ));
+    }
+    if ctx.role == UserRole::Admin
+        && AdminLevel::parse(admin_level.as_deref()) != AdminLevel::Founding
+    {
+        ctx.permissions.clear();
     }
     ctx.request_id = Some(crate::api::middleware::request_context::request_id());
     Ok(ctx)

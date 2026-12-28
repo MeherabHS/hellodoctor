@@ -18,7 +18,9 @@ import {Card,Notice,StatTile,Tabs} from '../ui/afya';
  * counts only (fn_admin_programme_kpis), so nothing here can identify a
  * patient. History: the last 7/30/90 days, all time from the first record,
  * any date range, and one row per month; every figure downloads as Excel,
- * CSV or JSON.
+ * CSV or JSON. `cardsOnly` is a Content Admin's view (product owner,
+ * 2026-12-28): the number cards, without names, months or downloads, which the
+ * server keeps from them as well.
  */
 type Period='7'|'30'|'90'|'all'|'custom';
 
@@ -30,7 +32,7 @@ export const kenyaToday=(now=new Date())=>kenyaDay(now);
 
 const heading:React.CSSProperties={margin:'22px 0 10px',fontSize:13,textTransform:'uppercase',letterSpacing:'.04em'};
 
-export function ProgrammeDashboard(){
+export function ProgrammeDashboard({cardsOnly=false}:{cardsOnly?:boolean}){
   const today=kenyaToday();
   const [period,setPeriod]=useState<Period>('30');
   const [range,setRange]=useState({from:'',to:today});
@@ -58,10 +60,11 @@ export function ProgrammeDashboard(){
   },[queryKey]);
 
   useEffect(()=>{
+    if(cardsOnly)return;
     let live=true;
     getProgrammeHistory().then(h=>{if(live)setHistory(h);}).catch(()=>{if(live)setHistory(null);});
     return()=>{live=false;};
-  },[]);
+  },[cardsOnly]);
 
   const periodLabel=useMemo(()=>period==='all'?tr('programme.allTime')
     :period==='custom'?(applied?tr('programme.rangeLabel',{from:applied.from,to:applied.to}):tr('programme.custom'))
@@ -83,7 +86,7 @@ export function ProgrammeDashboard(){
   return <Card title={tr('programme.title')} subtitle={tr('programme.subtitle')}
     actions={<Tabs label={tr('programme.period')} value={period} onChange={setPeriod} items={[
       {id:'7',label:tr('programme.days7')},{id:'30',label:tr('programme.days30')},{id:'90',label:tr('programme.days90')},
-      {id:'all',label:tr('programme.allTime')},{id:'custom',label:tr('programme.custom')}]}/>}>
+      {id:'all',label:tr('programme.allTime')},...(cardsOnly?[]:[{id:'custom' as const,label:tr('programme.custom')}])]}/>}>
     {period==='custom'&&<form className="afya-programme-range" style={{display:'flex',flexWrap:'wrap',gap:12,alignItems:'flex-end',marginBottom:16}}
       onSubmit={e=>{e.preventDefault();if(rangeValid)setApplied({...range});}}>
       <label className="afya-stat-note" style={{display:'grid',gap:4}}>{tr('programme.from')}
@@ -94,7 +97,7 @@ export function ProgrammeDashboard(){
       {!applied&&<span className="afya-stat-note">{tr('programme.pickRange')}</span>}
     </form>}
     {error&&<div style={{marginBottom:16}}><Notice title={tr('programme.loadFailed')}>{error}</Notice></div>}
-    {data&&<div style={{display:'flex',flexWrap:'wrap',gap:10,alignItems:'center',justifyContent:'space-between',marginBottom:6}}>
+    {data&&!cardsOnly&&<div style={{display:'flex',flexWrap:'wrap',gap:10,alignItems:'center',justifyContent:'space-between',marginBottom:6}}>
       <span className="afya-stat-note">{period==='all'&&data.period.first_activity
         ?tr('programme.sinceFirst',{date:kenyaDay(data.period.first_activity)})
         :tr('programme.showing',{label:periodLabel})}</span>
@@ -113,7 +116,7 @@ export function ProgrammeDashboard(){
       <StatTile icon={CalendarX} tone="red" value={p?.missed??'—'} label={tr('programme.missed')} note={tr('programme.missedNote')}/>
       <StatTile icon={Repeat} tone="purple" value={pct(p?.retention_percent)} label={tr('programme.retention')} note={p?retentionNote(p.retention_returned,p.retention_cohort):undefined}/>
     </div>
-    <h3 className="afya-stat-label" style={{...heading,margin:'22px 0 6px'}}>{tr('programme.byPeerTitle')}</h3>
+    {!cardsOnly&&<><h3 className="afya-stat-label" style={{...heading,margin:'22px 0 6px'}}>{tr('programme.byPeerTitle')}</h3>
     <p className="afya-stat-note" style={{margin:'0 0 10px'}}>{tr('programme.byPeerSubtitle')}</p>
     {p&&!p.referrals_by_peer.length?<p className="afya-stat-note" style={{margin:'0 0 6px'}}>{tr('programme.byPeerEmpty')}</p>:
     <div className="afya-table-wrap"><table className="admin-table" aria-label={tr('programme.byPeerTitle')}>
@@ -125,7 +128,7 @@ export function ProgrammeDashboard(){
         <td style={{textAlign:'right'}}>{r.held}</td>
         <td style={{textAlign:'right'}}>{pct(r.held_percent)}</td>
       </tr>)}</tbody>
-    </table></div>}
+    </table></div>}</>}
     <h3 className="afya-stat-label" style={heading}>{tr('programme.doctorHeading')}</h3>
     <div className="afya-stat-grid">
       <StatTile icon={Stethoscope} tone="green" value={d?.booked??'—'} label={tr('programme.doctorBooked')} note={d?tr('programme.doctorBookedNote',{cancelled:d.cancelled}):undefined}/>
@@ -134,7 +137,7 @@ export function ProgrammeDashboard(){
       <StatTile icon={CalendarX} tone="red" value={d?.missed??'—'} label={tr('programme.missed')} note={tr('programme.missedNote')}/>
       <StatTile icon={Repeat} tone="purple" value={pct(d?.retention_percent)} label={tr('programme.retention')} note={d?retentionNote(d.retention_returned,d.retention_cohort):undefined}/>
     </div>
-    <h3 className="afya-stat-label" style={{...heading,margin:'22px 0 6px'}}>{tr('programme.historyTitle')}</h3>
+    {!cardsOnly&&<><h3 className="afya-stat-label" style={{...heading,margin:'22px 0 6px'}}>{tr('programme.historyTitle')}</h3>
     <p className="afya-stat-note" style={{margin:'0 0 10px'}}>{history?.first_activity
       ?tr('programme.historySubtitle',{date:kenyaDay(history.first_activity)})
       :tr('programme.historyEmpty')}</p>
@@ -160,6 +163,6 @@ export function ProgrammeDashboard(){
         <td style={{textAlign:'right'}}>{m.doctor.missed}</td>
       </tr>)}</tbody>
     </table></div>}
-    <p className="afya-stat-note" style={{marginTop:14}}>{tr('programme.anonymised')}</p>
+    <p className="afya-stat-note" style={{marginTop:14}}>{tr('programme.anonymised')}</p></>}
   </Card>;
 }

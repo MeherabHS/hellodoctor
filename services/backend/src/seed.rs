@@ -58,6 +58,17 @@ pub async fn seed_dev_data(pool: &PgPool) -> Result<(), sqlx::Error> {
             deleted_at: None,
         };
         user_repo::insert_user(pool, &admin_user).await?;
+        // The upgrade test also fills the schema production runs, which may
+        // not have the column yet.
+        let has_level: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM information_schema.columns \
+              WHERE table_name='users' AND column_name='admin_level')",
+        )
+        .fetch_one(pool)
+        .await?;
+        if has_level {
+            user_repo::set_admin_level(pool, admin_user.id, AdminLevel::Founding).await?;
+        }
     }
 
     // ---- Demo patient (the fixed id every patient-facing handler currently assumes) ----

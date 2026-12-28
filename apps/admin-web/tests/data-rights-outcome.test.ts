@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {dataRightsNotice} from '../src/lib/dataRightsOutcome.ts';
 
-for (const subject of ['Patient','Doctor'] as const) {
+for (const subject of ['Patient','Doctor','Peer'] as const) {
+  const shown=subject==='Peer'?'Peer Navigator':subject;
   test(`${subject}: an accepted pending erasure never claims completed anonymization`,()=>{
     const notice=dataRightsNotice({outcome:'PENDING',job_id:'synthetic-erasure-job'},subject);
     assert.match(notice.title,/pending/i);
@@ -12,13 +13,13 @@ for (const subject of ['Patient','Doctor'] as const) {
   });
   test(`${subject}: confirmed hard deletion is distinguished from retained-history anonymization`,()=>{
     const notice=dataRightsNotice({outcome:'HARD_DELETED'},subject);
-    assert.equal(notice.title,`${subject} Data Erased`);
+    assert.equal(notice.title,`${shown} Data Erased`);
     assert.match(notice.message,/permanently deleted/);
     assert.equal(notice.level,'success');
   });
   test(`${subject}: confirmed anonymization explains retained records`,()=>{
     const notice=dataRightsNotice({outcome:'ANONYMIZED'},subject);
-    assert.equal(notice.title,`${subject} Data Anonymized`);
+    assert.equal(notice.title,`${shown} Data Anonymized`);
     assert.match(notice.message,/record stays on file/);
     assert.doesNotMatch(notice.message,/permanently deleted/);
   });

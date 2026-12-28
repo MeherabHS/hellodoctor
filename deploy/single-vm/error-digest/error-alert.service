@@ -1,0 +1,21 @@
+[Unit]
+Description=HelloDoctor: report new serious errors on Telegram
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# The same database settings as the nightly report, and in the second file
+# TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID of the backup messages.
+EnvironmentFile=/etc/hellodoctor/error-digest.env
+EnvironmentFile=/etc/hellodoctor/error-alert.env
+ExecStart=/usr/bin/python3 /opt/hellodoctor/error-digest/error_alert.py
+User=hellodoctor-digest
+Group=docker
+StateDirectory=hellodoctor-error-alert
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=64M
+TimeoutStartSec=90

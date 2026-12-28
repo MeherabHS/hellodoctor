@@ -1,0 +1,9 @@
+[Unit]
+Description=Look every minute for a part of HelloDoctor that no longer answers
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target

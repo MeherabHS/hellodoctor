@@ -344,7 +344,9 @@ pub async fn schedule(
     finish_mutation(tx, &ctx, id, changed, "CAMPAIGN_SCHEDULE").await
 }
 
-/// Pauses a scheduled-but-not-yet-due, or actively sending, campaign. Does
+/// Pauses a scheduled-but-not-yet-due, or actively sending, campaign. While
+/// it is sending every batch raises `version`, so the number the Admin sees is
+/// always a little old: stopping (here and in `cancel`) accepts that. Does
 /// not touch `fanout_cursor` — resuming continues fan-out exactly where it
 /// left off, never restarting or skipping.
 pub async fn pause(
@@ -357,7 +359,8 @@ pub async fn pause(
     let mut tx = state.begin_authed(&ctx).await?;
     let changed = sqlx::query(
         "UPDATE campaigns SET status='PAUSED',version=version+1,paused_at=NOW(),updated_at=NOW() \
-         WHERE id=$1 AND version=$2 AND status IN ('SCHEDULED','SENDING')",
+         WHERE id=$1 AND (version=$2 OR (status='SENDING' AND version>$2)) \
+           AND status IN ('SCHEDULED','SENDING')",
     )
     .bind(id)
     .bind(payload.version)
@@ -423,7 +426,8 @@ pub async fn cancel(
     let changed = sqlx::query(
         "UPDATE campaigns SET status='CANCELLED',version=version+1,cancelled_at=NOW(),updated_at=NOW(), \
          approved_content_version=NULL,approved_by=NULL,approved_at=NULL \
-         WHERE id=$1 AND version=$2 AND status IN ('DRAFT','PENDING_REVIEW','APPROVED','SCHEDULED','SENDING','PAUSED')",
+         WHERE id=$1 AND (version=$2 OR (status='SENDING' AND version>$2)) \
+           AND status IN ('DRAFT','PENDING_REVIEW','APPROVED','SCHEDULED','SENDING','PAUSED')",
     )
     .bind(id)
     .bind(payload.version)

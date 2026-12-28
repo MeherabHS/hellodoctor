@@ -2,13 +2,13 @@
 
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { errorText, request } from '../lib/client';
+import { ApiError, errorText, request } from '../lib/client';
 import { keepSessionKey, newSessionKey } from '../lib/session-key';
 import { State } from './Common';
 import { Icon, type IconName } from './Icons';
 import { BotChallenge } from './BotChallenge';
 import { filterDoctorApplicableDocuments } from '../lib/legalConsent';
-import { EARLIEST_DATE_OF_BIRTH, KENYA_COUNTIES, REGISTRATION_FIELDS, STRONG_PASSWORD, dateOfBirthProblem, documentLabel, latestDateOfBirth, legalWebPagesFor, readableList, registrationBody, registrationProblem } from '../lib/doctorRegistration';
+import { EARLIEST_DATE_OF_BIRTH, KENYA_COUNTIES, REGISTRATION_FIELDS, STRONG_PASSWORD, dateOfBirthProblem, documentLabel, latestDateOfBirth, legalWebPagesFor, readableList, registrationBody, registrationFailure, registrationProblem } from '../lib/doctorRegistration';
 
 /** Doctor sign-up fields, all required, in the Care app's order
  *  (src/lib/doctorRegistration.ts). */
@@ -81,7 +81,10 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
         const data = await request<{ development_otp: string | null }>('/api/auth/login', { method: 'POST', body: JSON.stringify(values) });
         setDevelopmentCode(data.development_otp); setMode('mfa');
       }
-    } catch (e) { setError(errorText(e)); }
+    } catch (e) {
+      const said = mode === 'register' && e instanceof ApiError ? registrationFailure(e.status, e.code, navigator.onLine) : null;
+      setError(said ?? errorText(e));
+    }
     finally { setBusy(false); setChallengeToken(null); setChallengeReset(value => value + 1); }
   }
   function change(next: 'signin' | 'register') { if (!busy) { setChallengeToken(null); setMode(next); setError(''); setDevelopmentCode(null); setAgreed(false); } }

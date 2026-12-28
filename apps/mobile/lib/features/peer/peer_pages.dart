@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import '../../core/time/server_clock.dart';
 import '../../core/widgets/care_splash.dart';
 import '../../core/widgets/hold_to_confirm.dart';
 import '../../core/theme/care_colors.dart';
@@ -296,9 +297,7 @@ class _PeerShellState extends State<PeerShell> {
         }
       } catch (_) {/* best effort; the Home banner remains */}
       // Each step on its own: one failing must not stop the others.
-      try {
-        await registerBackgroundSync();
-      } catch (_) {}
+      unawaited(cancelBackgroundSync());
       if (!mounted) return;
       try {
         _push = PushNotificationService(
@@ -640,7 +639,7 @@ class _PeerHomeTabState extends State<PeerHomeTab> {
                       }),
                   builder: (data) {
                     final (requests, chats) = data;
-                    final now = DateTime.now();
+                    final now = ServerClock.now();
                     final pending = requests.where((r) => r.isPending);
                     final today = requests.where((r) =>
                         r.status == 'ACCEPTED' && peerSameDay(r.start, now));
