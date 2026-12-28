@@ -318,6 +318,7 @@ impl PasswordResetService {
         // invalidation, and session revocation all happen under the same
         // `tx`, committed or rolled back together.
         password_reset_repo::invalidate_all_for_user(&mut *tx, user.id).await?;
+        session_repo::delete_pending_sign_ins(&mut tx, user.id).await?;
         let revoked = session_repo::revoke_all_sessions_for_user(&mut *tx, user.id).await?;
         // Every phone is signed out now, so none may keep showing this
         // account's messages. Row security needs the account named first.
@@ -326,6 +327,19 @@ impl PasswordResetService {
             .execute(&mut *tx)
             .await?;
         notification_repo::device_tokens::disable_all_but(&mut *tx, user.id, None).await?;
+        crate::services::AuditService::log_in_tx(
+            &mut *tx,
+            crate::services::AuditLogEntry::new(
+                Some(user.id),
+                user.role,
+                "PASSWORD_RESET",
+                "USER",
+                Some(user.id.into_inner()),
+                "SUCCESS",
+            )
+            .with_after(serde_json::json!({ "sessions_revoked": revoked })),
+        )
+        .await?;
         tx.commit().await?;
 
         tracing::info!(

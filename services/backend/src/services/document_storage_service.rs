@@ -80,6 +80,24 @@ impl DocumentStorageService {
         let _ = Self::delete_strict(state, key).await;
     }
 
+    /// Deletes files just stored for a change that then failed. When the
+    /// answer to the COMMIT was lost the change may have been kept, so the
+    /// files stay: a record without its file is a lost document, a file
+    /// without a record is unused space that nobody can open.
+    pub async fn discard_after_failure<'a>(
+        state: &AppState,
+        keys: impl IntoIterator<Item = &'a str>,
+        error: &AppError,
+    ) {
+        if error.outcome_unknown() {
+            tracing::warn!("a stored file was kept: the outcome of its change is unknown");
+            return;
+        }
+        for key in keys {
+            Self::delete(state, key).await;
+        }
+    }
+
     /// Deletes one private object and reports failures so durable cleanup jobs
     /// can retry. Missing objects are already in the desired state and count
     /// as success; callers never receive a key that was not persisted for the

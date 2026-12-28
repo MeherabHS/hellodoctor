@@ -166,16 +166,17 @@ pub async fn acknowledge<'e, E: PgExecutor<'e>>(
     executor: E,
     id: Uuid,
     admin_id: crate::domain::ids::UserId,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query(
         "UPDATE system_error_logs SET status = 'ACKNOWLEDGED', acknowledged_by = $2, acknowledged_at = now() \
          WHERE id = $1 AND status = 'OPEN'",
     )
     .bind(id)
     .bind(admin_id)
     .execute(executor)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected()
+        == 1)
 }
 
 /// The accounts behind `user_ids`, named the way the Admin console already
@@ -210,17 +211,18 @@ pub async fn resolve<'e, E: PgExecutor<'e>>(
     id: Uuid,
     admin_id: crate::domain::ids::UserId,
     note: Option<&str>,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query(
         "UPDATE system_error_logs SET status = 'RESOLVED', resolved_by = $2, resolved_at = now(), resolution_note = $3 \
-         WHERE id = $1",
+         WHERE id = $1 AND status <> 'RESOLVED'",
     )
     .bind(id)
     .bind(admin_id)
     .bind(note)
     .execute(executor)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected()
+        == 1)
 }
 
 pub async fn count_open_critical<'e, E: PgExecutor<'e>>(executor: E) -> Result<i64, sqlx::Error> {

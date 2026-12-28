@@ -42,8 +42,8 @@ pub fn mark_audited() {
 }
 
 /// GET routes that are lists or polling even though they are Admin-only.
-/// The patient's peer sessions load with their record, whose opening is
-/// already recorded through `POST /admin/audit/views`.
+/// The patient's peer sessions load with their record: their handler writes
+/// a row itself unless the opening of that record was just recorded.
 const UNAUDITED_READS: &[&str] = &[
     "/admin/notifications",
     "/admin/activity",

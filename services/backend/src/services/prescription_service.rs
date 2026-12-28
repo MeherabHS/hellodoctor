@@ -506,10 +506,10 @@ impl PrescriptionService {
         }
 
         if let Err(error) = tx.commit().await {
-            for document in &uploaded {
-                DocumentStorageService::delete(state, &document.object_key).await;
-            }
-            return Err(error.into());
+            let error = AppError::from(error);
+            let keys = uploaded.iter().map(|d| d.object_key.as_str());
+            DocumentStorageService::discard_after_failure(state, keys, &error).await;
+            return Err(error);
         }
         Ok(uploaded)
     }
@@ -680,7 +680,7 @@ impl PrescriptionService {
         let rx_number = format!(
             "RX-{}-{}",
             Utc::now().format("%Y%m%d"),
-            rx_id.to_string()[0..4].to_uppercase()
+            rx_id.to_string()[0..8].to_uppercase()
         );
         let extension = match mime.as_str() {
             "application/pdf" => "pdf",
@@ -739,8 +739,9 @@ impl PrescriptionService {
             }
         }
         if let Err(error) = tx.commit().await {
-            DocumentStorageService::delete(state, key).await;
-            return Err(error.into());
+            let error = AppError::from(error);
+            DocumentStorageService::discard_after_failure(state, [key], &error).await;
+            return Err(error);
         }
         Ok(prescription)
     }
@@ -807,7 +808,7 @@ impl PrescriptionService {
         let rx_number = format!(
             "NO-RX-{}-{}",
             Utc::now().format("%Y%m%d"),
-            rx_id.to_string()[0..4].to_uppercase()
+            rx_id.to_string()[0..8].to_uppercase()
         );
 
         let prescription = Prescription {

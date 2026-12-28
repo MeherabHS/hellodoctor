@@ -201,26 +201,30 @@ pub async fn admin_list<'e, E: PgExecutor<'e>>(
     .await
 }
 
-/// Admin decision. Returns the previous status, or `None` if no such peer.
+/// Admin decision about a Peer Navigator whose status is still `from`.
+/// Returns whether it was made.
 pub async fn set_approval<'e, E: PgExecutor<'e>>(
     executor: E,
     id: Uuid,
+    from: &str,
     status: &str,
     note: Option<&str>,
     reviewer: UserId,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar(
-        "WITH prev AS (SELECT approval_status FROM peer_profiles WHERE id = $1 FOR UPDATE) \
-         UPDATE peer_profiles p SET approval_status = $2, approval_note = $3, reviewed_by = $4, \
+) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query(
+        "UPDATE peer_profiles SET approval_status = $2, approval_note = $3, reviewed_by = $4, \
                 reviewed_at = clock_timestamp(), updated_at = clock_timestamp() \
-         FROM prev WHERE p.id = $1 RETURNING prev.approval_status",
+         WHERE id = $1 AND approval_status = $5",
     )
     .bind(id)
     .bind(status)
     .bind(note)
     .bind(reviewer)
-    .fetch_optional(executor)
-    .await
+    .bind(from)
+    .execute(executor)
+    .await?
+    .rows_affected()
+        == 1)
 }
 
 pub async fn list_own_slots<'e, E: PgExecutor<'e>>(
@@ -448,6 +452,16 @@ pub async fn hold_slot(conn: &mut sqlx::PgConnection, slot_id: Uuid) -> Result<b
         == 1)
 }
 
+pub async fn slot_start<'e, E: PgExecutor<'e>>(
+    executor: E,
+    slot_id: Uuid,
+) -> Result<DateTime<Utc>, sqlx::Error> {
+    sqlx::query_scalar("SELECT start_time FROM peer_slots WHERE id = $1")
+        .bind(slot_id)
+        .fetch_one(executor)
+        .await
+}
+
 pub async fn set_slot_status<'e, E: PgExecutor<'e>>(
     executor: E,
     slot_id: Uuid,
@@ -510,6 +524,19 @@ pub async fn insert_request<'e, E: PgExecutor<'e>>(
     .bind(patient_age_range)
     .execute(executor)
     .await?;
+    Ok(())
+}
+
+/// Requests of one patient are counted one after another, so several sent at
+/// the same moment cannot all pass the limit.
+pub async fn lock_patient_requests<'e, E: PgExecutor<'e>>(
+    executor: E,
+    patient_user_id: UserId,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("peer-request:{patient_user_id}"))
+        .execute(executor)
+        .await?;
     Ok(())
 }
 

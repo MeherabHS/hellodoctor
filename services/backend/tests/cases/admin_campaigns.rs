@@ -14,7 +14,7 @@
 //! (not through the 60-second background loop), the same way
 //! `push_notification_delivery.rs` exercises `run_push_delivery_pass`.
 use super::*;
-use hellodoctor_backend::repository::notification_repo;
+use hellodoctor_backend::repository::{campaign_repo, notification_repo};
 use hellodoctor_backend::services::notification_scheduler;
 
 fn campaign_content(audience: &str) -> Value {
@@ -864,6 +864,55 @@ async fn test_campaign_fanout_resumes_from_cursor_without_skipping_or_reprocessi
         created, expected_remaining,
         "only recipients strictly after the cursor are processed — the cursor owner is never reprocessed, and nobody after it is skipped"
     );
+}
+
+/// Every batch raises the number; an Admin who still sees the one from
+/// scheduling must be able to stop the messages.
+#[sqlx::test(migrations = "./migrations")]
+async fn test_campaign_can_be_paused_while_it_is_sending(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let approved = approved_campaign(&app, &admin, "PATIENTS").await;
+    let id = approved["id"].as_str().unwrap().to_string();
+    let campaign_id = Uuid::parse_str(&id).unwrap();
+    let scheduled = post(
+        &app,
+        &format!("/api/v1/admin/campaigns/{id}/schedule"),
+        Some(&admin),
+        &serde_json::json!({"version": 3, "scheduled_for": Utc::now().to_rfc3339()}),
+    )
+    .await;
+    let seen = json_body(scheduled).await["data"]["version"].clone();
+    sqlx::query(
+        "UPDATE campaigns SET status='SENDING',sending_started_at=NOW(),version=version+1 WHERE id=$1",
+    )
+    .bind(campaign_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    for _ in 0..3 {
+        campaign_repo::advance_fanout_cursor(&pool, campaign_id, Uuid::new_v4())
+            .await
+            .unwrap();
+    }
+    let paused = post(
+        &app,
+        &format!("/api/v1/admin/campaigns/{id}/pause"),
+        Some(&admin),
+        &serde_json::json!({"version": seen}),
+    )
+    .await;
+    assert_eq!(paused.status(), StatusCode::OK);
+    assert_eq!(json_body(paused).await["data"]["status"], "PAUSED");
+    // Once nothing moves any more, an old number is refused as before.
+    let cancelled = post(
+        &app,
+        &format!("/api/v1/admin/campaigns/{id}/cancel"),
+        Some(&admin),
+        &serde_json::json!({"version": seen}),
+    )
+    .await;
+    assert_eq!(cancelled.status(), StatusCode::CONFLICT);
 }
 
 #[sqlx::test(migrations = "./migrations")]

@@ -116,8 +116,10 @@ impl ProfilePictureService {
             return Err(AppError::NotFound("Patient profile not found.".into()));
         }
         if let Err(error) = tx.commit().await {
-            DocumentStorageService::delete(state, &object_key).await;
-            return Err(error.into());
+            let error = AppError::from(error);
+            let keys = [object_key.as_str()];
+            DocumentStorageService::discard_after_failure(state, keys, &error).await;
+            return Err(error);
         }
         // Only after a successful commit does the new object key become the
         // row of record — only now is it safe to delete the previous one.
@@ -223,8 +225,10 @@ impl ProfilePictureService {
             return Err(AppError::NotFound("Doctor profile not found.".into()));
         }
         if let Err(error) = tx.commit().await {
-            DocumentStorageService::delete(state, &object_key).await;
-            return Err(error.into());
+            let error = AppError::from(error);
+            let keys = [object_key.as_str()];
+            DocumentStorageService::discard_after_failure(state, keys, &error).await;
+            return Err(error);
         }
         if let Some(old_key) = existing.and_then(|m| m.object_key) {
             if old_key != object_key {
@@ -342,8 +346,10 @@ impl ProfilePictureService {
             return Err(AppError::NotFound("Peer profile not found.".into()));
         }
         if let Err(error) = tx.commit().await {
-            DocumentStorageService::delete(state, &object_key).await;
-            return Err(error.into());
+            let error = AppError::from(error);
+            let keys = [object_key.as_str()];
+            DocumentStorageService::discard_after_failure(state, keys, &error).await;
+            return Err(error);
         }
         if let Some(old_key) = existing.and_then(|m| m.object_key) {
             if old_key != object_key {
@@ -521,8 +527,10 @@ impl ProfilePictureService {
             return Err(error.into());
         }
         if let Err(error) = tx.commit().await {
-            DocumentStorageService::delete(state, &object_key).await;
-            return Err(error.into());
+            let error = AppError::from(error);
+            let keys = [object_key.as_str()];
+            DocumentStorageService::discard_after_failure(state, keys, &error).await;
+            return Err(error);
         }
         if let Some((old_key, _, _)) = existing {
             if old_key != object_key {

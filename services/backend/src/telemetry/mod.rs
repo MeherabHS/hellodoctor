@@ -147,11 +147,28 @@ pub fn init_tracing() {
 pub fn init_metrics() -> PrometheusHandle {
     METRICS_HANDLE
         .get_or_init(|| {
-            PrometheusBuilder::new()
+            let handle = PrometheusBuilder::new()
                 .install_recorder()
-                .expect("failed to install Prometheus metrics recorder")
+                .expect("failed to install Prometheus metrics recorder");
+            keep_metrics_small(handle.clone());
+            handle
         })
         .clone()
+}
+
+/// How often waiting timing samples are folded into their summaries.
+const METRICS_UPKEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// `install_recorder` leaves this to its caller: without it every timing
+/// sample stays in memory until somebody reads `/metrics`.
+fn keep_metrics_small(handle: PrometheusHandle) {
+    std::thread::Builder::new()
+        .name("metrics-upkeep".into())
+        .spawn(move || loop {
+            std::thread::sleep(METRICS_UPKEEP_EVERY);
+            handle.run_upkeep();
+        })
+        .expect("failed to start the metrics upkeep thread");
 }
 
 pub async fn metrics_endpoint(

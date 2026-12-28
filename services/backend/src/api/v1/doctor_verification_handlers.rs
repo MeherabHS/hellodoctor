@@ -123,13 +123,14 @@ pub async fn submit(
             bytes.len() as i32,
         ));
     }
-    let result = record(&state, &ctx, doctor_id, submission_id, message, &stored).await;
-    if result.is_err() {
-        for (_, key, ..) in &stored {
-            DocumentStorageService::delete(&state, key).await;
+    match record(&state, &ctx, doctor_id, submission_id, message, &stored).await {
+        Ok(response) => Ok(response),
+        Err(error) => {
+            let keys = stored.iter().map(|(_, key, ..)| key.as_str());
+            DocumentStorageService::discard_after_failure(&state, keys, &error).await;
+            Err(error)
         }
     }
-    result
 }
 
 async fn current_status(

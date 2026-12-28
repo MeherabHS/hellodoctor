@@ -887,8 +887,9 @@ struct PatientPeerSessionRow {
 }
 
 /// `GET /admin/patients/:id/peer-sessions` — the patient's Peer Navigator
-/// sessions for their Admin record (the record view itself is audited by
-/// `POST /admin/audit/views`). Never the topic or any message.
+/// sessions for their Admin record. Never the topic or any message. Admin Web
+/// records the opening of the record (`POST /admin/audit/views`); a request
+/// without that leaves its own row here.
 pub async fn admin_patient_sessions(
     State(state): State<AppState>,
     ctx: AuthContext,
@@ -901,6 +902,23 @@ pub async fn admin_patient_sessions(
             .bind(patient_id)
             .fetch_all(&mut *tx)
             .await?;
+    let viewed = "PATIENT_RECORD_VIEWED";
+    if !crate::repository::audit_repo::done_recently(&mut *tx, ctx.user_id, viewed, patient_id)
+        .await?
+    {
+        AuditService::log_in_tx(
+            &mut *tx,
+            AuditLogEntry::new(
+                Some(ctx.user_id),
+                ctx.role,
+                viewed,
+                "PATIENT",
+                Some(patient_id),
+                "SUCCESS",
+            ),
+        )
+        .await?;
+    }
     tx.commit().await?;
     Ok(ok(rows))
 }
@@ -949,7 +967,22 @@ pub async fn admin_decide(
             }
         )));
     }
-    peer_repo::set_approval(&mut *tx, peer_id, target, note.as_deref(), ctx.user_id).await?;
+    // Another Admin may have decided since the status was read: the change
+    // itself applies to that status only.
+    let decided = peer_repo::set_approval(
+        &mut *tx,
+        peer_id,
+        &current.approval_status,
+        target,
+        note.as_deref(),
+        ctx.user_id,
+    )
+    .await?;
+    if !decided {
+        return Err(AppError::Conflict(
+            "Another Admin has just decided about this Peer Navigator. Refresh to see it.".into(),
+        ));
+    }
     // The decision email (never the note). `find_email_by_id`: the Admin
     // role has no grant on `users.password_hash`.
     let email_type = match action.as_str() {
@@ -1281,6 +1314,7 @@ async fn insert_request(
     let profile = crate::repository::patient_repo::find_by_id(&mut *tx, patient_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Patient profile not found.".into()))?;
+    peer_repo::lock_patient_requests(&mut *tx, ctx.user_id).await?;
     if peer_repo::pending_count_for_patient(&mut *tx, ctx.user_id).await?
         >= MAX_PENDING_PEER_REQUESTS
     {
@@ -1502,6 +1536,12 @@ pub async fn decide_request(
             "This request has closed: its start time passed before it was answered.".into(),
         ));
     }
+    if core.status == status {
+        // The same answer again: the first one arrived, its reply did not.
+        return answered_request(&state, &ctx, tx, id)
+            .await
+            .map(IntoResponse::into_response);
+    }
     if core.status != "PENDING" {
         return Err(AppError::Conflict(
             "This request has already been answered or cancelled.".into(),
@@ -1592,12 +1632,33 @@ async fn complete_request(
         .await?
         .filter(|r| r.peer_user_id == ctx.user_id)
         .ok_or_else(|| AppError::NotFound("Request not found.".into()))?;
+    if core.status == "COMPLETED" {
+        return answered_request(state, ctx, tx, id).await;
+    }
     if core.status != "ACCEPTED" {
         return Err(AppError::Conflict(
             "Only an accepted session can be marked complete.".into(),
         ));
     }
+    // Completing closes the call for both, so not before it can open.
+    let opens = peer_repo::slot_start(&mut *tx, core.slot_id).await?
+        - Duration::minutes(state.config.agora_token_window_before_mins);
+    if Utc::now() < opens {
+        return Err(AppError::Conflict(
+            "This session has not started yet, so it cannot be marked complete.".into(),
+        ));
+    }
     peer_repo::set_request_status(&mut *tx, id, "COMPLETED", None).await?;
+    answered_request(state, ctx, tx, id).await
+}
+
+/// The peer's own view of a request as it stands now; ends the transaction.
+async fn answered_request(
+    state: &AppState,
+    ctx: &AuthContext,
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Uuid,
+) -> Result<Json<serde_json::Value>, AppError> {
     let mut updated = peer_repo::peer_request(&mut *tx, ctx.user_id, id)
         .await?
         .ok_or_else(|| AppError::NotFound("Request not found.".into()))?;

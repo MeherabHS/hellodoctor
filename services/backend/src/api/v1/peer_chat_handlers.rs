@@ -611,7 +611,8 @@ pub async fn upload_image(
             Ok((StatusCode::CREATED, ok(public_message(&row))))
         }
         Err(error) => {
-            DocumentStorageService::delete(&state, &object_key).await;
+            let keys = [object_key.as_str()];
+            DocumentStorageService::discard_after_failure(&state, keys, &error).await;
             Err(error)
         }
     }

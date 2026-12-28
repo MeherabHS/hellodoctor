@@ -1927,7 +1927,17 @@ pub async fn acknowledge_system_error(
     let item = system_error_repo::find_by_id(&mut *tx, id)
         .await?
         .ok_or_else(|| AppError::NotFound("System error log not found.".into()))?;
-    system_error_repo::acknowledge(&mut *tx, id, ctx.user_id).await?;
+    if !system_error_repo::acknowledge(&mut *tx, id, ctx.user_id).await? {
+        // Read again: another Admin may have been faster.
+        let now = system_error_repo::find_by_id(&mut *tx, id).await?;
+        if now.is_some_and(|e| e.status == "ACKNOWLEDGED") {
+            return Ok(Json(ApiResponse {
+                success: true,
+                data: serde_json::json!({ "id": id, "status": "ACKNOWLEDGED" }),
+            }));
+        }
+        return Err(already_resolved());
+    }
 
     AuditService::log_in_tx(
         &mut *tx,
@@ -1950,6 +1960,10 @@ pub async fn acknowledge_system_error(
         success: true,
         data: serde_json::json!({ "id": id, "status": "ACKNOWLEDGED" }),
     }))
+}
+
+fn already_resolved() -> AppError {
+    AppError::Conflict("This problem was already resolved. Refresh to see by whom.".into())
 }
 
 #[derive(Debug, Deserialize)]
@@ -1977,13 +1991,23 @@ pub async fn resolve_system_error(
     let item = system_error_repo::find_by_id(&mut *tx, id)
         .await?
         .ok_or_else(|| AppError::NotFound("System error log not found.".into()))?;
-    system_error_repo::resolve(
+    let resolved = system_error_repo::resolve(
         &mut *tx,
         id,
         ctx.user_id,
         payload.resolution_note.as_deref(),
     )
     .await?;
+    if !resolved {
+        let now = system_error_repo::find_by_id(&mut *tx, id).await?;
+        if now.is_some_and(|e| e.resolved_by == Some(ctx.user_id)) {
+            return Ok(Json(ApiResponse {
+                success: true,
+                data: serde_json::json!({ "id": id, "status": "RESOLVED" }),
+            }));
+        }
+        return Err(already_resolved());
+    }
 
     AuditService::log_in_tx(
         &mut *tx,

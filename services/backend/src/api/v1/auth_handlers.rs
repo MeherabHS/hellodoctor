@@ -896,6 +896,7 @@ pub async fn change_password(
     let session_id = ctx.session_id.ok_or_else(|| {
         AppError::internal("Authenticated request is missing a session id.".into())
     })?;
+    crate::repository::session_repo::delete_pending_sign_ins(&mut tx, ctx.user_id).await?;
     let revoked = crate::repository::session_repo::revoke_all_other_sessions_for_user(
         &mut *tx,
         ctx.user_id,

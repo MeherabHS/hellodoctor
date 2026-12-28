@@ -207,6 +207,20 @@ async fn doctor_happy_path_changes_password_and_revokes_the_old_session(pool: Pg
     .await;
     assert_eq!(phone.status(), StatusCode::CREATED);
 
+    // Somebody with the old password waits for their emailed code.
+    reset_owned_redis(&redis).await;
+    let waiting = post(
+        &app,
+        "/api/v1/auth/doctor/login",
+        None,
+        &serde_json::json!({
+            "email": hellodoctor_backend::seed::SEED_DOCTOR1_EMAIL,
+            "password": hellodoctor_backend::seed::SEED_DOCTOR1_PASSWORD,
+        }),
+    )
+    .await;
+    let waiting = json_body(waiting).await["data"].clone();
+
     reset_owned_redis(&redis).await;
 
     let requested = request_reset(&app, hellodoctor_backend::seed::SEED_DOCTOR1_EMAIL).await;
@@ -235,6 +249,29 @@ async fn doctor_happy_path_changes_password_and_revokes_the_old_session(pool: Pg
         !phone_enabled,
         "a phone signed out by the reset gets no more pushes"
     );
+    let finished = post(
+        &app,
+        "/api/v1/auth/doctor/verify-otp",
+        None,
+        &serde_json::json!({
+            "session_token": waiting["session_token"],
+            "otp_code": waiting["debug_otp_code"],
+        }),
+    )
+    .await;
+    assert_eq!(
+        finished.status(),
+        StatusCode::UNAUTHORIZED,
+        "a sign-in begun with the old password ends with it"
+    );
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events WHERE action='PASSWORD_RESET' AND resource_id=$1",
+    )
+    .bind(uid(DOCTOR1_USER_ID))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 1);
 
     // Old password no longer works; new password does.
     let old_login = post(

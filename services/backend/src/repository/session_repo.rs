@@ -257,6 +257,21 @@ pub async fn increment_challenge_attempts(
     Ok(())
 }
 
+/// Sign-ins of this account that passed the password step and still wait for
+/// their emailed code. After a new password they must start again.
+pub async fn delete_pending_sign_ins(
+    conn: &mut sqlx::PgConnection,
+    user_id: UserId,
+) -> Result<(), sqlx::Error> {
+    for sql in [
+        "DELETE FROM pending_mfa_challenges WHERE user_id = $1",
+        "DELETE FROM patient_auth_challenges WHERE user_id = $1",
+    ] {
+        sqlx::query(sql).bind(user_id).execute(&mut *conn).await?;
+    }
+    Ok(())
+}
+
 pub async fn delete_pending_challenge<'e, E: PgExecutor<'e>>(
     executor: E,
     token: &str,

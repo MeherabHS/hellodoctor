@@ -354,7 +354,7 @@ pub async fn reschedule(
             .bind(body.slot_id)
             .fetch_one(&mut *tx)
             .await?;
-    sqlx::query("UPDATE appointments SET slot_id=$2,status='CONFIRMED',updated_at=clock_timestamp() WHERE id=$1").bind(id).bind(body.slot_id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE appointments SET slot_id=$2,status='CONFIRMED',missed_at=NULL,updated_at=clock_timestamp() WHERE id=$1").bind(id).bind(body.slot_id).execute(&mut *tx).await?;
     sqlx::query("UPDATE doctor_schedule_slots SET status=CASE WHEN id=$1 THEN 'AVAILABLE'::slot_status_enum ELSE 'BOOKED'::slot_status_enum END WHERE id IN($1,$2)").bind(old.0).bind(body.slot_id).execute(&mut *tx).await?;
     // The T-15 reminder scheduler's dedup key embeds the slot's start_time,
     // so a reschedule naturally gets a fresh reminder created at the new time

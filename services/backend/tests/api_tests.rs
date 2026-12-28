@@ -140,6 +140,8 @@ mod race_conditions;
 mod release_safety;
 #[path = "cases/remediation_a.rs"]
 mod remediation_a;
+#[path = "cases/repeated_actions.rs"]
+mod repeated_actions;
 #[path = "cases/security_retention.rs"]
 mod security_retention;
 

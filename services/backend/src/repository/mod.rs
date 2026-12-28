@@ -31,6 +31,24 @@ pub mod session_repo;
 pub mod system_error_repo;
 pub mod user_repo;
 
+/// Connections to Redis for this process. Set here because the library's own
+/// choice is twice the processors it sees, which is two inside a small
+/// container: too few when each request asks Redis several things.
+pub const REDIS_CONNECTIONS: usize = 16;
+
+/// How long to wait for a free Redis connection, or for a new one, before the
+/// request is refused instead of held.
+const REDIS_CONNECTION_WAIT: Duration = Duration::from_secs(2);
+
+pub fn redis_pool(url: &str) -> Result<deadpool_redis::Pool, deadpool_redis::CreatePoolError> {
+    let mut config = deadpool_redis::Config::from_url(url);
+    let mut pool = deadpool_redis::PoolConfig::new(REDIS_CONNECTIONS);
+    pool.timeouts.wait = Some(REDIS_CONNECTION_WAIT);
+    pool.timeouts.create = Some(REDIS_CONNECTION_WAIT);
+    config.pool = Some(pool);
+    config.create_pool(Some(deadpool_redis::Runtime::Tokio1))
+}
+
 /// Bounds every lock wait of the request-serving pools (row, advisory and
 /// unique-index waits), so one stuck transaction cannot hold up others without
 /// end. A wait that passes it is answered 503 "try again" (`error.rs`): well

@@ -97,10 +97,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // hellodoctor_system_worker` design intent rather than a new role.
     system_error::init(system_db.clone());
 
-    let redis_cfg = deadpool_redis::Config::from_url(&config.redis_url);
-    let redis = redis_cfg
-        .create_pool(Some(deadpool_redis::Runtime::Tokio1))
+    let redis = repository::redis_pool(&config.redis_url)
         .expect("FATAL: failed to build Redis connection pool. Is REDIS_URL correct?");
+    tracing::info!(connections = redis.status().max_size, "Redis pool ready");
 
     let state = AppState::new(
         db,
