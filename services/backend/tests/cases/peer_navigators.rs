@@ -119,13 +119,17 @@ async fn peer_signs_up_waits_for_approval_then_opens_slots_patients_can_see(pool
     .await
     .unwrap();
     assert_eq!(accepted, 3, "each Peer document acceptance is recorded");
-    assert_eq!(
-        register_peer(&app, &peer_docs(&pool).await, PEER_EMAIL, "+254711220002")
+    // The same email cannot register twice, and the answer does not say so.
+    let again = register_peer(&app, &peer_docs(&pool).await, PEER_EMAIL, "+254711220002").await;
+    assert_eq!(again.status(), StatusCode::CREATED);
+    let accounts: Vec<String> =
+        sqlx::query_scalar("SELECT phone_number FROM users WHERE email = $1 OR phone_number = $2")
+            .bind(PEER_EMAIL)
+            .bind("+254711220002")
+            .fetch_all(&pool)
             .await
-            .status(),
-        StatusCode::CONFLICT,
-        "the same email cannot register twice"
-    );
+            .unwrap();
+    assert_eq!(accounts, ["+254711220001"], "the first account only");
 
     let peer = peer_login(&app).await;
     let profile = json_body(get(&app, "/api/v1/peer/profile", Some(&peer)).await).await;

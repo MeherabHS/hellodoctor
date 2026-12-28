@@ -2821,8 +2821,30 @@ async fn test_identity_patient_email_registration_atomic_and_doctor_phone_cannot
         .fetch_one(&pool)
         .await
         .unwrap();
+    // The answer does not say so, and no code finishes the sign-up.
     let reused = patient_email_registration(&app, "doctor.phone@example.test", &doctor_phone).await;
-    assert_eq!(reused.status(), StatusCode::CONFLICT);
+    assert_eq!(reused.status(), StatusCode::OK);
+    let reused = json_body(reused).await;
+    let finished = post(
+        &app,
+        "/api/v1/auth/patient/verify-otp",
+        None,
+        &serde_json::json!({
+            "challenge_token": reused["data"]["challenge_token"],
+            "otp_code": reused["data"]["debug_otp_code"].as_str().unwrap(),
+            "accepted_documents": acceptances
+        }),
+    )
+    .await;
+    assert_eq!(finished.status(), StatusCode::UNAUTHORIZED);
+    let holders: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE phone_number=$1 OR email='doctor.phone@example.test'",
+    )
+    .bind(&doctor_phone)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(holders, [uid(DOCTOR1_USER_ID)]);
     let doctor_patient_profiles: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM patient_profiles WHERE user_id=$1")
             .bind(uid(DOCTOR1_USER_ID))

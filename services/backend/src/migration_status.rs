@@ -67,7 +67,7 @@ use std::collections::BTreeSet;
 // Re-expand for the Admin levels (20261228000001).
 // Re-expand for cancelled bookings, the reader check on questions, reviewed
 // name changes and the deletion of Peer Navigators (20261228000002-5).
-// Re-expand for what an Admin may do to a peer request (20261228000006).
+// Re-expand for what an Admin may do to a peer request (20261228000006-7).
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 /// How a migration says that the release before it can go on working with the

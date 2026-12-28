@@ -151,16 +151,18 @@ async fn the_patient_of_a_suspended_peer_navigator_is_told_and_free(pool: PgPool
     assert!(!about[0].3.contains(TOPIC) && !about[0].3.contains("Neema"));
 
     // The log keeps who and why, the timeline who.
-    let (action, reason): (String, Option<String>) = sqlx::query_as(
-        "SELECT action, reason FROM audit_events WHERE resource_id=$1 AND actor_id=$2",
+    // The refused tries above are there as failed.
+    let done: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT action, reason FROM audit_events \
+         WHERE resource_id=$1 AND actor_id=$2 AND result='SUCCESS'",
     )
     .bind(s.request)
     .bind(uid(ADMIN_USER_ID))
-    .fetch_one(&pool)
+    .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(action, "ADMIN_CANCELLED_PEER_SESSION");
-    assert_eq!(reason.as_deref(), Some(REASON));
+    let cancelled = "ADMIN_CANCELLED_PEER_SESSION".to_string();
+    assert_eq!(done, [(cancelled, Some(REASON.to_string()))]);
     let uri = format!("/api/v1/admin/peer-sessions/{}/timeline", s.request);
     let timeline = json_body(get(&app, &uri, Some(&admin)).await).await;
     let last = timeline["data"]["events"].as_array().unwrap().last();
@@ -260,6 +262,8 @@ async fn the_database_keeps_an_admin_to_these_two_changes(pool: PgPool) {
         "UPDATE peer_requests SET status='COMPLETED'",
         "UPDATE peer_requests SET status='CANCELLED', topic='Another topic'",
         "UPDATE peer_requests SET patient_display_name='Someone else'",
+        "UPDATE peer_requests SET missed_at=now(), topic='Another topic'",
+        "UPDATE peer_requests SET missed_at=now(), status='CANCELLED'",
         "UPDATE peer_slots SET status='AVAILABLE'",
         "UPDATE peer_slots SET start_time=start_time - interval '1 hour'",
     ] {

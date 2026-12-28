@@ -632,7 +632,7 @@ stop, and the time is free again. The reason stays in the audit log.
 suspended, rejected or deleted or the Patient's account is switched off or deleted; otherwise 409.
 The Patient is told in the app and by email, a Peer Navigator who can still sign in hears it in the
 app, and the time is free again. Audited as `ADMIN_CANCELLED_PEER_SESSION`; the timeline names the
-Admin as actor. Migration `20261228000006_additive_peer_request_admin`, which also takes a deleted
+Admin as actor. Migrations `20261228000006` and `20261228000007`; the first also takes a deleted
 Patient's first name and age range out of their old support requests.
 
 ### New names of checked people (2026-12-28)
