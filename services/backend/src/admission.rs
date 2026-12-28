@@ -704,6 +704,16 @@ impl ArrivingUploads {
     }
 }
 
+tokio::task_local! { static HEAD_ARRIVED: i64; }
+
+/// When this request reached the server (Unix seconds): for a body that
+/// [`receive_upload`] waited for, the time before that wait.
+pub fn head_arrived() -> i64 {
+    HEAD_ARRIVED
+        .try_with(|at| *at)
+        .unwrap_or_else(|_| chrono::Utc::now().timestamp())
+}
+
 /// Requests that carry a photo or document.
 fn carries_a_file(method: &Method, path: &str) -> bool {
     *method == Method::POST && (classify(method, path) == Cost::Upload || path.ends_with("/photo"))
@@ -747,11 +757,13 @@ pub async fn receive_upload(
         metrics::counter!("upload_receive_total", "outcome" => "no_room").increment(1);
         return next.run(request).await;
     };
+    let arrived_at = head_arrived();
     let (parts, body) = request.into_parts();
     match arrive(body, size, ARRIVING_LIMIT).await {
         Ok(bytes) => {
             metrics::counter!("upload_receive_total", "outcome" => "received").increment(1);
-            next.run(Request::from_parts(parts, bytes.into())).await
+            let request = Request::from_parts(parts, bytes.into());
+            HEAD_ARRIVED.scope(arrived_at, next.run(request)).await
         }
         Err(why) => not_received(why),
     }

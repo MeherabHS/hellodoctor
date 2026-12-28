@@ -228,21 +228,69 @@ mod tests {
         );
     }
 
-    /// A migration may call itself additive only when it takes nothing away.
+    /// What the previous version cannot live with, as far as the text of a
+    /// migration shows it. The reviewer checks the rest (runbook, section 9).
+    fn breaks_the_previous_version(sql: &str) -> bool {
+        let code: Vec<&str> = sql
+            .lines()
+            .map(|line| line.split("--").next().unwrap_or(""))
+            .collect();
+        let code = code.join(" ").to_uppercase();
+        let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
+        let forbidden = [
+            "RENAME ",
+            "TRUNCATE ",
+            "REVOKE ",
+            "SET NOT NULL",
+            "SET DATA TYPE",
+            "ADD VALUE",
+            "CREATE OR REPLACE",
+        ];
+        let changes_type = regex::Regex::new(r"ALTER (COLUMN )?\w+ TYPE ").unwrap();
+        // Replacing a check with a wider one is the only reason to drop anything.
+        let drops = code
+            .split("DROP ")
+            .skip(1)
+            .any(|dropped| !dropped.starts_with("CONSTRAINT "));
+        let needs_a_value = code.split(';').any(|statement| {
+            statement
+                .split("ADD COLUMN ")
+                .skip(1)
+                .any(|column| column.contains("NOT NULL") && !column.contains("DEFAULT "))
+        });
+        drops
+            || needs_a_value
+            || changes_type.is_match(&code)
+            || forbidden.iter().any(|word| code.contains(word))
+    }
+
     #[test]
-    fn additive_migrations_take_nothing_away() {
-        let takes_away = regex::RegexSet::new([
-            r"(?i)\bDROP\s+(TABLE|COLUMN|TYPE|VIEW|SCHEMA)\b",
-            r"(?i)\b(RENAME|TRUNCATE)\b",
-            r"(?i)\bSET\s+NOT\s+NULL\b",
-            r"(?i)\bALTER\s+COLUMN\s+\w+\s+(SET\s+DATA\s+)?TYPE\b",
-        ])
-        .unwrap();
-        assert!(takes_away.is_match("ALTER TABLE users DROP COLUMN phone"));
-        assert!(!takes_away.is_match("ALTER TABLE users ADD COLUMN admin_level TEXT"));
+    fn additive_migrations_leave_the_previous_version_working() {
+        for bad in [
+            "ALTER TABLE users DROP COLUMN phone;",
+            "ALTER TABLE users DROP phone;",
+            "drop function f();",
+            "ALTER TABLE users ADD COLUMN level TEXT NOT NULL;",
+            "ALTER TABLE users ALTER COLUMN level TYPE INT;",
+            "ALTER TABLE users ALTER level SET NOT NULL;",
+            "ALTER TABLE users RENAME TO people;",
+            "REVOKE SELECT ON users FROM api;",
+            "ALTER TYPE status ADD VALUE 'NEW';",
+            "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1';",
+        ] {
+            assert!(breaks_the_previous_version(bad), "{bad}");
+        }
+        for good in [
+            "ALTER TABLE users ADD COLUMN level TEXT; -- drop it later",
+            "ALTER TABLE users ADD COLUMN a INT NOT NULL DEFAULT 0, ADD COLUMN b TEXT;",
+            "ALTER TABLE t DROP CONSTRAINT c; ALTER TABLE t ADD CONSTRAINT c CHECK (x > 0);",
+            "CREATE TABLE t (id UUID PRIMARY KEY, name TEXT NOT NULL);",
+        ] {
+            assert!(!breaks_the_previous_version(good), "{good}");
+        }
         for m in MIGRATOR.iter() {
             if m.migration_type.is_up_migration() && m.description.starts_with(ADDITIVE) {
-                assert!(!takes_away.is_match(&m.sql), "{} takes away", m.version);
+                assert!(!breaks_the_previous_version(&m.sql), "{}", m.version);
             }
         }
     }

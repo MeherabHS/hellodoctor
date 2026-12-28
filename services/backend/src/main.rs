@@ -24,7 +24,7 @@ pub mod telemetry;
 use api::create_router;
 use config::AppConfig;
 use repository::AppState;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
@@ -87,7 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         connect_role(max_conn_api, config.api_role_dsn()),
         connect_role(max_conn, config.auth_worker_dsn()),
         connect_role(max_conn, config.payment_worker_dsn()),
-        connect_role(max_conn, config.system_worker_dsn()),
+        connect_system_worker(max_conn, config.system_worker_dsn()),
         connect_role(max_conn, config.finance_worker_dsn()),
     )
     .expect("FATAL: failed to connect one of the five capability-role pools. Did bootstrap_capability_role_logins run?");
@@ -151,9 +151,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn connect_role(max_connections: u32, dsn: String) -> Result<sqlx::PgPool, sqlx::Error> {
-    let options = repository::with_lock_timeout(dsn.parse()?);
+    connect(max_connections, dsn.parse()?).await
+}
+
+/// The pool of the background jobs (`services::background`).
+async fn connect_system_worker(max: u32, dsn: String) -> Result<sqlx::PgPool, sqlx::Error> {
+    let limit = services::background::JOB_LIMIT;
+    connect(max, repository::with_statement_timeout(dsn.parse()?, limit)).await
+}
+
+async fn connect(max: u32, options: PgConnectOptions) -> Result<sqlx::PgPool, sqlx::Error> {
+    let options = repository::with_lock_timeout(options);
     PgPoolOptions::new()
-        .max_connections(max_connections)
+        .max_connections(max)
         .acquire_timeout(std::time::Duration::from_secs(5))
         .idle_timeout(std::time::Duration::from_secs(300))
         // Milestone 8 hold-duration investigation (2026-11-04): emits sqlx's

@@ -162,10 +162,11 @@ pub async fn consume_refresh_token(
 /// Retires the family's live token when it was issued but never came back,
 /// which is what a lost renewal reply leaves behind. Returns whether it did.
 ///
-/// `consumed` is the token presented again. It must itself have been used
-/// (`consume_refresh_token` moves `last_used_at` and `rotated_at` together),
-/// and nothing issued after it may have been: an unused token keeps
-/// `last_used_at = created_at`, also after being retired here. Call under
+/// `consumed` is the token presented again. Nothing issued after it may have
+/// been used: an unused token keeps `last_used_at = created_at`, also after
+/// being retired here. `consumed` may itself be such a retired token: when the
+/// first of two tries was only slow, it arrives after the second one was
+/// answered and retires the token the phone has just received. Call under
 /// [`lock_family`], and only for a family whose device key was just proven.
 pub async fn retire_undelivered_successor(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -176,7 +177,7 @@ pub async fn retire_undelivered_successor(
         "UPDATE auth_sessions leaf SET rotated_at = $3 \
          FROM auth_sessions used \
          WHERE used.id = $1 AND used.token_family_id = $2 \
-           AND used.revoked_at IS NULL AND used.last_used_at = used.rotated_at \
+           AND used.revoked_at IS NULL AND used.rotated_at IS NOT NULL \
            AND leaf.token_family_id = $2 AND leaf.id <> used.id \
            AND leaf.rotated_at IS NULL AND leaf.revoked_at IS NULL \
            AND NOT EXISTS (SELECT 1 FROM auth_sessions later \

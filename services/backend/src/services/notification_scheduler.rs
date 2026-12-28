@@ -56,9 +56,9 @@ const SMALL_JOB_LIMIT: Duration = Duration::from_secs(5);
 const EMAIL_JOB_LIMIT: Duration = Duration::from_secs(450);
 
 /// Every background job once, one after another, each with its own time limit
-/// (`super::background`). A job cut off at its limit loses nothing: open
-/// transactions roll back and durable rows are taken up again next round.
-/// `true` when all of them finished.
+/// (`super::background`). A job cut off at its limit is taken up again next
+/// round: its open transaction rolls back, and claimed rows come free when
+/// their lease ends. `true` when all of them finished.
 pub async fn run_round(state: &AppState) -> bool {
     let now = Utc::now();
     let finished = [
@@ -243,12 +243,14 @@ pub async fn run_campaign_dispatch_pass(state: &AppState) -> Result<(), crate::e
         ids
     };
 
+    let mut outcome = Ok(());
     for campaign_id in sending_ids {
         if let Err(error) = run_one_campaign_fanout(state, &ctx, campaign_id).await {
             tracing::error!(error = ?error, campaign_id = %campaign_id, "campaign fan-out failed");
+            outcome = Err(error);
         }
     }
-    Ok(())
+    outcome
 }
 
 async fn run_one_campaign_fanout(
@@ -2158,6 +2160,18 @@ pub async fn run_holiday_pass(state: &AppState, now: DateTime<Utc>) -> Result<()
 /// genuine, already Doctor-authored and already-published content, never
 /// text this backend originates itself.
 pub async fn run_new_article_pass(state: &AppState) -> Result<(), sqlx::Error> {
+    // One transaction per article: a round cut off at its time limit keeps
+    // the articles it has finished.
+    for _ in 0..20 {
+        if !notify_one_new_article(state).await? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// `false` when no article is waiting.
+async fn notify_one_new_article(state: &AppState) -> Result<bool, sqlx::Error> {
     #[derive(Debug, sqlx::FromRow)]
     struct PendingArticle {
         id: Uuid,
@@ -2172,13 +2186,13 @@ pub async fn run_new_article_pass(state: &AppState) -> Result<(), sqlx::Error> {
     let articles: Vec<PendingArticle> = sqlx::query_as(
         "SELECT id, title, version, published_at FROM doctor_articles \
           WHERE status = 'PUBLISHED' AND engagement_notified_at IS NULL \
-          ORDER BY published_at ASC LIMIT 20 FOR UPDATE SKIP LOCKED",
+          ORDER BY published_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED",
     )
     .fetch_all(&mut *tx)
     .await?;
     if articles.is_empty() {
         tx.commit().await?;
-        return Ok(());
+        return Ok(false);
     }
 
     let patients: Vec<GreetingRecipient> = sqlx::query_as(
@@ -2242,7 +2256,7 @@ pub async fn run_new_article_pass(state: &AppState) -> Result<(), sqlx::Error> {
         .await?;
     }
     tx.commit().await?;
-    Ok(())
+    Ok(true)
 }
 
 fn parse_hhmm(s: &str) -> Option<(u32, u32)> {

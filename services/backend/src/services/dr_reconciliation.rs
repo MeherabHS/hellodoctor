@@ -100,6 +100,7 @@ pub async fn sync_outbox_to_journal(state: &AppState) -> Result<u64, AppError> {
     tx.commit().await?;
 
     let mut synced = 0u64;
+    let mut failed = false;
     for row in pending {
         let append_result = dr_erasure_journal::append_idempotent(
             &journal.path,
@@ -139,9 +140,13 @@ pub async fn sync_outbox_to_journal(state: &AppState) -> Result<u64, AppError> {
                 .execute(&mut *tx)
                 .await?;
                 tracing::error!(error = code, event_id = %row.event_id, "erasure journal sync failed; will retry");
+                failed = true;
             }
         }
         tx.commit().await?;
+    }
+    if failed {
+        return Err(AppError::internal("erasure journal sync failed".into()));
     }
     Ok(synced)
 }

@@ -204,8 +204,7 @@ async fn test_qna_review_is_admin_only_and_validated(pool: PgPool) {
     );
 }
 
-/// Signing up as a doctor is open to anyone, so reading patients' questions
-/// needs the same verification as answering them.
+/// The list follows the same verification rule as the answers.
 #[sqlx::test(migrations = "./migrations")]
 async fn only_a_verified_doctor_reads_the_questions(pool: PgPool) {
     let (app, pool) = test_app(pool).await;

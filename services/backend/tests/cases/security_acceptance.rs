@@ -96,13 +96,17 @@ fn thumbprint() -> String {
 }
 
 fn signed_proof(method: &str, path: &str, binding: &str, jti: Uuid) -> HeaderMap {
+    signed_proof_at(method, path, binding, jti, Utc::now().timestamp())
+}
+
+fn signed_proof_at(method: &str, path: &str, binding: &str, jti: Uuid, iat: i64) -> HeaderMap {
     let mut header = Header::new(Algorithm::ES256);
     header.typ = Some("hd-device+jwt".into());
     header.jwk = Some(
         serde_json::from_value(serde_json::json!({"kty":"EC","crv":"P-256","x":KEY_X,"y":KEY_Y}))
             .unwrap(),
     );
-    let claims = serde_json::json!({"htm":method,"htu":path,"iat":Utc::now().timestamp(),"jti":jti,
+    let claims = serde_json::json!({"htm":method,"htu":path,"iat":iat,"jti":jti,
         "binding":device_proof::token_binding(binding)});
     let encoded = encode(
         &header,
@@ -307,6 +311,25 @@ async fn bound_refresh_survives_lost_replies(pool: PgPool) {
         renew(&state, &current).await,
         Err(AppError::Unauthorized(_))
     ));
+    assert_eq!(theft_alerts(&pool).await, 1);
+}
+
+/// The first try was only slow and reaches the server after its repeat was
+/// answered: the token the phone received from the repeat keeps working.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_late_copy_of_a_renewal_does_not_end_the_session(pool: PgPool) {
+    let (_, pool, state) = test_app_and_state(pool).await;
+    let (family, held) = bound_family(&pool, uid(PATIENT_USER_ID), &thumbprint()).await;
+    let received = renew(&state, &held).await.unwrap();
+    renew(&state, &held).await.unwrap(); // the late copy; nobody reads this reply
+    let next = renew(&state, &received).await.unwrap();
+    assert_eq!(family_state(&pool, family).await, (4, 0, 1));
+    renew(&state, &next).await.unwrap();
+    assert_eq!(theft_alerts(&pool).await, 0);
+
+    // Once a later token was used, the earlier ones are no way in.
+    assert!(renew(&state, &received).await.is_err());
+    assert_eq!(family_state(&pool, family).await, (5, 5, 0));
     assert_eq!(theft_alerts(&pool).await, 1);
 }
 
@@ -583,4 +606,57 @@ async fn admin_web_hmac_http_exact_body_and_real_redis_nonce_replay(pool: PgPool
         .unwrap();
     assert!((1..=90).contains(&ttl));
     assert_eq!(admin_session_count(&pool).await, before);
+}
+
+/// The phone signs an upload before it sends it. A photo that takes long to
+/// arrive is judged by the moment the request reached the server, and its
+/// proof still works only once.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_signed_photo_may_arrive_after_its_proof_has_aged(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let owner = uid(PATIENT_USER_ID);
+    let (appointment, _) = book_and_confirm(&app, &make_token(owner, "PATIENT")).await;
+    let (family, _) = bound_family(&pool, owner, &thumbprint()).await;
+    let key = &state.config.jwt_ed25519_private_key_b64;
+    let access = crypto::create_access_token(owner, "PATIENT", family, key).unwrap();
+    let path = format!("/api/v1/appointments/{appointment}/prescriptions");
+    let body = serde_json::json!({
+        "files": [{"mime_type": "image/jpeg", "base64_content": minimal_jpeg_base64()}]
+    });
+    let body = format!("{body}{}", " ".repeat(64 * 1024));
+    let send = |proof: HeaderMap, wait: u64| {
+        let (body, length) = (body.clone(), body.len());
+        let slow = futures_util::stream::once(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            Ok::<_, std::io::Error>(body)
+        });
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(&path)
+            .header("Authorization", format!("Bearer {access}"))
+            .header("Content-Type", "application/json")
+            .header("Content-Length", length)
+            .header("Idempotency-Key", Uuid::new_v4().to_string())
+            .header("x-device-proof", proof["x-device-proof"].clone())
+            .body(Body::from_stream(slow))
+            .unwrap();
+        request.extensions_mut().insert(random_peer());
+        app.clone().oneshot(request)
+    };
+    let signed_ago = |seconds: i64| {
+        let iat = Utc::now().timestamp() - seconds;
+        signed_proof_at("POST", &path, &access, Uuid::new_v4(), iat)
+    };
+
+    // 50 s old on arrival, 62 s old when the last byte is in.
+    let proof = signed_ago(50);
+    let stored = send(proof.clone(), 12).await.unwrap();
+    assert_eq!(stored.status(), StatusCode::CREATED);
+    assert_eq!(intake_page_count(&pool, appointment).await, 1);
+
+    let replayed = send(proof, 0).await.unwrap();
+    assert_eq!(replayed.status(), StatusCode::UNAUTHORIZED);
+    let too_old = send(signed_ago(70), 0).await.unwrap();
+    assert_eq!(too_old.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(intake_page_count(&pool, appointment).await, 1);
 }

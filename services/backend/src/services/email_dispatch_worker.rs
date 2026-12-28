@@ -99,14 +99,15 @@ pub async fn run_transactional_email_dispatch_pass(state: &AppState) -> Result<u
     let claims =
         email_outbox_repo::claim_due_transactional(&state.system_db, LEASE_SECONDS, BATCH_LIMIT)
             .await?;
-    let claimed = claims.len() as u64;
+    let mut outcome = Ok(claims.len() as u64);
     for claim in claims {
         let id = claim.id;
         if let Err(error) = process_claim(state, claim).await {
             tracing::error!(error = ?error, outbox_id = %id, "transactional email dispatch failed");
+            outcome = Err(error);
         }
     }
-    Ok(claimed)
+    outcome
 }
 
 async fn process_claim(

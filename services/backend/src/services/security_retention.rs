@@ -122,7 +122,8 @@ pub async fn run_security_retention_purge(state: &AppState) -> Result<PurgeCount
 }
 
 /// Scheduler hook: runs the purge when [`RUN_EVERY`] has passed since the
-/// last run in this process (the first tick after start runs it).
+/// last complete run in this process (the first tick after start runs it). A
+/// failed run is tried again on the next tick.
 pub async fn run_if_due(state: &AppState) -> Result<(), AppError> {
     static LAST_RUN: AtomicI64 = AtomicI64::new(0);
     let now = chrono::Utc::now().timestamp();
@@ -130,6 +131,7 @@ pub async fn run_if_due(state: &AppState) -> Result<(), AppError> {
     if last != 0 && now - last < RUN_EVERY.as_secs() as i64 {
         return Ok(());
     }
+    run_security_retention_purge(state).await?;
     LAST_RUN.store(now, Ordering::Relaxed);
-    run_security_retention_purge(state).await.map(|_| ())
+    Ok(())
 }

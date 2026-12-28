@@ -9,6 +9,7 @@ use crate::error::AppError;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{PgPool, Postgres, Transaction};
 use std::sync::Arc;
+use std::time::Duration;
 
 pub mod appointment_repo;
 pub mod audit_repo;
@@ -37,6 +38,13 @@ pub mod user_repo;
 /// Migrations use their own connection and are not affected.
 pub fn with_lock_timeout(options: PgConnectOptions) -> PgConnectOptions {
     options.options([("lock_timeout", "5s")])
+}
+
+/// Lets PostgreSQL end a statement that outlives the background job it
+/// belongs to. Stopping to wait for it on our side is not enough: sqlx keeps
+/// the connection until the statement has ended, so each round could lose one.
+pub fn with_statement_timeout(options: PgConnectOptions, limit: Duration) -> PgConnectOptions {
+    options.options([("statement_timeout", limit.as_millis().to_string())])
 }
 
 /// Which of the five least-privilege capability-role pools a transaction should

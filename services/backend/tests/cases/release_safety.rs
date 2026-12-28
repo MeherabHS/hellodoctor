@@ -2,7 +2,9 @@
 //! that background work has stopped (2026-12-28).
 use super::*;
 use hellodoctor_backend::migration_status::{self, StartError, MIGRATOR};
+use hellodoctor_backend::repository::with_statement_timeout;
 use hellodoctor_backend::services::notification_scheduler;
+use std::time::Duration;
 
 /// A change a newer version made to the database, as this version finds it.
 async fn newer_change(pool: &PgPool, version: i64, name: &str) {
@@ -63,4 +65,26 @@ async fn every_background_job_finishes_and_the_page_for_the_uptime_check_is_fine
     let page = get(&app, "/api/v1/health/background", None).await;
     assert_eq!(page.status(), StatusCode::OK);
     assert_eq!(json_body(page).await["status"], "ok");
+}
+
+/// The job stops waiting, and PostgreSQL ends the query, so the only
+/// connection of this pool is free again.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_query_cut_off_at_the_time_limit_gives_its_connection_back(pool: PgPool) {
+    let options = pool.connect_options().as_ref().clone();
+    let one = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect_with(with_statement_timeout(options, Duration::from_secs(1)))
+        .await
+        .unwrap();
+    let endless = sqlx::query("SELECT pg_sleep(60)").execute(&one);
+    let cut_off = tokio::time::timeout(Duration::from_millis(200), endless).await;
+    assert!(cut_off.is_err(), "still running when the job gives up");
+    let next: i32 = sqlx::query_scalar("SELECT 1")
+        .fetch_one(&one)
+        .await
+        .unwrap();
+    assert_eq!(next, 1);
+    one.close().await;
 }

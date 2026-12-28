@@ -26,6 +26,7 @@
 //! closes out rows an interrupted process never finished — it never
 //! resends.
 
+use crate::api::middleware::request_context::{self, REQUEST_CONTEXT};
 use crate::error::AppError;
 use crate::repository::{email_outbox_repo, AppState};
 use crate::services::email_transport::{EmailMessage, EmailOutcome};
@@ -205,7 +206,7 @@ async fn send_otp_email_tracked_inner(
         ));
     }
 
-    let sending = tokio::spawn(deliver_otp_email(
+    let sending = deliver_otp_email(
         state.clone(),
         recipient.to_owned(),
         kind,
@@ -214,7 +215,12 @@ async fn send_otp_email_tracked_inner(
         subject.to_owned(),
         body.to_owned(),
         html_body.map(str::to_owned),
-    ));
+    );
+    // An incident it reports still carries this request's id.
+    let sending = match request_context::current() {
+        Some(context) => tokio::spawn(REQUEST_CONTEXT.scope(context, sending)),
+        None => tokio::spawn(sending),
+    };
     match tokio::time::timeout(OTP_EMAIL_WAIT, sending).await {
         Ok(Ok(outcome)) => outcome,
         Ok(Err(stopped)) => Err(AppError::internal(format!(
