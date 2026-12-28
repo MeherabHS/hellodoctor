@@ -49,11 +49,11 @@ pub fn redis_pool(url: &str) -> Result<deadpool_redis::Pool, deadpool_redis::Cre
     config.create_pool(Some(deadpool_redis::Runtime::Tokio1))
 }
 
-/// Bounds every lock wait of the request-serving pools (row, advisory and
+/// Bounds every lock wait (row, table, advisory and
 /// unique-index waits), so one stuck transaction cannot hold up others without
 /// end. A wait that passes it is answered 503 "try again" (`error.rs`): well
 /// before the 10-second request limit, which would answer a bare 408.
-/// Migrations use their own connection and are not affected.
+/// A migration that passes it is rolled back, and the server starts again.
 pub fn with_lock_timeout(options: PgConnectOptions) -> PgConnectOptions {
     options.options([("lock_timeout", "5s")])
 }

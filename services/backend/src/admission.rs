@@ -706,6 +706,22 @@ fn exhausted(pool: &sqlx::PgPool) -> bool {
         || (pool.size() >= pool.options().get_max_connections() && pool.num_idle() == 0)
 }
 
+/// Whether one of the pools stays full for a moment. A connection that was
+/// just given back is not idle yet, so a single look refuses requests the
+/// pool could serve within milliseconds.
+async fn stays_exhausted(pools: &[(&str, &sqlx::PgPool)]) -> bool {
+    for _ in 0..3 {
+        if !pools.iter().any(|(_, pool)| exhausted(pool)) {
+            return false;
+        }
+        if pools.iter().any(|(_, pool)| pool.is_closed()) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    pools.iter().any(|(_, pool)| exhausted(pool))
+}
+
 /// Milestone 8.0R: a best-effort identity for *fairness keying only*, never
 /// for authorization — an invalid, expired or missing token simply falls
 /// back to the IP bucket rather than rejecting here; the real auth check
@@ -957,7 +973,7 @@ pub async fn middleware(
         ],
         _ => &[("auth", &state.auth_db), ("api", &state.db)],
     };
-    let pressure = relevant_pools.iter().any(|(_, pool)| exhausted(pool));
+    let pressure = stays_exhausted(relevant_pools).await;
     for (name, pool) in [
         ("api", &state.db),
         ("auth", &state.auth_db),

@@ -17371,8 +17371,17 @@ async fn test_milestone_admin_reschedule_preserves_time_account_and_conversation
             .await
             .unwrap();
     assert_eq!(after.expires_at, new_end + Duration::hours(24));
+    // The same request again (its reply was lost) gets the same answer; any
+    // other request for the time it already has is refused.
+    let again = post(&app, &path, Some(&admin), &payload).await;
+    assert_eq!(again.status(), StatusCode::OK);
     assert_eq!(
-        post(&app, &path, Some(&admin), &payload).await.status(),
+        json_body(again).await["data"]["reschedule_id"],
+        body["data"]["reschedule_id"]
+    );
+    let other = serde_json::json!({"slot_id":new_slot,"reason":"A different synthetic reason"});
+    assert_eq!(
+        post(&app, &path, Some(&admin), &other).await.status(),
         StatusCode::CONFLICT
     );
     let count: i64 =
@@ -18270,7 +18279,13 @@ async fn test_traffic_admin_aggregate_summaries_match_existing_appointment_value
     assert_eq!(record["data"]["encounters"].as_array().unwrap().len(), 1);
     assert_eq!(record["data"]["patient"]["id"], PATIENT_PROFILE_ID);
     let text = record.to_string();
-    for hidden in ["blood_group", "weight_kg", "emergency", "object_key", "content_hash"] {
+    for hidden in [
+        "blood_group",
+        "weight_kg",
+        "emergency",
+        "object_key",
+        "content_hash",
+    ] {
         assert!(!text.contains(hidden), "{hidden}");
     }
 }

@@ -221,8 +221,15 @@ async fn conflicts_are_answered_as_conflicts(pool: PgPool) {
         matches!(error, hellodoctor_backend::error::AppError::Conflict(_)),
         "{error:?}"
     );
-    let incidents = "SELECT count(*) FROM system_error_logs";
-    assert_eq!(count(&pool, incidents).await, 0);
+    // The start-up notice about the missing push settings is a warning line.
+    let incidents: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT subsystem, error_code FROM system_error_logs \
+          WHERE subsystem <> 'SERVER_LOG_WARNING'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(incidents.is_empty(), "{incidents:?}");
 }
 
 #[sqlx::test(migrations = "./migrations")]

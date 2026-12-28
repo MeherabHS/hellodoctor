@@ -84,6 +84,65 @@ async fn the_waiting_room_is_told_when_the_doctor_is_in_the_call(pool: PgPool) {
     assert_eq!(refused.status(), StatusCode::NOT_FOUND);
 }
 
+/// Doctor Web used to say only that it had started and ended a call, and a
+/// phone's "joined" can get lost: both leave a later report behind.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_call_counts_as_joined_when_that_report_was_lost(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    open_clinical_window(&pool, appointment).await;
+    let in_call = || async { detail(&app, appointment, &patient).await["doctor_in_call"].clone() };
+    let rx = format!("/api/v1/consultations/{appointment}/prescription");
+    let page = serde_json::json!({"base64_photo": minimal_jpeg_base64()});
+    let send = || async { post(&app, &rx, Some(&doctor), &page).await.status() };
+    let joined = "SELECT event_type FROM consultation_telemetry_events \
+                   WHERE event_type LIKE '%\\_JOINED' ORDER BY 1";
+
+    // A quality report says nothing about being in the call, and nobody can
+    // report the other side.
+    report(&app, appointment, &patient, "NETWORK_DEGRADED").await;
+    report(&app, appointment, &patient, "CALL_ENDED").await;
+    report(&app, appointment, &patient, "DOCTOR_RECONNECTED").await;
+    assert_eq!(in_call().await, false);
+
+    report(&app, appointment, &doctor, "CALL_INITIATED").await;
+    assert_eq!(in_call().await, true);
+    assert_eq!(send().await, StatusCode::CONFLICT);
+    report(&app, appointment, &patient, "PATIENT_RECONNECTED").await;
+    report(&app, appointment, &patient, "PATIENT_DISCONNECTED").await;
+    report(&app, appointment, &doctor, "CALL_ENDED").await;
+    assert_eq!(in_call().await, false);
+
+    let rows: Vec<String> = sqlx::query_scalar(joined).fetch_all(&pool).await.unwrap();
+    assert_eq!(rows, ["DOCTOR_JOINED", "PATIENT_JOINED"]);
+    assert_eq!(send().await, StatusCode::CREATED);
+}
+
+/// The doctor's page counts letters, so the server does too.
+#[sqlx::test(migrations = "./migrations")]
+async fn prescription_notes_are_counted_in_letters(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    open_clinical_window(&pool, appointment).await;
+    start_consultation(&pool, appointment).await;
+    let uri = format!("/api/v1/consultations/{appointment}/prescription");
+    for (letters, expected) in [
+        (4001, StatusCode::UNPROCESSABLE_ENTITY),
+        (4000, StatusCode::CREATED),
+    ] {
+        let page = serde_json::json!({
+            "base64_photo": minimal_jpeg_base64(),
+            "doctor_notes": "é".repeat(letters)
+        });
+        let status = post(&app, &uri, Some(&doctor), &page).await.status();
+        assert_eq!(status, expected, "{letters}");
+    }
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn the_patient_list_says_when_a_consultation_has_messages(pool: PgPool) {
     let (app, pool) = test_app(pool).await;

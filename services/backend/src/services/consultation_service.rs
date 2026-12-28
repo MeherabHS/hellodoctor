@@ -35,6 +35,15 @@ pub const TELEMETRY_EVENT_TYPES: &[&str] = &[
     "CALL_ENDED",
 ];
 
+/// What an app reports only after it was in the call. Doctor Web says
+/// `CALL_INITIATED` once it has joined and `CALL_ENDED` when it leaves.
+fn proves_joined(perspective: &str, event_type: &str) -> bool {
+    match event_type.strip_prefix(perspective) {
+        Some(rest) => matches!(rest, "_RECONNECTING" | "_RECONNECTED" | "_DISCONNECTED"),
+        None => perspective == "DOCTOR" && matches!(event_type, "CALL_INITIATED" | "CALL_ENDED"),
+    }
+}
+
 /// Bounds a single ingestion call — telemetry ingestion must stay bounded and
 /// non-blocking, never a vector for an unbounded write per the constraint in
 /// docs/CHECKPOINT.md §8.
@@ -377,6 +386,8 @@ impl ConsultationService {
         let zero = BigDecimal::from(0);
         let hundred = BigDecimal::from(100);
         let mut accepted = 0usize;
+        let joined = format!("{perspective}_JOINED");
+        let mut joined_known = false;
         for input in events.into_iter().take(MAX_TELEMETRY_EVENTS_PER_BATCH) {
             if !TELEMETRY_EVENT_TYPES.contains(&input.event_type.as_str()) {
                 continue;
@@ -403,6 +414,30 @@ impl ConsultationService {
                 occurred_at: input.occurred_at.unwrap_or_else(Utc::now),
                 created_at: Utc::now(),
             };
+            // The prescription and the "missed" mark both ask whether each
+            // side joined. A report that got lost on the way must not turn a
+            // visit that took place into one that did not.
+            if !joined_known && proves_joined(perspective, &event.event_type) {
+                let known = consultation_repo::has_telemetry_event(
+                    &mut *tx,
+                    session.id,
+                    &joined,
+                    perspective,
+                )
+                .await?;
+                if !known {
+                    let first = ConsultationTelemetryEvent {
+                        id: Uuid::new_v4(),
+                        event_type: joined.clone(),
+                        rtt_ms: None,
+                        packet_loss_percent: None,
+                        ..event.clone()
+                    };
+                    consultation_repo::insert_telemetry_event(&mut *tx, &first).await?;
+                }
+                joined_known = true;
+            }
+            joined_known |= event.event_type == joined;
             consultation_repo::insert_telemetry_event(&mut *tx, &event).await?;
             accepted += 1;
         }

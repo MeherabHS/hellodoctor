@@ -215,7 +215,7 @@ pub async fn upload_doctor_prescription(
     if payload
         .doctor_notes
         .as_ref()
-        .is_some_and(|notes| notes.len() > 4000)
+        .is_some_and(|notes| notes.chars().count() > 4000)
     {
         return Err(AppError::UnprocessableEntity(
             "Prescription notes must be at most 4000 characters.".into(),

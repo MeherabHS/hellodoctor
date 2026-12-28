@@ -276,3 +276,79 @@ async fn doctor_document_access_ends_20_days_after_consultation(pool: PgPool) {
         StatusCode::FORBIDDEN
     );
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_clean_up_that_was_cut_off_does_not_use_up_a_try(pool: PgPool) {
+    use hellodoctor_backend::repository::{appointment_repo, prescription_repo};
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let document = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO intake_document_removal_jobs \
+           (document_id, appointment_id, object_bucket, object_key) VALUES ($1,$2,'b','k')",
+    )
+    .bind(document)
+    .bind(appointment)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO appointment_expiry_cleanup_jobs (appointment_id, object_bucket) \
+         VALUES ($1,'b')",
+    )
+    .bind(appointment)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let jobs = [
+        "intake_document_removal_jobs",
+        "appointment_expiry_cleanup_jobs",
+    ];
+
+    // Taken and cut off again and again, as with very slow storage.
+    for _ in 0..=prescription_repo::MAX_INTAKE_REMOVAL_ATTEMPTS {
+        let removals = prescription_repo::claim_intake_removal_jobs(&pool, 5)
+            .await
+            .unwrap();
+        assert_eq!((removals.len(), removals[0].attempts), (1, 0));
+        let expiries = appointment_repo::claim_expiry_cleanup_jobs(&pool, 5)
+            .await
+            .unwrap();
+        assert_eq!((expiries.len(), expiries[0].attempts), (1, 0));
+        for table in jobs {
+            sqlx::query(&format!("UPDATE {table} SET lease_until=clock_timestamp()"))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    }
+
+    // One real failure is one try; the last one ends it.
+    for (tries, over) in [(0, false), (1000, true)] {
+        for table in jobs {
+            sqlx::query(&format!("UPDATE {table} SET state='RUNNING', attempts=$1"))
+                .bind(tries)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let error = "storage away";
+        let removal = prescription_repo::finish_intake_removal_job(&pool, document, Some(error))
+            .await
+            .unwrap();
+        let expiry = appointment_repo::mark_expiry_cleanup_retry(&pool, appointment, error)
+            .await
+            .unwrap();
+        assert_eq!((removal, expiry), (over, over));
+        for table in jobs {
+            let (attempts, waits): (i32, bool) = sqlx::query_as(&format!(
+                "SELECT attempts, next_attempt_at > clock_timestamp() FROM {table}"
+            ))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!((attempts, waits), (tries + 1, true), "{table}");
+        }
+    }
+}

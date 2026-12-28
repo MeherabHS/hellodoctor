@@ -292,6 +292,35 @@ async fn a_lock_wait_ends_with_try_again(pool: PgPool) {
     waiter.close().await;
 }
 
+/// With the limits of the live server: the clear answer comes before the
+/// 10-second request limit, which would answer a bare 408.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_booking_behind_a_stuck_one_is_answered_in_time(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let slot = schedule_slot_fixture(&app, &pool, "AVAILABLE", 0).await;
+    let patient = fresh_patient_token(&pool).await;
+    let mut stuck = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM doctor_schedule_slots WHERE id=$1 FOR UPDATE")
+        .bind(slot)
+        .execute(&mut *stuck)
+        .await
+        .unwrap();
+
+    let key = Uuid::new_v4().to_string();
+    let body = schedule_booking(slot);
+    let started = std::time::Instant::now();
+    let busy = post_idem(&app, BOOK, Some(&patient), &body, &key).await;
+    let waited = started.elapsed();
+    assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(waited > std::time::Duration::from_secs(4), "{waited:?}");
+    assert!(waited < std::time::Duration::from_secs(9), "{waited:?}");
+    stuck.rollback().await.unwrap();
+    assert_eq!(schedule_slot_status(&pool, slot).await, "AVAILABLE");
+
+    let booked = post_idem(&app, BOOK, Some(&patient), &body, &key).await;
+    assert_eq!(booked.status(), StatusCode::CREATED);
+}
+
 /// An interruption between counting a failure and setting the expiry used to
 /// leave a counter that never ran out, locking the account on every mistake.
 #[sqlx::test(migrations = "./migrations")]

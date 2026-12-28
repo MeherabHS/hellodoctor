@@ -42,9 +42,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Superuser connection, used only to run migrations (including creating the
     // least-privilege `hellodoctor_app` role and its RLS policies) at startup.
+    // A change that waits for a lock makes everyone behind it wait too, so it
+    // gives up after a few seconds; Docker starts the server again.
+    let owner: PgConnectOptions = config
+        .database_url
+        .parse()
+        .expect("FATAL: DATABASE_URL is not a PostgreSQL address");
     let migrator_pool = PgPoolOptions::new()
         .max_connections(2)
-        .connect(&config.database_url)
+        .connect_with(repository::with_lock_timeout(owner))
         .await
         .expect("FATAL: failed to connect to Postgres. Is the database running and DATABASE_URL correct?");
 

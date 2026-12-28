@@ -94,6 +94,7 @@ pub const MAX_INTAKE_REMOVAL_ATTEMPTS: i32 = 20;
 
 /// Claims due removal jobs with a short lease (same shape as the expiry
 /// cleanup queue): a crashed worker's RUNNING row becomes due again.
+/// Only a deletion that failed counts as a try, not one that was cut off.
 pub async fn claim_intake_removal_jobs<'e, E: PgExecutor<'e>>(
     executor: E,
     limit: i64,
@@ -107,8 +108,8 @@ pub async fn claim_intake_removal_jobs<'e, E: PgExecutor<'e>>(
              LIMIT $1 FOR UPDATE SKIP LOCKED \
          ) \
          UPDATE intake_document_removal_jobs j \
-            SET state='RUNNING', attempts=j.attempts+1, \
-                lease_until=clock_timestamp()+interval '2 minutes', last_error=NULL \
+            SET state='RUNNING', last_error=NULL, \
+                lease_until=clock_timestamp()+interval '2 minutes' \
            FROM candidates c WHERE j.document_id=c.document_id \
          RETURNING j.document_id, j.appointment_id, j.object_key, j.attempts",
     )
@@ -137,9 +138,10 @@ pub async fn finish_intake_removal_job<'e, E: PgExecutor<'e>>(
         Some(error) => {
             let exhausted: Option<bool> = sqlx::query_scalar(
                 "UPDATE intake_document_removal_jobs \
-                    SET state=CASE WHEN attempts >= $3 THEN 'FAILED' ELSE 'PENDING' END, \
+                    SET state=CASE WHEN attempts+1 >= $3 THEN 'FAILED' ELSE 'PENDING' END, \
+                        attempts=attempts+1, \
                         next_attempt_at=clock_timestamp()+ \
-                            make_interval(secs => LEAST(300, GREATEST(5, attempts * 5))), \
+                            make_interval(secs => LEAST(300, (attempts+1) * 5)), \
                         lease_until=NULL, last_error=$2 \
                   WHERE document_id=$1 AND state='RUNNING' \
                 RETURNING state='FAILED'",

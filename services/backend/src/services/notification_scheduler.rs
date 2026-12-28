@@ -1145,7 +1145,7 @@ pub async fn run_expired_upload_cleanup(state: &AppState) -> Result<u64, crate::
                     metrics::counter!("expired_clinical_cleanup_exhausted_total").increment(1);
                     tracing::error!(
                         appointment_id = %job.appointment_id,
-                        attempts = job.attempts,
+                        attempts = job.attempts + 1,
                         error = %error,
                         "expired clinical-record cleanup exhausted its retry budget; operator intervention required"
                     );
@@ -1225,7 +1225,7 @@ pub async fn run_intake_removal_cleanup(state: &AppState) -> Result<u64, crate::
                 metrics::counter!("intake_removal_cleanup_exhausted_total").increment(1);
                 tracing::error!(
                     document_id = %job.document_id,
-                    attempts = job.attempts,
+                    attempts = job.attempts + 1,
                     "removed intake-upload cleanup exhausted its retry budget; operator intervention required"
                 );
             }

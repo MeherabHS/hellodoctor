@@ -206,6 +206,7 @@ pub const MAX_EXPIRY_CLEANUP_ATTEMPTS: i32 = 12;
 /// Claims cleanup jobs with a short lease. A crashed worker leaves the row in
 /// RUNNING; the lease predicate makes it eligible again without requiring a
 /// second queue or a destructive reconciliation pass.
+/// Only a deletion that failed counts as a try, not one that was cut off.
 pub async fn claim_expiry_cleanup_jobs<'e, E: PgExecutor<'e>>(
     executor: E,
     limit: i64,
@@ -219,8 +220,8 @@ pub async fn claim_expiry_cleanup_jobs<'e, E: PgExecutor<'e>>(
              LIMIT $1 FOR UPDATE SKIP LOCKED \
          ) \
          UPDATE appointment_expiry_cleanup_jobs j \
-            SET state='RUNNING', attempts=j.attempts+1, \
-                lease_until=clock_timestamp()+interval '2 minutes', last_error=NULL \
+            SET state='RUNNING', last_error=NULL, \
+                lease_until=clock_timestamp()+interval '2 minutes' \
            FROM candidates c WHERE j.appointment_id=c.appointment_id \
          RETURNING j.appointment_id, j.object_bucket, j.object_keys, j.attempts",
     )
@@ -251,9 +252,10 @@ pub async fn mark_expiry_cleanup_retry<'e, E: PgExecutor<'e>>(
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "UPDATE appointment_expiry_cleanup_jobs \
-            SET state=CASE WHEN attempts >= $3 THEN 'FAILED' ELSE 'PENDING' END, \
+            SET state=CASE WHEN attempts+1 >= $3 THEN 'FAILED' ELSE 'PENDING' END, \
+                attempts=attempts+1, \
                 next_attempt_at=clock_timestamp()+ \
-                    make_interval(secs => LEAST(300, GREATEST(5, attempts * 5))), \
+                    make_interval(secs => LEAST(300, (attempts+1) * 5)), \
                 lease_until=NULL, last_error=$2 \
           WHERE appointment_id=$1 AND state='RUNNING' \
         RETURNING state='FAILED'",

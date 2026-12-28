@@ -522,14 +522,19 @@ async fn test_expired_final_attempt_becomes_terminal_without_another_send(pool: 
             .unwrap()
     );
     claim.release().await.unwrap();
-    sqlx::query("UPDATE notifications SET delivery_attempts=5 WHERE id=$1")
+    let all_used = notification_repo::PUSH_MAX_ATTEMPTS;
+    sqlx::query("UPDATE notifications SET delivery_attempts=$2 WHERE id=$1")
         .bind(id)
+        .bind(all_used)
         .execute(&pool)
         .await
         .unwrap();
     expire(&pool, id).await;
     assert_eq!(run_push_delivery_pass(&state).await.unwrap(), 1);
-    assert_eq!(delivery(&pool, id).await, ("FAILED".into(), 6, true));
+    assert_eq!(
+        delivery(&pool, id).await,
+        ("FAILED".into(), all_used + 1, true)
+    );
     assert_eq!(run_push_delivery_pass(&state).await.unwrap(), 0);
     assert_eq!(transport.calls.load(Ordering::SeqCst), 0);
 }
@@ -980,7 +985,7 @@ async fn quiet_change_after_provider_start(pool: PgPool, already_attempted: i32)
             .fetch_one(&pool)
             .await
             .unwrap();
-    if already_attempted == 4 {
+    if already_attempted == notification_repo::PUSH_MAX_ATTEMPTS - 1 {
         assert!(retry.is_none());
         assert_eq!(
             notification_repo::delivery_queue_stats(&pool)
@@ -1010,5 +1015,5 @@ async fn test_inflight_quiet_hours_deferral_retains_consumed_attempt(pool: PgPoo
 
 #[sqlx::test(migrations = "./migrations")]
 async fn test_inflight_deferral_cannot_bypass_final_retry_limit(pool: PgPool) {
-    quiet_change_after_provider_start(pool, 4).await;
+    quiet_change_after_provider_start(pool, notification_repo::PUSH_MAX_ATTEMPTS - 1).await;
 }
