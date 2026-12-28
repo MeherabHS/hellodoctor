@@ -32,6 +32,11 @@ class FakeServer {
       bodies.add(o.data);
       final wait = hold;
       if (wait != null) await wait.future;
+      if (lost) {
+        h.reject(DioException(
+            requestOptions: o, type: DioExceptionType.connectionError));
+        return;
+      }
       final key = answers.keys
           .where((k) => k == '${o.method} $path' || k == path)
           .firstOrNull;
@@ -71,6 +76,9 @@ class FakeServer {
 
   /// Requests wait for this one, as on a slow connection.
   Completer<void>? hold;
+
+  /// Nothing reaches the server.
+  bool lost = false;
 
   void slow() => hold = Completer<void>();
   void go() {

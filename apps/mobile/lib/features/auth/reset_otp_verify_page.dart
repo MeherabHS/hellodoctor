@@ -66,7 +66,7 @@ class _ResetOtpVerifyPageState extends State<ResetOtpVerifyPage> {
             barTitle: 'Check Your Email',
             heading: 'Enter your verification code',
             message:
-                'If an account exists for ${widget.challenge.email}, we sent a 6-digit code to that address.',
+                'If an account exists for ${widget.challenge.email}, we sent a 6-digit code to that address. It can take a minute to arrive.',
             children: [
               AfyaAuthField(
                   controller: code,

@@ -121,8 +121,9 @@ class _BlogDetailPageState extends State<BlogDetailPage> {
     if (error != null &&
         (_known == null || error is! ApiException || error.status != null)) {
       return ErrorPanel(l10n.blogsDetailLoadError,
-          onRetry: () =>
-              setState(() => _future = widget.repo.detail(widget.articleId)));
+          onRetry: () => setState(() {
+                _future = widget.repo.detail(widget.articleId)..ignore();
+              }));
     }
     final article = snapshot.data ?? _known;
     if (article == null) {
