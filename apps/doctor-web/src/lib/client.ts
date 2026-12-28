@@ -47,10 +47,16 @@ export function request<T>(path:string,options:RequestInit={}):Promise<T> {
  }
  return performRequest<T>(path,options);
 }
+/** A request without an answer ends after a while instead of leaving the page
+ * waiting: longer than this site's own server waits for the service, renewing
+ * the session included, so its answer normally comes first. Photos get more. */
+const endAfter = (controller: AbortController, seconds: number) =>
+  setTimeout(() => controller.abort(new DOMException('No answer in time.', 'TimeoutError')), seconds * 1000);
 async function performRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const version = generation;
   const controller = new AbortController();
   pending.add(controller);
+  const timer = endAfter(controller, /\/(?:prescription|attachments)$/.test(path) ? 90 : 35);
   let responseReceived = false;
   try {
     const res = await signedFetch(path, { ...options, credentials: 'same-origin', cache: 'no-store', signal: options.signal ?? controller.signal, headers: { 'Content-Type': 'application/json', 'X-Request-Id':crypto.randomUUID(), 'X-Client-Type':'DOCTOR_WEB', ...options.headers } });
@@ -93,12 +99,12 @@ async function performRequest<T>(path: string, options: RequestInit = {}): Promi
     return json.data as T;
   } catch (error) {
     if (error instanceof ApiError || (error instanceof DOMException && error.name === 'AbortError')) throw error;
-    if (responseReceived) {
+    if (responseReceived && !(error instanceof DOMException && error.name === 'TimeoutError')) {
       void reportIncident(error,operationContext(path, options.method),'RESPONSE_INVALID');
       throw new ApiError(502,'RESPONSE_INVALID','The service returned an unexpected response.');
     }
     throw new ApiError(0, 'NETWORK_UNAVAILABLE', 'Network unavailable. Check your connection and retry.');
-  } finally { pending.delete(controller); }
+  } finally { clearTimeout(timer); pending.delete(controller); }
 }
 export const api = <T,>(path: string, options?: RequestInit) => request<T>('/api/proxy/' + path, options);
 /** Latest read receipt per conversation id (the other party read up to this ISO time). */
@@ -110,6 +116,7 @@ export async function authorizedDocument(path: string): Promise<Blob> {
   const version = generation;
   const controller = new AbortController();
   pending.add(controller);
+  const timer = endAfter(controller, 90);
   let responseReceived = false;
   try {
     const response = await signedFetch(path, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
@@ -127,19 +134,24 @@ export async function authorizedDocument(path: string): Promise<Blob> {
     if (version !== generation) throw new DOMException('Session changed', 'AbortError');
     return blob;
   } catch (error) {
-    if (error instanceof ApiError || error instanceof DOMException) throw error;
-    if (responseReceived) {
+    if (error instanceof ApiError || (error instanceof DOMException && error.name === 'AbortError')) throw error;
+    if (responseReceived && !(error instanceof DOMException && error.name === 'TimeoutError')) {
       void reportIncident(error,{screen:'SmartRx',operation:'load_document'},'RESPONSE_INVALID');
       throw new ApiError(502,'RESPONSE_INVALID','The document service returned an unexpected response.');
     }
     throw new ApiError(0,'NETWORK_UNAVAILABLE','Network unavailable. Check your connection and retry.');
-  } finally { pending.delete(controller); }
+  } finally { clearTimeout(timer); pending.delete(controller); }
 }
 export function post<T>(path: string, body: unknown, key?: string) {
   return api<T>(path, { method: 'POST', body: JSON.stringify(body), headers: key ? { 'Idempotency-Key': key } : undefined });
 }
+let callReports: Promise<unknown> = Promise.resolve();
 export function recordCallTelemetry(appointment:string,event:CallEvent,measurements?:{rtt_ms?:number;packet_loss_percent?:number}) {
-  return deliverCallTelemetry(appointment,event,(path,body)=>post(path,body),measurements);
+  // One after another, so "left" never arrives before "joined".
+  const at = new Date();
+  const sent = callReports.then(() => deliverCallTelemetry(appointment,event,(path,body)=>post(path,body),measurements,at));
+  callReports = sent;
+  return sent;
 }
 // XMLHttpRequest exposes actual browser-to-BFF byte progress. Credentials remain
 // in HttpOnly cookies; access/refresh tokens never enter this client transport.

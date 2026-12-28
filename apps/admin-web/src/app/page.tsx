@@ -2,7 +2,7 @@
 
 'use client';
 import { tr, LanguageSwitch, useT } from '@/lib/i18n';
-import { apiErrorMessage } from '@/lib/i18n/apiErrors';
+import { apiErrorMessage, outcomeUnknown } from '@/lib/i18n/apiErrors';
 import { dataRightsNotice } from '../lib/dataRightsOutcome';
 import { executePeerDataRights } from '../lib/peopleApi';
 
@@ -281,28 +281,27 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
 
     setVerificationBusy(true);
     try {
-      if (action === 'approve') {
-        try {
-          await verifyDoctorProfessionalRegistration(candidate.id, `${candidate.license_number} approved by admin`);
-          showToast(`${candidate.full_name} Approved ✓`, `${candidate.license_number} credentialed by the backend.`, '✓', 'success');
+      const approving = action === 'approve';
+      try {
+        await (approving
+          ? verifyDoctorProfessionalRegistration(candidate.id, `${candidate.license_number} approved by admin`)
+          : rejectDoctorProfessionalRegistration(candidate.id, 'Application declined by admin'));
+      } catch (e) {
+        // A lost answer or "already decided": the record says what counts.
+        const decided = outcomeUnknown(e) && await getDoctorDossier(candidate.id)
+          .then((d) => d.professional_verification_status === (approving ? 'VERIFIED' : 'REJECTED'), () => false);
+        if (!decided) {
+          showToast(tr(approving ? 'ui.approvalFailed' : 'ui.rejectionFailed'),
+            apiErrorMessage(e, tr(approving ? 'ui.theBackendDidNotVerifyThis' : 'ui.theBackendDidNotRejectThis')), '⚠️', 'warning');
+          console.warn('Professional registration decision API notice:', e);
           await refreshBackend();
-          return true;
-        } catch (e) {
-          showToast(tr('ui.approvalFailed'), tr('ui.theBackendDidNotVerifyThis'), '⚠️', 'warning');
-          console.warn('Professional registration verify API notice:', e);
-        }
-      } else {
-        try {
-          await rejectDoctorProfessionalRegistration(candidate.id, 'Application declined by admin');
-          showToast(tr('ui.applicationDeclined'), `${candidate.full_name}'s application was rejected.`, '✕', 'warning');
-          await refreshBackend();
-          return true;
-        } catch (e) {
-          showToast(tr('ui.rejectionFailed'), tr('ui.theBackendDidNotRejectThis'), '⚠️', 'warning');
-          console.warn('Professional registration reject API notice:', e);
+          return false;
         }
       }
-      return false;
+      if (approving) showToast(`${candidate.full_name} Approved ✓`, `${candidate.license_number} credentialed by the backend.`, '✓', 'success');
+      else showToast(tr('ui.applicationDeclined'), `${candidate.full_name}'s application was rejected.`, '✕', 'warning');
+      await refreshBackend();
+      return true;
     } finally {
       setVerificationBusy(false);
     }
@@ -318,7 +317,10 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
       setAdminSlots(rows => rows.map(slot => slot.id === result.slot_id ? { ...slot, status: result.status } : slot));
       await slotSync.refresh();
     } catch (e) {
-      showToast(tr('ui.slotUpdateFailed'), tr('ui.theBackendDidNotToggleThis'), '⚠️', 'warning');
+      // The table shows the server's state again, also after a lost answer.
+      const rows = await slotSync.refresh();
+      const done = outcomeUnknown(e) && rows?.some((slot) => slot.id === slotId && slot.status === (action === 'BLOCK' ? 'BLOCKED' : 'AVAILABLE'));
+      if (!done) showToast(tr('ui.slotUpdateFailed'), apiErrorMessage(e, tr('ui.theBackendDidNotToggleThis')), '⚠️', 'warning');
       console.warn('Slot toggle API notice:', e);
     } finally {
       setSlotBusy(null);
@@ -346,6 +348,8 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
       showToast(tr('ui2.decisionRecorded'), tr('ui2.theBackendConfirmedTheDecision'), '✓', 'success');
     } catch (error) {
       showToast(tr('ui.decisionNotConfirmed'), apiErrorMessage(error, tr('ui.retryAfterCheckingTheServerState')), '!', 'warning');
+      // It may be decided already; the typed notes stay.
+      if (outcomeUnknown(error)) await refreshBackend();
     } finally {
       setAdjudicationBusy(false);
     }

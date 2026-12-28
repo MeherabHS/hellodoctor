@@ -278,8 +278,21 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     _onServer = 0;
     _confirmedPages = null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_loadServerPages(a));
+      if (!mounted) return;
+      unawaited(_loadServerPages(a));
+      unawaited(_collectPhoto(a));
     });
+  }
+
+  CameraReturn get _camera =>
+      CameraReturn(context.read<DoctorCubit>().repo.api);
+
+  /// A page photographed for [a] when Android closed the app behind the
+  /// camera: it goes on to the usual review.
+  Future<void> _collectPhoto(AppointmentDto a) async {
+    final photos = await _camera.collect(a.id);
+    if (photos.isEmpty || !mounted || appointment?.id != a.id) return;
+    await _reviewAndAdd(photos);
   }
 
   @override
@@ -391,11 +404,22 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
       selected = await picker.pickMultiImage(
           imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
     } else {
-      final one = await picker.pickImage(
-          source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
+      final camera = _camera;
+      unawaited(camera.opening(appointment?.id ?? ''));
+      final XFile? one;
+      try {
+        one = await picker.pickImage(
+            source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
+      } finally {
+        unawaited(camera.closed());
+      }
       selected = one == null ? <XFile>[] : [one];
     }
     if (selected.isEmpty || !mounted) return;
+    await _reviewAndAdd(selected);
+  }
+
+  Future<void> _reviewAndAdd(List<XFile> selected) async {
     final fitting = selected.take(_maxRxPages - pages.length).toList();
     final reviewed = <_RxPage>[];
     for (var i = 0; i < fitting.length; i++) {

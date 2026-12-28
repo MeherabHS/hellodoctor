@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/time/server_clock.dart';
 import '../../core/cache/first_preparation.dart';
 import '../../core/widgets/person_photo.dart';
 import '../doctor/articles_repository.dart';
@@ -34,7 +35,7 @@ Future<void> prepareDoctorPages(DoctorRepository repo,
 
 Future<void> preparePeerPages(PeerRepository repo,
     {required bool Function() still}) {
-  final today = peerDay(DateTime.now());
+  final today = peerDay(ServerClock.now());
   return FirstPreparation.run(still: still, [
     repo.requests,
     repo.chats,

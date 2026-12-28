@@ -8,7 +8,7 @@ import '../../core/cache/doctor_cache_store.dart';
 import '../../core/cache/saved_content.dart';
 import '../../core/cache/saved_documents.dart';
 import '../../core/cache/saved_photos.dart';
-import '../../core/notifications/background_sync_worker.dart';
+import '../../core/notifications/local_notification_service.dart';
 import '../notifications/notification_repository.dart';
 
 sealed class AuthState {
@@ -101,9 +101,8 @@ class AuthCubit extends Cubit<AuthState> {
   AuthCubit(this.api, {this.cache}) : super(const SignedOut()) {
     api.onSessionExpired = () {
       _challenge = null;
-      // No session left for the background inbox sync to use.
-      unawaited(cancelBackgroundSync());
       cache?.clear();
+      unawaited(LocalNotificationService.clearShownServerNotifications());
       if (!isClosed) emit(const SignedOut());
     };
   }
@@ -148,7 +147,7 @@ class AuthCubit extends Cubit<AuthState> {
       }
       emit(SignedIn(role: roleFromAccessToken(access)));
     } on ApiException catch (e) {
-      if (e.status == null) {
+      if (!_rejects(e)) {
         emit(SignedIn(
             role: roleFromAccessToken(await api.read('access_token'))));
       } else {
@@ -160,6 +159,9 @@ class AuthCubit extends Cubit<AuthState> {
       // stored session is kept and used, and the next request refreshes it.
       // Before, this showed the sign-in screen but kept the session on the
       // phone (bug audit Care M4).
+      await _keepStoredSession();
+    } on UnexpectedRefreshResponse {
+      // A page of the Wi-Fi network answered, not the server.
       await _keepStoredSession();
     } catch (_) {
       await _signOutLocally();
@@ -179,15 +181,17 @@ class AuthCubit extends Cubit<AuthState> {
     } on ApiException catch (e) {
       // A 401 or 403 has already ended it (ApiClient). A server error or too
       // many requests say nothing about the session.
-      final status = e.status ?? 0;
-      if (status >= 400 &&
-          status < 500 &&
-          status != 408 &&
-          status != 429 &&
-          session == api.sessionGeneration) {
+      if (_rejects(e) && session == api.sessionGeneration) {
         await api.expireSession();
       }
     } catch (_) {/* no answer yet, or not the API's: like being offline */}
+  }
+
+  /// Whether an answer to a renewal ends the session. No answer, a server
+  /// error or too many requests say nothing about it.
+  static bool _rejects(ApiException e) {
+    final status = e.status ?? 0;
+    return status >= 400 && status < 500 && status != 408 && status != 429;
   }
 
   Future<void> _keepStoredSession() async {
@@ -363,13 +367,6 @@ class AuthCubit extends Cubit<AuthState> {
       final data = response.data['data'];
       await api.saveTokens(
           data['access_token'] as String, data['refresh_token'] as String);
-      // The background check posts only what arrives from now on. With no
-      // starting point (sign-out clears it) it re-posted the latest 25
-      // notifications at every sign-in (bug audit Care M5).
-      try {
-        await api.writeSessionValue(backgroundSyncLastSeenCreatedAtKey,
-            DateTime.now().toUtc().toIso8601String());
-      } catch (_) {}
       // A new interactive login is an explicit session/account boundary.
       await cache?.clear();
       await cache?.initializeScope(data['access_token'] as String);
@@ -510,10 +507,8 @@ class AuthCubit extends Cubit<AuthState> {
           'confirmed. Connect to the service and sign in again.';
     } finally {
       await api.clearSession();
-      // The background inbox sync must not keep calling the API without a
-      // session; the doctor shell schedules it again after the next sign-in.
-      unawaited(cancelBackgroundSync());
       await cache?.clear();
+      unawaited(LocalNotificationService.clearShownServerNotifications());
       _challenge = null;
       emit(SignedOut(notice: notice));
       _busy = false;

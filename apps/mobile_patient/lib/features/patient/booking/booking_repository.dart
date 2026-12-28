@@ -5,6 +5,7 @@ import '../../../core/network/api_client.dart';
 import '../../../core/network/client_error_reporter.dart';
 import '../../../core/network/connectivity_service.dart';
 import '../../../core/validation/upload_validation.dart';
+import '../../../core/video/call_reports.dart';
 import '../home/home_models.dart';
 import 'booking_models.dart';
 import 'join_eligibility.dart';
@@ -266,17 +267,16 @@ class BookingRepository {
   /// site treats this as fire-and-forget, never awaited into a user-visible
   /// error path.
   Future<void> submitTelemetryEvents(
-      String appointmentId, List<Map<String, dynamic>> events) async {
-    try {
-      requireOnline();
-      await api.post('/consultations/$appointmentId/telemetry/events',
-          data: {'events': events});
-    } catch (error, stack) {
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Telehealth', operation: 'call_telemetry');
-      // Intentionally swallowed, not rethrown — see doc comment above.
-    }
-  }
+          String appointmentId, List<Map<String, dynamic>> events) =>
+      _callReports.send(() async {
+        requireOnline();
+        await api.post('/consultations/$appointmentId/telemetry/events',
+            data: {'events': events});
+      },
+          // Intentionally swallowed, not rethrown: see the comment above.
+          (error, stack) => ClientErrorReporter.observe(error, stack,
+              screen: 'Telehealth', operation: 'call_telemetry'));
+  final _callReports = CallReports();
 
   /// `GET /consultations/:id/join-eligibility` — the server's authoritative,
   /// read-only answer to "may I enter this room now?" (same policy and

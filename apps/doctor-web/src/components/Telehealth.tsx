@@ -3,6 +3,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useResource } from '../lib/client';
+import { startScheduleSync } from '../lib/schedule-sync';
 import { Appointment, Conversation, Profile, RecordDto, consultationAction, consultationIntent, rxDispatchAllowed } from '../lib/contracts';
 import { useAgoraCall } from '../lib/useAgoraCall';
 import { shownDevice, type DeviceKind, type DeviceLists } from '../lib/media-devices';
@@ -33,13 +34,14 @@ export function Telehealth({ appointment: a, appointments, select, profile, phot
   const gateState = gate?.state;
   const apptId = a?.id, apptVideo = a?.modality === 'VIDEO';
   const refreshEligibility = eligibilityRes.refresh;
+  const eligibilityFailed = useRef(false);
+  useEffect(() => { eligibilityFailed.current = !!eligibilityRes.error; }, [eligibilityRes.error]);
   useEffect(() => {
     if (!apptId || !apptVideo) return;
     const tick = setInterval(() => setNow(Date.now()), 1000);
-    const revalidate = () => { if (document.visibilityState === 'visible') void refreshEligibility(); };
-    const poll = setInterval(revalidate, 30000);
-    document.addEventListener('visibilitychange', revalidate); window.addEventListener('focus', revalidate);
-    return () => { clearInterval(tick); clearInterval(poll); document.removeEventListener('visibilitychange', revalidate); window.removeEventListener('focus', revalidate); };
+    const stop = startScheduleSync(refreshEligibility, { window, document, online: () => navigator.onLine,
+      every: (cb, ms) => window.setInterval(cb, ms), cancel: id => window.clearInterval(id as number) }, 30000, { hasError: () => eligibilityFailed.current });
+    return () => { clearInterval(tick); stop(); };
   }, [apptId, apptVideo, refreshEligibility]);
   useEffect(() => { if (gateState === 'open') void refreshEligibility(); }, [gateState, refreshEligibility]);
   // Before the room opens no consultation session exists, so history is "not open yet";

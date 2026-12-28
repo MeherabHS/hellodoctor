@@ -81,6 +81,9 @@ class WaitingRoomCubit extends Cubit<WaitingRoomState> {
   /// (so a server-side state change, or the window opening, is picked up).
   final bool trackJoin;
 
+  /// The last [poll] got no answer: the next ones wait longer.
+  bool pollFailed = false;
+
   /// Best-effort background refresh — a transient failure must not surface
   /// as an error the patient didn't act on, and must not flip `terminal`
   /// based on stale/absent data.
@@ -88,6 +91,7 @@ class WaitingRoomCubit extends Cubit<WaitingRoomState> {
     if (state.terminal) return;
     try {
       final detail = await repo.appointment(appointmentId);
+      pollFailed = false;
       if (isClosed) return;
       JoinEligibility? join;
       final terminal = kWaitingRoomTerminalStatuses.contains(detail.status);
@@ -110,6 +114,7 @@ class WaitingRoomCubit extends Cubit<WaitingRoomState> {
       ));
     } catch (_) {
       // Intentionally silent — see doc comment above.
+      pollFailed = true;
     }
   }
 }

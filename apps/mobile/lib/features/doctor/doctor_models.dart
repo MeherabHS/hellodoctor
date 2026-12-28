@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/time/server_clock.dart';
 import '../../core/video/join_eligibility.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -97,7 +98,8 @@ class AppointmentDto {
   bool get isWaitingForReconnect =>
       hasActiveConsultation && consultationRecoveryState == 'GRACE_PERIOD';
   bool get chatClosed =>
-      chatLocked == true || (chatExpiresAt?.isBefore(DateTime.now()) ?? false);
+      chatLocked == true ||
+      (chatExpiresAt?.isBefore(ServerClock.now()) ?? false);
   bool get isChat => modality == 'CHAT';
   bool get canStart =>
       const ['CONFIRMED', 'WAITING', 'IN_CONSULTATION'].contains(status) &&
@@ -216,7 +218,8 @@ class ChatDto {
   final String? modality, appointmentStatus;
   bool get isClosed =>
       locked == true ||
-      (DateTime.tryParse(expiresAt ?? '')?.isBefore(DateTime.now()) ?? false) ||
+      (DateTime.tryParse(expiresAt ?? '')?.isBefore(ServerClock.now()) ??
+          false) ||
       const [
         'CANCELLED',
         'EXPIRED',

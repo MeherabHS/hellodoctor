@@ -75,3 +75,25 @@ test('real SDK callback adapter sends only actual measured values and fails safe
   assert.equal(await deliverCallTelemetry(id,'DOCTOR_RECONNECTED',async()=>{throw new Error('system failure');}),false);
   assert.equal(await deliverCallTelemetry(id,'NETWORK_DEGRADED',async()=>assert.fail(),{packet_loss_percent:101}),false);
 });
+test('a call report that gets no answer is sent again, with its own time',async()=>{
+  const id='11111111-1111-4111-8111-111111111111',at=new Date('2026-12-28T10:00:00Z');
+  const pauses:number[]=[];const pause=async(seconds:number)=>{pauses.push(seconds);};
+  const times:string[]=[];let failures=2;
+  const submit=async(_:string,body:unknown)=>{
+    times.push((body as {events:{occurred_at:string}[]}).events[0].occurred_at);
+    if(failures-->0)throw {status:failures?0:503};
+  };
+  assert.equal(await deliverCallTelemetry(id,'DOCTOR_JOINED',submit,undefined,at,pause),true);
+  assert.deepEqual(pauses,[2,5]);
+  assert.deepEqual(times,Array(3).fill('2026-12-28T10:00:00.000Z'));
+});
+test('a refused call report is not sent again, and tries end',async()=>{
+  const id='11111111-1111-4111-8111-111111111111';
+  let sends=0;const pause=async()=>{};
+  const answers=(error:unknown)=>async()=>{sends++;throw error;};
+  assert.equal(await deliverCallTelemetry(id,'CALL_ENDED',answers({status:404}),undefined,undefined,pause),false);
+  assert.equal(sends,1);
+  sends=0;
+  assert.equal(await deliverCallTelemetry(id,'CALL_ENDED',answers({status:503}),undefined,undefined,pause),false);
+  assert.equal(sends,5);
+});

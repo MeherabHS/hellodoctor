@@ -14,6 +14,8 @@ export function useAppointments(enabled: boolean, view: 'upcoming'|'all'='upcomi
   const [loading,setLoading] = useState(enabled);
   const [error,setError] = useState('');
   const epoch = useRef(0);
+  // The last look got no answer: the next ones wait longer.
+  const failed = useRef(false);
   const loadedPages=useRef(1);
   const [hasMore,setHasMore]=useState(false);
   const [moreBusy,setMoreBusy]=useState(false);
@@ -26,8 +28,8 @@ export function useAppointments(enabled: boolean, view: 'upcoming'|'all'='upcomi
     try {
       const results:Appointment[]=[];let more=false;
       for(let page=0;page<loadedPages.current;page++){const batch=await api<Appointment[]>(`doctor/appointments?view=${view}&limit=100&offset=${page*100}`);if(!current())return;results.push(...batch);more=batch.length===100;if(!more)break;}
-      if(current()){setData(upcomingFirst(results));setHasMore(more);}
-    } catch (e) { if (current() && !(e instanceof DOMException && e.name === 'AbortError')) setError(errorText(e)); }
+      if(current()){failed.current=false;setData(upcomingFirst(results));setHasMore(more);}
+    } catch (e) { if (current() && !(e instanceof DOMException && e.name === 'AbortError')) { failed.current = true; setError(errorText(e)); } }
     finally { if (current()) setLoading(false); }
   }, [enabled,view]);
   // A new list (enabled or view changed) starts from its first page.
@@ -44,7 +46,7 @@ export function useAppointments(enabled: boolean, view: 'upcoming'|'all'='upcomi
     if (!wasLive.current) void refresh(); // back from a dialog: catch up at once, all loaded pages
     wasLive.current = true;
     return startScheduleSync(refresh, {window,document,online:()=>navigator.onLine,
-      every:(callback,ms)=>window.setInterval(callback,ms),cancel:timer=>window.clearInterval(timer as number)});
+      every:(callback,ms)=>window.setInterval(callback,ms),cancel:timer=>window.clearInterval(timer as number)},undefined,{hasError:()=>failed.current});
   }, [enabled,refresh,live]);
   const loadMore=async()=>{
     if(!enabled||moreBusy||!hasMore)return;

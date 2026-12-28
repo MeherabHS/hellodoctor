@@ -42,7 +42,7 @@ export function backendDocToStoreItem(doc: any, idx: number): DoctorHistoryItem 
     kpiVisits: String(doc.video_count ?? videoCount),
     kpiChats: String(doc.chat_count ?? chatCount),
     encounters: encounters.map((enc: any) => ({
-      time: enc.created_at ? new Date(enc.created_at).toLocaleString() : 'Recent',
+      time: enc.created_at ? new Date(enc.created_at).toLocaleString(undefined, { timeZone: 'Africa/Nairobi' }) : 'Recent',
       ptName: enc.patient_name || 'Patient',
       mode: enc.modality === 'VIDEO' ? '📹 10m Video Visit' : '💬 24h Chat',
       badgeCls: enc.modality === 'VIDEO' ? 'badge-green' : 'badge-blue',
@@ -105,7 +105,7 @@ export function backendPatientToStoreItem(pt: any, idx: number): PatientRecordIt
       createdAt: enc.created_at ?? null,
     })),
     encounters: encounters.map((enc: any) => ({
-      date: enc.created_at ? new Date(enc.created_at).toLocaleDateString() : 'Recent',
+      date: enc.created_at ? new Date(enc.created_at).toLocaleDateString(undefined, { timeZone: 'Africa/Nairobi' }) : 'Recent',
       doctor: enc.doctor_name || tr('lib.attendingPhysician'),
       spec: 'Telemedicine',
       mode: enc.modality === 'VIDEO' ? '📹 Video Visit' : '💬 24h Chat',
@@ -134,8 +134,8 @@ export function backendGrievanceToStoreItem(g: any): GrievanceItem {
     id: g.grievance_number || g.id,
     backendId: g.id,
     timestamp: g.created_at || '',
-    timeFormatted: g.created_at ? new Date(g.created_at).toLocaleTimeString() : tr('lib.notSupplied'),
-    relativeTime: g.created_at ? new Date(g.created_at).toLocaleDateString() : tr('lib.notSupplied'),
+    timeFormatted: g.created_at ? new Date(g.created_at).toLocaleTimeString(undefined, { timeZone: 'Africa/Nairobi' }) : tr('lib.notSupplied'),
+    relativeTime: g.created_at ? new Date(g.created_at).toLocaleDateString(undefined, { timeZone: 'Africa/Nairobi' }) : tr('lib.notSupplied'),
     patient: {
       id: g.patient_id,
       name: g.patient_name || tr('lib.notSupplied'),

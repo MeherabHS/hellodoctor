@@ -135,6 +135,14 @@ String? transportFailureKind(DioException e) {
   };
 }
 
+/// A session refresh got an answer that is not the API's JSON. Says nothing
+/// about the session, so callers keep it.
+class UnexpectedRefreshResponse implements Exception {
+  const UnexpectedRefreshResponse();
+  @override
+  String toString() => 'UnexpectedRefreshResponse';
+}
+
 class ApiException implements Exception {
   const ApiException(this.status, this.message, {this.requestId, this.code});
   final int? status;
@@ -471,7 +479,15 @@ class ApiClient {
             }
             options.headers['Authorization'] = 'Bearer $token';
             options.extra['retried'] = true;
-            handler.resolve(await _dio.fetch<dynamic>(options));
+            final Response<dynamic> retried;
+            try {
+              retried = await _dio.fetch<dynamic>(options);
+            } on DioException catch (retryError) {
+              // The session was renewed; this is the retry's own failure
+              // (offline, server error), not an expired session.
+              return handler.next(retryError);
+            }
+            handler.resolve(retried);
           } catch (_) {
             handler.next(error);
           }
@@ -679,7 +695,16 @@ class ApiClient {
         '/auth/refresh',
         data: {'refresh_token': refresh},
       );
-      final data = response.data['data'] as Map;
+      final body = response.data;
+      final data =
+          body is Map && body['data'] is Map ? body['data'] as Map : null;
+      if (data == null ||
+          data['access_token'] is! String ||
+          data['refresh_token'] is! String) {
+        // Not the API's answer (a Wi-Fi sign-in page, a proxy error page):
+        // the session was not rejected, so nothing is cleared.
+        throw const UnexpectedRefreshResponse();
+      }
       await _serializeSessionStorage(() async {
         if (_sessionGeneration != generation) {
           throw const ApiException(401, 'The account session changed.');

@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/time/server_clock.dart';
 import '../../../core/network/chat_live.dart';
 import '../../../core/network/screen_refresh.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
@@ -150,6 +151,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
         // 3 s while the conversation is active, easing to 30 s when quiet;
         // 30 s throughout while live nudges arrive.
         intervalFor: () => _live.pollEvery(_cubit.pollInterval(DateTime.now())),
+        hasError: () => _refreshFailure != null,
         networkChanges: widget.repo.connectivity?.changes,
         enabled: () => !_conversation.isExpired && !_cubit.state.serverLocked);
     _planExpiry();
@@ -782,7 +784,7 @@ class _ExpiryBar extends StatelessWidget {
     // A chat consultation closes when its booked time ends; a video
     // consultation keeps a 24-hour follow-up chat (2026-11-20).
     final label = closed
-        ? expiresAt.isBefore(DateTime.now())
+        ? expiresAt.isBefore(ServerClock.now())
             ? l10n.chatClosedAt(consultationChatTime(l10n, expiresAt))
             : l10n.chatTimeOver
         : l10n.chatActiveUntil(patientDoctorName(doctorName),

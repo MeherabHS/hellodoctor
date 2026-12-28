@@ -1,6 +1,5 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-import 'dart:math';
 import 'dart:convert';
 import 'dart:typed_data';
 import '../../core/network/client_error_reporter.dart';
@@ -10,7 +9,9 @@ import '../../core/cache/saved_content.dart';
 import '../../core/cache/saved_documents.dart';
 import '../../core/cache/saved_photos.dart';
 import '../../core/network/connectivity_service.dart';
+import '../../core/network/retry_key.dart';
 import '../../core/notifications/unread_chats.dart';
+import '../../core/video/call_reports.dart';
 import '../../core/video/join_eligibility.dart';
 import 'call_files.dart';
 import 'doctor_models.dart';
@@ -362,7 +363,7 @@ class DoctorRepository {
         data: {'event': 'CONSULTATION_OPENED'});
   }
 
-  final _pendingMessages = <String, ({String content, String key})>{};
+  final _sends = <String, RetryKey>{};
   Future<void> acknowledgeChat(ChatDto chat, String event,
       {List<String> messages = const [], DateTime? clientOccurredAt}) async {
     requireOnline();
@@ -485,19 +486,10 @@ class DoctorRepository {
   Future<Json> sendMessage(String id, String content) async {
     try {
       requireOnline();
-      if (_pendingMessages[id]?.content != content) {
-        final key = List.generate(
-            16,
-            (_) => Random.secure()
-                .nextInt(256)
-                .toRadixString(16)
-                .padLeft(2, '0')).join();
-        _pendingMessages[id] = (content: content, key: key);
-      }
+      final send = _sends[id] ??= RetryKey();
       final message = mapData(data(await api.post('/chat/$id/messages',
-          data: {'content': content},
-          idempotencyKey: _pendingMessages[id]!.key)));
-      _pendingMessages.remove(id);
+          data: {'content': content}, idempotencyKey: send.of(content))));
+      send.answered();
       _keepNew(id, [message]);
       return message;
     } catch (error, stack) {
@@ -798,16 +790,15 @@ class DoctorRepository {
   /// data must never be able to break an active consultation") — swallows
   /// failures rather than rethrowing, since every call site fires this
   /// without awaiting into a user-visible error path.
-  Future<void> telemetry(String id, List<Map<String, dynamic>> events) async {
-    try {
-      requireOnline();
-      await api.post('/consultations/$id/telemetry/events',
-          data: {'events': events});
-    } catch (error, stack) {
-      ClientErrorReporter.observe(error, stack,
-          screen: 'Telehealth', operation: 'call_telemetry');
-    }
-  }
+  Future<void> telemetry(String id, List<Map<String, dynamic>> events) =>
+      _callReports.send(() async {
+        requireOnline();
+        await api.post('/consultations/$id/telemetry/events',
+            data: {'events': events});
+      },
+          (error, stack) => ClientErrorReporter.observe(error, stack,
+              screen: 'Telehealth', operation: 'call_telemetry'));
+  final _callReports = CallReports();
 
   Future<dynamic> uploadPrescription(
       String id, String base64Photo, String? notes,

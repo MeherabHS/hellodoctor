@@ -163,8 +163,7 @@ class _PeerNotificationsPageState extends State<PeerNotificationsPage> {
                               }
                               final groups = <String, List<NotificationDto>>{};
                               for (final n in items) {
-                                final label =
-                                    peerDayLabel(n.createdAt.toLocal());
+                                final label = peerDayLabel(n.createdAt);
                                 groups
                                     .putIfAbsent(
                                         label == 'Today' || label == 'Yesterday'
@@ -315,7 +314,7 @@ class _NoticeCard extends StatelessWidget {
                         height: 1.35,
                         color: context.care.navy)),
                 const SizedBox(height: 4),
-                Text(peerAgo(n.createdAt.toLocal()),
+                Text(peerAgo(n.createdAt),
                     style: TextStyle(fontSize: 12.5, color: context.care.grey)),
                 if (pendingRequest != null) ...[
                   const SizedBox(height: 10),

@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/time/server_clock.dart';
 import '../../../core/widgets/appear.dart';
 import '../../../core/network/chat_live.dart';
 import '../../../core/network/screen_refresh.dart';
@@ -93,7 +94,7 @@ class _PatientChatListPageState extends State<PatientChatListPage> {
   /// The consultation chat can no longer be messaged.
   bool chatWindowClosed(AppointmentSummaryDto a) =>
       a.chatLocked == true ||
-      (a.chatExpiresAt?.isBefore(DateTime.now()) ?? false);
+      (a.chatExpiresAt?.isBefore(ServerClock.now()) ?? false);
 
   /// A finished consultation stays under Active for as long as the patient may
   /// still write in its chat (product owner, 2026-12-28).

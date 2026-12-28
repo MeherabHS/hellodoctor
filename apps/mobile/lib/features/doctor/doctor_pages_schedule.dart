@@ -17,11 +17,12 @@ class _ScheduleState extends State<SchedulePage> {
   @override
   void initState() {
     super.initState();
-    unawaited(context.read<DoctorCubit>().refreshSlots(day: selectedDate));
-    _screenRefresh = ScreenRefresh(
-        () => context.read<DoctorCubit>().refreshSlots(day: selectedDate),
+    final cubit = context.read<DoctorCubit>();
+    unawaited(cubit.refreshSlots(day: selectedDate));
+    _screenRefresh = ScreenRefresh(() => cubit.refreshSlots(day: selectedDate),
         interval: const Duration(seconds: 30),
-        networkChanges: context.read<DoctorCubit>().connectivity?.changes);
+        hasError: () => cubit.state.error != null,
+        networkChanges: cubit.connectivity?.changes);
   }
 
   @override

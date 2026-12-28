@@ -1,5 +1,9 @@
 # Doctor Flutter Notification Delivery Architecture — No External Push
 
+> **Status 2026-12-28.** Written before push messages existed. The server now sends every
+> notification through Firebase, so what is said below about "no external push" is history, and
+> Layer 2 (the background worker) has been removed. Layers 1 and 3 still work as described.
+
 Covers the **client-side delivery architecture** (Flutter): how the Doctor app gets backend
 notification truth onto the device as an in-app list and/or a native Android notification,
 without Firebase Cloud Messaging, OneSignal, or any other external push provider. For the
@@ -13,19 +17,16 @@ this document assumes that backend system as a given and does not restate it.
 No Firebase Cloud Messaging, FCM, OneSignal, Azure Notification Hubs, APNs server push, or any
 other third-party push infrastructure is used or added anywhere in this codebase. The backend's
 own `notifications` table remains the single source of truth; nothing described below invents a
-second, competing notion of "what notifications exist." Three delivery layers work together:
+second, competing notion of "what notifications exist." Two delivery layers work together with the
+server's push messages:
 
 - **Layer 1 — Real-time sync while the app process is alive.** No WebSocket/SSE client exists
   anywhere in this Flutter codebase (confirmed by repo-wide grep before writing any code), so this
   is a lifecycle-aware poll, the same shape already established by `app.dart`'s own 30s incident-retry
   timer and `doctor_pages.dart`'s `_ScheduleState` 15s schedule poll.
-- **Layer 2 — OS-supported background synchronization** via `workmanager`, waking the app in a
-  background isolate on Android's own best-effort periodic schedule to sync even when the app
-  process isn't running.
 - **Layer 3 — Pre-scheduled native local notifications** for predictable future events (the daily
   consultation summary, T-15 consultation reminders), registered ahead of time with the OS via
-  `flutter_local_notifications`, so they can fire even if neither Layer 1 nor Layer 2 gets a chance
-  to run beforehand.
+  `flutter_local_notifications`, so they can fire even if the app does not run beforehand.
 
 ## Layer 1 — realtime sync (`features/notifications/notification_cubit.dart`)
 
@@ -49,62 +50,23 @@ Each successful fetch (both the initial `load()` and every quiet poll tick) runs
 already present, so a doctor is never notified for everything that already existed before opening
 the app); every fetch after that shows a local device notification
 (`LocalNotificationService.showNow`) for any item strictly newer than the baseline, then advances
-the baseline monotonically. The baseline is purely in-memory (reset on app restart) — Layer 2's
-background worker independently maintains its own *persisted* cursor (see below) for exactly the
-gap this leaves, so a notification created while the app process wasn't running at all is still
-delivered.
+the baseline monotonically. The baseline is purely in-memory (reset on app restart); a notification
+created while the app process wasn't running arrives as a push message, and is in the inbox at the
+next app open.
 
 A poll tick also triggers Layer 3 reconciliation (`_maybeReconcileSchedule`), fire-and-forgotten so
 it never adds latency to the awaited fetch the Notification Center's pull-to-refresh depends on.
 
-## Layer 2 — background worker (`core/notifications/background_sync_worker.dart`)
+## Layer 2 — background worker (removed 2026-12-28)
 
-Uses `workmanager` (`registerBackgroundSync()`, called once per `DoctorShell` mount; harmless to
-call repeatedly because of `ExistingWorkPolicy.keep`) to register a periodic task at the
-**requested** interval of 15 minutes — Android's own documented minimum enforced periodic
-interval; a shorter request would be silently clamped up to it by the OS, so there is no reason to
-ask for less.
+Until 2026-12-28 a `workmanager` task woke the app about every 15 minutes, in its own background
+isolate, to ask the server for new notifications. It never reached the server in a release build:
+every request is signed by a key that only the open app can use, and renewing the session from a
+second place could end it. Push messages bring the same notifications, and sooner.
 
-```
-REQUESTED_INTERVAL    = 15 minutes
-ACTUAL_OS_GUARANTEE   = BEST EFFORT
-```
-
-Doze mode, battery optimization, manufacturer-specific power management, and a low battery may all
-defer or skip an individual run — this is documented Android OS behavior, not a HelloDoctor
-defect, and is never represented anywhere in this codebase as an exact or guaranteed schedule.
-
-Each run (`callbackDispatcher` → `runBackgroundSyncOnce`) executes in its own background isolate,
-so it constructs a fresh `ApiClient()`/`SecureTokenStore()` rather than reaching into the main
-isolate's state — `ApiClient`'s default constructor transparently inherits the same persisted
-session via the OS keystore, so no second token scheme was invented. It:
-
-1. Fetches the notification inbox (`GET /notifications`) and unread count, matching the foreground
-   inbox's own calls so auth/transport behavior is identical on both paths.
-2. Computes which notifications are new via a **persisted cursor** (the newest `createdAt` seen on
-   any previous run, stored under `background_sync_last_seen_created_at` in secure storage) —
-   `computeNewNotifications`, a pure function, decides this without any plugin/network dependency,
-   which is what makes it unit-testable under plain `flutter test` (no platform channel available
-   in that host). Running the exact same fetched list twice in a row produces zero new decisions
-   the second time, by construction (strict `isAfter` comparison against a monotonically-advancing
-   cursor).
-3. Shows a local device notification for each newly-discovered item.
-4. Derives the signed-in doctor's stable identifier from the access-token JWT
-   (`doctorIdentifierFromAccessToken` — mirrors `core/cache/doctor_cache_store.dart`'s existing
-   private `_identitySeed`, since there is no `doctor_profiles.id` claim in the JWT today, only
-   `sub`/`user_id`; this id is only ever used to namespace a local dedup key, never sent to the
-   backend) and reconciles Layer 3's pre-scheduled reminders against a single-page (`limit: 100`)
-   fetch of the doctor's appointment queue — a documented simplification (no pagination loop in
-   this best-effort background pass; the foreground queue screen remains the fully-paginated
-   authoritative view).
-5. Always reports success to WorkManager, regardless of what happened (`runGracefully`) — an
-   expired/revoked session, or any other unexpected failure, must stop quietly rather than
-   triggering WorkManager's retry/backoff policy and risking an authentication storm. Nothing about
-   the failure is logged.
-
-Entry point requirements confirmed against the installed package source
-(`workmanager-0.5.2/lib/src/workmanager.dart`): `callbackDispatcher` must be a top-level function
-carrying `@pragma('vm:entry-point')` so it still resolves correctly in an obfuscated release build.
+`cancelBackgroundSync()` (`core/notifications/background_sync_worker.dart`) runs once per
+`DoctorShell` mount and takes the task off phones that still have it. A notification that push could
+not deliver is shown at the next app open.
 
 ## Layer 3 — pre-scheduled local notifications
 
@@ -166,7 +128,6 @@ reconciliation must not duplicate it" requirement throughout this architecture.
 | Source | Dedup key |
 |---|---|
 | Layer 1 remote-event bridging | `notification_event:<backend_notification_id>` |
-| Layer 2 background remote-event bridging | Same `notification_event:<backend_notification_id>`, via a persisted `createdAt` cursor rather than a per-id set (compact; correct because the inbox list is already newest-first and a cursor only ever advances) |
 | Layer 3 daily summary | `daily_schedule:<doctor_id>:<yyyy-MM-dd>` |
 | Layer 3 T-15 reminder | `consultation_t15:<appointment_id>` |
 
@@ -179,10 +140,10 @@ would *replace*, never duplicate, the OS-level notification.
 | App state | What happens |
 |---|---|
 | Foreground | Layer 1's 20s poll runs; a new item updates the in-app Notification Center immediately and shows a device notification |
-| Backgrounded, process alive | Layer 1's poll pauses (lifecycle check fails), but nothing is lost — Layer 2 can still wake independently |
-| Terminated | Layer 3's already-registered OS-level alarms (daily summary, T-15) still fire, subject to OS behavior; Layer 2 may wake the process in a background isolate if/when Android grants it execution; a new event that arrives with neither having run is discovered on the next app open (`load()`'s own baseline catch-up) |
-| Force-stopped by the user | Android may block alarms/background workers entirely until the user manually relaunches the app — documented OS behavior, not a HelloDoctor defect, and never claimed otherwise anywhere in this codebase |
-| Device reboot | `RECEIVE_BOOT_COMPLETED` is granted so WorkManager's own periodic-task registration survives a reboot (AndroidX WorkManager's manifest-merge handles the receiver; nothing custom was added) |
+| Backgrounded, process alive | Layer 1's poll pauses (lifecycle check fails), but nothing is lost — push messages still arrive, and the poll catches up on return |
+| Terminated | Layer 3's already-registered OS-level alarms (daily summary, T-15) still fire, subject to OS behavior; push messages still arrive; anything else is discovered on the next app open (`load()`'s own baseline catch-up) |
+| Force-stopped by the user | Android may block alarms and push messages entirely until the user manually relaunches the app — documented OS behavior, not a HelloDoctor defect, and never claimed otherwise anywhere in this codebase |
+| Device reboot | `RECEIVE_BOOT_COMPLETED` is granted so that the scheduled reminders can be registered again after a reboot |
 
 ## Android platform specifics
 
@@ -200,8 +161,8 @@ would *replace*, never duplicate, the OS-level notification.
   desugaring error, not an app-level bug.
 - **No foreground service.** Nothing in this architecture keeps an always-running
   "HelloDoctor is running" notification permanently visible, and no continuous battery-consuming
-  background execution was added — only the three layers above (ordinary foreground lifecycle,
-  WorkManager's own best-effort periodic scheduling, and the OS's native alarm scheduler).
+  background execution was added — only the layers above (ordinary foreground lifecycle and the OS's
+  native alarm scheduler).
 
 ## Privacy
 
@@ -212,25 +173,21 @@ dedicated test asserting this directly: it builds an `AppointmentDto` with delib
 identifiable `patientName`/`complaint` fields set, and asserts neither ever appears in any
 generated notification title or body. Only safe synchronization state (a timestamp cursor,
 scheduled-notification ids) is persisted locally; no PHI-rich payload, signed URL, or prescription
-content is ever written to local storage by any of these three layers.
+content is ever written to local storage by any of these layers.
 
 ## Notification event matrix
 
-| Event | Backend persisted | Realtime (L1) | Background sync (L2) | Local scheduled (L3) | In-app | OS notification | Tap destination |
-|---|---|---|---|---|---|---|---|
-| `DAILY_CONSULTATION_SUMMARY` | Yes | — | — | Yes (registered ahead of time from the fetched queue) | Yes (via inbox) | Yes | Notification Center (no deep schedule link — see Known limitations) |
-| `CONSULTATION_REMINDER_15M` | Yes | — | — | Yes | Yes (via inbox) | Yes | Notification Center |
-| `EARNING_CREDITED` | Yes | Yes | Yes | — | Yes | Yes (on discovery) | Notification Center |
-| `PAYOUT_PAID` | Yes | Yes | Yes | — | Yes | Yes (on discovery) | Notification Center |
-| `REGISTRATION_VERIFIED` / `REGISTRATION_REJECTED` | Yes | Yes | Yes | — | Yes | Yes (on discovery) | Notification Center |
-| `ARTICLE_STATUS_CHANGED` | Yes | Yes | Yes | — | Yes | Yes (on discovery) | Notification Center |
-| `NEW_CHAT_MESSAGE` | N/A today (no chat-originated notification kind exists in the backend inventory above; `NotificationChannels.forType` maps it defensively in case one is added later) | Yes (if it existed) | Yes (if it existed) | — | Yes (if it existed) | Yes (if it existed) | — |
+| Event | Backend persisted | Realtime (L1) | Local scheduled (L3) | In-app | OS notification | Tap destination |
+|---|---|---|---|---|---|---|
+| `DAILY_CONSULTATION_SUMMARY` | Yes | — | Yes (registered ahead of time from the fetched queue) | Yes (via inbox) | Yes | Notification Center (no deep schedule link — see Known limitations) |
+| `CONSULTATION_REMINDER_15M` | Yes | — | Yes | Yes (via inbox) | Yes | Notification Center |
+| `EARNING_CREDITED` | Yes | Yes | — | Yes | Yes (on discovery) | Notification Center |
+| `PAYOUT_PAID` | Yes | Yes | — | Yes | Yes (on discovery) | Notification Center |
+| `REGISTRATION_VERIFIED` / `REGISTRATION_REJECTED` | Yes | Yes | — | Yes | Yes (on discovery) | Notification Center |
+| `ARTICLE_STATUS_CHANGED` | Yes | Yes | — | Yes | Yes (on discovery) | Notification Center |
+| `NEW_CHAT_MESSAGE` | N/A today (no chat-originated notification kind exists in the backend inventory above; `NotificationChannels.forType` maps it defensively in case one is added later) | Yes (if it existed) | — | Yes (if it existed) | Yes (if it existed) | — |
 
-Real push delivery remains `PUSH_PROVIDER_CONFIGURATION_REQUIRED` for every row — `NotificationTransport`'s
-only implementation, `NoopTransport`, always returns `PushOutcome::NoProviderConfigured` (see the
-backend verification doc). What this document's three layers deliver is the device-local
-notification shown *after the Flutter app itself discovers* a row via the in-app inbox endpoints
-— never a server-pushed wake-up.
+The table is about what the app shows by itself; push messages come on top of it.
 
 ## Tests
 
@@ -241,11 +198,6 @@ notification shown *after the Flutter app itself discovers* a row via the in-app
   already-past appointment producing no reminder (and cancelling any stale one), a sub-15-minute
   booking firing immediately rather than in the past, an unrelated payload prefix left untouched,
   and the dedicated PHI-leak test. All 13 pass.
-- `test/background_sync_worker_test.dart` — 10 tests: new-vs-older dedup against a cursor, nothing
-  newer leaves the cursor unchanged, the same list run twice produces zero duplicates the second
-  time, an empty fetch leaves the cursor unchanged, `runGracefully` swallows both `ApiException`
-  and any other error while still reporting success, and `doctorIdentifierFromAccessToken`'s claim
-  precedence/malformed-token handling. All 10 pass.
 - `test/notification_cubit_test.dart` — extended with 7 new tests covering `startPolling()`'s
   lifecycle-gated firing (via `fakeAsync` + `TestWidgetsFlutterBinding`), pause/resume behavior,
   first-fetch baseline establishment, duplicate-discovery immunity across repeated loads, and
@@ -272,8 +224,6 @@ unit/widget-tested at the logic layer, but their actual on-device platform behav
 - Whether `LocalNotificationService.showNow`/`scheduleAt` actually displays/schedules a visible
   system notification (the test host has no platform channel; both show up only as "didn't throw,"
   never as "did the right platform call").
-- Whether `workmanager`'s periodic task genuinely wakes the app in the background under real
-  Android Doze/battery-optimization conditions.
 - Whether a scheduled T-15/daily-summary alarm actually fires at the expected wall-clock time on a
   real device, surviving app close and device reboot.
 - Whether the `POST_NOTIFICATIONS` permission prompt renders and behaves as expected on a real
@@ -287,16 +237,6 @@ elsewhere claims otherwise.
 
 - The daily-summary notification's tap destination is the Notification Center, not a deep link
   into the schedule itself — no such deep-link route was requested or built in this pass.
-- Layer 2's schedule reconciliation uses a single `limit: 100` fetch with no pagination; a doctor
-  with a queue deeper than 100 entries has reminders reconciled only for the backend's
-  default-ordered first page in that specific background pass. The foreground queue screen is
-  unaffected and remains fully paginated.
-- `doctorIdentifierFromAccessToken` falls back through `doctor_id` → `user_id` → `sub`, but the
-  current backend `Claims` struct only ever sets `sub`/`user_id` (no `doctor_id` claim exists) —
-  acceptable because this id is only used to namespace a *local* dedup key, never compared against
-  `doctor_profiles.id` or sent to the backend anywhere.
-- Push delivery (a real FCM/APNs/other provider) remains entirely unimplemented, by design — see
-  "No product decision" above and the backend verification doc's own transport section.
 
 ## Final status
 
@@ -307,9 +247,7 @@ elsewhere claims otherwise.
   above.
 - `DOCTOR_REALTIME_NOTIFICATION_SYNC_VERIFIED` — proven by `notification_cubit_test.dart`'s
   `startPolling` lifecycle-gated tests and the dedup/baseline tests.
-- `DOCTOR_BACKGROUND_NOTIFICATION_SYNC_IMPLEMENTED` — implemented and unit-tested at the pure-logic
-  layer (`background_sync_worker_test.dart`); **not** physically verified on a device (see above),
-  so stated as implemented, not as device-verified.
+- `DOCTOR_BACKGROUND_NOTIFICATION_SYNC` — removed 2026-12-28, see Layer 2.
 - `DOCTOR_LOCAL_NOTIFICATION_SCHEDULER_IMPLEMENTED` — implemented and unit-tested
   (`schedule_notification_reconciler_test.dart`); same physical-verification caveat as above.
 - `DOCTOR_DAILY_SUMMARY_LOCAL_NOTIFICATION_VERIFIED` — **not claimed**: "verified" would require

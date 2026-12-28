@@ -24,7 +24,7 @@ class FakeServer {
   FakeServer({Map<String, String> tokens = const {}}) {
     final dio = Dio();
     store = _Tokens({...tokens});
-    api = ApiClient(dio: dio, tokenStore: store);
+    api = ApiClient(dio: dio, refreshDio: dio, tokenStore: store);
     dio.interceptors.clear();
     dio.interceptors.add(InterceptorsWrapper(onRequest: (o, h) async {
       final path = o.path.replaceFirst(RegExp('^.*/api/v1'), '');

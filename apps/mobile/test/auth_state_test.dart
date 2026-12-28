@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dio/dio.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
-import 'package:hellodoctor_mobile/core/notifications/background_sync_worker.dart';
 import 'package:hellodoctor_mobile/features/auth/auth_cubit.dart';
 
 class _NoopStore implements TokenStore {
@@ -171,36 +170,6 @@ void main() {
     await restoring;
     expect(auth.state, isA<SignedIn>());
     expect(store.values['refresh_token'], 'refresh-1');
-  });
-
-  // Bug audit Care M5 (2026-12-22): sign-out clears the background check's
-  // starting point, so after each sign-in it re-posted the latest 25
-  // notifications. Sign-in now sets it to "now".
-  test('signing in sets the background check to start from now', () async {
-    final store = _NoopStore();
-    final dio = Dio(BaseOptions(baseUrl: 'http://localhost/api/v1'));
-    dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
-      final data = r.path == '/auth/care/login'
-          ? {'session_token': 'challenge-1', 'requires_otp': true}
-          : {
-              'access_token': _accessToken('DOCTOR'),
-              'refresh_token': 'refresh-1',
-              'user': {'role': 'DOCTOR'}
-            };
-      h.resolve(Response(
-          requestOptions: r,
-          statusCode: 200,
-          data: {'success': true, 'data': data}));
-    }));
-    final auth = AuthCubit(ApiClient(dio: dio, tokenStore: store));
-    addTearDown(auth.close);
-    final before = DateTime.now().toUtc();
-    await auth.login('doctor@example.test', 'Synthetic-Pass-2026!');
-    await auth.verify('123456');
-    expect(auth.state, isA<SignedIn>());
-    final mark =
-        DateTime.parse(store.values[backgroundSyncLastSeenCreatedAtKey]!);
-    expect(mark.isBefore(before.subtract(const Duration(seconds: 1))), isFalse);
   });
 }
 

@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/time/server_clock.dart';
 import '../../../core/l10n/kenya_time.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -49,7 +50,8 @@ class ChatConversationDto {
       expiresAt: DateTime.tryParse(_textOf(j['expires_at']))?.toUtc() ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
       isLocked: j['is_locked'] == true,
-      clockOffset: server?.difference(DateTime.now().toUtc()) ?? Duration.zero,
+      clockOffset:
+          (server ?? ServerClock.now()).difference(DateTime.now().toUtc()),
     );
   }
 }

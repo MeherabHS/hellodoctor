@@ -14,18 +14,18 @@ import { EAT_NOTE } from '../lib/eat';
 
 type Intent = 'block' | 'unblock' | 'cancel';
 function useScheduleSlots(day: string) {
-  const [data,setData]=useState<Slot[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [updatedAt,setUpdatedAt]=useState('');const epoch=useRef(0);
+  const [data,setData]=useState<Slot[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [updatedAt,setUpdatedAt]=useState('');const epoch=useRef(0);const failed=useRef(false);
   const refresh=useCallback(async()=>{
     const job=++epoch.current;const version=runtimeGeneration();const current=()=>job===epoch.current&&version===runtimeGeneration();
     setLoading(true);setError('');
-    try {const rows=await loadDoctorSlots(path=>api<Slot[]>(path),current,day);if(current()){setData(rows);setUpdatedAt(new Date().toISOString());}}
-    catch(e){if(current()&&!(e instanceof DOMException&&e.name==='AbortError'))setError('Schedule refresh failed. Displayed slots may be out of date. '+errorText(e));}
+    try {const rows=await loadDoctorSlots(path=>api<Slot[]>(path),current,day);if(current()){failed.current=false;setData(rows);setUpdatedAt(new Date().toISOString());}}
+    catch(e){if(current()&&!(e instanceof DOMException&&e.name==='AbortError')){failed.current=true;setError('Schedule refresh failed. Displayed slots may be out of date. '+errorText(e));}}
     finally {if(current())setLoading(false);}
   },[day]);
   useEffect(()=>{
     void refresh();
     const stop=startScheduleSync(refresh,{window,document,online:()=>navigator.onLine,
-      every:(callback,ms)=>window.setInterval(callback,ms),cancel:timer=>window.clearInterval(timer as number)});
+      every:(callback,ms)=>window.setInterval(callback,ms),cancel:timer=>window.clearInterval(timer as number)},undefined,{hasError:()=>failed.current});
     return()=>{stop();epoch.current++;};
   },[refresh]);
   return {data,loading,error,updatedAt,refresh};

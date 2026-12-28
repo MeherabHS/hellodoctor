@@ -996,7 +996,8 @@ void main() {
       (tester) async {
     _phone(tester, height: 3400);
     final now = DateTime.now();
-    final day = DateTime(now.year, now.month, now.day);
+    // Slots are Kenyan times, wherever the phone is.
+    final day = peerDay(DateTime(now.year, now.month, now.day, 6));
     final booked = day.add(const Duration(hours: 10, minutes: 10));
     final repo = _FakeRepo(items: [
       PeerInboxItem(

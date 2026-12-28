@@ -228,6 +228,28 @@ class LocalNotificationService {
     return await androidImpl?.areNotificationsEnabled() ?? true;
   }
 
+  /// Sign-out and session expiry: removes the server notifications still
+  /// showing in the shade, so the next person to pick up the phone does not
+  /// see them. Best effort; a running call's own notice is kept.
+  static Future<void> clearShownServerNotifications() async {
+    try {
+      final androidImpl = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      final shown = await androidImpl?.getActiveNotifications() ??
+          const <ActiveNotification>[];
+      for (final n in shown) {
+        final id = n.id;
+        if (id == null ||
+            !NotificationChannels.all.any((c) => c.id == n.channelId)) {
+          continue;
+        }
+        await _plugin.cancel(id, tag: n.tag);
+      }
+    } catch (_) {
+      // Not available (tests, other platforms): nothing to clear.
+    }
+  }
+
   /// Displays an immediate device notification — used for Layer 1/2's
   /// "a new backend event was just discovered" case. [id] must be one of the
   /// deterministic ids from `notification_ids.dart` so a duplicate

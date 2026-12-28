@@ -297,7 +297,9 @@ class _LoginState extends State<LoginPage> {
     super.dispose();
   }
 
-  void _signIn() => widget.auth.login(email.text.trim(), password.text.trim());
+  // The password goes as typed: a space can be part of it, and registration,
+  // the reset and the website keep it.
+  void _signIn() => widget.auth.login(email.text.trim(), password.text);
 
   @override
   Widget build(BuildContext c) {
@@ -649,10 +651,12 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
     final doctors = context.read<DoctorCubit>().repo;
     _unread = UnreadChats([doctors.unreadChats]);
     ClientErrorReporter.current?.screen = 'Home';
-    _queueRefresh = ScreenRefresh(() => context.read<DoctorCubit>().loadQueue(),
+    final cubit = context.read<DoctorCubit>();
+    _queueRefresh = ScreenRefresh(cubit.loadQueue,
         interval: const Duration(seconds: 30),
         enabled: () => tab <= 1,
-        networkChanges: context.read<DoctorCubit>().connectivity?.changes);
+        hasError: () => cubit.state.error != null,
+        networkChanges: cubit.connectivity?.changes);
     final notifications = context.read<NotificationCubit>();
     _knownNotificationIds =
         notifications.state.items.map((item) => item.id).toSet();
@@ -700,21 +704,18 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
     }
   }
 
-  /// Bootstraps Layers 2/3 of the no-external-push notification delivery
-  /// architecture (see docs/DOCTOR_NOTIFICATION_DELIVERY_ARCHITECTURE.md).
+  /// Makes the phone ready to show notifications
+  /// (see docs/DOCTOR_NOTIFICATION_DELIVERY_ARCHITECTURE.md).
   /// Layer 1 (realtime poll) is already running — `NotificationCubit.
   /// startPolling()` is called right at construction in `app.dart`.
   ///
   /// Each step is independently best-effort: a denied permission never
-  /// blocks the shell (spec §18 — "no crash... explain in Settings"), and
-  /// `registerBackgroundSync`'s own `ExistingWorkPolicy.keep` already makes
-  /// calling it again on every shell mount harmless, so no "have we done
-  /// this already" flag is needed here.
+  /// blocks the shell (spec §18 — "no crash... explain in Settings").
   Future<void> _initLocalNotificationDelivery() async {
     final doctors = context.read<DoctorCubit>();
     try {
       await LocalNotificationService.init();
-      await registerBackgroundSync();
+      unawaited(cancelBackgroundSync());
       // Not on top of a first-login onboarding: wait until it is done.
       if (widget.onboardingStore != null) {
         await notificationSetupMayStart(doctors);

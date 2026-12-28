@@ -94,6 +94,29 @@ test('a copied request opens nothing: one use, one address, one method, one minu
   assert.equal((await read(await request(path,'POST',late))).status,428,'five minutes later');
 });
 
+test('a service that does not answer is told to the page, and the Admin stays signed in',async()=>{
+  await signIn();const cookies=new Map(jar);
+  const {NextRequest}=await import('next/server');
+  const {GET}=await import('../src/app/api/proxy/[...path]/route');
+  const ask=async(answer:()=>Promise<Response>)=>{
+    g.fetch=answer;
+    const signed=await request('/api/proxy/admin/overview');
+    return GET(new NextRequest(signed.url,{headers:signed.headers}),{params:Promise.resolve({path:['admin','overview']})});
+  };
+  for(const [error,status,code] of [
+    [new TypeError('fetch failed'),503,'BACKEND_UNAVAILABLE'],
+    [new DOMException('The operation timed out.','TimeoutError'),504,'BACKEND_TIMEOUT'],
+  ] as const){
+    const lost=await ask(async()=>{throw error;});
+    assert.equal(lost.status,status);
+    assert.equal((await lost.json()).error.code,code);
+    // The answer starts and then breaks off.
+    const broken=await ask(async()=>new Response(new ReadableStream({start:c=>c.error(error)})));
+    assert.equal(broken.status,status,'broken off');
+  }
+  assert.deepEqual(jar,cookies);
+});
+
 test('renewing keeps the end; after 6 hours the session is over here and on the server',async t=>{
   t.mock.timers.enable({apis:['Date'],now:Date.now()});
   const calls=await signIn();const path='/api/proxy/admin/overview';

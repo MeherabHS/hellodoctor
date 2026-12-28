@@ -25,10 +25,11 @@ export function useSlotSync(onUpdate: (rows: AdminSlot[]) => void, date: string,
     setSync(previous => ({ ...previous, loading: true }));
     try {
       const rows = await getAdminSlots(date);
-      if (job !== epoch.current) return;
+      if (job !== epoch.current) return rows;
       callback.current(rows);
       hasError.current = false;
       setSync({ loading: false, error: '', updatedAt: new Date().toISOString() });
+      return rows;
     } catch {
       if (job === epoch.current) {
         hasError.current = true;

@@ -2,7 +2,7 @@
 
 import { tr } from './i18n/core.ts';
 import { createSoftReads } from './inflight.mjs';
-import { adminFetch } from './adminQueue.mjs';
+import { adminFetch, timeLimited } from './adminQueue.mjs';
 import { signedFetch } from './session-key.ts';
 import { clearStepUpExpiry, confirmStepUp, isReauthRequired } from './stepUp.mjs';
 // API client connecting HelloDoctor Admin Portal to the Axum Rust Backend.
@@ -313,7 +313,8 @@ async function performRequest<T>(path: string, options?: RequestInit, steppedUp 
   const url = `${API_BASE}${path}`;
   // Admin routes share the backend's two-request admission lane: queue them
   // (and retry reads it turned away) rather than racing into 503s.
-  const send = path.startsWith("/admin") ? adminFetch : signedFetch;
+  const send = path.startsWith("/admin") ? adminFetch
+    : (address: string, init: RequestInit) => signedFetch(address, timeLimited(init));
   const res = await send(url, {
     ...options,
     headers: {

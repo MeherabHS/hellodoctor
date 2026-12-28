@@ -314,7 +314,8 @@ void main() {
     const picker = MethodChannel('plugins.flutter.io/image_picker');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(picker, (call) async => photo.path);
+    messenger.setMockMethodCallHandler(
+        picker, (call) async => call.method == 'pickImage' ? photo.path : null);
     addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
 
     await _pump(tester, ScannerPage(initialAppointment: _apt()));
@@ -349,7 +350,7 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final asked = <String>[];
     messenger.setMockMethodCallHandler(picker, (call) async {
-      asked.add(call.method);
+      if (call.method != 'retrieve') asked.add(call.method);
       return call.method == 'pickImage' ? photo.path : null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
@@ -417,7 +418,8 @@ void main() {
     const picker = MethodChannel('plugins.flutter.io/image_picker');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(picker, (call) async => photo.path);
+    messenger.setMockMethodCallHandler(
+        picker, (call) async => call.method == 'pickImage' ? photo.path : null);
     addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
 
     await _pump(tester, ScannerPage(initialAppointment: _apt()));

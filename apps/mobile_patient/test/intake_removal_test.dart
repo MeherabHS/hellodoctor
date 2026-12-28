@@ -33,6 +33,9 @@ class _FakeRepo extends BookingRepository {
   Object? removeError;
   final sentBatches = <int>[];
   int failOnBatch = -1;
+
+  /// The next request arrives and its answer is lost.
+  bool loseAnswer = false;
   Completer<void>? hold;
 
   @override
@@ -46,6 +49,19 @@ class _FakeRepo extends BookingRepository {
       throw const ApiException(409, 'Upload failed.');
     }
     sentBatches.add(files.length);
+    if (loseAnswer) {
+      loseAnswer = false;
+      final had = uploads.documents;
+      uploads = IntakeUploads(editable: true, documents: [
+        ...had,
+        for (var i = 0; i < files.length; i++)
+          IntakeUploadDto(
+              id: 'n$i',
+              pageNumber: had.length + i + 1,
+              mimeType: 'image/jpeg'),
+      ]);
+      throw const ApiException(null, 'No answer.');
+    }
     return files.length;
   }
 
@@ -266,6 +282,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(repo.sentBatches, [1, 2]);
     expect(find.text('Records attached successfully.'), findsOneWidget);
+  });
+
+  testWidgets('files whose answer was lost are shown as sent, not sent twice',
+      (tester) async {
+    final dir = Directory.systemTemp.createTempSync('intake_lost');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final path = (File('${dir.path}/page.jpg')
+          ..writeAsBytesSync(List<int>.filled(1024, 1)))
+        .path;
+    const channel = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel,
+        (call) async => call.method == 'pickMultiImage' ? [path] : null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final repo = _FakeRepo(_twoPages)..loseAnswer = true;
+    await tester.pumpWidget(_host(repo));
+    await tester.pumpAndSettle();
+    final send = find.text('Attach & Continue →');
+    await _tapUntil(tester,
+        find.text('Upload Prescription or Test Images (1 to 20)'), _usePhoto);
+    await _tapUntil(tester, _usePhoto, send);
+    await tester.ensureVisible(send);
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(repo.sentBatches, [1]);
+    expect(find.text('Records attached successfully.'), findsOneWidget);
+    expect(find.text('No answer.'), findsNothing);
   });
 
   // F7 (bug audit 2026-12-22): files could still be added while an upload

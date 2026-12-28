@@ -36,7 +36,7 @@ export function I18nProvider({ initialLocale, children }: { initialLocale: Local
       t: (key, params) => tr(key, params, locale),
       formatDate: (input, options) => {
         const date = input instanceof Date ? input : new Date(input);
-        return Number.isNaN(date.getTime()) ? '' : date.toLocaleString(tag, options);
+        return Number.isNaN(date.getTime()) ? '' : date.toLocaleString(tag, { timeZone: 'Africa/Nairobi', ...options });
       },
       formatNumber: (input, options) => input.toLocaleString(tag, options),
     };
@@ -54,7 +54,7 @@ export function useT(): I18nValue {
     locale: 'en',
     setLocale: () => {},
     t: (key, params) => tr(key, params, 'en'),
-    formatDate: (input, options) => new Date(input).toLocaleString('en-KE', options),
+    formatDate: (input, options) => new Date(input).toLocaleString('en-KE', { timeZone: 'Africa/Nairobi', ...options }),
     formatNumber: (input, options) => input.toLocaleString('en-KE', options),
   };
 }

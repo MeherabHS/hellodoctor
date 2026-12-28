@@ -1,5 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/time/kenya_time.dart';
+import '../../core/time/server_clock.dart';
 import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 
@@ -14,7 +16,7 @@ const peerSlotMinutes = 10;
 
 String _clock(int minutes) => minutes >= 24 * 60
     ? 'Midnight'
-    : peerTime(DateTime(2000, 1, 1, minutes ~/ 60, minutes % 60));
+    : peerTime(kenyaWallTime(2000, 1, 1, minutes ~/ 60, minutes % 60));
 
 class PeerScheduleTab extends StatefulWidget {
   const PeerScheduleTab(
@@ -32,7 +34,7 @@ class PeerScheduleTab extends StatefulWidget {
 
 class _PeerScheduleTabState extends State<PeerScheduleTab> {
   late int mode = widget.initialMode;
-  DateTime _now() => (widget.clock ?? DateTime.now)();
+  DateTime _now() => (widget.clock ?? ServerClock.now)();
   late DateTime day = peerDay(_now());
   late Future<(List<PeerSlot>, List<PeerInboxItem>)> _load = _fetch();
   int start = 8 * 60, end = 10 * 60;
@@ -83,7 +85,9 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
         initialDate: day.isBefore(today) ? today : day,
         firstDate: today,
         lastDate: today.add(const Duration(days: 90)));
-    if (picked != null) _setDay(picked);
+    if (picked != null) {
+      _setDay(kenyaWallTime(picked.year, picked.month, picked.day, 0, 0));
+    }
   }
 
   /// Sunday-first week containing [day], as in the reference.

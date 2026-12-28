@@ -87,8 +87,8 @@ export function backendSystemErrorToStoreItem(log: SystemErrorLog, accounts?: Re
     id: log.id,
     traceId: log.trace_id,
     timestamp: log.logged_at,
-    timeFormatted: new Date(log.logged_at).toLocaleTimeString(),
-    relativeTime: log.occurrence_count > 1 ? `${log.occurrence_count}x, last ${new Date(log.last_seen_at).toLocaleString()}` : tr('extra.live'),
+    timeFormatted: new Date(log.logged_at).toLocaleTimeString(undefined, { timeZone: 'Africa/Nairobi' }),
+    relativeTime: log.occurrence_count > 1 ? `${log.occurrence_count}x, last ${new Date(log.last_seen_at).toLocaleString(undefined, { timeZone: 'Africa/Nairobi' })}` : tr('extra.live'),
     user: {
       id: log.impacted_user_id || 'USR-SYS',
       name: account?.name || (log.impacted_user_id ? tr('extra.userShort', { id: log.impacted_user_id.slice(0, 8) }) : tr('extra.systemUnauthenticated')),

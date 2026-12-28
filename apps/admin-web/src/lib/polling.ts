@@ -9,7 +9,7 @@
 // already tracks its own error state (most `refresh` callbacks here catch
 // their own exceptions rather than rethrow) can opt in via `options.hasError`;
 // callers that omit it keep the original fixed-interval behavior unchanged.
-export function startScheduleSync(refresh: () => Promise<void>, browser: {
+export function startScheduleSync(refresh: () => Promise<unknown>, browser: {
   window: Pick<Window, 'addEventListener' | 'removeEventListener'>;
   document: Pick<Document, 'addEventListener' | 'removeEventListener' | 'visibilityState'>;
   online: () => boolean;
