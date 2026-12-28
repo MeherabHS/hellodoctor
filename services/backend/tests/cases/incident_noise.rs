@@ -351,15 +351,11 @@ async fn many_unknown_sign_ins_from_one_network_are_recorded(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn a_refused_request_names_its_app_and_account(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
+    // A Patient asks for something only an Admin may see.
     let token = make_token(uid(PATIENT_USER_ID), "PATIENT");
-    sqlx::query("UPDATE auth_sessions SET revoked_at = NOW() WHERE token_family_id = $1")
-        .bind(uid(PATIENT_USER_ID))
-        .execute(&pool)
-        .await
-        .unwrap();
     let mut request = Request::builder()
         .method("GET")
-        .uri("/api/v1/patients/me")
+        .uri("/api/v1/admin/system-errors")
         .header("Authorization", format!("Bearer {token}"))
         .header("x-client-type", "PATIENT_FLUTTER")
         .header("x-client-build", "1019")
@@ -369,13 +365,13 @@ async fn a_refused_request_names_its_app_and_account(pool: PgPool) {
         .extensions_mut()
         .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
     let response = app.clone().oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
     settle().await;
     let row: (Option<Uuid>, Option<serde_json::Value>) = sqlx::query_as(
         "SELECT impacted_user_id, client_context FROM system_error_logs WHERE endpoint = $1",
     )
-    .bind("GET /api/v1/patients/me")
+    .bind("GET /api/v1/admin/system-errors")
     .fetch_one(&pool)
     .await
     .unwrap();
