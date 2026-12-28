@@ -294,7 +294,30 @@ pub struct DueNotification {
     pub frequency_claimed: bool,
     pub delivery_claim_token: Uuid,
     pub delivery_uncertain: bool,
+    /// When the message was due: `ttl_seconds` counts from here.
+    pub useful_from: DateTime<Utc>,
 }
+
+/// Tries before a push is given up. With the doubling wait between them they
+/// span about an hour, after which FCM's own guidance is to stop.
+pub const PUSH_MAX_ATTEMPTS: i32 = 8;
+
+/// Sent after everything somebody is waiting for (a reminder, a message, a
+/// changed booking) and after Admin announcements: nobody misses a greeting
+/// that arrives some minutes later.
+const LAST_IN_LINE: [&str; 11] = [
+    "PATIENT_GREETING",
+    "DOCTOR_GREETING",
+    "PEER_GREETING",
+    "BIRTHDAY_GREETING",
+    "HOLIDAY_GREETING",
+    "WELCOME_GREETING",
+    "POSITIVE_MESSAGE",
+    "HEALTH_EDUCATION",
+    "NEW_ARTICLE_PUBLISHED",
+    "FIRST_CONSULTATION_MILESTONE",
+    "DAILY_CONSULTATION_SUMMARY",
+];
 
 /// A session advisory lock spans provider IO, NOT a database transaction.
 /// Every DB operation uses this same system-role connection, so a worker does
@@ -345,6 +368,7 @@ impl DeliveryClaim {
 /// Claim just-in-time, never lease a sequential batch in advance. The
 /// MATERIALIZED single-candidate CTE bounds session lock acquisition to one
 /// row. A live worker retains exclusivity even if its durable lease expires.
+/// Whatever somebody waits for goes first; within a group, the oldest.
 /// FAILED + NULL retry time is terminal, including historical suppressed rows.
 /// Expired DUE at the retry limit is reclaimed only to record terminal failure.
 pub async fn claim_next_notification(
@@ -358,15 +382,16 @@ pub async fn claim_next_notification(
     let row = sqlx::query_as::<_, DueNotification>(
         "WITH due AS MATERIALIZED ( \
             SELECT id FROM notifications \
-             WHERE (delivery_status='CREATED' AND delivery_attempts<5 \
-                    OR delivery_status='FAILED' AND next_delivery_at IS NOT NULL AND delivery_attempts<5 \
+             WHERE (delivery_status='CREATED' AND delivery_attempts<$2 \
+                    OR delivery_status='FAILED' AND next_delivery_at IS NOT NULL AND delivery_attempts<$2 \
                     OR delivery_status='DUE') \
                AND (scheduled_for IS NULL OR scheduled_for<=clock_timestamp()) \
                AND (CASE WHEN delivery_status='DUE' THEN COALESCE(delivery_lease_until,next_delivery_at) \
                          ELSE next_delivery_at END IS NULL \
                     OR CASE WHEN delivery_status='DUE' THEN COALESCE(delivery_lease_until,next_delivery_at) \
                             ELSE next_delivery_at END<=clock_timestamp()) \
-             ORDER BY COALESCE(scheduled_for,created_at),created_at,id \
+             ORDER BY CASE WHEN type=ANY($3) THEN 2 WHEN type='ADMIN_CAMPAIGN' THEN 1 ELSE 0 END, \
+                      COALESCE(scheduled_for,created_at),created_at,id \
              FOR UPDATE SKIP LOCKED LIMIT 1 \
         ), owned AS MATERIALIZED ( \
             SELECT id FROM due WHERE pg_try_advisory_lock(hashtextextended(id::text,7314961)) \
@@ -377,9 +402,12 @@ pub async fn claim_next_notification(
          FROM owned WHERE n.id=owned.id \
          RETURNING n.id,n.user_id,n.type,n.title,n.body,n.related_entity_type,n.related_entity_id, \
                    n.dedup_key,n.delivery_attempts,n.collapse_key,n.ttl_seconds,n.frequency_claimed, \
-                   n.delivery_claim_token,n.delivery_uncertain",
+                   n.delivery_claim_token,n.delivery_uncertain, \
+                   COALESCE(n.scheduled_for,n.created_at) AS useful_from",
     )
     .bind(token)
+    .bind(PUSH_MAX_ATTEMPTS)
+    .bind(&LAST_IN_LINE[..])
     .fetch_optional(&mut **guard.0.as_mut().expect("live delivery connection"))
     .await?;
     match row {
@@ -545,15 +573,15 @@ pub async fn delivery_queue_stats<'e, E: PgExecutor<'e>>(
         "SELECT \
           COUNT(*) FILTER(WHERE delivery_status='CREATED') pending, \
           COUNT(*) FILTER(WHERE delivery_status='DUE') processing, \
-          COUNT(*) FILTER(WHERE delivery_status='FAILED' AND next_delivery_at IS NOT NULL AND delivery_attempts<5 AND COALESCE(last_delivery_error,'') NOT LIKE 'Deferred:%') retrying, \
-          COUNT(*) FILTER(WHERE delivery_status='FAILED' AND next_delivery_at IS NOT NULL AND delivery_attempts<5 AND last_delivery_error LIKE 'Deferred:%') deferred, \
+          COUNT(*) FILTER(WHERE delivery_status='FAILED' AND next_delivery_at IS NOT NULL AND delivery_attempts<$1 AND COALESCE(last_delivery_error,'') NOT LIKE 'Deferred:%') retrying, \
+          COUNT(*) FILTER(WHERE delivery_status='FAILED' AND next_delivery_at IS NOT NULL AND delivery_attempts<$1 AND last_delivery_error LIKE 'Deferred:%') deferred, \
           COUNT(*) FILTER(WHERE delivery_status='SUPPRESSED' OR delivery_status='FAILED' AND next_delivery_at IS NULL AND last_delivery_error LIKE 'Suppressed:%') suppressed, \
           COUNT(*) FILTER(WHERE delivery_status='SENT_TO_PROVIDER') sent_to_provider, \
-          COUNT(*) FILTER(WHERE delivery_status='FAILED' AND (next_delivery_at IS NULL OR delivery_attempts>=5) AND COALESCE(last_delivery_error,'') NOT LIKE 'Suppressed:%') permanently_failed, \
+          COUNT(*) FILTER(WHERE delivery_status='FAILED' AND (next_delivery_at IS NULL OR delivery_attempts>=$1) AND COALESCE(last_delivery_error,'') NOT LIKE 'Suppressed:%') permanently_failed, \
           COUNT(*) FILTER(WHERE delivery_status='DELIVERED') confirmed_delivered, \
           COUNT(*) FILTER(WHERE delivery_status='READ') legacy_read, \
           COUNT(*) FILTER(WHERE delivery_uncertain) uncertain FROM notifications",
-    ).fetch_one(executor).await
+    ).bind(PUSH_MAX_ATTEMPTS).fetch_one(executor).await
 }
 
 /// The gating facts for one notification type — `category` distinguishes

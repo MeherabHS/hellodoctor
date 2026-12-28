@@ -8,7 +8,117 @@
 //! sliding window per request.
 
 use crate::error::AppError;
+use crate::repository::AppState;
 use deadpool_redis::Pool;
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// The same limits, counted in this process for the few requests that keep
+/// working while Redis does not answer (`admission::WithoutRedis`). One
+/// backend process serves everyone, so this counts as strictly as Redis does;
+/// with more of them each would count for itself.
+#[derive(Default)]
+pub struct LocalLimits {
+    /// Uses so far and the end of the window, per key.
+    counts: Mutex<HashMap<String, (u32, Instant)>>,
+    redis_rests_until: Mutex<Option<Instant>>,
+}
+
+/// With more keys than this in one window, further ones are refused.
+const LOCAL_KEYS: usize = 20_000;
+/// After a failure, requests that can do without Redis stop waiting for it
+/// for this long. All others keep asking it.
+const REDIS_REST: Duration = Duration::from_secs(2);
+
+impl LocalLimits {
+    pub fn redis_failed(&self) {
+        *self.redis_rests_until.lock() = Some(Instant::now() + REDIS_REST);
+    }
+
+    pub fn redis_rests(&self) -> bool {
+        let until = *self.redis_rests_until.lock();
+        until.is_some_and(|until| Instant::now() < until)
+    }
+
+    pub fn take(&self, key: &str, limit: u32, window_secs: u64) -> Result<(), AppError> {
+        self.take_at(Instant::now(), key, limit, window_secs)
+    }
+
+    fn take_at(
+        &self,
+        now: Instant,
+        key: &str,
+        limit: u32,
+        window_secs: u64,
+    ) -> Result<(), AppError> {
+        let mut counts = self.counts.lock();
+        if counts.len() >= LOCAL_KEYS && !counts.contains_key(key) {
+            counts.retain(|_, (_, ends)| *ends > now);
+            if counts.len() >= LOCAL_KEYS {
+                return Err(AppError::rate_limit_service_unavailable(
+                    "Too many keys to count without Redis.".into(),
+                ));
+            }
+        }
+        let fresh = (0, now + Duration::from_secs(window_secs));
+        let entry = counts.entry(key.to_owned()).or_insert(fresh);
+        if entry.1 <= now {
+            *entry = fresh;
+        }
+        entry.0 = entry.0.saturating_add(1);
+        if entry.0 > limit {
+            return Err(AppError::RateLimitExceeded(
+                "Too many requests — please slow down and try again shortly.".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Redis refuses every write once it is full (`noeviction`): sign-ins,
+/// bookings and uploads would stop. An operator hears of it well before.
+const MEMORY_ALERT_PERCENT: u64 = 70;
+
+/// `used_memory` of the reply to `INFO memory` in percent of `maxmemory`;
+/// `None` when Redis has no limit.
+fn memory_percent(info: &str) -> Option<u64> {
+    let value = |name: &str| {
+        info.lines().find_map(|line| {
+            let value = line.strip_prefix(name)?.strip_prefix(':')?;
+            value.trim().parse::<u64>().ok()
+        })
+    };
+    let (used, limit) = (value("used_memory")?, value("maxmemory")?);
+    (limit > 0).then(|| used.saturating_mul(100) / limit)
+}
+
+/// Background job. An outage is reported where a request meets it, so it is
+/// no failure of this job.
+pub async fn watch_memory(pool: &Pool) -> Result<(), AppError> {
+    let Ok(mut conn) = pool.get().await else {
+        return Ok(());
+    };
+    let info: Result<String, _> = deadpool_redis::redis::cmd("INFO")
+        .arg("memory")
+        .query_async(&mut conn)
+        .await;
+    let Some(percent) = info.ok().as_deref().and_then(memory_percent) else {
+        return Ok(());
+    };
+    metrics::gauge!("redis_memory_percent").set(percent as f64);
+    if percent >= MEMORY_ALERT_PERCENT {
+        crate::system_error::report(crate::system_error::ErrorEvent::new(
+            crate::domain::models::ErrorSeverity::Error,
+            "REDIS",
+            "RateLimitStore",
+            "REDIS_MEMORY_HIGH",
+            "The memory service (Redis) is nearly full; when it is, sign-ins stop.",
+            crate::api::middleware::request_context::request_id(),
+        ));
+    }
+    Ok(())
+}
 
 /// Share of the shared code budget (30 a minute) that new patient sign-ups
 /// may use (bug audit backend 2, 2026-12-23). Sign-ups come from anyone with
@@ -201,7 +311,8 @@ pub async fn record_failure(pool: &Pool, key: &str, window_secs: u64) -> Result<
 
 /// Global per-IP ceiling applied to every request (120 req/min/IP per §9 by
 /// default). Fails closed with RATE_LIMIT_SERVICE_UNAVAILABLE (503) when
-/// Redis is unavailable; an outage never disables the abuse boundary.
+/// Redis is unavailable; an outage never disables the abuse boundary. Only
+/// the requests of `without_redis` go on, counted in this process.
 ///
 /// Configurable (`GLOBAL_IP_RATE_LIMIT_PER_MIN`, default 120) specifically so
 /// a single-origin load-testing tool (`examples/load_test.rs`) — which,
@@ -211,11 +322,16 @@ pub async fn record_failure(pool: &Pool, key: &str, window_secs: u64) -> Result<
 /// throughput ceiling instead of immediately re-measuring this already-known,
 /// already-deliberate control. The production default is unchanged.
 pub async fn check_global_ip_limit(
-    pool: &Pool,
+    state: &AppState,
     ip: &str,
-    limit_per_min: u32,
+    without_redis: &crate::admission::WithoutRedis<'_>,
 ) -> Result<(), AppError> {
-    check_and_increment(pool, &format!("ratelimit:global:{ip}"), limit_per_min, 60).await
+    let key = format!("ratelimit:global:{ip}");
+    let limit = state.config.global_ip_rate_limit_per_min;
+    state
+        .admission
+        .check_budget(&state.redis, &key, limit, 60, without_redis)
+        .await
 }
 
 /// Sign-in and password-reset attempts allowed per IP address per 15 minutes,
@@ -344,8 +460,16 @@ pub async fn check_grievance_limit(pool: &Pool, user_id: &str) -> Result<(), App
 /// burn DB/storage writes for the 24h duration of a conversation. Keyed by
 /// sender, not by conversation, since a sender could otherwise spread the
 /// same flood across several of their own conversations.
-pub async fn check_chat_message_limit(pool: &Pool, user_id: &str) -> Result<(), AppError> {
-    check_and_increment(pool, &format!("ratelimit:chat:{user_id}"), 40, 300).await
+///
+/// Counted in this process while Redis is away: people in the middle of a
+/// consultation can still write to each other.
+pub async fn check_chat_message_limit(state: &AppState, user_id: &str) -> Result<(), AppError> {
+    let key = format!("ratelimit:chat:{user_id}");
+    let goes_on = crate::admission::WithoutRedis::GoesOn;
+    state
+        .admission
+        .check_budget(&state.redis, &key, 40, 300, &goes_on)
+        .await
 }
 
 /// Patient question submissions are durable writes, unlike browsing the feed.
@@ -357,4 +481,50 @@ pub async fn check_question_submission_limit(pool: &Pool, user_id: &str) -> Resu
 /// Bound creation of family profiles independently from ordinary profile edits.
 pub async fn check_dependent_creation_limit(pool: &Pool, user_id: &str) -> Result<(), AppError> {
     check_and_increment(pool, &format!("ratelimit:dependent:{user_id}"), 10, 3600).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_limit_holds_without_redis_and_starts_again_after_its_window() {
+        let limits = LocalLimits::default();
+        let start = Instant::now();
+        let take = |seconds, key| limits.take_at(start + Duration::from_secs(seconds), key, 3, 60);
+        for _ in 0..3 {
+            take(0, "one").unwrap();
+        }
+        assert!(matches!(
+            take(59, "one"),
+            Err(AppError::RateLimitExceeded(_))
+        ));
+        take(59, "another").unwrap();
+        take(60, "one").unwrap();
+    }
+
+    #[test]
+    fn counting_without_redis_needs_a_fixed_amount_of_memory() {
+        let limits = LocalLimits::default();
+        let start = Instant::now();
+        for n in 0..LOCAL_KEYS {
+            limits.take_at(start, &n.to_string(), 3, 60).unwrap();
+        }
+        assert!(matches!(
+            limits.take_at(start, "one more", 3, 60),
+            Err(AppError::RateLimitServiceUnavailable(_))
+        ));
+        limits.take_at(start, "0", 3, 60).unwrap();
+        let later = start + Duration::from_secs(61);
+        limits.take_at(later, "one more", 3, 60).unwrap();
+        assert_eq!(limits.counts.lock().len(), 1);
+    }
+
+    #[test]
+    fn the_reply_about_memory_is_read_in_percent() {
+        let info = "used_memory:47185920\r\nused_memory_human:45.00M\r\nmaxmemory:67108864\r\n";
+        assert_eq!(memory_percent(info), Some(70));
+        assert_eq!(memory_percent("used_memory:5\r\nmaxmemory:0\r\n"), None);
+        assert_eq!(memory_percent(""), None);
+    }
 }

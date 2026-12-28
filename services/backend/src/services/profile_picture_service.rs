@@ -118,7 +118,7 @@ impl ProfilePictureService {
         if let Err(error) = tx.commit().await {
             let error = AppError::from(error);
             let keys = [object_key.as_str()];
-            DocumentStorageService::discard_after_failure(state, keys, &error).await;
+            DocumentStorageService::discard_after_failure(state, &keys, &error).await;
             return Err(error);
         }
         // Only after a successful commit does the new object key become the
@@ -227,7 +227,7 @@ impl ProfilePictureService {
         if let Err(error) = tx.commit().await {
             let error = AppError::from(error);
             let keys = [object_key.as_str()];
-            DocumentStorageService::discard_after_failure(state, keys, &error).await;
+            DocumentStorageService::discard_after_failure(state, &keys, &error).await;
             return Err(error);
         }
         if let Some(old_key) = existing.and_then(|m| m.object_key) {
@@ -348,7 +348,7 @@ impl ProfilePictureService {
         if let Err(error) = tx.commit().await {
             let error = AppError::from(error);
             let keys = [object_key.as_str()];
-            DocumentStorageService::discard_after_failure(state, keys, &error).await;
+            DocumentStorageService::discard_after_failure(state, &keys, &error).await;
             return Err(error);
         }
         if let Some(old_key) = existing.and_then(|m| m.object_key) {
@@ -529,7 +529,7 @@ impl ProfilePictureService {
         if let Err(error) = tx.commit().await {
             let error = AppError::from(error);
             let keys = [object_key.as_str()];
-            DocumentStorageService::discard_after_failure(state, keys, &error).await;
+            DocumentStorageService::discard_after_failure(state, &keys, &error).await;
             return Err(error);
         }
         if let Some((old_key, _, _)) = existing {

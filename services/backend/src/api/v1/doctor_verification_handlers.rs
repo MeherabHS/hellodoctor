@@ -126,8 +126,8 @@ pub async fn submit(
     match record(&state, &ctx, doctor_id, submission_id, message, &stored).await {
         Ok(response) => Ok(response),
         Err(error) => {
-            let keys = stored.iter().map(|(_, key, ..)| key.as_str());
-            DocumentStorageService::discard_after_failure(&state, keys, &error).await;
+            let keys: Vec<&str> = stored.iter().map(|(_, key, ..)| key.as_str()).collect();
+            DocumentStorageService::discard_after_failure(&state, &keys, &error).await;
             Err(error)
         }
     }

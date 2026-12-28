@@ -126,10 +126,14 @@ SINCE = f"now() - interval '{WINDOW_HOURS} hours'"
 def app_errors() -> Section:
     s = Section("Backend and app errors")
     rows = psql(
-        "SELECT subsystem, component, severity, count(*), "
-        "max(logged_at)::timestamp(0), "
-        "(array_agg(error_message ORDER BY logged_at DESC))[1] "
-        f"FROM system_error_logs WHERE logged_at > {SINCE} "
+        "SELECT subsystem, component, severity, sum(occurrence_count), "
+        "max(last_seen_at)::timestamp(0), "
+        r"regexp_replace((array_agg(error_message ORDER BY last_seen_at DESC))[1], '\s+', ' ', 'g'), "
+        f"CASE WHEN min(first_seen_at) <= {SINCE} "
+        "THEN to_char(min(first_seen_at), 'DD Mon') ELSE '' END "
+        # last_seen_at: a failure that keeps happening stays one row, which
+        # was written on its first day.
+        f"FROM system_error_logs WHERE last_seen_at > {SINCE} "
         "GROUP BY 1,2,3 ORDER BY 4 DESC LIMIT 25"
     )
     if rows is None:
@@ -138,11 +142,12 @@ def app_errors() -> Section:
     total = sum(int(r[3]) for r in rows)
     if not rows:
         s.lines.append("No errors recorded.")
-    for sub, comp, sev, count, last, message in rows:
+    for sub, comp, sev, count, last, message, since in rows:
         status = "error" if sev.upper() in ("CRITICAL", "ERROR", "FATAL") else "warn"
-        s.flag(status, f"{count}× [{sev}] {sub}/{comp} (last {last} UTC): {mask(message)}")
+        times = f"{count}×" + (f" since {since}" if since else "")
+        s.flag(status, f"{times} [{sev}] {sub}/{comp} (last {last} UTC): {mask(message)}")
     if total:
-        s.lines.insert(0, f"{total} error(s) in the last {WINDOW_HOURS} h.")
+        s.lines.insert(0, f"{len(rows)} kind(s) of error in the last {WINDOW_HOURS} h.")
     return s
 
 

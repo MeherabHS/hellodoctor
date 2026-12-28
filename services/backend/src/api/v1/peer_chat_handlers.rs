@@ -288,7 +288,7 @@ pub async fn refer(
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::PeerSelf)?;
     require_active_peer(&state, &ctx).await?;
-    crate::rate_limit::check_chat_message_limit(&state.redis, &ctx.user_id.to_string()).await?;
+    crate::rate_limit::check_chat_message_limit(&state, &ctx.user_id.to_string()).await?;
     let reason =
         crate::domain::validation::validate_text_field(&body.reason, "Referral reason", 250)?;
     if reason.chars().count() < 10 {
@@ -520,7 +520,7 @@ pub async fn send(
     Json(body): Json<SendPeerMessage>,
 ) -> Result<impl IntoResponse, AppError> {
     require_party(&state, &ctx).await?;
-    crate::rate_limit::check_chat_message_limit(&state.redis, &ctx.user_id.to_string()).await?;
+    crate::rate_limit::check_chat_message_limit(&state, &ctx.user_id.to_string()).await?;
     let content = crate::domain::validation::validate_text_field(&body.content, "Message", 2000)?;
     if content.is_empty() {
         return Err(AppError::Validation("Message must not be empty.".into()));
@@ -612,7 +612,7 @@ pub async fn upload_image(
         }
         Err(error) => {
             let keys = [object_key.as_str()];
-            DocumentStorageService::discard_after_failure(&state, keys, &error).await;
+            DocumentStorageService::discard_after_failure(&state, &keys, &error).await;
             Err(error)
         }
     }

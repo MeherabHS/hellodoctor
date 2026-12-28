@@ -507,8 +507,8 @@ impl PrescriptionService {
 
         if let Err(error) = tx.commit().await {
             let error = AppError::from(error);
-            let keys = uploaded.iter().map(|d| d.object_key.as_str());
-            DocumentStorageService::discard_after_failure(state, keys, &error).await;
+            let keys: Vec<&str> = uploaded.iter().map(|d| d.object_key.as_str()).collect();
+            DocumentStorageService::discard_after_failure(state, &keys, &error).await;
             return Err(error);
         }
         Ok(uploaded)
@@ -740,7 +740,7 @@ impl PrescriptionService {
         }
         if let Err(error) = tx.commit().await {
             let error = AppError::from(error);
-            DocumentStorageService::discard_after_failure(state, [key], &error).await;
+            DocumentStorageService::discard_after_failure(state, &[key], &error).await;
             return Err(error);
         }
         Ok(prescription)

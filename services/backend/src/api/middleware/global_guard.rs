@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+use crate::admission::WithoutRedis;
 use crate::rate_limit;
 use crate::repository::AppState;
 use axum::{
@@ -19,6 +20,8 @@ use std::net::SocketAddr;
 /// `transport_guard` has already validated the physical proxy peer and, for a
 /// trusted ingress only, replaced ConnectInfo with its sanitized client address.
 /// Redis outage is a distinct 503; it cannot disable this security boundary.
+/// What a signed-in person needs in a consultation is then counted here, in
+/// this process, against the same ceiling (`WithoutRedis`).
 pub async fn global_guard_middleware(
     State(state): State<AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -48,29 +51,25 @@ pub async fn global_guard_middleware(
     if request.uri().path() == "/healthz" {
         return next.run(request).await;
     }
-    let ip = addr.ip().to_string();
-
-    let checks = rate_limit::check_global_ip_limit(
-        &state.redis,
-        &ip,
-        state.config.global_ip_rate_limit_per_min,
-    );
-    match tokio::time::timeout(std::time::Duration::from_millis(300), checks).await {
-        Ok(Ok(())) => next.run(request).await,
-        Ok(Err(crate::error::AppError::RateLimitExceeded(_))) => crate::admission::reject(
+    let within_limit = rate_limit::check_global_ip_limit(
+        &state,
+        &addr.ip().to_string(),
+        &WithoutRedis::of(&state, &request),
+    )
+    .await;
+    match within_limit {
+        Ok(()) => next.run(request).await,
+        Err(crate::error::AppError::RateLimitExceeded(_)) => crate::admission::reject(
             axum::http::StatusCode::TOO_MANY_REQUESTS,
             crate::admission::classify(request.method(), request.uri().path()),
             "ip_budget",
         ),
-        Ok(Err(crate::error::AppError::RateLimitServiceUnavailable(_))) | Err(_) => {
-            state.admission.report_limiter_outage();
-            crate::admission::reject(
-                axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                crate::admission::classify(request.method(), request.uri().path()),
-                "limiter_unavailable",
-            )
-        }
-        Ok(Err(error)) => error.into_response(),
+        Err(crate::error::AppError::RateLimitServiceUnavailable(_)) => crate::admission::reject(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            crate::admission::classify(request.method(), request.uri().path()),
+            "limiter_unavailable",
+        ),
+        Err(error) => error.into_response(),
     }
 }
 

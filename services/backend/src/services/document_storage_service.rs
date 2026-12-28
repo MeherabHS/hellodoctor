@@ -84,11 +84,7 @@ impl DocumentStorageService {
     /// answer to the COMMIT was lost the change may have been kept, so the
     /// files stay: a record without its file is a lost document, a file
     /// without a record is unused space that nobody can open.
-    pub async fn discard_after_failure<'a>(
-        state: &AppState,
-        keys: impl IntoIterator<Item = &'a str>,
-        error: &AppError,
-    ) {
+    pub async fn discard_after_failure(state: &AppState, keys: &[&str], error: &AppError) {
         if error.outcome_unknown() {
             tracing::warn!("a stored file was kept: the outcome of its change is unknown");
             return;

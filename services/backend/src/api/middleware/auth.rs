@@ -43,21 +43,19 @@ pub async fn auth_middleware(
                 crate::admission::Cost::Expensive => 60,
                 _ => 120,
             };
-            if let Err(error) = crate::rate_limit::check_and_increment(
-                &state.redis,
-                &format!("ratelimit:authenticated:{}:{}", ctx.user_id, cost.label()),
-                limit,
-                60,
-            )
-            .await
+            let key = format!("ratelimit:authenticated:{}:{}", ctx.user_id, cost.label());
+            let without_redis =
+                crate::admission::WithoutRedis::signed_in(&proof_method, proof_uri.path());
+            if let Err(error) = state
+                .admission
+                .check_budget(&state.redis, &key, limit, 60, &without_redis)
+                .await
             {
                 let status = if matches!(error, AppError::RateLimitExceeded(_)) {
                     axum::http::StatusCode::TOO_MANY_REQUESTS
                 } else {
-                    // The store behind this budget is down, not busy: report
-                    // the outage (throttled) instead of leaving only a
-                    // load-shedding row. The response is unchanged.
-                    state.admission.report_limiter_outage();
+                    // The store behind this budget is down, not busy; the
+                    // check has reported the outage.
                     axum::http::StatusCode::SERVICE_UNAVAILABLE
                 };
                 return crate::admission::reject(status, cost, "account_budget");

@@ -14,6 +14,9 @@ pub enum EmailOutcome {
     SentToProvider { provider_message_id: Option<String> },
     Retryable { reason: String },
     Permanent { reason: String },
+    /// The provider's daily or monthly number of emails is used up. Trying
+    /// again within minutes is useless; the next day it may work.
+    QuotaReached { reason: String },
     NoProviderConfigured,
 }
 
@@ -149,7 +152,7 @@ fn classify_resend_status(status: reqwest::StatusCode) -> Option<EmailOutcome> {
 }
 
 /// A 429 that is a sending quota, not a rate limit: retrying cannot succeed
-/// before the quota resets, so it is `Permanent` with a reason an operator
+/// before the quota resets, so it is `QuotaReached` with a reason an operator
 /// can act on. Matches Resend's documented error types anywhere in the body
 /// rather than trusting one field name.
 fn resend_quota_exceeded(body: &[u8]) -> Option<&'static str> {
@@ -210,7 +213,7 @@ impl EmailTransport for ResendEmailTransport {
                     .ok()
                     .and_then(|body| resend_quota_exceeded(&body))
                 {
-                    return EmailOutcome::Permanent {
+                    return EmailOutcome::QuotaReached {
                         reason: reason.into(),
                     };
                 }
@@ -471,11 +474,11 @@ mod tests {
         );
     }
 
-    /// A quota 429 cannot succeed before the quota resets, so it must not be
-    /// retried; a rate-limit 429 must still be. Bodies follow Resend's
+    /// A quota 429 cannot succeed before the quota resets, so it is told apart
+    /// from a rate-limit 429, which is retried soon. Bodies follow Resend's
     /// documented error types.
     #[tokio::test]
-    async fn resend_quota_429_is_permanent_with_an_actionable_reason() {
+    async fn resend_quota_429_is_told_apart_with_an_actionable_reason() {
         let cases: [(&'static str, Option<&str>); 3] = [
             (
                 r#"{"statusCode":429,"name":"daily_quota_exceeded","message":"You have exceeded your daily email sending quota."}"#,
@@ -496,7 +499,7 @@ mod tests {
             let outcome = transport.send_email(&otp_message()).await;
             server.await.unwrap();
             match (quota, &outcome) {
-                (Some(expected), EmailOutcome::Permanent { reason }) => {
+                (Some(expected), EmailOutcome::QuotaReached { reason }) => {
                     assert!(reason.contains(expected), "{reason}");
                 }
                 (None, EmailOutcome::Retryable { .. }) => {}

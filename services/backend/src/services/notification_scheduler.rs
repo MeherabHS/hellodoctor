@@ -21,11 +21,12 @@
 
 use crate::domain::ids::UserId;
 use crate::domain::models::Notification;
-use crate::repository::{campaign_repo, notification_repo, AppState};
+use crate::repository::notification_repo::{self, PUSH_MAX_ATTEMPTS};
+use crate::repository::{campaign_repo, AppState};
 use crate::services::background::{JOBS, JOB_LIMIT};
 use crate::services::document_storage_service::DocumentStorageService;
 use crate::services::notification_service::{nairobi_local_date, nairobi_offset};
-use crate::services::notification_transport::{PushOptions, PushOutcome};
+use crate::services::notification_transport::{default_push_ttl_seconds, PushOptions, PushOutcome};
 use chrono::{DateTime, Datelike, Duration as ChronoDuration, Timelike, Utc};
 use std::time::Duration;
 use uuid::Uuid;
@@ -41,8 +42,32 @@ pub fn start(state: AppState) {
         );
         return;
     }
+    for _ in 0..PUSH_WORKERS {
+        let state = state.clone();
+        tokio::spawn(async move {
+            loop {
+                let work = run_push_delivery_pass(&state);
+                let sent = JOBS.run("push_delivery", JOB_LIMIT, work).await;
+                // After a failure (database away) once a minute is enough.
+                tokio::time::sleep(if sent { PUSH_PAUSE } else { ROUND }).await;
+            }
+        });
+    }
+    let emails = state.clone();
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(60));
+        let mut interval = tokio::time::interval(ROUND);
+        loop {
+            interval.tick().await;
+            // Phase 1B: durable fallback for transactional email — anything the
+            // post-commit `email_dispatch_worker::dispatch_now` fast path missed
+            // (process restart, transient failure now past its backoff, a stale
+            // lease recovered from a crashed attempt).
+            let work = super::email_dispatch_worker::run_transactional_email_dispatch_pass(&emails);
+            JOBS.run("email_delivery", EMAIL_JOB_LIMIT, work).await;
+        }
+    });
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(ROUND);
         loop {
             interval.tick().await;
             run_round(&state).await;
@@ -50,15 +75,26 @@ pub fn start(state: AppState) {
     });
 }
 
+/// Time between two rounds of the ordinary jobs.
+const ROUND: Duration = Duration::from_secs(60);
+/// How long a sender rests when nothing is waiting. A message leaves the phone
+/// queue within this time of being saved.
+const PUSH_PAUSE: Duration = Duration::from_secs(2);
+/// Two, so that one slow answer from the provider does not hold everyone up.
+/// Each uses one connection of the system pool while it sends.
+const PUSH_WORKERS: usize = 2;
+
 /// Budget of the small jobs that must not hold back the notification passes.
 const SMALL_JOB_LIMIT: Duration = Duration::from_secs(5);
 /// One email round: up to 50 emails of up to 8 s each when the provider is slow.
 const EMAIL_JOB_LIMIT: Duration = Duration::from_secs(450);
 
-/// Every background job once, one after another, each with its own time limit
-/// (`super::background`). A job cut off at its limit is taken up again next
-/// round: its open transaction rolls back, and claimed rows come free when
-/// their lease ends. `true` when all of them finished.
+/// Every ordinary background job once, one after another, each with its own
+/// time limit (`super::background`). Pushes and emails have loops of their own
+/// (`start`), so neither waits for the other or for these. A job cut off at
+/// its limit is taken up again next round: its open transaction rolls back,
+/// and claimed rows come free when their lease ends. `true` when all of them
+/// finished.
 pub async fn run_round(state: &AppState) -> bool {
     let now = Utc::now();
     let finished = [
@@ -168,8 +204,14 @@ pub async fn run_round(state: &AppState) -> bool {
             .await,
         JOBS.run("campaigns", JOB_LIMIT, run_campaign_dispatch_pass(state))
             .await,
-        JOBS.run("push_delivery", JOB_LIMIT, run_push_delivery_pass(state))
+        JOBS.run("push_queue", JOB_LIMIT, record_push_queue(state))
             .await,
+        JOBS.run(
+            "redis_memory",
+            SMALL_JOB_LIMIT,
+            crate::rate_limit::watch_memory(&state.redis),
+        )
+        .await,
         // Phase 0 email integration: reconciliation only, never a resend —
         // see `email_delivery::run_email_outbox_expiry_sweep`'s doc comment
         // for why OTP email delivery is never retried from here.
@@ -177,16 +219,6 @@ pub async fn run_round(state: &AppState) -> bool {
             "email_expiry",
             JOB_LIMIT,
             crate::email_delivery::run_email_outbox_expiry_sweep(state),
-        )
-        .await,
-        // Phase 1B: durable fallback for transactional email — anything the
-        // post-commit `email_dispatch_worker::dispatch_now` fast path missed
-        // (process restart, transient failure now past its backoff, a stale
-        // lease recovered from a crashed attempt).
-        JOBS.run(
-            "email_delivery",
-            EMAIL_JOB_LIMIT,
-            super::email_dispatch_worker::run_transactional_email_dispatch_pass(state),
         )
         .await,
     ];
@@ -548,7 +580,6 @@ async fn notification_delivery_gate(
     Ok(DeliveryGate::Allow)
 }
 
-const PUSH_MAX_ATTEMPTS: i32 = 5;
 const PUSH_MAX_ROWS: usize = 200;
 const PUSH_SEND_TIMEOUT: Duration = Duration::from_secs(45);
 const PUSH_HEARTBEAT: Duration = Duration::from_secs(10);
@@ -557,6 +588,16 @@ enum DispatchResult {
     Outcome(PushOutcome),
     Blocked(DeliveryGate),
     TokenRevoked,
+}
+
+/// Seconds this message is still worth sending; `None` when it never expires.
+/// The wait in the queue counts, so a reminder never arrives after its time.
+fn useful_for(row: &notification_repo::DueNotification) -> Option<i64> {
+    let whole = row.ttl_seconds.or_else(|| {
+        let reminder = row.notification_type == "CONSULTATION_REMINDER_15M";
+        reminder.then(|| default_push_ttl_seconds(&row.notification_type))
+    })?;
+    Some(i64::from(whole) - (Utc::now() - row.useful_from).num_seconds())
 }
 
 async fn token_still_enabled(
@@ -593,7 +634,7 @@ async fn send_with_lease(
         related_entity_type: row.related_entity_type.clone(),
         related_entity_id: row.related_entity_id.map(|id| id.to_string()),
         collapse_key: row.collapse_key.clone(),
-        ttl_seconds: row.ttl_seconds,
+        ttl_seconds: useful_for(row).map(|left| left.max(0) as i32),
         recipient_role,
     };
     let send = state
@@ -690,9 +731,11 @@ async fn finish_gate(
     Ok(())
 }
 
+/// `provider_wait` is raised when the provider asks for a pause.
 async fn deliver_claimed(
     state: &AppState,
     claim: &mut notification_repo::DeliveryClaim,
+    provider_wait: &mut Option<i64>,
 ) -> Result<(), crate::error::AppError> {
     let mut row = claim.row.clone();
     let connection = claim.connection();
@@ -711,7 +754,11 @@ async fn deliver_claimed(
         .await?;
         return Ok(());
     }
-    let gate = notification_delivery_gate(state, connection, &row).await?;
+    let gate = if useful_for(&row).is_some_and(|left| left <= 0) {
+        DeliveryGate::SuppressPermanently("Suppressed: too late to be useful at dispatch time")
+    } else {
+        notification_delivery_gate(state, connection, &row).await?
+    };
     if !matches!(gate, DeliveryGate::Allow) {
         return Ok(finish_gate(connection, &row, gate, false).await?);
     }
@@ -817,6 +864,11 @@ async fn deliver_claimed(
                 retryable = true;
                 uncertain = true;
             }
+            DispatchResult::Outcome(PushOutcome::Busy { wait_seconds, .. }) => {
+                retryable = true;
+                uncertain = true;
+                *provider_wait = Some(provider_wait.unwrap_or(0).max(wait_seconds));
+            }
             DispatchResult::Outcome(PushOutcome::NoProviderConfigured) => {
                 notification_repo::record_definite_rejection(
                     &mut *connection,
@@ -845,8 +897,11 @@ async fn deliver_claimed(
         )
         .await?
     } else if retryable && row.delivery_attempts < PUSH_MAX_ATTEMPTS {
-        let exponent = (row.delivery_attempts.max(1) - 1).min(6) as u32;
-        let delay = (30_i64 * 2_i64.pow(exponent)).min(3600);
+        let growing = super::email_dispatch_worker::retry_delay_secs(
+            row.delivery_attempts,
+            &mut rand::thread_rng(),
+        );
+        let delay = growing.max(provider_wait.unwrap_or(0));
         notification_repo::mark_delivery_retry(
             connection,
             row.id,
@@ -900,9 +955,18 @@ pub async fn run_push_delivery_pass(state: &AppState) -> Result<u64, crate::erro
             break;
         };
         claimed_total += 1;
-        deliver_claimed(state, &mut claim).await?;
+        let mut provider_wait = None;
+        deliver_claimed(state, &mut claim, &mut provider_wait).await?;
         claim.release().await?;
+        if provider_wait.is_some() {
+            break; // Everything else would only add to its load.
+        }
     }
+    Ok(claimed_total)
+}
+
+/// Sizes of the push queue for the metrics.
+async fn record_push_queue(state: &AppState) -> Result<(), sqlx::Error> {
     let stats = notification_repo::delivery_queue_stats(&state.system_db).await?;
     for (status, count) in [
         ("pending", stats.pending),
@@ -918,7 +982,7 @@ pub async fn run_push_delivery_pass(state: &AppState) -> Result<u64, crate::erro
     ] {
         metrics::gauge!("notification_outbox_rows","status"=>status).set(count as f64);
     }
-    Ok(claimed_total)
+    Ok(())
 }
 
 /// Expires empty-room grace periods without completing the appointment. The database deadline survives process restarts and

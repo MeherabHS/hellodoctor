@@ -28,7 +28,7 @@ use crate::error::AppError;
 use crate::repository::{email_outbox_repo, AppState};
 use crate::services::email_templates::{self as tmpl, RenderedEmail};
 use crate::services::email_transport::{EmailMessage, EmailOutcome};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 /// How long a claim is held before it's considered abandoned and eligible
@@ -176,15 +176,43 @@ async fn process_claim(
         EmailOutcome::Retryable { reason } => {
             schedule_retry_or_fail(state, &claim, &reason).await?;
         }
+        EmailOutcome::QuotaReached { reason } => {
+            // Reported at once: a bigger plan is the operator's decision.
+            crate::email_delivery::report_undelivered_email(&claim.email_type, &reason);
+            let now = Utc::now();
+            if now - claim.created_at > QUOTA_PATIENCE {
+                email_outbox_repo::mark_transactional_permanent_failed(
+                    &state.system_db,
+                    claim.id,
+                    &reason,
+                )
+                .await?;
+            } else {
+                let next = after_quota_reset(now, &mut rand::thread_rng());
+                email_outbox_repo::put_off_transactional(&state.system_db, claim.id, &reason, next)
+                    .await?;
+            }
+        }
     }
     Ok(())
+}
+
+/// An email about a booking or an approval is still useful the next day, but
+/// not for much longer.
+const QUOTA_PATIENCE: chrono::Duration = chrono::Duration::days(2);
+
+/// The provider counts its days in UTC. The emails that waited go out spread
+/// over the first half hour of the new day.
+fn after_quota_reset(now: DateTime<Utc>, rng: &mut impl rand::Rng) -> DateTime<Utc> {
+    let tomorrow = (now.date_naive() + chrono::Days::new(1)).and_time(chrono::NaiveTime::MIN);
+    tomorrow.and_utc() + chrono::Duration::seconds(rng.gen_range(60..1800))
 }
 
 /// Exponential backoff (30 s doubling; the exponent clamp makes 1920 s the
 /// longest base, so the 3600 s cap is never reached) with equal jitter: half
 /// the delay is fixed, half random. Rows that failed together in one provider
 /// outage then come due spread out instead of retrying in one burst.
-fn retry_delay_secs(attempts_after_this_one: i32, rng: &mut impl rand::Rng) -> i64 {
+pub(super) fn retry_delay_secs(attempts_after_this_one: i32, rng: &mut impl rand::Rng) -> i64 {
     let exponent = (attempts_after_this_one - 1).clamp(0, 6) as u32;
     let base = (30_i64 * 2_i64.pow(exponent)).min(3600);
     base / 2 + rng.gen_range(0..=base / 2)
@@ -533,7 +561,17 @@ async fn resolve_rescheduled(
 
 #[cfg(test)]
 mod tests {
-    use super::retry_delay_secs;
+    use super::{after_quota_reset, retry_delay_secs};
+
+    #[test]
+    fn emails_over_the_quota_wait_for_the_next_day() {
+        let at = |text: &str| text.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        let next_day = at("2027-01-01T00:01:00Z")..at("2027-01-01T00:30:00Z");
+        for _ in 0..200 {
+            let next = after_quota_reset(at("2026-12-31T23:59:30Z"), &mut rand::thread_rng());
+            assert!(next_day.contains(&next), "{next}");
+        }
+    }
 
     #[test]
     fn retry_delay_is_jittered_within_half_to_full_backoff() {

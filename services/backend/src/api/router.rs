@@ -239,6 +239,14 @@ pub fn create_router_with_metrics(state: AppState, metrics_handle: PrometheusHan
         .layer(from_fn_with_state(state.clone(), crate::admission::middleware))
         .layer(from_fn(crate::admission::settle_unread_rejections))
         .layer(from_fn_with_state(state.clone(), crate::api::middleware::transport_guard))
+        // Inside the layers below: a request that takes too long still gets
+        // its CORS headers, its request id, a metric and a line in the log.
+        .layer(
+            ServiceBuilder::new()
+                .layer(HandleErrorLayer::new(handle_overload_error))
+                .load_shed()
+                .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS)),
+        )
         .layer(cors)
         .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<axum::body::Body>| {
             tracing::debug_span!("request", method=%request.method(), path=request.uri().path())
@@ -257,12 +265,6 @@ pub fn create_router_with_metrics(state: AppState, metrics_handle: PrometheusHan
         .layer(from_fn(crate::api::middleware::incident_reporting::middleware))
         .layer(from_fn(crate::api::middleware::request_context::middleware))
         .layer(from_fn(default_no_store))
-        .layer(
-            ServiceBuilder::new()
-                .layer(HandleErrorLayer::new(handle_overload_error))
-                .load_shed()
-                .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS)),
-        )
         .layer(from_fn_with_state(state, crate::admission::receive_upload))
 }
 

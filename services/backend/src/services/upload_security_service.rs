@@ -803,8 +803,14 @@ mod tests {
             assert!(accepted(&pdf_with(&dictionary, &hex(&page))));
         }
         // "/JS(x)" and "<</AA<</O 1 0 R>>>>" in ASCII85.
-        assert!(!accepted(&pdf_with("/Filter /ASCII85Decode", b"01o.kGUW~>")));
-        assert!(!accepted(&pdf_with("/F#69lter/A85", b"4?P8_5s.7_:EVA70Ha7W5!D.~>")));
+        assert!(!accepted(&pdf_with(
+            "/Filter /ASCII85Decode",
+            b"01o.kGUW~>"
+        )));
+        assert!(!accepted(&pdf_with(
+            "/F#69lter/A85",
+            b"4?P8_5s.7_:EVA70Ha7W5!D.~>"
+        )));
         assert!(accepted(&pdf_with("/Filter /A85", b"87cURD]j7BEbo80+T~>")));
     }
 

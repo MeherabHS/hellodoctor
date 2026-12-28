@@ -299,7 +299,7 @@ async fn deliver_otp_email(
                     "Email OTP delivery is not configured.".into(),
                 ));
             }
-            EmailOutcome::Permanent { reason } => {
+            EmailOutcome::Permanent { reason } | EmailOutcome::QuotaReached { reason } => {
                 tracing::error!(
                     status_class = "permanent",
                     attempts,
@@ -551,7 +551,7 @@ pub async fn send_templated_email(
                 .await;
                 return false;
             }
-            EmailOutcome::Permanent { reason } => {
+            EmailOutcome::Permanent { reason } | EmailOutcome::QuotaReached { reason } => {
                 tracing::error!(
                     email_type = kind.as_db_value(),
                     status_class = "permanent",

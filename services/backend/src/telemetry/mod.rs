@@ -194,7 +194,9 @@ fn method_label(method: &axum::http::Method) -> &'static str {
     }
 }
 
-/// Request-count and latency instrumentation middleware.
+/// Request-count and latency instrumentation middleware, and one log line for
+/// every answered request. The line names the route, never the address with
+/// its ids, and nobody: no account, network address, query or header.
 pub async fn track_metrics(req: Request<axum::body::Body>, next: Next) -> impl IntoResponse {
     let start = Instant::now();
     let path = req
@@ -207,6 +209,22 @@ pub async fn track_metrics(req: Request<axum::body::Body>, next: Next) -> impl I
     let response = next.run(req).await;
 
     let latency = start.elapsed().as_secs_f64();
+    if path != "/healthz" && path != "/metrics" {
+        let context = crate::api::middleware::request_context::current();
+        let (id, app, build) = context.map_or((None, None, None), |context| {
+            (Some(context.id), context.client_type, context.client_build)
+        });
+        tracing::info!(
+            method,
+            route = %path,
+            status = response.status().as_u16(),
+            ms = (latency * 1000.0) as u64,
+            app = app.as_deref(),
+            build = build.as_deref(),
+            request_id = id.as_deref(),
+            "request"
+        );
+    }
     let status = response.status().as_u16().to_string();
 
     let labels = [

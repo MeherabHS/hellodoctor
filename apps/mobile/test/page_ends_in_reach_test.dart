@@ -52,6 +52,12 @@ String _today(int h, int m) {
   return DateTime.utc(now.year, now.month, now.day, h - 3, m).toIso8601String();
 }
 
+/// Always ahead: an unanswered request closes when its time comes.
+String _ahead(int hours, [int minutes = 0]) => DateTime.now()
+    .toUtc()
+    .add(Duration(hours: hours, minutes: minutes))
+    .toIso8601String();
+
 String _part(Map<String, Object> m) =>
     base64Url.encode(utf8.encode(jsonEncode(m))).replaceAll('=', '');
 
@@ -160,8 +166,8 @@ FakeServer _peerServer() => FakeServer(tokens: {
               'id': 'r$i',
               'patient_display_name': 'Patient $i',
               'patient_age_range': '20-24',
-              'start_time': _today(9 + i, 0),
-              'end_time': _today(9 + i, 10),
+              'start_time': _ahead(1 + i),
+              'end_time': _ahead(1 + i, 10),
               'support_type': 'CHAT',
               'topic': 'Staying on track',
               'status': 'PENDING',

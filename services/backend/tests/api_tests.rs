@@ -144,6 +144,8 @@ mod remediation_a;
 mod repeated_actions;
 #[path = "cases/security_retention.rs"]
 mod security_retention;
+#[path = "cases/without_redis.rs"]
+mod without_redis;
 
 #[path = "cases/remediation_d.rs"]
 mod remediation_d;

@@ -22,9 +22,7 @@ const MAX_FILTERS: usize = 4;
 const STEP: usize = 16 * 1024;
 
 fn too_complex() -> AppError {
-    AppError::UnprocessableEntity(
-        "This PDF is too complex to check and cannot be accepted.".into(),
-    )
+    AppError::UnprocessableEntity("This PDF is too complex to check and cannot be accepted.".into())
 }
 
 pub(super) struct PdfStreams<'a> {
