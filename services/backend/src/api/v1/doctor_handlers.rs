@@ -601,6 +601,8 @@ pub async fn list_open_questions(
     Query(q): Query<PageQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::DoctorQna)?;
+    // Reading them needs the same proof as answering: signing up as a doctor is open to anyone.
+    ctx.verified_doctor_profile_id(&state).await?;
     let (limit, offset) = page(&q);
     let data =
         qna::list_for_answering(&state, &ctx, QnaChannel::Doctor, q.status, limit, offset).await?;

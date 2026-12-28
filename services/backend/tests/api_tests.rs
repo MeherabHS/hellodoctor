@@ -128,6 +128,8 @@ mod push_notification_delivery;
 mod qna_audit;
 #[path = "cases/race_conditions.rs"]
 mod race_conditions;
+#[path = "cases/release_safety.rs"]
+mod release_safety;
 #[path = "cases/remediation_a.rs"]
 mod remediation_a;
 #[path = "cases/security_retention.rs"]

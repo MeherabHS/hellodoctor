@@ -65,8 +65,8 @@ impl EmailTransport for NoopEmailTransport {
 /// (DigitalOcean droplets block outbound SMTP ports).
 const RESEND_API_URL: &str = "https://api.resend.com/emails";
 /// Per-attempt timeout, kept short on purpose: `send_otp_email_tracked`
-/// retries a `Retryable` outcome inline while the user waits on sign-in, so
-/// this multiplies into worst-case login latency (two attempts ≈ 16.5 s).
+/// makes two attempts (≈ 16.5 s together at worst), while the person signing
+/// in waits no longer than its `OTP_EMAIL_WAIT`.
 const RESEND_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 #[derive(Clone)]

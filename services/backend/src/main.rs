@@ -51,10 +51,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Shared with `migration_status::check` (used by `GET /healthz`) so the
     // "what does this binary expect" answer only ever has one source of
     // truth — see that module's doc comment for the incident this closes.
-    migration_status::MIGRATOR
-        .run(&migrator_pool)
+    migration_status::migrate(&migrator_pool, &migration_status::MIGRATOR)
         .await
-        .expect("FATAL: database migrations failed to apply");
+        .unwrap_or_else(|error| panic!("FATAL: database migrations failed to apply: {error}"));
 
     bootstrap_capability_role_logins(&migrator_pool, &config)
         .await

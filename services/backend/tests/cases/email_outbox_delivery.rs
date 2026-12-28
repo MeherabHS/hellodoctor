@@ -627,6 +627,59 @@ mod login_provider_state {
     }
 }
 
+/// A provider slower than the request itself (10 s): the person still gets the
+/// token that belongs to the code, and the one email goes out afterwards.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_slow_provider_does_not_cost_the_sign_in(pool: PgPool) {
+    let (_, pool, mut state) = test_app_and_state(pool).await;
+    disable_dev_otp_bypass(&mut state);
+    let transport = scripted_with_delay(
+        vec![EmailOutcome::SentToProvider {
+            provider_message_id: None,
+        }],
+        std::time::Duration::from_secs(11),
+    );
+    state.email_transport = transport.clone();
+    reset_owned_redis(&state.redis.clone()).await;
+    let app = hellodoctor_backend::api::create_router(state);
+
+    let started = std::time::Instant::now();
+    let answer = post(
+        &app,
+        "/api/v1/auth/doctor/login",
+        None,
+        &serde_json::json!({
+            "email": hellodoctor_backend::seed::SEED_DOCTOR1_EMAIL,
+            "password": hellodoctor_backend::seed::SEED_DOCTOR1_PASSWORD,
+        }),
+    )
+    .await;
+    let elapsed = started.elapsed();
+    assert_eq!(answer.status(), StatusCode::OK, "after {elapsed:?}");
+    assert!(json_body(answer).await["data"]["session_token"].is_string());
+    assert!(elapsed < std::time::Duration::from_secs(10), "{elapsed:?}");
+    assert!(
+        transport.sent_bodies.lock().unwrap().is_empty(),
+        "not sent yet"
+    );
+
+    let mut status: Option<String> = None;
+    for _ in 0..40 {
+        status = sqlx::query_scalar(
+            "SELECT delivery_status FROM email_outbox WHERE email_type='DOCTOR_OTP'",
+        )
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+        if status.as_deref() == Some("SENT_TO_PROVIDER") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    assert_eq!(status.as_deref(), Some("SENT_TO_PROVIDER"));
+    assert_eq!(transport.sent_bodies.lock().unwrap().len(), 1, "one email");
+}
+
 // Bug audit backend 5 (2026-12-23): the password-changed email was awaited
 // inline (two attempts of up to 8 s), past the 10 s request deadline, so a
 // change that had committed was reported as timed out.

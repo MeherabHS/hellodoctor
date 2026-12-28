@@ -44,6 +44,7 @@ All alerts go to your own Telegram bot.
 | Backup overdue | `hellodoctor-backup-check.timer` on the VM | 09:00 Nairobi daily, if the newest success is over 26 hours old (catches a stopped timer) | loud |
 | Backup ok | this script | after each nightly success (`BACKUP_TELEGRAM_ON_SUCCESS=off` to skip) | silent |
 | Site down | `.github/workflows/uptime-watch.yml` on GitHub | every 5 minutes while `/healthz` fails; works when the whole VM is dead | loud |
+| Background work stopped | the same workflow, once `/api/v1/health/background` is in `UPTIME_URLS` | every 5 minutes while a reminder, push, email or clean-up job has not finished for 15 minutes; the job's name is in the backend log | loud |
 
 ### Create the bot (5 minutes)
 
@@ -65,7 +66,7 @@ TELEGRAM_CHAT_ID=123456789
 
 On GitHub, under Settings, Secrets and variables, Actions: secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, and
 a variable `UPTIME_URLS` with the addresses to watch separated by spaces, for example
-`https://api.example.org/healthz https://admin.example.org`. Run the workflow once by hand with **Send a test
+`https://api.example.org/healthz https://api.example.org/api/v1/health/background https://admin.example.org`. Run the workflow once by hand with **Send a test
 message** ticked to check the bot reaches you.
 
 Never put the bot token in the repository or on a personal computer.

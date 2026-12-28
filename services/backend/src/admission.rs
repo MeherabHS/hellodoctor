@@ -91,7 +91,7 @@ impl Cost {
 
 /// Classify from the method/path, never User-Agent, caller role, or IP.
 pub fn classify(method: &Method, path: &str) -> Cost {
-    if matches!(path, "/healthz" | "/metrics") {
+    if matches!(path, "/healthz" | "/metrics" | "/api/v1/health/background") {
         return Cost::Health;
     }
     // Provider callbacks (Agora presence) keep their reserved lane, so call

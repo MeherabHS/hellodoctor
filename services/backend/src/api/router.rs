@@ -5,6 +5,7 @@ use crate::api::v1::*;
 use crate::domain::models::ErrorSeverity;
 use crate::error::{ErrorBody, ErrorResponse, ResponseMeta};
 use crate::repository::AppState;
+use crate::services::background;
 use crate::system_error::{self, ErrorEvent};
 use crate::telemetry;
 use axum::{
@@ -360,6 +361,23 @@ async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
     }
 }
 
+/// `GET /api/v1/health/background`: `503` when a background job (reminders,
+/// pushes, emails, clean-up) has not finished for 15 minutes. Apart from
+/// `/healthz` on purpose: that one decides whether this container may serve
+/// people, and a late reminder must not take sign-in or calls down. The names
+/// of late jobs go to the server log only.
+async fn background_health() -> impl IntoResponse {
+    let late = background::JOBS.late(background::LATE_AFTER);
+    if late.is_empty() {
+        return (StatusCode::OK, Json(serde_json::json!({"status": "ok"})));
+    }
+    tracing::error!(jobs = ?late, "background jobs are late");
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(serde_json::json!({"status": "late"})),
+    )
+}
+
 /// Recovery operator probe. It deliberately exposes only safe operational
 /// state and is available solely with the separately issued recovery token;
 /// ordinary Patient, Doctor and Admin credentials are not accepted here.
@@ -437,6 +455,7 @@ fn public_routes() -> Router<AppState> {
             "/legal/documents",
             get(legal_handlers::list_current_documents),
         )
+        .route("/health/background", get(background_health))
         .route(
             "/auth/doctor/verify-otp",
             axum::routing::post(auth_handlers::doctor_verify_otp),

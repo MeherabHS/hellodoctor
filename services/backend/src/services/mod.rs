@@ -8,6 +8,7 @@ pub mod appointment_service;
 pub mod article_media_service;
 pub mod audit_service;
 pub mod auth_service;
+pub mod background;
 pub mod chat_live;
 pub mod chat_service;
 pub mod consultation_presence_service;

@@ -22,6 +22,7 @@
 use crate::domain::ids::UserId;
 use crate::domain::models::Notification;
 use crate::repository::{campaign_repo, notification_repo, AppState};
+use crate::services::background::{JOBS, JOB_LIMIT};
 use crate::services::document_storage_service::DocumentStorageService;
 use crate::services::notification_service::{nairobi_local_date, nairobi_offset};
 use crate::services::notification_transport::{PushOptions, PushOutcome};
@@ -44,128 +45,152 @@ pub fn start(state: AppState) {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
         loop {
             interval.tick().await;
-            let now = Utc::now();
-            // Keep this isolated CMS pass from delaying the existing notification
-            // and campaign passes when content storage is slow. Cancellation rolls
-            // back uncommitted work; durable media intents are retried next tick.
-            match tokio::time::timeout(
-                Duration::from_secs(5),
-                super::article_media_service::maintenance(&state),
-            )
-            .await
-            {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    tracing::error!(error = ?error, "article publication/media maintenance failed")
-                }
-                Err(_) => {
-                    tracing::warn!("article maintenance deferred after its five-second budget")
-                }
-            }
-            // Account-erasure recovery only; delivery and notification state are unchanged.
-            match tokio::time::timeout(
-                Duration::from_secs(5),
-                super::data_rights_service::retry_pending_erasures(&state),
-            )
-            .await
-            {
-                Ok(Ok(_)) => {}
-                _ => {
-                    tracing::warn!("Account erasure recovery deferred; durable jobs remain pending")
-                }
-            }
-            // Remediation E1: copy completed-erasure intent into the
-            // externally-custodied journal. Never runs while RECOVERY_MODE
-            // is true (this entire scheduler already returns early above),
-            // which is correct: no new erasures can be requested in recovery
-            // mode either (see global_guard's recovery allowlist).
-            match tokio::time::timeout(
-                Duration::from_secs(5),
-                super::dr_reconciliation::sync_outbox_to_journal(&state),
-            )
-            .await
-            {
-                Ok(Ok(_)) => {}
-                _ => tracing::warn!(
-                    "Erasure journal sync deferred; durable outbox rows remain pending"
-                ),
-            }
-            if let Err(error) = super::consultation_trace::maintenance(&state).await {
-                tracing::error!(error = ?error, "consultation trace maintenance failed");
-            }
-            if let Err(error) = run_expired_upload_cleanup(&state).await {
-                tracing::error!(error = ?error, "expired clinical-upload cleanup failed");
-            }
-            if let Err(error) = run_intake_removal_cleanup(&state).await {
-                tracing::error!(error = ?error, "removed intake-upload cleanup failed");
-            }
-            // Approved security-data retention (expired codes, ended sessions).
-            if let Err(error) = crate::services::security_retention::run_if_due(&state).await {
-                tracing::error!(error = ?error, "security retention purge failed");
-            }
-            if let Err(error) = run_consultation_presence_sweep(&state).await {
-                tracing::error!(error = ?error, "consultation presence grace sweep failed");
-            }
-            if let Err(error) = run_missed_session_pass(&state).await {
-                tracing::error!(error = ?error, "missed-session marking failed");
-            }
-            if let Err(error) = run_unanswered_peer_request_pass(&state, now).await {
-                tracing::error!(error = ?error, "unanswered peer request pass failed");
-            }
-            if let Err(e) = run_daily_summary_pass(&state, now).await {
-                tracing::error!(error = ?e, "notification scheduler: daily-summary pass failed");
-            }
-            if let Err(e) = run_t15_reminder_pass(&state, now).await {
-                tracing::error!(error = ?e, "notification scheduler: T-15 reminder pass failed");
-            }
-            if let Err(e) = run_consultation_ready_pass(&state, now).await {
-                tracing::error!(error = ?e, "notification scheduler: consultation-ready pass failed");
-            }
-            if let Err(e) = run_rx_window_closing_pass(&state, now).await {
-                tracing::error!(error = ?e, "notification scheduler: prescription-window reminder pass failed");
-            }
-            if let Err(e) = run_greeting_pass(&state, now).await {
-                tracing::error!(error = ?e, "notification scheduler: good-morning greeting pass failed");
-            }
-            if let Err(e) = run_positive_message_pass(&state, now).await {
-                tracing::error!(error = ?e, "notification scheduler: positive message pass failed");
-            }
-            if let Err(e) = run_health_education_pass(&state, now).await {
-                tracing::error!(error = ?e, "notification scheduler: health-education pass failed");
-            }
-            if let Err(e) = run_birthday_pass(&state, now).await {
-                tracing::error!(error = ?e, "notification scheduler: birthday pass failed");
-            }
-            if let Err(e) = run_holiday_pass(&state, now).await {
-                tracing::error!(error = ?e, "notification scheduler: Kenyan holiday pass failed");
-            }
-            if let Err(e) = run_new_article_pass(&state).await {
-                tracing::error!(error = ?e, "notification scheduler: new-article engagement pass failed");
-            }
-            if let Err(e) = run_campaign_dispatch_pass(&state).await {
-                tracing::error!(error = ?e, "notification scheduler: campaign dispatch pass failed");
-            }
-            if let Err(e) = run_push_delivery_pass(&state).await {
-                tracing::error!(error = ?e, "notification scheduler: FCM delivery pass failed");
-            }
-            // Phase 0 email integration: reconciliation only, never a
-            // resend — see `email_delivery::run_email_outbox_expiry_sweep`'s
-            // doc comment for why OTP email delivery is never retried from
-            // here.
-            if let Err(e) = crate::email_delivery::run_email_outbox_expiry_sweep(&state).await {
-                tracing::error!(error = ?e, "notification scheduler: email outbox expiry sweep failed");
-            }
-            // Phase 1B: durable fallback for transactional email — anything
-            // the post-commit `email_dispatch_worker::dispatch_now` fast
-            // path missed (process restart, transient failure now past its
-            // backoff, a stale lease recovered from a crashed attempt).
-            if let Err(e) =
-                super::email_dispatch_worker::run_transactional_email_dispatch_pass(&state).await
-            {
-                tracing::error!(error = ?e, "notification scheduler: transactional email dispatch pass failed");
-            }
+            run_round(&state).await;
         }
     });
+}
+
+/// Budget of the small jobs that must not hold back the notification passes.
+const SMALL_JOB_LIMIT: Duration = Duration::from_secs(5);
+/// One email round: up to 50 emails of up to 8 s each when the provider is slow.
+const EMAIL_JOB_LIMIT: Duration = Duration::from_secs(450);
+
+/// Every background job once, one after another, each with its own time limit
+/// (`super::background`). A job cut off at its limit loses nothing: open
+/// transactions roll back and durable rows are taken up again next round.
+/// `true` when all of them finished.
+pub async fn run_round(state: &AppState) -> bool {
+    let now = Utc::now();
+    let finished = [
+        // Isolated CMS pass: slow content storage must not delay the rest.
+        JOBS.run(
+            "article_media",
+            SMALL_JOB_LIMIT,
+            super::article_media_service::maintenance(state),
+        )
+        .await,
+        // Account-erasure recovery only; delivery and notification state are unchanged.
+        JOBS.run(
+            "account_erasure",
+            SMALL_JOB_LIMIT,
+            super::data_rights_service::retry_pending_erasures(state),
+        )
+        .await,
+        // Remediation E1: copy completed-erasure intent into the
+        // externally-custodied journal. Never runs while RECOVERY_MODE is true
+        // (`start` returns early), which is correct: no new erasures can be
+        // requested in recovery mode either (see global_guard's recovery
+        // allowlist).
+        JOBS.run(
+            "erasure_journal",
+            SMALL_JOB_LIMIT,
+            super::dr_reconciliation::sync_outbox_to_journal(state),
+        )
+        .await,
+        JOBS.run(
+            "consultation_trace",
+            JOB_LIMIT,
+            super::consultation_trace::maintenance(state),
+        )
+        .await,
+        JOBS.run(
+            "expired_uploads",
+            JOB_LIMIT,
+            run_expired_upload_cleanup(state),
+        )
+        .await,
+        JOBS.run(
+            "removed_intake",
+            JOB_LIMIT,
+            run_intake_removal_cleanup(state),
+        )
+        .await,
+        // Approved security-data retention (expired codes, ended sessions).
+        JOBS.run(
+            "security_retention",
+            JOB_LIMIT,
+            super::security_retention::run_if_due(state),
+        )
+        .await,
+        JOBS.run(
+            "consultation_presence",
+            JOB_LIMIT,
+            run_consultation_presence_sweep(state),
+        )
+        .await,
+        JOBS.run("missed_sessions", JOB_LIMIT, run_missed_session_pass(state))
+            .await,
+        JOBS.run(
+            "unanswered_peer_requests",
+            JOB_LIMIT,
+            run_unanswered_peer_request_pass(state, now),
+        )
+        .await,
+        JOBS.run(
+            "daily_summary",
+            JOB_LIMIT,
+            run_daily_summary_pass(state, now),
+        )
+        .await,
+        JOBS.run("t15_reminder", JOB_LIMIT, run_t15_reminder_pass(state, now))
+            .await,
+        JOBS.run(
+            "consultation_ready",
+            JOB_LIMIT,
+            run_consultation_ready_pass(state, now),
+        )
+        .await,
+        JOBS.run(
+            "rx_window_closing",
+            JOB_LIMIT,
+            run_rx_window_closing_pass(state, now),
+        )
+        .await,
+        JOBS.run("greeting", JOB_LIMIT, run_greeting_pass(state, now))
+            .await,
+        JOBS.run(
+            "positive_message",
+            JOB_LIMIT,
+            run_positive_message_pass(state, now),
+        )
+        .await,
+        JOBS.run(
+            "health_education",
+            JOB_LIMIT,
+            run_health_education_pass(state, now),
+        )
+        .await,
+        JOBS.run("birthday", JOB_LIMIT, run_birthday_pass(state, now))
+            .await,
+        JOBS.run("holiday", JOB_LIMIT, run_holiday_pass(state, now))
+            .await,
+        JOBS.run("new_article", JOB_LIMIT, run_new_article_pass(state))
+            .await,
+        JOBS.run("campaigns", JOB_LIMIT, run_campaign_dispatch_pass(state))
+            .await,
+        JOBS.run("push_delivery", JOB_LIMIT, run_push_delivery_pass(state))
+            .await,
+        // Phase 0 email integration: reconciliation only, never a resend —
+        // see `email_delivery::run_email_outbox_expiry_sweep`'s doc comment
+        // for why OTP email delivery is never retried from here.
+        JOBS.run(
+            "email_expiry",
+            JOB_LIMIT,
+            crate::email_delivery::run_email_outbox_expiry_sweep(state),
+        )
+        .await,
+        // Phase 1B: durable fallback for transactional email — anything the
+        // post-commit `email_dispatch_worker::dispatch_now` fast path missed
+        // (process restart, transient failure now past its backoff, a stale
+        // lease recovered from a crashed attempt).
+        JOBS.run(
+            "email_delivery",
+            EMAIL_JOB_LIMIT,
+            super::email_dispatch_worker::run_transactional_email_dispatch_pass(state),
+        )
+        .await,
+    ];
+    finished.into_iter().all(|done| done)
 }
 
 const CAMPAIGN_FANOUT_BATCH: i64 = 200;

@@ -203,3 +203,30 @@ async fn test_qna_review_is_admin_only_and_validated(pool: PgPool) {
         "the guard trigger must reject answer edits under the ADMIN role"
     );
 }
+
+/// Signing up as a doctor is open to anyone, so reading patients' questions
+/// needs the same verification as answering them.
+#[sqlx::test(migrations = "./migrations")]
+async fn only_a_verified_doctor_reads_the_questions(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let list = "/api/v1/doctor/qna/questions";
+    assert_eq!(
+        get(&app, list, Some(&doctor)).await.status(),
+        StatusCode::OK
+    );
+    for status in ["PENDING", "REJECTED", "REVOKED"] {
+        sqlx::query(
+            "UPDATE doctor_profiles \
+                SET professional_verification_status = $2::professional_verification_status_enum \
+              WHERE id = $1",
+        )
+        .bind(uid(DOCTOR1_PROFILE_ID))
+        .bind(status)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let refused = get(&app, list, Some(&doctor)).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{status}");
+    }
+}
