@@ -25,7 +25,9 @@ VM, 03:00 Nairobi                                   Operator's PC (Windows)
 - **Deleted files** leave the VM's copy the next night. The PC moves them to `files-removed\<date>\` and deletes them
   after 30 days, like the database backups.
 - **The keys** that open the files, and the record of deleted ones, travel in `hellodoctor-<night>.recovery.tar.xz.enc`,
-  encrypted for the operator's certificate. The VM's other settings are not in any backup.
+  encrypted for the operator's certificate. So does the server's settings folder, `/etc/hellodoctor` (`backend.env`,
+  `compose.env`, the live Caddyfile): without it a new server would need new keys, and Admins could no longer use
+  their authenticator apps.
 - Every file is checked against the VM's SHA-256 before it is kept.
 
 A NetGuard-style firewall that allows this download by exact command must also allow `files`, `files-after <number>`
@@ -84,13 +86,17 @@ K='C:/Users/<you>/.afyamkononi'; B='E:/AfyaMkononi-Backups'; N=hellodoctor-2026-
 open_file() { openssl cms -decrypt -binary -inform DER -in "$B/$1.enc" -inkey "$K/backup-key.pem" -recip "$K/backup-cert.pem"; }
 open_file "$N.globals.sql" > globals.sql
 open_file "$N.dump" > db.dump
-open_file "$N.recovery.tar.xz" | xz -d | tar -xf -     # keys.txt and erasure/
+open_file "$N.recovery.tar.xz" | xz -d | tar -xf -     # keys.txt, erasure/ and settings/
 ```
 
 **2. Prepare the new server** as in `docs/deployment/DIGITALOCEAN_DROPLET_RUNBOOK.md`, with the same version of
-the backend or a newer one. The old `backend.env` and `compose.env` are in no backup: make new passwords and
-signing keys, and fetch the Resend, Firebase, Agora and Turnstile values from their own pages. Copy the lines of
-`keys.txt` into `backend.env`; the files cannot be opened without them. Start **only** Postgres and Redis.
+the backend or a newer one, but copy the contents of `settings/` into `/etc/hellodoctor` (root only, mode 0600)
+instead of making new ones. `keys.txt` holds the keys the old server was really using: the same lines must be in
+`backend.env`, or the files cannot be opened. Start **only** Postgres and Redis.
+
+If the old server was **broken into**, its passwords and keys are known to someone else: keep only the lines of
+`keys.txt` and `TOTP_ENCRYPTION_KEY_B64`, and make everything else new (Resend, Firebase, Agora and Turnstile on
+their own pages). A backup from before 2026-12-28 has no `settings/`; then do the same.
 
 **3. Roles, then the database** (it must still be empty):
 
@@ -128,6 +134,7 @@ sudo --preserve-env=RECOVERY_OPERATOR_TOKEN docker exec -e RECOVERY_OPERATOR_TOK
 It must say `"status":"PASSED"`; the server refuses to open before that.
 
 **6. Open:** set `RECOVERY_MODE=false`, recreate the backend and start the rest. Sign in, open a photo and a
-document, then set up the backups again and run one. Everybody must sign in anew.
+document, then set up the backups again and run one. With new signing keys everybody must sign in anew.
 
-Delete `globals.sql`, `db.dump`, `keys.txt` and `erasure/` everywhere else: they hold the whole database in clear.
+Delete `globals.sql`, `db.dump`, `keys.txt`, `erasure/` and `settings/` everywhere else: they hold the whole
+database and every password in clear.

@@ -27,9 +27,11 @@ people() { python3 people.py "$W/people.json" "$@"; }
 in_pg() { docker exec -i "$PG" sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; $1"; }
 sql() { in_pg 'psql -X -qtA -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<< "$1"; }
 
-# A machine with an empty database, an empty Redis and empty folders.
+# A machine with an empty database, an empty Redis and empty folders; with the
+# database password $1, or a new one.
 empty_server() {
-  DB_PASSWORD="$(rnd)"
+  DB_PASSWORD="${1:-$(rnd)}"
+  printf '%s\n' POSTGRES_USER=hellodoctor_owner POSTGRES_DB=hellodoctor "POSTGRES_PASSWORD=$DB_PASSWORD" > "$W/compose.env"
   docker network create hellodoctor > /dev/null
   docker run -d --name "$PG" --network hellodoctor --network-alias postgres \
     -e POSTGRES_USER=hellodoctor_owner -e POSTGRES_DB=hellodoctor -e POSTGRES_PASSWORD="$DB_PASSWORD" \
@@ -44,7 +46,7 @@ empty_server() {
   die "PostgreSQL did not start"
 }
 
-# backend.env with new secrets, as on a new server, and the given lines.
+# backend.env with new secrets, as on the first day, and the given lines.
 settings() {
   openssl genpkey -algorithm ed25519 -outform DER -out "$W/jwt" 2> /dev/null
   openssl pkey -in "$W/jwt" -inform DER -pubout -outform DER -out "$W/jwt.pub"
@@ -99,6 +101,7 @@ start_backend() {
 # The steps of ../nightly-dump/README.md and ../offsite-pull/README.md.
 install_backups() {
   sudo install -d -m 0700 /etc/hellodoctor
+  sudo install -m 0600 "$W/backend.env" "$W/compose.env" /etc/hellodoctor/
   echo 'BACKUP_RESTORE_TEST_DAY=always' | sudo tee /etc/default/hellodoctor-db-dump > /dev/null
   sudo bash ../offsite-pull/setup-droplet.sh "$(cat "$KEY/pull.pub")" "$KEY/backup-cert.pem" > /dev/null
   sudo install -m 0750 ../nightly-dump/hellodoctor-nightly-db-dump.sh /usr/local/bin/
@@ -144,16 +147,16 @@ open_file() {
 }
 
 # A new server from the PC's folder: the database of night $1, the uploaded
-# files, and the keys and the record of erased accounts of night $2.
+# files, and the settings and the record of erased accounts of night $2.
 restore() {
-  empty_server
+  rm -rf "$W/recovery"; mkdir "$W/recovery"
+  open_file "$2.recovery.tar.xz" | xz -d | tar -C "$W/recovery" -xf -
+  empty_server "$(sed -n 's/^POSTGRES_PASSWORD=//p' "$W/recovery/settings/compose.env")"
   open_file "$1.globals.sql" | in_pg 'psql -X -q -U "$POSTGRES_USER" -d postgres' 2> "$W/roles.err" || true
   if grep ERROR "$W/roles.err" | grep -v 'role "hellodoctor_owner" already exists'; then die "the roles"; fi
   open_file "$1.dump" \
     | in_pg 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --exit-on-error' || die "the database"
   sudo cp -r "$PC/files/." /srv/hellodoctor/storage/
-  rm -rf "$W/recovery"; mkdir "$W/recovery"
-  open_file "$2.recovery.tar.xz" | xz -d | tar -C "$W/recovery" -xf -
   sudo cp -r "$W/recovery/erasure/." /srv/hellodoctor/erasure/
   sudo chown -R 10001:10001 /srv/hellodoctor/storage /srv/hellodoctor/erasure
   sudo find /srv/hellodoctor/storage /srv/hellodoctor/erasure -type d -exec chmod 0700 {} +
@@ -162,11 +165,13 @@ restore() {
 
 # Closed first, to erase again whoever was erased after the backup; then open.
 open_server() {
-  local token keys
+  local token
   token="$(rnd)"
-  mapfile -t keys < "$W/recovery/keys.txt"
-  settings "${keys[@]}" SEED_DEV_DATA=false RECOVERY_MODE=true RECOVERY_INSTANCE_ID=rehearsal \
-    "RECOVERY_OPERATOR_TOKEN_SHA256=$(printf %s "$token" | sha256sum | cut -d' ' -f1)"
+  [ "$(grep -cxFf "$W/recovery/keys.txt" "$W/recovery/settings/backend.env")" = "$(wc -l < "$W/recovery/keys.txt")" ] \
+    || die "the saved settings do not hold the keys that were in use"
+  grep -vE '^(SEED_DEV_DATA|RECOVERY_MODE)=' "$W/recovery/settings/backend.env" > "$W/backend.env"
+  printf '%s\n' SEED_DEV_DATA=false RECOVERY_MODE=true RECOVERY_INSTANCE_ID=rehearsal \
+    "RECOVERY_OPERATOR_TOKEN_SHA256=$(printf %s "$token" | sha256sum | cut -d' ' -f1)" >> "$W/backend.env"
   start_backend
   people refused 503 ada
   sed -i 's/^RECOVERY_MODE=.*/RECOVERY_MODE=false/' "$W/backend.env"
@@ -174,6 +179,56 @@ open_server() {
     /app/dr_reconcile --recovery-instance-id rehearsal --recovery-point "$1" || die "erasing again"
   start_backend
 }
+
+# The database and Redis restart, as after an update of either: the running
+# server has to find them again by itself.
+restart_stores() {
+  local started
+  started="$(docker inspect -f '{{.State.StartedAt}}' "$BACKEND")"
+  docker restart "$PG" "$REDIS" > /dev/null
+  for _ in $(seq 60); do
+    if curl -fsS http://127.0.0.1:18080/healthz > /dev/null 2>&1; then break; fi
+    sleep 1
+  done
+  people present ada carol
+  [ "$started" = "$(docker inspect -f '{{.State.StartedAt}}' "$BACKEND")" ] || die "the server had to restart, too"
+}
+
+# ../watchdog on real containers whose health check fails or passes on demand.
+part() {
+  docker run -d --name "watched-$1" --label com.docker.compose.project=watched --label "com.docker.compose.service=$1" \
+    --health-cmd "test ! -e /tmp/sick" --health-interval 1s --health-retries 2 "$REDIS_IMAGE" > /dev/null
+}
+starts() { docker inspect -f '{{.State.StartedAt}}' "watched-$1"; }
+sicken() {
+  docker exec "watched-$1" touch /tmp/sick
+  for _ in $(seq 30); do
+    if [ "$(docker inspect -f '{{.State.Health.Status}}' "watched-$1")" = unhealthy ]; then return; fi
+    sleep 1
+  done
+  die "watched-$1 never became unhealthy"
+}
+watch() { COMPOSE_PROJECT=watched WATCHDOG_STATE_DIR="$W/watchdog" bash ../watchdog/hellodoctor-watchdog.sh; }
+try_watchdog() {
+  local web api
+  part backend; part doctor-web; part redis
+  [ -z "$(watch)" ] || die "the watchdog acted on healthy parts"
+  web="$(starts doctor-web)" api="$(starts backend)"
+  sicken backend
+  watch | tee "$W/said" | grep -q 'backend .* was restarted' || die "a hung part was not restarted: $(cat "$W/said")"
+  [ "$(starts backend)" != "$api" ] && [ "$(starts doctor-web)" = "$web" ] || die "the wrong part was restarted"
+  # The file that makes it sick is still there.
+  api="$(starts backend)"; sicken backend
+  watch | grep -q 'still not answering' || die "a restart that did not help was not reported"
+  [ -z "$(watch)" ] && [ "$(starts backend)" = "$api" ] || die "a part was restarted again and again"
+  rm -rf "$W/watchdog"; sicken redis
+  watch | grep -q 'redis .* Nothing was restarted' || die "a sick store was not reported"
+  [ "$(starts backend)" = "$api" ] || die "something was restarted although Redis was sick"
+  docker rm -f -v watched-backend watched-doctor-web watched-redis > /dev/null
+}
+
+say "A part that no longer answers"
+try_watchdog
 
 say "The operator's PC makes its keys"
 openssl genrsa -out "$KEY/backup-key.pem" 4096 2> /dev/null
@@ -219,6 +274,9 @@ open_server "$second"
 echo "restored and open after $SECONDS seconds"
 people present ada carol
 people refused 401 ben
+
+say "The database and Redis restart while the server runs"
+restart_stores
 
 say "The new server makes backups again"
 install_backups

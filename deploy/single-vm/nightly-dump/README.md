@@ -13,7 +13,7 @@ disk use stays bounded.
 | Resources | nothing between runs (a oneshot service started by a systemd timer); a few seconds a night at low CPU and disk priority (`nice`, `ionice` idle class) |
 | After downtime | runs once when the VM is back, waiting up to 5 minutes for the database to start (`BACKUP_WAIT_SECONDS`) |
 | Roles | `hellodoctor-…globals.sql` each night (roles without passwords), so a restore onto a new server works |
-| Proof | every Sunday it restores the new dump into a throwaway database, checks it, and drops it (`BACKUP_RESTORE_TEST_DAY`) |
+| Proof | every Sunday it restores the new dump into a throwaway database, compares the rows of five main tables with the live ones, and drops it (`BACKUP_RESTORE_TEST_DAY`) |
 | Alerts | optional `BACKUP_ALERT_WEBHOOK_URL` receives any failure; failures always show in `systemctl status` and the journal |
 | Guards | readable by root only; refuses to run with under 2 GB free; verified with `pg_restore --list` before it counts; no overlapping runs; failed runs leave no partial file |
 

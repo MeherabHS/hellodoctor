@@ -1,0 +1,13 @@
+[Unit]
+Description=Restart a part of HelloDoctor that no longer answers
+After=docker.service
+Requisite=docker.service
+
+[Service]
+Type=oneshot
+# The same Telegram bot as the nightly backup, if it is set up.
+EnvironmentFile=-/etc/default/hellodoctor-db-dump
+ExecStart=/usr/local/bin/hellodoctor-watchdog.sh
+RuntimeDirectory=hellodoctor-watchdog
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=5min

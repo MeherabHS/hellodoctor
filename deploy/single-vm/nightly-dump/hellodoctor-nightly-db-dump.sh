@@ -42,6 +42,8 @@ BACKUP_OFFSITE_CERT="${BACKUP_OFFSITE_CERT:-}"
 BACKUP_OFFSITE_DIR="${BACKUP_OFFSITE_DIR:-/var/backups/hellodoctor-offsite}"
 BACKUP_OFFSITE_GROUP="${BACKUP_OFFSITE_GROUP:-hdbackup}"
 PREFIX="hellodoctor"
+# The test restore must bring back the rows of these tables, not only the file.
+KEY_TABLES="users patient_profiles appointments prescriptions chat_messages"
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 alert() {
@@ -80,6 +82,13 @@ fail() {
   write_status last_run "{\"at\":$(json_str "$(now_utc)"),\"result\":\"failed\",\"message\":$(json_str "$*")}"
   alert "FAILED: $*"
   exit 1
+}
+
+# "users 12", one line per table of KEY_TABLES, of the named database.
+count_rows() {
+  local t sql=""
+  for t in $KEY_TABLES; do sql+="SELECT '$t', count(*) FROM public.$t;"; done
+  docker exec -i "$CONTAINER" sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; exec psql -X -qAt -F ' ' -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d \"$1\"" <<< "$sql"
 }
 
 case "$BACKUP_KEEP" in ''|*[!0-9]*) fail "BACKUP_KEEP must be a whole number, got '$BACKUP_KEEP'";; esac
@@ -133,6 +142,11 @@ globals="$BACKUP_DIR/${PREFIX}-${stamp}.globals.sql"
 partial="$BACKUP_DIR/.${PREFIX}-${stamp}.dump.partial"
 trap 'rm -f "$partial"' EXIT
 
+today="$(TZ=Africa/Nairobi date +%a)"
+restore_test="" restore_problem=""
+if [ "$BACKUP_RESTORE_TEST_DAY" = "always" ] || [ "$BACKUP_RESTORE_TEST_DAY" = "$today" ]; then restore_test=yes; fi
+[ -z "$restore_test" ] || rows_before="$(count_rows '$POSTGRES_DB')" || fail "could not count the rows of the live database"
+
 log "dumping $CONTAINER to $final"
 # pg_dump runs inside the database container, outside this service's own
 # limits, so lower its CPU and disk priority there: live traffic always wins.
@@ -156,20 +170,31 @@ docker exec "$CONTAINER" sh -c 'export PGPASSWORD="$POSTGRES_PASSWORD"; pg_dumpa
 log "ok: $(du -h "$final" | cut -f1), $entries catalogue entries, roles saved"
 
 # Weekly proof that the dump really restores: load it into a throwaway
-# database, count real rows, drop it. Reading the table of contents alone
-# only proves the file opens.
-today="$(TZ=Africa/Nairobi date +%a)"
-if [ "$BACKUP_RESTORE_TEST_DAY" = "always" ] || [ "$BACKUP_RESTORE_TEST_DAY" = "$today" ]; then
+# database, compare the rows of the main tables with the live ones, drop it.
+# Reading the table of contents alone only proves the file opens.
+if [ -n "$restore_test" ]; then
+  rows_after="$(count_rows '$POSTGRES_DB')" || fail "could not count the rows of the live database"
   scratch="restore_check_$(date +%s)"
   log "test restore into scratch database $scratch"
   docker exec "$CONTAINER" sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; createdb -U \"\$POSTGRES_USER\" $scratch" \
     || fail "could not create the scratch database for the test restore"
   if docker exec -i "$CONTAINER" sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; exec nice -n 10 ionice -c 3 pg_restore -U \"\$POSTGRES_USER\" -d $scratch --no-owner --exit-on-error" < "$final" >/dev/null 2>&1; then
     rows="$(docker exec "$CONTAINER" sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; psql -U \"\$POSTGRES_USER\" -d $scratch -Atc 'select count(*) from _sqlx_migrations'" 2>/dev/null || echo 0)"
+    rows_restored="$(count_rows "$scratch" 2>/dev/null || true)"
     docker exec "$CONTAINER" sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; dropdb -U \"\$POSTGRES_USER\" $scratch" || log "could not drop $scratch; drop it by hand"
-    [ "${rows:-0}" -gt 0 ] || fail "test restore produced an empty database"
-    log "test restore ok: $rows migrations present"
-    write_status last_restore_test "{\"at\":$(json_str "$(now_utc)"),\"result\":\"ok\",\"file\":$(json_str "$(basename "$final")"),\"migrations\":$rows}"
+    # The dump was taken between the two counts, so it lies between them.
+    missing="$(paste -d ' ' <(echo "$rows_before") <(echo "$rows_after") <(echo "$rows_restored") | awk '
+      { low = $2 < $4 ? $2 : $4; high = $2 < $4 ? $4 : $2 }
+      $1 != $5 || $6 < low || $6 > high { printf "%s has %d rows instead of %d; ", $1, $6, low }')"
+    if [ "${rows:-0}" -eq 0 ] || [ -n "$missing" ]; then
+      write_status last_restore_test "{\"at\":$(json_str "$(now_utc)"),\"result\":\"failed\",\"file\":$(json_str "$(basename "$final")")}"
+      # Reported at the end: this night's copy still goes to the operator's PC.
+      restore_problem="the test restore is not complete: ${missing:-no migrations}"
+      log "$restore_problem"
+    else
+      log "test restore ok: $rows migrations; rows: $(echo "$rows_restored" | paste -sd ',' | sed 's/,/, /g')"
+      write_status last_restore_test "{\"at\":$(json_str "$(now_utc)"),\"result\":\"ok\",\"file\":$(json_str "$(basename "$final")"),\"migrations\":$rows}"
+    fi
   else
     docker exec "$CONTAINER" sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; dropdb -U \"\$POSTGRES_USER\" --if-exists $scratch" >/dev/null 2>&1 || true
     write_status last_restore_test "{\"at\":$(json_str "$(now_utc)"),\"result\":\"failed\",\"file\":$(json_str "$(basename "$final")")}"
@@ -230,5 +255,9 @@ if [ -n "$BACKUP_OFFSITE_CERT" ]; then
   { chgrp "$BACKUP_OFFSITE_GROUP" "$sums.partial" && chmod 640 "$sums.partial" && mv -f "$sums.partial" "$sums"; } \
     || fail "could not publish the checksum of the uploaded files' keys"
 fi
+[ -z "$restore_problem" ] || fail "$restore_problem"
 write_status last_run "{\"at\":$(json_str "$done_at"),\"result\":\"ok\",\"message\":\"\"}"
+if [ -z "$BACKUP_ALERT_WEBHOOK_URL" ] && { [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; }; then
+  log "WARNING: no alert is set up, so a failed backup tells nobody (see README.md, Telegram alerts)"
+fi
 [ "$BACKUP_TELEGRAM_ON_SUCCESS" = "off" ] || telegram silent "✅ HelloDoctor backup ok: $(basename "$final"), $(du -h "$final" | cut -f1), $kept kept"

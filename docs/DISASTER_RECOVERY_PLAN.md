@@ -1,5 +1,7 @@
 # Disaster recovery plan
 
+> **Not how the live server works.** This plan was written for an Azure setup that was never used; its times (15 minutes, 4 hours) are not promised by anything today. For the server that runs today see [SERVER_RECOVERY.md](SERVER_RECOVERY.md).
+
 ## Provisional objectives
 
 - Database PITR RPO: **15 minutes or better** in the primary region.

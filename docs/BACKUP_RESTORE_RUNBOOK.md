@@ -1,5 +1,7 @@
 # Backup and restore runbook
 
+> **Not how the live server works.** It describes pgBackRest to Azure, which is not switched on. For the server that runs today see [SERVER_RECOVERY.md](SERVER_RECOVERY.md).
+
 ## 2026-11-06 status: code-complete locally, Azure integration still unproven
 
 An external audit of this layer's Azure readiness reached a BLOCKED verdict
