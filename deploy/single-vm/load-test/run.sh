@@ -63,7 +63,7 @@ SEEDS=../../services/backend/scripts
 for f in seed_capacity_dataset seed_capacity_dataset_scaleup_10k seed_capacity_peers; do psql < "$SEEDS/$f.sql" > "$W/$f.log"; done
 psql -v visits="$OPEN_VISITS" < load-test/open_visits.sql
 # A server that has been running for a while, not one that has just been filled.
-psql -c 'VACUUM' -c 'CHECKPOINT'
+psql -c 'VACUUM' -c 'CHECKPOINT' -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements' -c 'SELECT pg_stat_statements_reset()' > /dev/null
 
 rows() { psql -tA -c "SELECT json_build_object('bookings', (SELECT count(*) FROM appointments),
   'chat_messages', (SELECT count(*) FROM chat_messages), 'peer_messages', (SELECT count(*) FROM peer_messages))"; }

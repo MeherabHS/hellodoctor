@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""The invented people of rehearse.sh, through the server's real API.
+"""The invented people of rehearse.sh and release.sh, through the server's real API.
 
   people.py STATE arrive                Ada and Ben sign up; Ada books and adds a document
   people.py STATE change                an Admin erases Ben; Carol signs up
+  people.py STATE join NAME            NAME signs up, books and adds a document
   people.py STATE present NAME...       each signs in and gets back exactly their own pictures
   people.py STATE refused CODE NAME...  the server answers each sign-in with CODE
 
@@ -126,6 +127,10 @@ elif step == "change":
     people = json.load(open(state))
     erase(people["ben"]["profile"])
     arrive(people, "carol", "+254711000203", 110)
+    json.dump(people, open(state, "w"))
+elif step == "join":
+    people = json.load(open(state))
+    arrive(people, names[0], f"+2547110003{len(people):02}", 120 + 10 * len(people), books=True)
     json.dump(people, open(state, "w"))
 elif step == "present":
     people = json.load(open(state))
