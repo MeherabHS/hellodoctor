@@ -1,6 +1,6 @@
 -- Deterministic synthetic dataset for the constrained-VPS capacity test
 -- (docs/archive/CONSTRAINED_CAPACITY_TEST.md). Approximates a mature ~1,200-user
--- pilot: multiple months of appointment/chat/transaction/telemetry history,
+-- pilot: multiple months of appointment/chat/telemetry history,
 -- not just one row per user. No real PHI — all names/content are placeholder
 -- strings, generated deterministically (not random()) so re-running this
 -- script against a fresh database reproduces identical row counts.
@@ -12,8 +12,8 @@
 -- Simplifications, documented rather than hidden: a historical slot's own
 -- `status` is set to BOOKED whenever it has an appointment regardless of that
 -- appointment's final status (real cancellation-releases-the-slot timing
--- isn't modeled); transaction `payment_status` is a coarse mapping from
--- appointment status, not a full settlement-cycle simulation.
+-- isn't modeled). Payments were removed from the product on 2026-12-04
+-- (20261222000024_remove_payments), and from this script with them.
 
 BEGIN;
 
@@ -60,7 +60,7 @@ WITH d AS (
 )
 INSERT INTO doctor_profiles (id, user_id, full_name, license_number, license_authority, license_country,
     primary_specialty, experience_years, current_hospital, qualifications,
-    consultation_fee_video, consultation_fee_chat, residential_address, verified_phone,
+    residential_address, verified_phone,
     is_on_duty, is_verified, professional_verification_status, created_at, updated_at)
 SELECT gen_random_uuid(), user_id,
        'Dr. Capacity Test ' || seq,
@@ -71,8 +71,6 @@ SELECT gen_random_uuid(), user_id,
        5 + (seq % 20),
        'Capacity Test Hospital ' || (1 + (seq % 5)),
        ARRAY['MBBS'],
-       (300 + (seq % 10) * 50)::numeric,
-       (150 + (seq % 10) * 25)::numeric,
        'Synthetic Nairobi, Kenya',
        phone_number,
        (seq % 4 != 0),
@@ -128,12 +126,13 @@ WITH a AS (
     SELECT gs AS seq, gen_random_uuid() AS user_id
     FROM generate_series(1, 10) AS gs
 )
-INSERT INTO users (id, phone_number, email, password_hash, role, preferred_language, is_active, is_verified, created_at, updated_at)
+INSERT INTO users (id, phone_number, email, password_hash, role, admin_level, preferred_language, is_active, is_verified, created_at, updated_at)
 SELECT user_id,
        '+25474' || lpad(seq::text, 7, '0'),
        'admin' || seq || '@capacity-test.local',
        '$argon2id$v=19$m=19456,t=2,p=1$ZGVtb3NhbHQ$ZGVtb2hhc2g',
        'ADMIN'::user_role_enum,
+       'FOUNDING',
        'en', TRUE, TRUE,
        now() - 150 * interval '1 day',
        now()
@@ -176,8 +175,7 @@ CROSS JOIN generate_series(0, 11) AS slot_idx
 WHERE dp.license_number LIKE 'SYNTH-KE-CAP-%';
 
 -- ============================================================================
--- 3. Appointments + clinical intake + transactions + payment events, one
---    chain per BOOKED historical slot.
+-- 3. Appointments + clinical intake, one per BOOKED historical slot.
 -- ============================================================================
 
 CREATE TEMP TABLE tmp_appt AS
@@ -214,19 +212,17 @@ FROM booked_slots bs
 JOIN patient_pool pp ON pp.prn = 1 + (bs.rn % pp.pcount);
 
 INSERT INTO appointments (id, appointment_number, patient_id, doctor_id, slot_id, modality, status,
-    consultation_fee, clinical_outcome, completed_at, created_at, updated_at)
+    clinical_outcome, completed_at, created_at, updated_at)
 SELECT
     ta.appointment_id,
     'APT-' || to_char(ta.start_time, 'YYYYMMDD') || '-' || upper(left(ta.appointment_id::text, 8)),
     ta.patient_id, ta.doctor_id, ta.slot_id, ta.modality, ta.status,
-    CASE WHEN ta.modality = 'VIDEO' THEN dp.consultation_fee_video ELSE dp.consultation_fee_chat END,
     CASE WHEN ta.status = 'COMPLETED' THEN
         (ARRAY['COMPLETED_WITH_RX','COMPLETED_NO_RX','REFERRED'])[1 + (ta.rn % 3)]
     ELSE NULL END,
     CASE WHEN ta.status IN ('COMPLETED','REFUNDED','DISPUTED','PREMATURE_TERMINATION') THEN ta.start_time + interval '30 minutes' ELSE NULL END,
     ta.created_at, ta.start_time
-FROM tmp_appt ta
-JOIN doctor_profiles dp ON dp.id = ta.doctor_id;
+FROM tmp_appt ta;
 
 INSERT INTO appointment_clinical_intake (appointment_id, patient_id, chief_complaint, clinical_notes, created_at, updated_at)
 SELECT ta.appointment_id, ta.patient_id,
@@ -234,36 +230,6 @@ SELECT ta.appointment_id, ta.patient_id,
        CASE WHEN ta.status = 'COMPLETED' THEN 'Synthetic clinical note ' || ta.rn ELSE NULL END,
        ta.created_at, ta.start_time
 FROM tmp_appt ta;
-
-CREATE TEMP TABLE tmp_txn AS
-SELECT
-    gen_random_uuid() AS txn_id,
-    ta.appointment_id,
-    gen_random_uuid() AS payment_session_id,
-    (ARRAY['BKASH','NAGAD','CARD','MPESA']::gateway_enum[])[1 + (ta.rn % 4)] AS gateway,
-    CASE WHEN ta.modality = 'VIDEO' THEN dp.consultation_fee_video ELSE dp.consultation_fee_chat END AS gross,
-    CASE
-        WHEN ta.status = 'COMPLETED' THEN 'SETTLED_TO_DOCTOR'
-        WHEN ta.status = 'REFUNDED' THEN 'REFUNDED_TO_PATIENT'
-        ELSE 'PAYMENT_HELD'
-    END::payment_status_enum AS payment_status,
-    ta.rn
-FROM tmp_appt ta
-JOIN doctor_profiles dp ON dp.id = ta.doctor_id;
-
-INSERT INTO transactions (id, transaction_number, appointment_id, payment_session_id, gateway, gateway_reference,
-    gross_amount, platform_fee_amount, net_amount, payment_status, created_at, settled_at)
-SELECT txn_id, 'TXN-' || upper(left(txn_id::text, 8)), appointment_id, payment_session_id, gateway,
-       'CAP-REF-' || upper(left(txn_id::text, 10)),
-       gross, round(gross * 0.20, 2), round(gross * 0.80, 2), payment_status,
-       now(), CASE WHEN payment_status = 'SETTLED_TO_DOCTOR' THEN now() ELSE NULL END
-FROM tmp_txn;
-
-INSERT INTO payment_events (id, transaction_id, gateway, provider_event_id, provider_event_type, event_type,
-    gateway_reference, gateway_response_code, amount, created_at)
-SELECT gen_random_uuid(), txn_id, gateway, 'CAP-EVT-' || gen_random_uuid()::text, 'PAYMENT_SUCCESS', 'PAYMENT_SUCCESS',
-       'CAP-REF-' || upper(left(txn_id::text, 10)), '00', gross, now()
-FROM tmp_txn;
 
 -- ============================================================================
 -- 4. Consultation sessions + telemetry (skip pure CANCELLED appointments —
@@ -351,29 +317,13 @@ JOIN tmp_appt ta ON ta.appointment_id = ts.appointment_id
 WHERE ts.rn % 50 = 0;
 
 -- ============================================================================
--- 7. Doctor wallets — aggregate of each doctor's settled transactions.
--- ============================================================================
-
-INSERT INTO doctor_wallets (doctor_id, lifetime_gross, lifetime_fee_withheld, lifetime_net, pending_disbursement, updated_at)
-SELECT ta.doctor_id,
-       COALESCE(sum(t.gross_amount), 0),
-       COALESCE(sum(t.platform_fee_amount), 0),
-       COALESCE(sum(t.net_amount), 0),
-       0,
-       now()
-FROM tmp_appt ta
-JOIN transactions t ON t.appointment_id = ta.appointment_id
-WHERE t.payment_status = 'SETTLED_TO_DOCTOR'
-GROUP BY ta.doctor_id;
-
--- ============================================================================
--- 8. A modest amount of synthetic admin audit history.
+-- 7. A modest amount of synthetic admin audit history.
 -- ============================================================================
 
 INSERT INTO audit_events (id, actor_id, actor_role, action, resource_type, resource_id, result, reason, created_at)
 SELECT gen_random_uuid(), au.id, au.role,
-       (ARRAY['DOCTOR_PROFESSIONAL_VERIFY','GRIEVANCE_ADJUDICATED','DISBURSEMENT_BATCH_APPROVED'])[1 + (gs % 3)],
-       (ARRAY['DOCTOR_PROFILE','GRIEVANCE','DISBURSEMENT_BATCH'])[1 + (gs % 3)],
+       (ARRAY['DOCTOR_PROFESSIONAL_VERIFY','GRIEVANCE_ADJUDICATED'])[1 + (gs % 2)],
+       (ARRAY['DOCTOR_PROFILE','GRIEVANCE'])[1 + (gs % 2)],
        gen_random_uuid(),
        'SUCCESS',
        'Capacity-test synthetic admin action ' || gs,
@@ -384,12 +334,12 @@ JOIN LATERAL (
     OFFSET (gs % 10) LIMIT 1
 ) au ON TRUE;
 
-DROP TABLE tmp_appt, tmp_txn, tmp_session, tmp_conv;
+DROP TABLE tmp_appt, tmp_session, tmp_conv;
 
 COMMIT;
 
 -- ============================================================================
--- 9. Report actual row counts (not invented — printed from the data just inserted)
+-- 8. Report actual row counts (not invented — printed from the data just inserted)
 -- ============================================================================
 SELECT 'users' AS table_name, count(*) FROM users
 UNION ALL SELECT 'patient_profiles', count(*) FROM patient_profiles
@@ -398,13 +348,10 @@ UNION ALL SELECT 'doctor_schedule_slots', count(*) FROM doctor_schedule_slots
 UNION ALL SELECT 'doctor_schedule_slots_available', count(*) FROM doctor_schedule_slots WHERE status = 'AVAILABLE'
 UNION ALL SELECT 'appointments', count(*) FROM appointments
 UNION ALL SELECT 'appointment_clinical_intake', count(*) FROM appointment_clinical_intake
-UNION ALL SELECT 'transactions', count(*) FROM transactions
-UNION ALL SELECT 'payment_events', count(*) FROM payment_events
 UNION ALL SELECT 'consultation_sessions', count(*) FROM consultation_sessions
 UNION ALL SELECT 'consultation_telemetry', count(*) FROM consultation_telemetry
 UNION ALL SELECT 'chat_conversations', count(*) FROM chat_conversations
 UNION ALL SELECT 'chat_messages', count(*) FROM chat_messages
 UNION ALL SELECT 'grievance_reports', count(*) FROM grievance_reports
-UNION ALL SELECT 'doctor_wallets', count(*) FROM doctor_wallets
 UNION ALL SELECT 'audit_events', count(*) FROM audit_events
 ORDER BY 1;

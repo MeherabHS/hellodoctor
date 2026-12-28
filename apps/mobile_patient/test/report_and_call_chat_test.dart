@@ -49,6 +49,8 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    // Consultations are free (product owner, 2026-12-28).
+    expect(find.textContaining(RegExp('billing|refund')), findsNothing);
     await submit();
     expect(find.text('Please describe what happened.'), findsOneWidget);
     expect(server.asked, isEmpty);

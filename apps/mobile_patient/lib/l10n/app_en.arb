@@ -944,7 +944,7 @@
   "@grievanceAgainstSystem": {
     "description": "Grievance modal target option label."
   },
-  "grievanceAgainstSystemDesc": "Video glitch, billing, crash",
+  "grievanceAgainstSystemDesc": "Video glitch, crash",
   "@grievanceAgainstSystemDesc": {
     "description": "Grievance modal target option description."
   },
@@ -980,7 +980,7 @@
   "@grievanceExplainHint": {
     "description": "Grievance modal free-text field placeholder."
   },
-  "grievanceDisclaimer": "Patients submit factual reports of clinical or technical failures. All remedies (refunds, technical fixes, or conduct review) are adjudicated independently by Central Medical Administration — there is no star-rating system on this platform.",
+  "grievanceDisclaimer": "Patients submit factual reports of clinical or technical failures. All remedies (technical fixes or conduct review) are adjudicated independently by Central Medical Administration — there is no star-rating system on this platform.",
   "@grievanceDisclaimer": {
     "description": "Grievance modal zero-star-rating disclaimer (CLAUDE.md §2.1)."
   },
