@@ -161,6 +161,9 @@ async fn the_patient_directory_is_searched_and_filtered_by_the_server(pool: PgPo
     }
     assert_eq!(now["matching"], 3);
 
+    // The server takes 20 requests of all Admins together in one second.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+
     // An Admin website from before the pages still gets everybody.
     let old = shown(&app, "patients").await;
     assert_eq!(old.as_array().unwrap().len(), now["patients"]);
