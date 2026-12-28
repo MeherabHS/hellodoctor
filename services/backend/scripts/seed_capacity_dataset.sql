@@ -202,8 +202,7 @@ SELECT
     CASE WHEN bs.rn % 2 = 0 THEN 'VIDEO' ELSE 'CHAT' END::modality_enum AS modality,
     CASE
         WHEN bs.rn % 100 < 85 THEN 'COMPLETED'
-        WHEN bs.rn % 100 < 92 THEN 'CANCELLED'
-        WHEN bs.rn % 100 < 97 THEN 'REFUNDED'
+        WHEN bs.rn % 100 < 97 THEN 'CANCELLED'
         WHEN bs.rn % 100 < 99 THEN 'DISPUTED'
         ELSE 'PREMATURE_TERMINATION'
     END::appointment_status_enum AS status,
@@ -220,7 +219,7 @@ SELECT
     CASE WHEN ta.status = 'COMPLETED' THEN
         (ARRAY['COMPLETED_WITH_RX','COMPLETED_NO_RX','REFERRED'])[1 + (ta.rn % 3)]
     ELSE NULL END,
-    CASE WHEN ta.status IN ('COMPLETED','REFUNDED','DISPUTED','PREMATURE_TERMINATION') THEN ta.start_time + interval '30 minutes' ELSE NULL END,
+    CASE WHEN ta.status IN ('COMPLETED','DISPUTED','PREMATURE_TERMINATION') THEN ta.start_time + interval '30 minutes' ELSE NULL END,
     ta.created_at, ta.start_time
 FROM tmp_appt ta;
 
@@ -310,7 +309,7 @@ SELECT gen_random_uuid(),
        CASE WHEN ts.rn % 3 = 0 THEN 'SYSTEM' ELSE 'DOCTOR' END::grievance_target_enum,
        (ARRAY['TECHNICAL_CALL_ISSUE','SERVICE_QUALITY','BILLING_DISPUTE'])[1 + (ts.rn % 3)],
        'Capacity-test synthetic grievance narrative ' || ts.rn,
-       (ARRAY['PENDING_REVIEW','UNDER_INVESTIGATION','DISMISSED','REFUNDED','WARNED']::grievance_status_enum[])[1 + (ts.rn % 5)],
+       (ARRAY['PENDING_REVIEW','UNDER_INVESTIGATION','DISMISSED','WARNED']::grievance_status_enum[])[1 + (ts.rn / 50) % 4],
        ts.start_time + interval '1 day'
 FROM tmp_session ts
 JOIN tmp_appt ta ON ta.appointment_id = ts.appointment_id
