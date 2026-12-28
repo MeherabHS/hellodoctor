@@ -127,12 +127,12 @@ async fn the_patient_directory_is_searched_and_filtered_by_the_server(pool: PgPo
     assert_eq!(zed["patients"][0]["video_count"], 1);
 
     // Words in any order, without case, accents or punctuation; IDs as shown.
-    let shown = neema.simple().to_string();
-    let shown = format!("?q=%23PT-{}", shown[..12].to_uppercase());
+    let id = neema.simple().to_string();
+    let id = format!("?q=%23PT-{}", id[..12].to_uppercase());
     for (query, found) in [
         ("?q=ZED%20wanjiku", "Neema Wanjik\u{fa} Zed"),
         ("?q=neemawanjiku", "Neema Wanjik\u{fa} Zed"),
-        (shown.as_str(), "Neema Wanjik\u{fa} Zed"),
+        (id.as_str(), "Neema Wanjik\u{fa} Zed"),
         ("?q=obrien", "Juma O'Brien Zed"),
         ("?q=o'brien", "Juma O'Brien Zed"),
         ("?q=zed&gender=MALE", "Juma O'Brien Zed"),
