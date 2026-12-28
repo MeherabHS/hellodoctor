@@ -467,6 +467,20 @@ pub struct Cancel {
     pub reason: String,
 }
 
+impl Cancel {
+    /// Why an Admin cancels, for the Activity Log.
+    pub fn checked_reason(&self) -> Result<String, AppError> {
+        let reason =
+            crate::domain::validation::validate_admin_text_field(&self.reason, "Reason", 300)?;
+        if reason.trim().chars().count() < 8 {
+            return Err(AppError::Validation(
+                "A cancellation reason of at least 8 characters is required.".into(),
+            ));
+        }
+        Ok(reason)
+    }
+}
+
 /// `POST /admin/appointments/:id/cancel` (2026-12-28). A withdrawal leaves the
 /// Doctor's bookings standing, and the Patient could not book anyone else at
 /// that time. Only for a booking that cannot take place: the Doctor is not
@@ -479,12 +493,7 @@ pub async fn cancel(
     Json(body): Json<Cancel>,
 ) -> Result<Json<Value>, AppError> {
     abac::authorize(&ctx, Action::ManageSlots)?;
-    let reason = crate::domain::validation::validate_admin_text_field(&body.reason, "Reason", 300)?;
-    if reason.trim().chars().count() < 8 {
-        return Err(AppError::Validation(
-            "A cancellation reason of at least 8 characters is required.".into(),
-        ));
-    }
+    let reason = body.checked_reason()?;
     // Read apart: the booking role below may not see whose account is off.
     let mut read = state.begin_authed(&ctx).await?;
     let (doctor_here, patient_here): (bool, bool) = sqlx::query_as(

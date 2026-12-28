@@ -7,7 +7,7 @@ import {ArrowLeft,Download,FileText,HeartHandshake,Power,ShieldAlert} from 'luci
 import type {PatientRecordItem} from '../../data/adminStore';
 import {getAdminPatientPeerSessions,type AdminPatientPeerSession,type OpenBooking} from '../../lib/api';
 import {BookingRows,CancelBooking} from './DoctorStanding';
-import {SESSION_STATUS,sessionStatus} from './PeerDirectory';
+import {sessionChip} from './PeerDirectory';
 import type {LoadState} from '../../lib/useBackendSync';
 import {Card,Chip,EmptyState,LoadFailed,Tabs,eatDate,type ChipTone} from '../ui/afya';
 import {ACTIVITY_CHIP,activityOf,ageFrom,genderLabel,initialsOf} from './PatientsDirectory';
@@ -91,7 +91,7 @@ export function PatientRecord({patient,onBack,onExport,onErase,onAccess,busy,loa
         <Tabs label={tr('ui.patientRecord')} value={tab} onChange={setTab} items={[{id:'timeline',label:tr('ui.visitsTimeline')},{id:'consultations',label:tr('ui.consultations'),count:visits.length+peerSessions.length},{id:'attachments',label:tr('ui.attachments'),count:docs.length}]}/>
         {load==='failed'&&<LoadFailed onRetry={onRetry}>{tr('ui.recordCouldNotBeLoaded')}</LoadFailed>}
         {load==='loading'&&!visits.length&&<EmptyState title={tr('ui.loading')}/>}
-        {tab==='timeline'&&(timeline.length?<ol className="afya-timeline">{timeline.map(item=>{if(item.kind==='peer'){const p=item.p;const st=SESSION_STATUS[sessionStatus(p)];return <li key={`peer-${p.request_id}`}>
+        {tab==='timeline'&&(timeline.length?<ol className="afya-timeline">{timeline.map(item=>{if(item.kind==='peer'){const p=item.p;const st=sessionChip(p);return <li key={`peer-${p.request_id}`}>
           <div className="afya-timeline-head"><strong style={{display:'inline-flex',alignItems:'center',gap:6}}><HeartHandshake size={15} aria-hidden/>{eatDate(p.start_time)} · Peer support {p.support_type==='CALL'?'call':'chat'}</strong><Chip tone={st.tone}>{st.label}</Chip></div>
           <div className="afya-stat-note">{tr('mix.withPeer', { name: p.peer_name })}{p.messages?tr('mix.messagesCount', { count: p.messages }):''}</div>
         </li>;}const v=item.v;const out=v.outcome?OUTCOME[v.outcome]:null;return <li key={v.appointmentId}>
@@ -106,7 +106,7 @@ export function PatientRecord({patient,onBack,onExport,onErase,onAccess,busy,loa
         {peerError&&<div className="afya-login-error" role="alert">{tr('ui.peerSessionsCouldNotBeLoaded')}</div>}
         <table className="admin-table">
           <thead><tr><th>{tr('ui.date')}</th><th>{tr('ui.peerNavigator')}</th><th>{tr('ui.type')}</th><th>{tr('ui.status')}</th><th>{tr('ui.messages')}</th></tr></thead>
-          <tbody>{peerSessions.map(p=><tr key={p.request_id}><td style={{whiteSpace:'nowrap'}}>{eatDate(p.start_time)}</td><td>{p.peer_name}</td><td>{p.support_type==='CALL'?tr('ui2.call'):tr('ui2.chat')}</td><td><Chip tone={SESSION_STATUS[sessionStatus(p)].tone}>{SESSION_STATUS[sessionStatus(p)].label}</Chip></td><td>{p.messages}</td></tr>)}</tbody>
+          <tbody>{peerSessions.map(p=><tr key={p.request_id}><td style={{whiteSpace:'nowrap'}}>{eatDate(p.start_time)}</td><td>{p.peer_name}</td><td>{p.support_type==='CALL'?tr('ui2.call'):tr('ui2.chat')}</td><td><Chip tone={sessionChip(p).tone}>{sessionChip(p).label}</Chip></td><td>{p.messages}</td></tr>)}</tbody>
         </table>{!peerSessions.length&&!peerError&&<EmptyState title={tr('ui.noPeerSupportSessionsYet')}/>}</div>}
         {tab==='attachments'&&(docs.length?<div className="afya-doc-grid">{docs.map(d=><div key={d.id} className="afya-doc">
           <FileText size={22} aria-hidden color="var(--afya-danger-fg)"/>

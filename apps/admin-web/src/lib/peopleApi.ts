@@ -21,6 +21,10 @@ export const decideNameChange = (id: string, accept: boolean, reason = '') =>
 export const cancelBooking = (appointmentId: string, reason: string) =>
   request<unknown>(`/admin/appointments/${encodeURIComponent(appointmentId)}/cancel`, {method: 'POST', body: JSON.stringify({reason})});
 
+/** Cancels a support session one of the two can no longer attend; refused while both still can. */
+export const cancelPeerSession = (requestId: string, reason: string) =>
+  request<unknown>(`/admin/peer-sessions/${encodeURIComponent(requestId)}/cancel`, {method: 'POST', body: JSON.stringify({reason})});
+
 /** Deletes a Peer Navigator's account; the profile stays without the person. */
 export const executePeerDataRights = (id: string, reason: string) =>
   request<DataRightsOutcome>(`/admin/peers/${encodeURIComponent(id)}/data-rights/erase`, {method: 'POST', body: JSON.stringify({reason})});

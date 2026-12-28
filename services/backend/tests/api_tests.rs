@@ -120,6 +120,8 @@ mod patient_quizzes;
 mod peer_navigators;
 #[path = "cases/peer_questions.rs"]
 mod peer_questions;
+#[path = "cases/peer_session_cancelled.rs"]
+mod peer_session_cancelled;
 #[path = "cases/play_review_accounts.rs"]
 mod play_review_accounts;
 #[path = "cases/play_review_provisioning.rs"]

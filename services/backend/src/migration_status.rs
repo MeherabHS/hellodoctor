@@ -67,6 +67,7 @@ use std::collections::BTreeSet;
 // Re-expand for the Admin levels (20261228000001).
 // Re-expand for cancelled bookings, the reader check on questions, reviewed
 // name changes and the deletion of Peer Navigators (20261228000002-5).
+// Re-expand for what an Admin may do to a peer request (20261228000006).
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 /// How a migration says that the release before it can go on working with the
@@ -246,8 +247,14 @@ mod tests {
             "SET NOT NULL",
             "SET DATA TYPE",
             "ADD VALUE",
-            "CREATE OR REPLACE",
         ];
+        // Pointing a trigger at a wider guard is like replacing a check with a
+        // wider one: it is the only thing a migration may replace. That it is
+        // wider is for the reviewer, as with the check.
+        let replaces = code
+            .split("CREATE OR REPLACE ")
+            .skip(1)
+            .any(|replaced| !replaced.starts_with("TRIGGER "));
         let changes_type = regex::Regex::new(r"ALTER (COLUMN )?\w+ TYPE ").unwrap();
         // Replacing a check with a wider one is the only reason to drop anything.
         let drops = code
@@ -270,6 +277,7 @@ mod tests {
                 .any(|column| column.contains("NOT NULL") && !column.contains("DEFAULT "))
         });
         drops
+            || replaces
             || needs_a_value
             || revokes
             || changes_type.is_match(&code)
@@ -292,6 +300,8 @@ mod tests {
             "CREATE FUNCTION f() RETURNS int AS ''; REVOKE SELECT ON users FROM api;",
             "ALTER TYPE status ADD VALUE 'NEW';",
             "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1';",
+            "CREATE OR REPLACE VIEW v AS SELECT 1;",
+            "CREATE OR REPLACE TRIGGER t BEFORE UPDATE ON u EXECUTE FUNCTION f(); DROP TRIGGER t ON u;",
         ] {
             assert!(breaks_the_previous_version(bad), "{bad}");
         }
@@ -301,6 +311,7 @@ mod tests {
             "ALTER TABLE t DROP CONSTRAINT c; ALTER TABLE t ADD CONSTRAINT c CHECK (x > 0);",
             "CREATE TABLE t (id UUID PRIMARY KEY, name TEXT NOT NULL);",
             "CREATE FUNCTION f() RETURNS int AS ''; REVOKE ALL ON FUNCTION f() FROM PUBLIC;",
+            "CREATE OR REPLACE TRIGGER t BEFORE UPDATE ON u FOR EACH ROW EXECUTE FUNCTION f();",
         ] {
             assert!(!breaks_the_previous_version(good), "{good}");
         }

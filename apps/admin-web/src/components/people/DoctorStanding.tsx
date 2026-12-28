@@ -1,7 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 'use client';
-import {tr} from '@/lib/i18n';
+import {tr,type MessageKey} from '@/lib/i18n';
 import {useState} from 'react';
 import {Ban,RotateCcw,XCircle} from 'lucide-react';
 import {changeDoctorStanding,type AdminDoctor,type OpenBooking} from '../../lib/api';
@@ -13,6 +13,7 @@ import {eatDateTime} from './PeerDirectory';
 
 export type Standing='VERIFIED'|'REVOKED';
 const REASON_MAX=1000;
+const HOW:Record<string,MessageKey>={VIDEO:'withdrawal.video',CALL:'ui.call'};
 
 /**
  * Withdraws a verified doctor or puts a withdrawn one back (product owner,
@@ -61,16 +62,16 @@ export function BookingRows({bookings,who,onOpen,onCancel}:{bookings:OpenBooking
     <span className="afya-timeline-time">{eatDateTime(b.start_time)}</span>
     <span>{onOpen?<button type="button" className="afya-link-btn" onClick={()=>onOpen(b)}>{who(b)}</button>:who(b)}<span className="afya-stat-note" style={{display:'block'}}>{b.appointment_number}</span></span>
     <span style={{display:'flex',alignItems:'center',justifyContent:'flex-end',gap:12,flexWrap:'wrap'}}>
-      <Chip tone="neutral">{tr(b.modality==='VIDEO'?'withdrawal.video':'withdrawal.chat')}</Chip>
+      <Chip tone="neutral">{tr(HOW[b.modality]??'withdrawal.chat')}</Chip>
       {onCancel&&<button type="button" className="afya-btn-danger" style={{whiteSpace:'nowrap'}} aria-label={`${tr('withdrawal.cancel')}: ${who(b)}, ${b.appointment_number}`} onClick={()=>onCancel(b)}><XCircle size={15} aria-hidden/>{tr('withdrawal.cancel')}</button>}
     </span>
   </li>)}</ul>;
 }
 
 /** Cancels one booking that cannot take place. `who` is as in the list, `told` says who hears about it. */
-export function CancelBooking({booking,who,told,onClose,onCancelled}:{booking:OpenBooking;who:string;told:string;onClose:()=>void;onCancelled:(id:string)=>void}){
+export function CancelBooking({booking,who,told,cancel=cancelBooking,onClose,onCancelled}:{booking:OpenBooking;who:string;told:string;cancel?:(id:string,reason:string)=>Promise<unknown>;onClose:()=>void;onCancelled:(id:string)=>void}){
   return <ReasonDialog onClose={onClose} request={{
     title:tr('withdrawal.cancelTitle'),what:`${who} · ${eatDateTime(booking.start_time)} · ${booking.appointment_number}`,
     effects:[told,tr('withdrawal.cancelReason')],label:tr('access.reason'),action:tr('withdrawal.cancel'),back:tr('withdrawal.goBack'),min:8,failed:tr('withdrawal.cancelFailed'),
-    run:async reason=>{await cancelBooking(booking.appointment_id,reason);onCancelled(booking.appointment_id);}}}/>;
+    run:async reason=>{await cancel(booking.appointment_id,reason);onCancelled(booking.appointment_id);}}}/>;
 }

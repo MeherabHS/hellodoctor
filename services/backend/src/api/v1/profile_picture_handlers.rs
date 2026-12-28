@@ -254,6 +254,7 @@ pub async fn get_peer_request_counterpart_photo(
     Path(request_id): Path<uuid::Uuid>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::AnyAuthenticated)?;
+    crate::api::v1::peer_handlers::require_active_peer(&state, &ctx).await?;
     let photo =
         ProfilePictureService::get_peer_request_counterpart_photo(&state, &ctx, request_id).await?;
     Ok(photo_response(photo, true))

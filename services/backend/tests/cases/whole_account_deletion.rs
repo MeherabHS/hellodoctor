@@ -171,6 +171,56 @@ async fn a_family_that_is_half_deleted_is_not_reported_done(pool: PgPool) {
     assert_eq!(answer["family_members"], 1);
 }
 
+/// A Peer Navigator was shown a first name, an initial and an age range.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_deleted_patients_name_leaves_their_peer_requests(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let someone = fresh_patient_token(&pool).await;
+    let address = "names.peer@example.test";
+    let (peer, _, slots) =
+        approved_peer_with_slots(&app, &pool, address, "+254712000913", 3).await;
+    let ask = |slot: &str| json!({"slot_id": slot, "support_type": "CHAT", "topic": "Synthetic"});
+    let uri = "/api/v1/peer-requests";
+    for (token, slot) in [(&patient, &slots[0]), (&someone, &slots[1])] {
+        let res = post(&app, uri, Some(token), &ask(slot)).await;
+        assert_eq!(res.status(), StatusCode::CREATED);
+    }
+    let shown = "SELECT count(*) FROM peer_requests WHERE patient_display_name='Deleted patient' \
+                 AND patient_age_range IS NULL AND topic='Synthetic'";
+    assert_eq!(count(&pool, shown).await, 0);
+
+    let (status, answer) = erase(&app, &admin, "patients", uid(PATIENT_PROFILE_ID)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["outcome"], "ANONYMIZED");
+    assert_eq!(count(&pool, shown).await, 1);
+    let kept = "SELECT count(*) FROM peer_requests WHERE patient_display_name<>'Deleted patient'";
+    assert_eq!(count(&pool, kept).await, 1, "the other patient's stays");
+    let inbox = json_body(get(&app, "/api/v1/peer/requests", Some(&peer)).await).await;
+    assert!(inbox.to_string().contains("Deleted patient"));
+
+    // A request that was let in before the deletion does not bring it back.
+    let id: Uuid = sqlx::query_scalar(
+        "SELECT patient_id FROM peer_requests WHERE patient_display_name<>'Deleted patient'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO account_erasure_jobs(id,profile_kind,profile_id,user_id,requested_by) \
+         SELECT gen_random_uuid(),'PATIENT',id,user_id,$2 FROM patient_profiles WHERE id=$1",
+    )
+    .bind(id)
+    .bind(uid(ADMIN_USER_ID))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let res = post(&app, uri, Some(&someone), &ask(&slots[2])).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(count(&pool, "SELECT count(*) FROM peer_requests").await, 2);
+}
+
 /// The request was checked before the deletion began and writes after it.
 #[sqlx::test(migrations = "./migrations")]
 async fn no_family_member_is_added_to_an_account_that_is_being_deleted(pool: PgPool) {

@@ -439,6 +439,13 @@ async fn scrub_step(state: &AppState, id: Uuid, claim: Uuid) -> Result<(), AppEr
                     .bind(job.profile_id).bind(format!("Deleted Doctor {suffix}")).bind(format!("ERASED{suffix}")).execute(&mut *tx).await?;
             }
         }
+        if job.profile_kind == "PATIENT" {
+            // The first name, initial and age range a Peer Navigator was shown.
+            sqlx::query("SELECT fn_admin_forget_peer_request_names($1)")
+                .bind(job.profile_id)
+                .execute(&mut *tx)
+                .await?;
+        }
         // Both names of a requested name change belong to the person, too. After
         // the profile, so one that was being saved meanwhile is found.
         sqlx::query("DELETE FROM name_change_requests WHERE user_id=$1")

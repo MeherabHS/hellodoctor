@@ -20,6 +20,7 @@
 //! so neither needs — or attempts — anti-enumeration framing; both return
 //! the same generic "invalid or expired" error for every failure mode,
 //! exactly like the existing MFA challenge endpoints.
+use crate::api::middleware::request_context::{self, REQUEST_CONTEXT};
 use crate::crypto;
 use crate::domain::models::UserRole;
 use crate::domain::validation;
@@ -61,8 +62,10 @@ impl PasswordResetService {
     /// Step 1 (public, unauthenticated). Always returns `Ok` for a
     /// syntactically valid email — whether or not an eligible account was
     /// found, whether or not an email was actually sent — except for
-    /// rate-limit/feature-availability rejections, which are allowed to
-    /// differ because they reveal nothing about any specific account.
+    /// rate-limit/feature-availability rejections, which come before the
+    /// account is looked up. Looking it up and sending the code happen after
+    /// the answer, so neither the time it takes nor a failing email service
+    /// tells the two apart; an undelivered code is reported to the Admins.
     ///
     /// The `Option<String>` is a development-only convenience, never an
     /// enumeration-safe value: it is `Some(code)` only when
@@ -83,20 +86,37 @@ impl PasswordResetService {
         crate::services::auth_service::abuse::target_attempt(state, "password-reset", &email)
             .await?;
 
-        let eligible = Self::eligible_user(state, &email).await?;
-
-        let Some(user) = eligible else {
-            // Spend the same shared OTP-delivery budget a real send would,
-            // so "no such account" and "account exists, code sent" cost the
-            // same abuse-control budget and cannot be told apart by probing
-            // it repeatedly. The call's own Err (rate-limited) is allowed to
-            // surface identically in both branches.
-            crate::services::auth_service::abuse::otp_delivery(state, &email).await?;
-            return Ok(None);
-        };
-
+        // Spent for every address, with or without an account.
         crate::services::auth_service::abuse::otp_delivery(state, &email).await?;
 
+        if state.config.environment == "development" && state.config.dev_auth_otp_enabled {
+            return Self::issue_code(state, &email).await;
+        }
+        if !state.email_transport.is_configured() {
+            return Err(AppError::Conflict(
+                "Email OTP delivery is not configured.".into(),
+            ));
+        }
+        let state = state.clone();
+        let issuing = async move {
+            if let Err(error) = Self::issue_code(&state, &email).await {
+                tracing::error!(error = ?error, "The password reset code was not sent");
+            }
+        };
+        // An incident it reports still carries this request's id.
+        match request_context::current() {
+            Some(context) => tokio::spawn(REQUEST_CONTEXT.scope(context, issuing)),
+            None => tokio::spawn(issuing),
+        };
+        Ok(None)
+    }
+
+    /// Makes and sends the code, if `email` has an eligible account. The code
+    /// itself is returned only under the development bypass.
+    async fn issue_code(state: &AppState, email: &str) -> Result<Option<String>, AppError> {
+        let Some(user) = Self::eligible_user(state, email).await? else {
+            return Ok(None);
+        };
         let code = crypto::generate_numeric_code(6);
         let token = Uuid::new_v4().to_string();
         let otp_expires_at = Utc::now() + Duration::seconds(PASSWORD_RESET_OTP_TTL_SECONDS);
@@ -123,7 +143,7 @@ impl PasswordResetService {
         );
         if let Err(error) = email_delivery::send_rendered_otp_email_tracked(
             state,
-            &email,
+            email,
             &rendered,
             OtpEmailKind::PasswordReset,
             &token,
@@ -194,21 +214,13 @@ impl PasswordResetService {
             return Err(invalid());
         }
 
-        if Utc::now() > request.otp_expires_at {
+        // Whatever is wrong gets the one answer an unknown address gets too.
+        let used_up = request.attempt_count >= request.max_attempts;
+        if used_up || Utc::now() > request.otp_expires_at {
             password_reset_repo::delete(&mut *tx, &request.token).await?;
             tx.commit().await?;
-            return Err(AppError::refused(
-                Refusal::InvalidVerificationCode,
-                "Verification code expired. Please request a new one.",
-            ));
-        }
-        if request.attempt_count >= request.max_attempts {
-            password_reset_repo::delete(&mut *tx, &request.token).await?;
-            tx.commit().await?;
-            return Err(AppError::refused(
-                Refusal::InvalidVerificationCode,
-                "Too many incorrect attempts. Please request a new code.",
-            ));
+            ip_jail::record_failure(&state.redis, ip, &account_key).await?;
+            return Err(invalid());
         }
         if !crypto::verify_code(otp_code, &request.code_hash) {
             password_reset_repo::increment_attempts(&mut tx, &request.token).await?;

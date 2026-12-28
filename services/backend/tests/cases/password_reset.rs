@@ -15,6 +15,21 @@ struct AlwaysSendTransport {
     sent: Mutex<Vec<(String, String)>>,
 }
 
+/// An email service that is down.
+struct RefusingTransport;
+
+#[async_trait]
+impl EmailTransport for RefusingTransport {
+    fn is_configured(&self) -> bool {
+        true
+    }
+    async fn send_email(&self, _message: &EmailMessage<'_>) -> EmailOutcome {
+        EmailOutcome::Permanent {
+            reason: "synthetic refusal".into(),
+        }
+    }
+}
+
 #[async_trait]
 impl EmailTransport for AlwaysSendTransport {
     fn is_configured(&self) -> bool {
@@ -56,6 +71,18 @@ async fn outbox_row_for(pool: &PgPool, email_type: &str, recipient: &str) -> Opt
     .fetch_optional(pool)
     .await
     .unwrap()
+}
+
+/// The code email goes out after the answer: waits until its row has `status`.
+async fn code_email_is(pool: &PgPool, status: &str, recipient: &str) {
+    for _ in 0..100 {
+        let now = outbox_row_for(pool, "PASSWORD_RESET_OTP", recipient).await;
+        if now.as_deref() == Some(status) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the code email to {recipient} never became {status}");
 }
 
 async fn request_reset(app: &axum::Router, email: &str) -> Value {
@@ -642,13 +669,8 @@ async fn reset_otp_and_completion_emails_travel_through_the_real_outbox(pool: Pg
         requested["data"]["debug_otp_code"].is_null(),
         "with the dev bypass off, no debug code should be echoed back"
     );
-    let row = outbox_row_for(
-        &pool,
-        "PASSWORD_RESET_OTP",
-        hellodoctor_backend::seed::SEED_DOCTOR1_EMAIL,
-    )
-    .await;
-    assert_eq!(row.as_deref(), Some("SENT_TO_PROVIDER"));
+    let doctor = hellodoctor_backend::seed::SEED_DOCTOR1_EMAIL;
+    code_email_is(&pool, "SENT_TO_PROVIDER", doctor).await;
 
     // Pull the real code back out of the hashed challenge row is not
     // possible (by design); instead confirm the full completion path still
@@ -683,6 +705,72 @@ async fn reset_otp_and_completion_emails_travel_through_the_real_outbox(pool: Pg
     )
     .await;
     assert_eq!(changed_row.as_deref(), Some("SENT_TO_PROVIDER"));
+}
+
+/// With or without an account, and whatever happens to the code: every step
+/// answers an address the same way.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_reset_does_not_say_who_has_an_account(pool: PgPool) {
+    let (_, pool, mut state) = test_app_and_state(pool).await;
+    with_password_reset_enabled(&mut state);
+    reset_owned_redis(&state.redis.clone()).await;
+    let mut cfg = (*state.config).clone();
+    cfg.dev_auth_otp_enabled = false;
+    state.config = std::sync::Arc::new(cfg);
+    state.email_transport = std::sync::Arc::new(RefusingTransport);
+    let app = hellodoctor_backend::api::create_router(state);
+    let known = hellodoctor_backend::seed::SEED_DOCTOR1_EMAIL;
+    let unknown = "no.account@example.test";
+
+    // Even while the email service is down.
+    let answer = request_reset(&app, unknown).await;
+    assert_eq!(request_reset(&app, known).await, answer);
+    code_email_is(&pool, "FAILED", known).await;
+    assert_eq!(
+        outbox_row_for(&pool, "PASSWORD_RESET_OTP", unknown).await,
+        None
+    );
+
+    // A wrong code, an expired one and one tried too often.
+    let guess = |email: &'static str| {
+        let app = app.clone();
+        async move {
+            let refused = verify_otp(&app, email, "000000").await;
+            (refused.status(), json_body(refused).await["error"].clone())
+        }
+    };
+    let answer = guess(unknown).await;
+    assert_eq!(answer.0, StatusCode::UNAUTHORIZED);
+    for state_of_code in [
+        "attempt_count = 0",
+        "otp_expires_at = NOW() - INTERVAL '1 minute'",
+        "attempt_count = max_attempts",
+    ] {
+        let doctor = uid(hellodoctor_backend::seed::DOCTOR1_USER_ID);
+        sqlx::query("DELETE FROM password_reset_requests WHERE user_id = $1")
+            .bind(doctor)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO password_reset_requests (token, user_id, code_hash, otp_expires_at, created_at) \
+             VALUES ($1, $2, $3, NOW() + INTERVAL '5 minutes', NOW())",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(doctor)
+        .bind(hellodoctor_backend::crypto::hash_code("482913"))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(&format!(
+            "UPDATE password_reset_requests SET {state_of_code} WHERE user_id = $1"
+        ))
+        .bind(doctor)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(guess(known).await, answer, "{state_of_code}");
+    }
 }
 
 /// Atomicity regression: `request_reset`'s own invalidate-then-insert

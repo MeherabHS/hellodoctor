@@ -20,6 +20,7 @@ pub mod email_dispatch_worker;
 pub mod email_templates;
 pub mod email_transport;
 pub mod grievance_service;
+pub mod image_memory;
 pub mod name_change;
 pub mod notification_scheduler;
 pub mod notification_service;

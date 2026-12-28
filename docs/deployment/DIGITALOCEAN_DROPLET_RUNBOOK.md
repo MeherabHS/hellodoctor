@@ -206,6 +206,8 @@ For an update that went wrong on a running system. The previous image digests ar
    Past `additive name change requests`, a checked Doctor or Peer Navigator who saves a new name gets
    an error; names that wait for an Admin go on waiting. Past `additive peer erasure`, an unfinished
    deletion of a Peer Navigator waits, too. Both go on after the next update.
+   Past `additive peer request admin`, an Admin cannot cancel a support session, and a Patient deleted
+   meanwhile keeps their first name in old support requests: open their deletion again after the next update.
 4. **Any other new line:** the previous version refuses to start, on purpose. Fix the new version and
    release again. Restore the dump from before the update only when that cannot wait: everything
    entered since then is lost.
@@ -219,4 +221,5 @@ optional or have a default, indexes, wider rules, or functions under a new name.
 anything, narrow a rule, add a value the previous version cannot read, or change what a function the
 previous version calls does. The one exception is a lock on something nobody may do anyway; what the
 previous version then refuses is written under step 3. What is no longer used goes in the next release, without that name. A
-unit test refuses the obvious mistakes; the rest is for the reviewer.
+unit test refuses the obvious mistakes; the rest is for the reviewer. A trigger may be replaced only by one
+that does the same for everything the previous version does.

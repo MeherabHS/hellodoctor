@@ -11,6 +11,7 @@ use crate::error::{AppError, Refusal};
 use crate::ip_jail;
 use crate::rate_limit;
 use crate::repository::{doctor_repo, legal_repo, AppState, DbRole};
+use crate::services::email_templates::AlreadyTaken;
 use crate::services::AuthService;
 use axum::{
     extract::{ConnectInfo, OriginalUri, State},
@@ -472,7 +473,9 @@ pub async fn doctor_register(
     let duplicate_email = crate::repository::user_repo::find_by_email(&state.auth_db, &email)
         .await?
         .is_some();
-    if duplicate_license || duplicate_phone || duplicate_email {
+    // A licence number is public (the KMPDC register), so this answer may say
+    // it. An email address or phone number may not: see below.
+    if duplicate_license {
         return Err(AppError::Conflict(
             "Registration details are already in use.".into(),
         ));
@@ -513,6 +516,22 @@ pub async fn doctor_register(
     let doctor_id = DoctorProfileId::new();
     let now = Utc::now();
     let password_hash = crypto::hash_password_async(payload.password.clone()).await?;
+    // The same answer, after the same slow step, as for a new account: an
+    // outsider must not learn who has one. Only the email says it.
+    if duplicate_email || duplicate_phone {
+        let taken = if duplicate_email {
+            AlreadyTaken::Email
+        } else {
+            AlreadyTaken::Phone
+        };
+        crate::email_delivery::tell_sign_up_not_finished(
+            &state,
+            email,
+            taken,
+            crate::email_delivery::TransactionalEmailKind::DoctorApplicationReceived,
+        );
+        return Ok(doctor_registered(doctor_id));
+    }
     let user = User {
         id: user_id,
         phone_number: phone.clone(),
@@ -632,7 +651,11 @@ pub async fn doctor_register(
         });
     }
 
-    Ok((
+    Ok(doctor_registered(doctor_id))
+}
+
+fn doctor_registered(doctor_id: DoctorProfileId) -> impl IntoResponse {
+    (
         axum::http::StatusCode::CREATED,
         Json(ApiResponse {
             success: true,
@@ -645,7 +668,7 @@ pub async fn doctor_register(
                 "message": "Registration submitted for verification."
             }),
         }),
-    ))
+    )
 }
 
 /// Doctor and admin password-based logins are the targets of brute-force

@@ -61,6 +61,7 @@ const ACTION_TITLE: Record<string, string> = {
   NAME_CHANGE_APPROVED: 'New name accepted',
   NAME_CHANGE_REJECTED: 'Old name kept',
   ADMIN_CANCELLED_APPOINTMENT: 'Booking cancelled',
+  ADMIN_CANCELLED_PEER_SESSION: 'Peer session cancelled',
   AUTH_ROLE_MISMATCH: 'Blocked a forged session',
   CONCURRENT_LIVE_PARTICIPATION_DETECTED: 'Same account in two live consultations',
   ADMIN_INVITATION_SENT: 'Admin invited',

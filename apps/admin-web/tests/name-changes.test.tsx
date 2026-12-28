@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {act,create,type ReactTestInstance,type ReactTestRenderer} from 'react-test-renderer';
 import {DoctorVerification} from '../src/components/people/DoctorVerification';
 import {NameChanges} from '../src/components/people/NameChanges';
-import {PeerDirectory} from '../src/components/people/PeerDirectory';
+import {PeerDirectory,PeerRecord,sessionChip} from '../src/components/people/PeerDirectory';
 import {PatientRecord} from '../src/components/people/PatientRecord';
 import {PeerNavigators} from '../src/components/people/PeerNavigators';
 import type {PatientRecordItem} from '../src/data/adminStore';
@@ -185,6 +185,41 @@ test('a switched-off patient\'s bookings are listed with their doctors and cance
   assert.deepEqual(s.sent,[{path:'/admin/appointments/a8/cancel',body:{reason:'Misused the service.'}}]);
   assert.equal(dialog(v),undefined);assert.equal(again,1,'the record is read again');
   assert.ok(!page(v).includes('Dr. Baraka Two')&&page(v).includes('1 consultation is still booked.'));
+});
+
+const session=(n:number,more={})=>({request_id:`r${n}`,patient_id:`q${n}aaaaaa`,patient_name:`Patient ${n}`,support_type:'CALL' as const,status:'ACCEPTED' as const,start_time:`2099-12-2${n}T07:30:00Z`,end_time:`2099-12-2${n}T07:40:00Z`,requested_at:'2026-12-20T07:00:00Z',decided_at:'2026-12-20T08:00:00Z',completed_at:null,cancelled_at:null,messages:0,call_started_at:null,call_ended_at:null,...more});
+
+test('the booked sessions of a suspended Peer Navigator are cancelled one by one',async t=>{
+  const s=serve(t);const opened:string[]=[];let reads=0;
+  // Newest first, as the server sends them; one is over, one was never answered.
+  let sessions:ReturnType<typeof session>[]=[session(9),session(8),session(7,{start_time:'2026-12-01T07:30:00Z',end_time:'2026-12-01T07:40:00Z'}),session(6,{status:'PENDING',decided_at:null})];
+  const load=async()=>{reads++;return {sessions,status_history:[]};};
+  const row={...peer,approval_status:'SUSPENDED' as const};
+  const v=await render(t,<PeerRecord peer={row} onBack={nothing} onOpenPatient={id=>opened.push(id)} load={load}/>);
+  assert.ok(page(v).includes('Booked support sessions')&&page(v).includes('2 sessions are still booked with this Peer Navigator.'));
+  await click(button(v,'Patient 8'));assert.deepEqual(opened,['q8aaaaaa'],'opens the patient');
+  await click(button(v,'Cancel booking'));
+  const asked=words(dialog(v));
+  assert.ok(asked.includes('Patient 8')&&asked.includes('10:30')&&asked.includes('#PT-Q8AAA')&&asked.includes('can choose another time or Peer Navigator.'));
+  await write(v,'Too few');await send(v);assert.equal(s.sent.length,0,'eight characters');
+  sessions=[session(9),session(8,{status:'CANCELLED',cancelled_at:'2026-12-28T08:00:00Z'})];
+  await write(v,'No longer with us.');await send(v);
+  assert.deepEqual(s.sent,[{path:'/admin/peer-sessions/r8/cancel',body:{reason:'No longer with us.'}}]);
+  assert.equal(dialog(v),undefined);assert.equal(reads,2,'the record is read again');
+  assert.ok(page(v).includes('1 session is still booked with this Peer Navigator.')&&page(v).includes('Cancelled by an Admin'));
+});
+
+test('an approved Peer Navigator\'s sessions are not offered for cancelling',async t=>{
+  serve(t);
+  const v=await render(t,<PeerRecord peer={{...peer,approval_status:'APPROVED'}} onBack={nothing} load={async()=>({sessions:[session(8)],status_history:[]})}/>);
+  assert.ok(page(v).includes('Patient 8')&&!page(v).includes('Booked support sessions')&&!button(v,'Cancel booking'));
+});
+
+test('a cancelled session says who cancelled it, where that is known',()=>{
+  const at={status:'CANCELLED' as const,start_time:'2026-12-20T07:30:00Z'};
+  assert.equal(sessionChip({...at,decided_at:null}).label,'Cancelled by patient');
+  assert.equal(sessionChip({...at,decided_at:'2026-12-19T07:30:00Z'}).label,'Cancelled by an Admin');
+  assert.equal(sessionChip(at).label,'Cancelled');
 });
 
 test('bookings are only listed while the account is off, and only when there are some',async t=>{

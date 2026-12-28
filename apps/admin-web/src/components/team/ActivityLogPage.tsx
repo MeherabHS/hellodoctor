@@ -54,6 +54,7 @@ const ACTION_LABEL: Record<string, string> = {
   get NAME_CHANGE_APPROVED(){return tr('activity.nameAccepted')},
   get NAME_CHANGE_REJECTED(){return tr('activity.nameKept')},
   get ADMIN_CANCELLED_APPOINTMENT(){return tr('activity.bookingCancelled')},
+  get ADMIN_CANCELLED_PEER_SESSION(){return tr('activity.peerSessionCancelled')},
   get SYSTEM_ERROR_RESOLVED(){return tr('activity.incidentResolved')},
   get SYSTEM_ERROR_ACKNOWLEDGED(){return tr('activity.incidentInvestigating')},
 };

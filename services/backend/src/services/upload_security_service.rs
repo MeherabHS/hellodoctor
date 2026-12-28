@@ -1,7 +1,8 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 use crate::error::AppError;
-use image::{DynamicImage, ImageDecoder, ImageFormat};
+use crate::services::image_memory;
+use image::{metadata::Orientation, DynamicImage, ImageDecoder, ImageFormat};
 use std::io::Cursor;
 
 pub const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024; // 10 MB
@@ -135,14 +136,19 @@ impl UploadSecurityService {
     ) -> Result<Vec<u8>, AppError> {
         // Reject cheap size/MIME/magic failures before reserving a decoder or
         // scheduling blocking work. Full decoding remains inside the bulkhead.
-        Self::validated_format(&bytes, &mime)?;
+        let format = Self::validated_format(&bytes, &mime)?;
         let permit = decoder_semaphore().try_acquire_owned().map_err(|_| {
             AppError::RateLimitExceeded(
                 "Too many uploads in progress. Please try again shortly.".into(),
             )
         })?;
+        let memory = match format {
+            Some(_) => image_memory::for_picture(&bytes, MAX_IMAGE_DIMENSION, true).await?,
+            // A PDF is copied, and its streams are inflated up to their budget.
+            None => image_memory::reserve((bytes.len() + 3 * PDF_INFLATE_BUDGET) as u64).await?,
+        };
         tokio::task::spawn_blocking(move || {
-            let _permit = permit;
+            let _held = (permit, memory);
             let _work = SanitizeWork::start();
             Self::validate_and_sanitize_within(&bytes, &mime, budget)
         })
@@ -179,13 +185,18 @@ impl UploadSecurityService {
         limits.max_image_width = Some(8192);
         limits.max_image_height = Some(8192);
         reader.limits(limits.clone());
-        let decoded = Self::decode_upright(reader, limits).map_err(|_| {
+        let (decoded, orientation) = Self::decode(reader, limits).map_err(|_| {
             AppError::UnprocessableEntity(
                 "File claims to be an image but could not be decoded.".into(),
             )
         })?;
 
-        let decoded = Self::downscale_if_needed(decoded, MAX_IMAGE_DIMENSION);
+        // Phone cameras store many photos sideways with an EXIF orientation
+        // tag; re-encoding drops the tag, so without this the stored photo came
+        // out rotated (product owner, 2026-12-23). Turned after it was shrunk:
+        // turning needs a second copy.
+        let mut decoded = Self::downscale_if_needed(decoded, MAX_IMAGE_DIMENSION);
+        decoded.apply_orientation(orientation);
         let sanitized = Self::compress_to_target(decoded, format, budget)?;
 
         if sanitized.len() > MAX_UPLOAD_BYTES {
@@ -196,22 +207,16 @@ impl UploadSecurityService {
         Ok(sanitized)
     }
 
-    /// Decodes under `limits` (the same checks as `ImageReader::decode`) and
-    /// turns the pixels upright. Phone cameras store many photos sideways with
-    /// an EXIF orientation tag; re-encoding drops the tag, so without this the
-    /// stored photo came out rotated (product owner, 2026-12-23).
-    fn decode_upright(
+    /// Decodes under `limits` (the same checks as `ImageReader::decode`), and
+    /// says how the camera was held.
+    fn decode(
         reader: image::ImageReader<Cursor<&[u8]>>,
         mut limits: image::Limits,
-    ) -> image::ImageResult<DynamicImage> {
+    ) -> image::ImageResult<(DynamicImage, Orientation)> {
         let mut decoder = reader.into_decoder()?;
         limits.reserve(decoder.total_bytes())?;
-        let orientation = decoder
-            .orientation()
-            .unwrap_or(image::metadata::Orientation::NoTransforms);
-        let mut decoded = DynamicImage::from_decoder(decoder)?;
-        decoded.apply_orientation(orientation);
-        Ok(decoded)
+        let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+        Ok((DynamicImage::from_decoder(decoder)?, orientation))
     }
 
     fn validated_format(bytes: &[u8], mime_type: &str) -> Result<Option<ImageFormat>, AppError> {
@@ -264,9 +269,21 @@ impl UploadSecurityService {
     /// aspect ratio; a no-op for images already within bounds (the common
     /// case for anything that isn't a raw phone-camera photo — e.g. the tiny
     /// fixture images this file's own tests use).
-    fn downscale_if_needed(img: DynamicImage, max_dim: u32) -> DynamicImage {
-        if img.width() <= max_dim && img.height() <= max_dim {
+    ///
+    /// The sharp resize works on a copy with 16 bytes a pixel, which for a very
+    /// large picture is more than the picture. Such a picture is first brought
+    /// near the size the quick way; both steps together still halve it, so no
+    /// detail is lost that the result could show.
+    fn downscale_if_needed(mut img: DynamicImage, max_dim: u32) -> DynamicImage {
+        let long_edge = img.width().max(img.height());
+        if long_edge <= max_dim {
             return img;
+        }
+        let (times, per) = image_memory::TWO_STEPS_FROM;
+        if long_edge * per >= max_dim * times {
+            let (times, per) = image_memory::FIRST_STEP;
+            let near = max_dim * times / per;
+            img = img.thumbnail(near, near);
         }
         img.resize(max_dim, max_dim, image::imageops::FilterType::Lanczos3)
     }

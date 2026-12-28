@@ -430,9 +430,11 @@ async fn resolve_peer_session(
         start_time: chrono::DateTime<Utc>,
         peer_name: String,
         patient_name: String,
+        answered: bool,
     }
     let row: Option<Row> = sqlx::query_as(
-        "SELECT r.support_type, s.start_time, p.full_name AS peer_name, pp.full_name AS patient_name \
+        "SELECT r.support_type, s.start_time, p.full_name AS peer_name, \
+                pp.full_name AS patient_name, r.decided_at IS NOT NULL AS answered \
            FROM peer_requests r \
            JOIN peer_slots s ON s.id = r.slot_id \
            JOIN peer_profiles p ON p.id = r.peer_id \
@@ -469,6 +471,11 @@ async fn resolve_peer_session(
             tmpl::render_peer_session_requested(&row.peer_name, &details, assets)
         }
         "PEER_SESSION_BOOKED" => tmpl::render_peer_session_booked(&row.peer_name, &details, assets),
+        // After the answer only an Admin cancels, and the patient hears of it;
+        // before it only the patient does, and the Peer Navigator hears of it.
+        "PEER_SESSION_CANCELLED" if row.answered => {
+            tmpl::render_peer_session_called_off(patient_first, &details, assets, links)
+        }
         "PEER_SESSION_CANCELLED" => {
             tmpl::render_peer_session_cancelled(&row.peer_name, &details, assets)
         }

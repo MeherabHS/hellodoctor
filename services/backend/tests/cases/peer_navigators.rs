@@ -2481,7 +2481,7 @@ async fn programme_kpis_record_missed_sessions_and_explicit_referrals(pool: PgPo
 // Bug audit backend 7 (2026-12-23): a suspended Peer Navigator could still
 // message, send photos, refer, complete a session and join its call.
 #[sqlx::test(migrations = "./migrations")]
-async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
+async fn a_suspended_peer_can_no_longer_act_or_read(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
     let (peer, peer_id, slots) =
         approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220051", 1).await;
@@ -2515,6 +2515,30 @@ async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
     )
     .await;
     assert_eq!(before.status(), StatusCode::CREATED);
+    let picture = json_body(
+        post(
+            &app,
+            &format!("/api/v1/peer-chats/{chat}/attachments"),
+            Some(&patient),
+            &serde_json::json!({"mime_type": "image/png", "base64_content": tiny_png_base64()}),
+        )
+        .await,
+    )
+    .await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let pages = [
+        "/api/v1/peer/requests".to_string(),
+        "/api/v1/peer-chats".to_string(),
+        messages.clone(),
+        format!("/api/v1/peer-chats/{chat}/messages/{picture}/attachment"),
+        format!("/api/v1/peer-requests/{request}/call"),
+    ];
+    for uri in &pages {
+        let status = get(&app, uri, Some(&peer)).await.status();
+        assert_eq!(status, StatusCode::OK, "{uri}");
+    }
 
     let suspended = post(
         &app,
@@ -2524,6 +2548,18 @@ async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
     )
     .await;
     assert_eq!(suspended.status(), StatusCode::OK);
+    let photo_of_patient = format!("/api/v1/peer-requests/{request}/counterpart-photo");
+    for uri in pages.iter().chain([&photo_of_patient]) {
+        let status = get(&app, uri, Some(&peer)).await.status();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    // Their own profile says why, and the patient keeps their side.
+    let own = get(&app, "/api/v1/peer/profile", Some(&peer)).await;
+    assert_eq!(own.status(), StatusCode::OK);
+    assert_eq!(
+        get(&app, &messages, Some(&patient)).await.status(),
+        StatusCode::OK
+    );
 
     let photo = serde_json::json!({"mime_type": "image/png", "base64_content": tiny_png_base64()});
     let referral = serde_json::json!({
@@ -2533,6 +2569,10 @@ async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
     let attempts = [
         (format!("/api/v1/peer-chats/{chat}/attachments"), photo),
         (format!("/api/v1/peer-chats/{chat}/referrals"), referral),
+        (
+            format!("/api/v1/peer-chats/{chat}/read"),
+            serde_json::json!({}),
+        ),
         (
             format!("/api/v1/peer/requests/{request}/complete"),
             serde_json::json!({}),
@@ -2562,7 +2602,20 @@ async fn a_suspended_peer_can_no_longer_act(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(stored, 1, "nothing was stored after the suspension");
+    assert_eq!(stored, 2, "nothing was stored after the suspension");
+
+    let back = post(
+        &app,
+        &format!("/api/v1/admin/peers/{peer_id}/reinstate"),
+        Some(&admin),
+        &serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(back.status(), StatusCode::OK);
+    for uri in &pages {
+        let status = get(&app, uri, Some(&peer)).await.status();
+        assert_eq!(status, StatusCode::OK, "{uri} after the account is back");
+    }
 }
 
 // Bug audit backend 9 (2026-12-23): Peer Navigators use the Care app, which

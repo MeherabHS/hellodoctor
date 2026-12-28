@@ -292,6 +292,7 @@ All authenticated endpoints employ Attribute-Based Access Control (ABAC) in addi
   }
   ```
 
+- **Several large pictures at once (2026-12-28):** a small file can need much memory while it is opened. All upload routes share one budget of 256 MiB (`services::image_memory`), reserved from the size in the picture's header before it is opened. A picture that does not fit yet waits up to 10 seconds, then `429`; one that could never fit gets `413`. The size limits of each route stay.
 - **Slow connections (2026-12-28):** every photo or document upload has 75 seconds to arrive. `408 UPLOAD_TOO_SLOW` and `400 UPLOAD_INTERRUPTED` mean the server never had all of it and did nothing.
 
 ### `GET /api/v1/appointments/{id}/conversation`
@@ -556,6 +557,15 @@ Admin Web asks for `GET /admin/me` first. A Content Admin gets their own portal 
 
 Admin Web forwards the public routes through `/api/invite/{lookup,accept}` (Turnstile on accept); the token is removed from the address bar on load and only ever sent in POST bodies.
 
+### Sign-up and password reset do not say who has an account (2026-12-28)
+`POST /api/v1/auth/patient/register`, `/auth/doctor/register` and `/auth/peer/register` answer an email
+address or phone number that already has an account exactly like a new one: same status, same fields.
+No account is made, and the patient's code never matches. The address gets an email instead: it
+already has an account, or the phone number does. Doctors and Peer Navigators hear it at most three
+times a day. A licence number already in use stays 409, since the register of licences is public.
+`POST /api/v1/auth/password-reset/request` looks the account up and sends the code after it answered,
+and `/verify-otp` has one refusal for a wrong, expired or used-up code and for an unknown address.
+
 ### Admin password reset (2026-11-14)
 Admins use the same protected flow as patients and doctors (`POST /api/v1/auth/password-reset/request` → `/verify-otp` → `/complete`), gated by `PASSWORD_RESET_ENABLED`. The request answers identically whether or not the email has an account; the 6-digit code is single use; the reset authorization is single use and short lived; completing signs out every session. Admin Web: `/forgot-password`, BFF routes `/api/password-reset/{request,verify,complete}` (Turnstile action `admin_password_reset` on request; input shape checked before forwarding).
 
@@ -615,6 +625,15 @@ characters). Only for a booking that has not started, when the Doctor is not ver
 more or an account is switched off or deleted; otherwise 409, since it can be moved
 instead. The Patient is told in the app and by email (`CONSULTATION_CANCELLED`), reminders
 stop, and the time is free again. The reason stays in the audit log.
+
+### Cancelling a support session that cannot take place (2026-12-28)
+`POST /api/v1/admin/peer-sessions/{request_id}/cancel` `{reason}` (`ManagePeerNavigators`, reason of
+8 to 300 characters). Only for an accepted session that has not ended, when the Peer Navigator is
+suspended, rejected or deleted or the Patient's account is switched off or deleted; otherwise 409.
+The Patient is told in the app and by email, a Peer Navigator who can still sign in hears it in the
+app, and the time is free again. Audited as `ADMIN_CANCELLED_PEER_SESSION`; the timeline names the
+Admin as actor. Migration `20261228000006_additive_peer_request_admin`, which also takes a deleted
+Patient's first name and age range out of their old support requests.
 
 ### New names of checked people (2026-12-28)
 Migration `20261228000004_additive_name_change_requests`. A verified Doctor or approved Peer
@@ -724,6 +743,7 @@ No new booking, payment or messaging endpoint is introduced. Existing response p
 
 - Doctor appointments return database-calculated `queue_actionable`. `view=upcoming` filters to IN_CONSULTATION/current/future work, including an authorized still-active Chat window. The complete endpoint remains available for history. Default client surfaces use the flag and server ordering, not client clocks. Own-slot rows include `bookable`; Patient public slots require AVAILABLE and a future full UTC start timestamp. Booking revalidates using the wall clock after the row lock.
 - `POST /appointments/:id/payment`: Patient-owned existing payment attempt only; role/RLS/guardian/state/start-time checks and booking rate limit. With the current absent collection adapter it returns controlled 409 and performs no economic mutation. Clients must never open the old `.invalid` booking URL or infer confirmation locally.
+- **Approved Peer Navigators only:** the inbox, messages, photos, read marks, calls and a Patient's picture answer 403 to one who is suspended or rejected. The profile, which shows why, stays open.
 - `GET /chat/unread` (2026-12-26): how many consultation messages wait for the caller, as `{total, conversations: [{conversation_id, appointment_id, unread_count}]}`. Verified Doctor: their own consultations. Patient: the profile in the optional `profile_id` (their own, or a dependant's they are the guardian of; otherwise 404). Other roles: 403. Counts what somebody else sent after the caller's read marker, in conversations with a message in the last 30 days. No message text; nothing is marked read. Peer support chats keep their number in `GET /peer-chats`.
 - `POST /chat/:conversation_id/attachments`: verified Doctor, authorized active clinical context, JPEG/PNG `{mime_type, base64_content}` and required `Idempotency-Key`. Existing normalization guarantees at most 40 KiB per stored image. Same scoped key/image is concurrency-safe. Returns the authoritative chat message and safe attachment metadata, without private storage keys.
 - `GET /chat/:conversation_id/messages/:message_id/attachment`: authenticated conversation/document authorization on every view, including Doctor clinical-window check; returns `{mime_type, base64_content}` with no-store/private/nosniff headers. No public or bearer document URL is issued. Existing encrypted DocumentStorageService remains the only byte-storage path; unconfigured live storage fails honestly.

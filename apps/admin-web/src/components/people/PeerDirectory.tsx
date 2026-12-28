@@ -4,11 +4,13 @@
 import { tr } from '@/lib/i18n';
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {Activity,ArrowLeft,CheckCircle2,Eye,Inbox,MapPin,MessageSquare,Phone,ShieldAlert,UserCheck,UserX,Users,XCircle} from 'lucide-react';
-import {getAdminPeerDirectory,getAdminPeerHistory,type AdminPeerDirectoryRow,type AdminPeerHistory,type AdminPeerSession,type PeerApprovalStatus} from '../../lib/api';
+import {getAdminPeerDirectory,getAdminPeerHistory,type AdminPeerDirectoryRow,type AdminPeerHistory,type AdminPeerSession,type OpenBooking,type PeerApprovalStatus} from '../../lib/api';
+import {cancelPeerSession} from '../../lib/peopleApi';
 import {buildSearchIndex,searchIndex} from '../../lib/searchIndex';
 import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,dateLocale,eatDate,type ChipTone} from '../ui/afya';
 import {initialsOf} from './PatientsDirectory';
 import {birthDateText} from './birthDate';
+import {BookingRows,CancelBooking} from './DoctorStanding';
 import {DirectoryPdfButton} from './DirectoryPdfButton';
 import {peersReport} from '../../lib/directoryPdf';
 
@@ -30,6 +32,14 @@ export const SESSION_STATUS:Record<AdminPeerSession['status']|'EXPIRED',{tone:Ch
   EXPIRED:{tone:'neutral',get label(){return tr('ui.notAnswered')}},
   PENDING:{tone:'warn',get label(){return tr('ui.waitingForPeer')}},ACCEPTED:{tone:'info',get label(){return tr('ui.accepted')}},
   COMPLETED:{tone:'success',get label(){return tr('ui.completed')}},DECLINED:{tone:'danger',get label(){return tr('ui.declined')}},CANCELLED:{tone:'neutral',get label(){return tr('ui.cancelledByPatient')}}};
+/** Status and label. A patient can cancel only before the answer, an Admin only after it. */
+export const sessionChip=(s:{status:AdminPeerSession['status'];start_time:string;decided_at?:string|null}):{tone:ChipTone;label:string}=>
+  s.status!=='CANCELLED'||s.decided_at===null?SESSION_STATUS[sessionStatus(s)]:{tone:'neutral',label:tr(s.decided_at?'ui.cancelledByAdmin':'ui2.cancelled')};
+/** Accepted sessions still to come, as the bookings an Admin can cancel. */
+const openSessions=(sessions:AdminPeerSession[],now:number):OpenBooking[]=>sessions
+  .filter(s=>s.status==='ACCEPTED'&&Date.parse(s.end_time)>now)
+  .sort((a,b)=>a.start_time.localeCompare(b.start_time))
+  .map(s=>({appointment_id:s.request_id,appointment_number:patientCode(s.patient_id),patient_id:s.patient_id,patient_name:s.patient_name,modality:s.support_type,status:s.status,start_time:s.start_time,end_time:s.end_time}));
 const EVENT_LABEL:Record<string,string>={get CREATED(){return tr('ui2.signedUpInTheCareApp')},get APPROVED(){return tr('ui2.approved')},get REJECTED(){return tr('ui2.rejected')},get SUSPENDED(){return tr('ui2.suspended')}};
 export const patientCode=(id:string)=>`#PT-${id.slice(0,5).toUpperCase()}`;
 export function eatDateTime(value:string|null|undefined):string{
@@ -115,10 +125,10 @@ export function requestOutcomes(sessions:AdminPeerSession[],now=Date.now()){
   const count=(f:(s:AdminPeerSession)=>boolean)=>sessions.filter(f).length;
   return {
     received:sessions.length,
-    // Accepted at some point: still accepted, completed, or cancelled by the patient after acceptance.
+    // Accepted at some point: still accepted, completed, or cancelled by an Admin (a patient can cancel only before the answer).
     accepted:count(s=>s.status==='ACCEPTED'||s.status==='COMPLETED'||(s.status==='CANCELLED'&&!!s.decided_at)),
     declined:count(s=>s.status==='DECLINED'),
-    cancelled:count(s=>s.status==='CANCELLED'),
+    cancelled:count(s=>s.status==='CANCELLED'&&!s.decided_at),
     completed:count(s=>s.status==='COMPLETED'),
     waiting:count(s=>sessionStatus(s,now)==='PENDING'),
     chat:count(s=>s.support_type==='CHAT'&&s.status!=='DECLINED'&&s.status!=='PENDING'),
@@ -137,6 +147,10 @@ export function PeerRecord({peer,onBack,onOpenPatient,onErase,busy=false,load=ge
   const sessions=useMemo(()=>history?.sessions??[],[history]);
   const patients=useMemo(()=>supportedPatients(sessions),[sessions]);
   const outcomes=useMemo(()=>requestOutcomes(sessions),[sessions]);
+  const [now]=useState(()=>Date.now());
+  const [cancelling,setCancelling]=useState<OpenBooking|null>(null);const [cancelled,setCancelled]=useState<string[]>([]);
+  // Suspended, rejected or deleted: these cannot take place any more.
+  const booked=peer.approval_status==='APPROVED'?[]:openSessions(sessions,now).filter(b=>!cancelled.includes(b.appointment_id));
   const summary:[string,ReactNode][]=[
     [tr('ui.county2'),peer.county],[tr('ui.organisation'),peer.organization||'—'],[tr('common.email'),peer.email||'—'],[tr('common.phone'),peer.phone_number],
     [tr('ui.dateOfBirth'),birthDateText(history?history.date_of_birth??null:undefined)],
@@ -159,6 +173,11 @@ export function PeerRecord({peer,onBack,onOpenPatient,onErase,busy=false,load=ge
       </div>
       {onErase&&<button type="button" className="afya-btn-danger" disabled={busy} onClick={onErase}><ShieldAlert size={16} aria-hidden/>{busy?tr('ui2.working'):tr('ui.eraseAnonymize')}</button>}
     </section>
+    {booked.length>0&&<Card title={tr('withdrawal.sessionsTitle')}>
+      <p style={{margin:'0 0 10px',fontSize:13.5}}><strong>{booked.length===1?tr('withdrawal.sessionsOne'):tr('withdrawal.sessionsMany',{count:booked.length})}</strong> {tr('withdrawal.bookingsCancel')}</p>
+      <BookingRows bookings={booked} who={b=>b.patient_name} onOpen={onOpenPatient&&(b=>onOpenPatient(b.patient_id))} onCancel={setCancelling}/>
+    </Card>}
+    {cancelling&&<CancelBooking booking={cancelling} who={cancelling.patient_name} told={tr('withdrawal.sessionsTold')} cancel={cancelPeerSession} onClose={()=>setCancelling(null)} onCancelled={id=>{setCancelled(list=>[...list,id]);setRevision(v=>v+1);}}/>}
     <div className="afya-stat-grid" aria-label={tr('peerStats.label')}>
       <StatTile icon={Inbox} tone="blue" value={history?outcomes.received:'—'} label={tr('peerStats.received')} note={history&&outcomes.waiting?tr('peerStats.waiting',{count:outcomes.waiting}):undefined}/>
       <StatTile icon={UserCheck} tone="green" value={history?outcomes.accepted:'—'} label={tr('peerStats.accepted')} note={history?tr('peerStats.chatCall',{chat:outcomes.chat,call:outcomes.call}):undefined}/>
@@ -180,7 +199,7 @@ export function PeerRecord({peer,onBack,onOpenPatient,onErase,busy=false,load=ge
         {!history&&!error&&<EmptyState title={tr('ui.loading')}/>}
         {history&&tab==='sessions'&&<div className="afya-table-wrap"><table className="admin-table">
           <thead><tr><th>{tr('ui.sessionTime')}</th><th>{tr('ui.patient')}</th><th>{tr('ui.type')}</th><th>{tr('ui.status')}</th><th>{tr('ui.messages')}</th><th>{tr('ui.call')}</th></tr></thead>
-          <tbody>{sessions.map(s=>{const st=SESSION_STATUS[sessionStatus(s)];const mins=callMinutes(s);return <tr key={s.request_id}>
+          <tbody>{sessions.map(s=>{const st=sessionChip(s);const mins=callMinutes(s);return <tr key={s.request_id}>
             <td style={{whiteSpace:'nowrap'}}>{eatDateTime(s.start_time)}<div className="afya-stat-note">{tr('mix.requestedOn', { date: eatDate(s.requested_at) })}</div></td>
             <td>{patientCell(s.patient_id,s.patient_name)}<div className="afya-stat-note">{patientCode(s.patient_id)}</div></td>
             <td>{s.support_type==='CALL'?<span style={{display:'inline-flex',alignItems:'center',gap:6}}><Phone size={14} aria-hidden/>{tr('ui.call')}</span>:<span style={{display:'inline-flex',alignItems:'center',gap:6}}><MessageSquare size={14} aria-hidden/>{tr('ui.chat')}</span>}</td>

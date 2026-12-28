@@ -13,7 +13,7 @@ export type PeerTimelineData = {request_id: string; retention_days: number; even
 
 const words = (code: string) => code.toLowerCase().replaceAll('_', ' ').replace(/^\w/, c => c.toUpperCase());
 const at = (value: string) => new Date(value).toLocaleString('en-KE', {timeZone: 'Africa/Nairobi', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit'});
-const actorLabel = (actor: string) => actor === 'PATIENT' ? tr('ui2.patient') : actor === 'PEER' ? tr('ops.peer') : tr('ui2.system');
+const actorLabel = (actor: string) => actor === 'PATIENT' ? tr('ui2.patient') : actor === 'PEER' ? tr('ops.peer') : actor === 'ADMIN' ? tr('ui.admin') : tr('ui2.system');
 
 /** One peer session's timeline in a panel over the dashboard. */
 export function PeerSessionTimeline({path, onClose}: {path: string; onClose: () => void}) {

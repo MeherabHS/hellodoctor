@@ -15,6 +15,7 @@ use crate::error::{AppError, Refusal};
 use crate::repository::{idempotency_repo, peer_repo, user_repo, AppState, DbRole};
 use crate::services::audit_service::{AuditLogEntry, AuditService};
 use crate::services::auth_service::AuthService;
+use crate::services::email_templates::AlreadyTaken;
 use crate::services::name_change::{self, Person};
 use crate::services::qna::{self, QnaChannel};
 use crate::{crypto, ip_jail, rate_limit};
@@ -137,17 +138,12 @@ pub async fn register(
     validation::validate_password_strength(&payload.password)?;
     let email = validation::normalize_email(&payload.email);
 
-    let duplicate = user_repo::find_by_email(&state.auth_db, &email)
+    let email_taken = user_repo::find_by_email(&state.auth_db, &email)
         .await?
-        .is_some()
-        || user_repo::find_by_phone(&state.auth_db, &phone)
-            .await?
-            .is_some();
-    if duplicate {
-        return Err(AppError::Conflict(
-            "Registration details are already in use.".into(),
-        ));
-    }
+        .is_some();
+    let phone_taken = user_repo::find_by_phone(&state.auth_db, &phone)
+        .await?
+        .is_some();
     // The current version of each Peer document must be accepted; the hash is
     // taken from the server's own registry, never from the request.
     let current_documents: Vec<_> = crate::repository::legal_repo::list_current(&state.auth_db)
@@ -178,8 +174,29 @@ pub async fn register(
     }
 
     let user_id = UserId::new();
+    let peer_id = Uuid::new_v4();
     let now = Utc::now();
     let password_hash = crypto::hash_password_async(payload.password.clone()).await?;
+    let registered = (
+        StatusCode::CREATED,
+        ok(json!({ "peer_id": peer_id, "approval_status": "PENDING" })),
+    );
+    // The same answer, after the same slow step, as for a new account: an
+    // outsider must not learn who has one. Only the email says it.
+    if email_taken || phone_taken {
+        let taken = if email_taken {
+            AlreadyTaken::Email
+        } else {
+            AlreadyTaken::Phone
+        };
+        crate::email_delivery::tell_sign_up_not_finished(
+            &state,
+            email,
+            taken,
+            crate::email_delivery::TransactionalEmailKind::PeerApplicationReceived,
+        );
+        return Ok(registered);
+    }
     let user = User {
         id: user_id,
         phone_number: phone,
@@ -209,7 +226,6 @@ pub async fn register(
     if let Some(date) = date_of_birth {
         user_repo::set_date_of_birth(&mut *tx, user_id, date).await?;
     }
-    let peer_id = Uuid::new_v4();
     peer_repo::insert(
         &mut *tx,
         peer_id,
@@ -277,10 +293,7 @@ pub async fn register(
             crate::services::email_dispatch_worker::dispatch_now(&state, outbox_id).await;
         });
     }
-    Ok((
-        StatusCode::CREATED,
-        ok(json!({ "peer_id": peer_id, "approval_status": "PENDING" })),
-    ))
+    Ok(registered)
 }
 
 #[derive(Deserialize)]
@@ -376,9 +389,8 @@ async fn own_profile(
 }
 
 /// Refuses a Peer Navigator whose account is not approved (pending, rejected
-/// or suspended): they may still read, never act (bug audit backend 7: a
-/// suspended peer could still message, send photos, refer, complete a
-/// session and join its call). Other roles pass.
+/// or suspended): what patients asked and wrote is not theirs to read or to
+/// answer. Their own profile stays open to them, it says why. Other roles pass.
 pub(crate) async fn require_active_peer(
     state: &AppState,
     ctx: &AuthContext,
@@ -1085,6 +1097,19 @@ async fn notify_peer_event(
                 "Your peer navigator couldn't take this request. Please choose another time or peer."
             },
         ),
+        "PEER_SESSION_CANCELLED" => (
+            "peer_session_cancelled",
+            if sw {
+                "Kipindi cha msaada kimeghairiwa"
+            } else {
+                "Support session cancelled"
+            },
+            if sw {
+                "Kipindi chako cha msaada kimeghairiwa. Unaweza kuchagua muda au mwelekezi rika mwingine katika programu."
+            } else {
+                "Your support session has been cancelled. You can choose another time or peer navigator in the app."
+            },
+        ),
         _ => (
             "peer_request_cancelled",
             if sw {
@@ -1112,7 +1137,12 @@ async fn notify_peer_event(
         &mut *conn,
         Uuid::new_v4(),
         recipient,
-        kind,
+        // One kind of notice for the apps, whoever cancelled.
+        if kind == "PEER_SESSION_CANCELLED" {
+            "PEER_REQUEST_CANCELLED"
+        } else {
+            kind
+        },
         &title,
         &body,
         Some("PEER_REQUEST"),
@@ -1297,6 +1327,8 @@ async fn insert_request(
         |e| match e.as_database_error().and_then(|d| d.code()).as_deref() {
             // Another request already holds this slot.
             Some("23505") => taken(),
+            // The database takes no request of an account that is being deleted.
+            Some("42501") => AppError::Forbidden("This account is being deleted.".into()),
             _ => e.into(),
         },
     )?;
@@ -1416,6 +1448,7 @@ pub async fn list_inbox(
         Some(s) if REQUEST_STATUSES.contains(&s) => Some(s.to_owned()),
         Some(_) => return Err(AppError::Validation("Unknown request status.".into())),
     };
+    require_active_peer(&state, &ctx).await?;
     let mut tx = state.begin_authed(&ctx).await?;
     let mut requests = peer_repo::peer_inbox(&mut *tx, ctx.user_id, status.as_deref()).await?;
     peer_repo::mark_call_closed(
@@ -1723,13 +1756,22 @@ pub async fn admin_peer_session_timeline(
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ManagePeerNavigators)?;
     let mut tx = state.begin_authed(&ctx).await?;
-    let events: Vec<(DateTime<Utc>, String, String)> =
+    let mut events: Vec<(DateTime<Utc>, String, String)> =
         sqlx::query_as("SELECT at, event, actor FROM fn_admin_peer_session_timeline($1)")
             .bind(request_id)
             .fetch_all(&mut *tx)
             .await?;
     if events.is_empty() {
         return Err(AppError::NotFound("Peer session not found.".into()));
+    }
+    // A patient can only cancel before the answer, an Admin only after it.
+    if events.iter().any(|(_, event, _)| event == "ACCEPTED") {
+        for (_, _, actor) in events
+            .iter_mut()
+            .filter(|(_, event, _)| event == "CANCELLED")
+        {
+            *actor = "ADMIN".into();
+        }
     }
     AuditService::log_in_tx(
         &mut *tx,
@@ -1752,6 +1794,69 @@ pub async fn admin_peer_session_timeline(
             .map(|(at, event, actor)| json!({"at": at, "event": event, "actor": actor}))
             .collect::<Vec<_>>(),
     })))
+}
+
+/// `POST /admin/peer-sessions/:request_id/cancel` (2026-12-28): what
+/// `trace_handlers::cancel` is for a Doctor's booking. Only for an accepted
+/// session that has not ended and cannot take place: the Peer Navigator was
+/// suspended or deleted, or the patient's account is off. The rule itself is in
+/// the database (`fn_admin_cancel_peer_session`).
+pub async fn admin_cancel_session(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path(request_id): Path<Uuid>,
+    Json(body): Json<crate::api::v1::trace_handlers::Cancel>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::ManagePeerNavigators)?;
+    let reason = body.checked_reason()?;
+    let mut tx = state.begin_authed(&ctx).await?;
+    let (outcome, patient, peer, patient_here, peer_here): (String, UserId, UserId, bool, bool) =
+        sqlx::query_as("SELECT * FROM fn_admin_cancel_peer_session($1)")
+            .bind(request_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Peer session not found.".into()))?;
+    match outcome.as_str() {
+        "CANCELLED" => {}
+        "BOTH_CAN_ATTEND" => {
+            return Err(AppError::Conflict(
+                "Both people can still attend this session.".into(),
+            ))
+        }
+        _ => {
+            return Err(AppError::Conflict(
+                "Only an accepted session that has not ended yet can be cancelled.".into(),
+            ))
+        }
+    }
+    let told = "PEER_SESSION_CANCELLED";
+    notify_peer_event(&state, &mut tx, patient, told, request_id).await?;
+    if peer_here {
+        notify_peer_event(&state, &mut tx, peer, "PEER_REQUEST_CANCELLED", request_id).await?;
+    }
+    let email = queue_session_email(&state, &mut tx, patient, told, request_id).await?;
+    AuditService::log_in_tx(
+        &mut *tx,
+        AuditLogEntry::new(
+            Some(ctx.user_id),
+            ctx.role,
+            "ADMIN_CANCELLED_PEER_SESSION",
+            "PEER_REQUEST",
+            Some(request_id),
+            "SUCCESS",
+        )
+        .with_reason(Some(reason))
+        .with_before(json!({ "status": "ACCEPTED" }))
+        .with_after(json!({
+            "status": "CANCELLED",
+            "peer_navigator_suspended": !peer_here,
+            "patient_switched_off": !patient_here,
+        })),
+    )
+    .await?;
+    tx.commit().await?;
+    send_queued_emails(&state, email.into_iter().collect());
+    Ok(ok(json!({"request_id": request_id, "status": "CANCELLED"})))
 }
 
 #[cfg(test)]
