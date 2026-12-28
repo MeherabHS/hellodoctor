@@ -92,7 +92,8 @@ async fn a_content_admin_reads_only_the_numbers_and_the_content(pool: PgPool) {
     let mut founding = Vec::new();
     for path in admin_paths() {
         clear_rate_limits(&redis).await;
-        if settled(|| get(&app, &path, Some(&admin))).await.is_success() {
+        let status = settled(|| get(&app, &path, Some(&admin))).await;
+        if status.is_success() {
             founding.push(path);
         }
     }
