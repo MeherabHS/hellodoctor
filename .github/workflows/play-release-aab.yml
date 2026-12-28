@@ -253,6 +253,8 @@ jobs:
           # service types, that neither app uses. Plugins (Agora) add some of
           # them; the app manifests remove them, and this keeps a plugin update
           # from adding them back unnoticed (docs/PLAY_STORE_SUBMISSION.md).
+          # One exception, declared in Play Console: the apps' own CallService,
+          # microphone only, keeps a call's voice going in the background.
           # Only requested permissions count: a component protected by a
           # permission (androidx ProfileInstallReceiver uses DUMP) is fine.
           printf '%s' "$manifest" > /tmp/manifest.xml
@@ -263,15 +265,24 @@ jobs:
           for el in ET.parse(sys.argv[1]).getroot().iter():
               if el.tag.startswith("uses-permission"):
                   print("perm", el.get(A + "name"))
-              if el.get(A + "foregroundServiceType"):
-                  print("fgs", el.get(A + "name"), el.get(A + "foregroundServiceType"))
+              kind = el.get(A + "foregroundServiceType")
+              if kind:
+                  # The bundle holds the type as a number (microphone = 0x80).
+                  try:
+                      kind = "microphone" if int(kind, 0) == 0x80 else kind
+                  except ValueError:
+                      pass
+                  print("fgs", el.get(A + "name"), kind)
           PY
           perms=$(awk '$1 == "perm" { print $2 }' /tmp/manifest-facts.txt | sort -u)
-          fgs=$(awk '$1 == "fgs" { print $2 " (" $3 ")" }' /tmp/manifest-facts.txt | tr '\n' ' ')
+          fgs=$(awk -v own="${{ matrix.package }}.CallService" \
+            '$1 == "fgs" && !($2 == own && $3 == "microphone") { print $2 " (" $3 ")" }' \
+            /tmp/manifest-facts.txt | tr '\n' ' ')
           restricted='FOREGROUND_SERVICE_[A-Z_]+|READ_PHONE_STATE|READ_PHONE_NUMBERS|READ_CALL_LOG|WRITE_CALL_LOG|PROCESS_OUTGOING_CALLS|READ_SMS|RECEIVE_SMS|SEND_SMS|READ_CONTACTS|WRITE_CONTACTS|GET_ACCOUNTS|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|ACCESS_BACKGROUND_LOCATION|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|READ_MEDIA_IMAGES|READ_MEDIA_VIDEO|READ_MEDIA_AUDIO|QUERY_ALL_PACKAGES|USE_FULL_SCREEN_INTENT|USE_EXACT_ALARM|SYSTEM_ALERT_WINDOW|REQUEST_INSTALL_PACKAGES|BIND_ACCESSIBILITY_SERVICE'
           # grep exits 1 when nothing matches (the clean case); under pipefail
           # that would end the step silently, so a no-match must not fail.
-          found=$(echo "${perms}" | { grep -E "^android\.permission\.(${restricted})$" || true; } | tr '\n' ' ')
+          found=$(echo "${perms}" | { grep -E "^android\.permission\.(${restricted})$" || true; } \
+            | { grep -vx "android.permission.FOREGROUND_SERVICE_MICROPHONE" || true; } | tr '\n' ' ')
           if [ -n "${found}${fgs}" ]; then
             echo "::error::Restricted permissions in the bundle: ${found:-none}; foreground service types: ${fgs:-none}"
             exit 1
