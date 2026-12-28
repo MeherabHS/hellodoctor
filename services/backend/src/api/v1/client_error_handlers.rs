@@ -255,8 +255,8 @@ pub fn safe_stack(raw: &str) -> String {
 
 const NO_PUSH_ADDRESS: &str = "Google's notification service gave this phone no address. The app \
      keeps trying; until then no notice appears while the app is closed";
-const PUSH_REFUSED: &str = "Google's notification service refused this app. Check its Firebase key \
-     and signing certificate: no phone with this build gets notices while the app is closed";
+const PUSH_REFUSED: &str = "Google's notification service refused this app. Check its key and \
+     signing certificate: no phone with this build gets notices while the app is closed";
 const PUSH_UNSUPPORTED: &str = "This phone has no working Google Play services, so no notice can \
      appear while the app is closed";
 
