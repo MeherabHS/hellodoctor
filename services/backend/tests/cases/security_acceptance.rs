@@ -333,7 +333,11 @@ async fn a_lost_reply_never_outlives_the_session(pool: PgPool) {
     ] {
         let (family, held) = bound_family(&pool, uid(owner), &thumbprint()).await;
         renew(&state, &held).await.unwrap();
-        sqlx::query(ending).bind(family).execute(&pool).await.unwrap();
+        sqlx::query(ending)
+            .bind(family)
+            .execute(&pool)
+            .await
+            .unwrap();
         let refused = renew(&state, &held).await.unwrap_err();
         assert!(refused.is_unauthorized(), "{ending}: {refused:?}");
         let usable: i64 = sqlx::query_scalar(

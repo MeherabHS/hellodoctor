@@ -101,7 +101,8 @@ async fn a_flagged_network_slows_sign_in_and_nothing_else(pool: PgPool) {
     for _ in 1..ip_jail::FLAGGED_NETWORK_ATTEMPTS_PER_MIN {
         ip_jail::check_network(&redis, &ip).await.unwrap();
     }
-    let guess = serde_json::json!({"email": "someone.else@example.test", "password": "Guess-1234!"});
+    let guess =
+        serde_json::json!({"email": "someone.else@example.test", "password": "Guess-1234!"});
     let response = from(&app, address, "POST", login, None, Some(&guess)).await;
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
     let body = json_body(response).await;

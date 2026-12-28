@@ -3,6 +3,7 @@ import test, {type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {act, create, type ReactTestInstance, type ReactTestRenderer} from 'react-test-renderer';
 import {DataRequestsPage} from '../src/components/operations/DataRequestsPage';
+import {clearSoftReads} from '../src/lib/api';
 import {setCurrentLocale} from '../src/lib/i18n/core';
 
 // Patients' requests about their account and data (product owner, 2026-12-28).
@@ -14,6 +15,7 @@ const click = async (n: ReactTestInstance | undefined) => { assert.ok(n, 'the bu
 const page = (v: ReactTestRenderer) => words(v.root);
 
 function serve(t: TestContext, {fail = false, refuse = 0} = {}) {
+  clearSoftReads(); // The page's reads are shared for 3 s, so the last test's answer would be shown.
   const state = {fail, refuse};
   const rows = [{
     id: 'r1', request_type: 'DELETION', details: 'Please delete my account.', status: 'SUBMITTED', response: null as string | null,

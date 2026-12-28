@@ -140,7 +140,10 @@ async fn what_is_done_to_a_patients_data_needs_the_password_every_time(pool: PgP
         let reply = json!({
             "status": "COMPLETED", "response": "Here it is.", "current_password": password
         });
-        assert_eq!(answer(&app, id, &admin, &reply).await, StatusCode::FORBIDDEN);
+        assert_eq!(
+            answer(&app, id, &admin, &reply).await,
+            StatusCode::FORBIDDEN
+        );
         let gone = json!({ "reason": "Synthetic erasure check", "current_password": password });
         let res = post(&app, &erase, Some(&admin), &gone).await;
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
@@ -159,5 +162,8 @@ async fn what_is_done_to_a_patients_data_needs_the_password_every_time(pool: PgP
     });
     assert_eq!(answer(&app, id, &admin, &reply).await, StatusCode::OK);
     reply["current_password"] = json!("");
-    assert_eq!(answer(&app, id, &admin, &reply).await, StatusCode::FORBIDDEN);
+    assert_eq!(
+        answer(&app, id, &admin, &reply).await,
+        StatusCode::FORBIDDEN
+    );
 }
