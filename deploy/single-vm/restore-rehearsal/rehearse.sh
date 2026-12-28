@@ -127,7 +127,8 @@ fingerprint() {
   sql "SELECT schemaname, sequencename, last_value FROM pg_sequences ORDER BY 1, 2"
   sql "SELECT rolname, rolsuper, rolbypassrls, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin, rolconfig
          FROM pg_roles WHERE rolname !~ '^pg_' ORDER BY 1"
-  in_pg 'pg_dump --schema-only -U "$POSTGRES_USER" -d "$POSTGRES_DB"' | grep -vE '^\\(un)?restrict ' | sort
+  in_pg 'pg_dump --schema-only -U "$POSTGRES_USER" -d "$POSTGRES_DB"' | grep -vE '^\\(un)?restrict ' \
+    | python3 same_rules.py | sort
 }
 
 lose_server() {
