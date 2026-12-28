@@ -23,6 +23,7 @@ import '../../core/network/screen_refresh.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/time/kenya_time.dart';
 import '../../core/time/server_clock.dart';
+import '../../core/widgets/afya_auth_widgets.dart' show AfyaSecurityNote;
 import '../../core/widgets/doctor_widgets.dart';
 import '../../core/widgets/glass.dart';
 import '../../core/widgets/hold_to_confirm.dart';

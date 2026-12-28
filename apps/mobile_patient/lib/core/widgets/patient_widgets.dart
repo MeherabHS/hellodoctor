@@ -315,7 +315,8 @@ class PatientField extends StatelessWidget {
       this.fillColor,
       this.borderColor,
       this.borderRadius,
-      this.floatingLabel = false});
+      this.floatingLabel = false,
+      this.maxLength});
   final String label;
   final TextEditingController controller;
   final String? hint, errorText;
@@ -341,6 +342,9 @@ class PatientField extends StatelessWidget {
   /// The label sits inside the field and moves up while typing, instead of a
   /// line above it (shorter forms); [labelIcon] then leads the field.
   final bool floatingLabel;
+
+  /// Typing stops here, without a counter below the field.
+  final int? maxLength;
   @override
   Widget build(BuildContext context) {
     OutlineInputBorder? border(Color? color, [double width = 1]) =>
@@ -386,7 +390,9 @@ class PatientField extends StatelessWidget {
       readOnly: readOnly,
       onTap: onTap,
       onChanged: onChanged,
+      maxLength: maxLength,
       decoration: InputDecoration(
+        counterText: maxLength == null ? null : '',
         label: floatingLabel ? title : null,
         hintText: hint,
         suffixIcon: suffixIcon,

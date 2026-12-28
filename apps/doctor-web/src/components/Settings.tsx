@@ -4,7 +4,7 @@
 import { isProfessionallyVerified, professionalVerificationLabel } from '../lib/professionalVerification';
 import { useRef, useState } from 'react';
 import { api, ApiError, errorText, post } from '../lib/client';
-import { Profile } from '../lib/contracts';
+import { nameWaits, Profile } from '../lib/contracts';
 import { Avatar, Badge, PageHeader, State } from './Common';
 import { Icon, type IconName } from './Icons';
 
@@ -68,15 +68,15 @@ export function Settings({ profile, photo, onPhotoChanged, section, onSection, o
 }
 
 function ProfileSection({ profile, photo, onPhotoChanged, onUpdated }: { profile: ProfileExtra; photo?: string; onPhotoChanged: () => void; onUpdated: (profile: Profile) => void }) {
-  const [name, setName] = useState(profile.full_name); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [fieldError, setFieldError] = useState(''); const [done, setDone] = useState(false);
+  const [name, setName] = useState(profile.full_name); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [fieldError, setFieldError] = useState(''); const [done, setDone] = useState<'' | 'saved' | 'sent'>('');
   const [photoBusy, setPhotoBusy] = useState(false); const [photoError, setPhotoError] = useState('');
   const lock = useRef(false); const picker = useRef<HTMLInputElement>(null);
   async function save(event: React.FormEvent) {
     event.preventDefault(); if (lock.current) return;
-    setError(''); setFieldError(''); setDone(false);
-    if (!name.trim() || [...name].length > 150) { setFieldError('Enter a display name of 1–150 characters.'); return; }
+    setError(''); setFieldError(''); setDone('');
+    if (!name.trim() || [...name].length > 120) { setFieldError('Enter a display name of 1–120 characters.'); return; }
     lock.current = true; setBusy(true);
-    try { await api('doctor/profile', { method: 'PATCH', body: JSON.stringify({ full_name: name.trim() }) }); const updated = await api<Profile>('doctor/profile'); onUpdated(updated); setDone(true); }
+    try { await api('doctor/profile', { method: 'PATCH', body: JSON.stringify({ full_name: name.trim() }) }); const updated = await api<Profile>('doctor/profile'); onUpdated(updated); setDone(nameWaits(updated, name) ? 'sent' : 'saved'); setName(updated.full_name); }
     catch (e) { if (e instanceof ApiError && [400, 422].includes(e.status)) setFieldError(errorText(e)); else setError(errorText(e)); }
     finally { lock.current = false; setBusy(false); }
   }
@@ -106,15 +106,16 @@ function ProfileSection({ profile, photo, onPhotoChanged, onUpdated }: { profile
       </div>
       <form className="am-form" onSubmit={event => void save(event)}>
         <div className="am-form-grid">
-          <label className="am-field" htmlFor="settingsDisplayName"><span>Display name</span><input id="settingsDisplayName" className="am-input" required maxLength={150} value={name} disabled={busy} aria-invalid={!!fieldError} aria-describedby={fieldError ? 'settingsNameError' : 'settingsNameHelp'} onChange={e => { setName(e.target.value); setDone(false); setFieldError(''); }}/></label>
+          <label className="am-field" htmlFor="settingsDisplayName"><span>Display name</span><input id="settingsDisplayName" className="am-input" required maxLength={120} value={name} disabled={busy} aria-invalid={!!fieldError} aria-describedby={fieldError ? 'settingsNameError' : 'settingsNameHelp'} onChange={e => { setName(e.target.value); setDone(''); setFieldError(''); }}/></label>
           <label className="am-field"><span>Professional role</span><input className="am-input" value={profile.primary_specialty} disabled readOnly/></label>
           {profile.verified_phone && <label className="am-field"><span>Verified phone</span><input className="am-input" value={profile.verified_phone} disabled readOnly/></label>}
           <label className="am-field"><span>Hospital / institution</span><input className="am-input" value={profile.current_hospital || 'Not provided'} disabled readOnly/></label>
         </div>
+        {profile.pending_name && <div className="am-callout blue" role="status"><Icon name="shield"/><span>Your new name &quot;{profile.pending_name}&quot; is being checked against the KMPDC register. Patients see your current name until then.</span></div>}
         <p id="settingsNameHelp" className="am-faint">Only your display name can be changed here. Verified professional details are managed by AfyaMkononi.</p>
         {fieldError && <p id="settingsNameError" role="alert" className="am-error-text">{fieldError}</p>}
         <State error={error}/>
-        <div className="am-row end">{done && <span role="status" className="am-ok-text"><Icon name="checkCircle" size={16}/>Profile updated</span>}<button className="am-btn primary" type="submit" disabled={busy}><Icon name="check" size={16}/>{busy ? 'Saving…' : 'Save changes'}</button></div>
+        <div className="am-row end">{done && <span role="status" className="am-ok-text"><Icon name="checkCircle" size={16}/>{done === 'sent' ? 'Sent for review' : 'Profile updated'}</span>}<button className="am-btn primary" type="submit" disabled={busy}><Icon name="check" size={16}/>{busy ? 'Saving…' : 'Save changes'}</button></div>
       </form>
     </div>
   </section>;

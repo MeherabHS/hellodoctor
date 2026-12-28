@@ -111,6 +111,17 @@ void main() {
     expect(sent.single['blood_group'], 'O+');
   });
 
+  testWidgets('a name stops at the 120 letters the server takes',
+      (tester) async {
+    final sent = await saveAfter(tester, () async {
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Amina Otieno'), 'a' * 150);
+      await tester.pump();
+      expect(find.textContaining('/120'), findsNothing, reason: 'no counter');
+    });
+    expect(sent.single['full_name'], 'a' * 120);
+  });
+
   // F18 (bug audit 2026-12-22): a save that worked was reported as failed
   // when reading the profile back failed.
   test('a saved profile is not reported failed when the re-read fails',

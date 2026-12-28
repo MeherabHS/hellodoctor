@@ -298,10 +298,15 @@ class ProfileDto {
       this.licenseAuthority = 'KMPDC',
       this.licenseCountry = 'KE',
       this.reviewNote,
+      this.pendingName,
       this.userId});
   final String name, license, hospital, specialty;
   final String verificationStatus, licenseAuthority, licenseCountry;
   final String? reviewNote;
+
+  /// The new name of a verified doctor, while an Admin compares it with the
+  /// KMPDC register. Patients go on seeing [name].
+  final String? pendingName;
   bool get verified => verificationStatus == 'VERIFIED';
   String get verificationLabel => switch (verificationStatus) {
         'VERIFIED' => 'Verified',
@@ -323,6 +328,7 @@ class ProfileDto {
       licenseAuthority: textOf(j['license_authority']),
       licenseCountry: textOf(j['license_country']),
       reviewNote: optionalText(j['professional_verification_note']),
+      pendingName: optionalText(j['pending_name']),
       qualifications: (j['qualifications'] as List? ?? const [])
           .map((e) => e.toString())
           .toList(),

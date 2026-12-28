@@ -499,6 +499,7 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
             {TextInputType? type,
             bool obscure = false,
             bool readOnly = false,
+            int? maxLength,
             VoidCallback? onTap,
             Widget? suffix}) =>
         PatientField(
@@ -509,6 +510,7 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
             keyboardType: type,
             obscureText: obscure,
             readOnly: readOnly,
+            maxLength: maxLength,
             onTap: onTap,
             suffixIcon: suffix,
             labelIcon: icon,
@@ -589,7 +591,8 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
               const SizedBox(height: 20),
               if (about) ...[
                 f(l.authFullNameLabel, fullName, l.signUpFullNameHint,
-                    Icons.person_outline_rounded),
+                    Icons.person_outline_rounded,
+                    maxLength: 120),
                 const SizedBox(height: 14),
                 f(l.authDateOfBirthLabel, dateOfBirth, 'YYYY-MM-DD',
                     Icons.cake_outlined,

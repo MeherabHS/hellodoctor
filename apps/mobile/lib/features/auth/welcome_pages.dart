@@ -543,7 +543,7 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
                                                       hint: 'Full name',
                                                       icon:
                                                           Icons.person_outline,
-                                                      maxLength: 150),
+                                                      maxLength: 120),
                                                   const SizedBox(height: 10),
                                                   AfyaAuthField(
                                                       controller: email,
