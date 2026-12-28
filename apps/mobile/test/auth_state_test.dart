@@ -142,11 +142,83 @@ void main() {
 
     await auth.verify('000000');
     expect(auth.state, isA<MfaRequired>(), reason: 'still on the code step');
-    expect((auth.state as MfaRequired).error, contains('invalid'));
+    expect((auth.state as MfaRequired).error,
+        'That code did not work. Check it, or send a new one.');
     expect(auth.inCodeStep, isTrue);
 
     auth.restartLogin();
     expect(auth.inCodeStep, isFalse);
+  });
+
+  test('a new code replaces the old one on the same step', () async {
+    final asked = <Object?>[];
+    final entered = <Object?>[];
+    var refuse = false;
+    final dio = Dio(BaseOptions(baseUrl: 'http://localhost/api/v1'));
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+      if (r.path == '/auth/care/login' && !refuse) {
+        asked.add(r.data);
+        h.resolve(Response(requestOptions: r, statusCode: 200, data: {
+          'success': true,
+          'data': {'session_token': 'challenge-${asked.length}'}
+        }));
+      } else {
+        if (r.path != '/auth/care/login') entered.add(r.data);
+        h.reject(DioException(
+            requestOptions: r,
+            type: DioExceptionType.badResponse,
+            response: Response(
+                requestOptions: r,
+                statusCode: refuse ? 429 : 401,
+                data: {
+                  'error': {'message': 'no'}
+                })));
+      }
+    }));
+    final auth = AuthCubit(ApiClient(dio: dio, tokenStore: _NoopStore()));
+    addTearDown(auth.close);
+    await auth.sendNewCode();
+    expect(asked, isEmpty, reason: 'nothing to ask again before a sign-in');
+
+    await auth.login(' Doctor@Example.test ', 'Synthetic-Pass-2026!');
+    expect((auth.state as MfaRequired).newCode, isFalse);
+    expect(auth.newCodeWait.inSeconds, inInclusiveRange(55, 60));
+    await auth.sendNewCode();
+    expect(asked, hasLength(2));
+    expect(asked[1], asked[0]);
+    expect((auth.state as MfaRequired).newCode, isTrue);
+    expect(auth.inCodeStep, isTrue);
+    await auth.verify('123456');
+    expect('${entered.single}', contains('challenge-2'));
+
+    // Refused: the step stays, with the reason and the code there was.
+    refuse = true;
+    await auth.sendNewCode();
+    expect((auth.state as MfaRequired).challenge, 'challenge-2');
+    expect((auth.state as MfaRequired).error, contains('Too many attempts'));
+
+    refuse = false;
+    auth.restartLogin();
+    await auth.sendNewCode();
+    expect(asked, hasLength(2), reason: 'the password is forgotten');
+    expect(auth.state, isA<SignedOut>());
+  });
+
+  test('a sign-up without an answer points to signing in', () {
+    const unsure = 'We could not confirm this. Your account may already exist: '
+        'try signing in.';
+    expect(signUpProblem(const ApiException(null, 'No answer.')), unsure);
+    expect(signUpProblem(const ApiException(503, 'down')), unsure);
+    expect(signUpProblem(const ApiException(409, 'x')),
+        allOf(contains('already in use'), contains('sign in')));
+    // These never made an account, so the usual message stays.
+    for (final e in const [
+      ApiException(null, 'No connection.', offline: true),
+      ApiException(503, 'full', code: 'CAPACITY_LIMIT_REACHED'),
+      ApiException(422, 'Enter a valid phone number.'),
+    ]) {
+      expect(signUpProblem(e), e.userMessage);
+    }
   });
 
   // Bug audit Care M4 (2026-12-22): a slow refresh at start (over 8 s)

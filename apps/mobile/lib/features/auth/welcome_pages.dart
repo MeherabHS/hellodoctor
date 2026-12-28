@@ -362,7 +362,7 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
           acceptedDocuments: documents!);
       if (mounted) setState(() => checked = true);
     } on ApiException catch (e) {
-      if (mounted) setState(() => error = e.userMessage);
+      if (mounted) setState(() => error = signUpProblem(e));
     } catch (_) {
       if (mounted) {
         setState(() => error = 'Unable to register right now. Please retry.');

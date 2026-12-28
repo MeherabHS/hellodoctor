@@ -31,8 +31,9 @@ class AuthBusy extends AuthState {
 }
 
 class MfaRequired extends AuthState {
-  const MfaRequired(this.challenge, {this.error});
+  const MfaRequired(this.challenge, {this.error, this.newCode = false});
   final String challenge;
+  final bool newCode;
 
   /// Why the last code was not accepted. The code step stays on screen with
   /// it (bug audit Care M1: a wrong or empty code brought back the email and
@@ -63,6 +64,17 @@ String? roleFromAccessToken(String? token) {
     return null;
   }
 }
+
+/// What a doctor or Peer Navigator reads when signing up did not end well.
+/// Without an answer the account may be there: signing in finds out.
+String signUpProblem(ApiException e) => e.isConflict
+    ? 'Those registration details are already in use. '
+        'If they are yours, sign in.'
+    : e.code != 'CAPACITY_LIMIT_REACHED' &&
+            (e.status == null && !e.offline || (e.status ?? 0) >= 500)
+        ? 'We could not confirm this. Your account may already exist: '
+            'try signing in.'
+        : e.userMessage;
 
 class AuthFailure extends AuthState {
   const AuthFailure(this.message);
@@ -221,6 +233,7 @@ class AuthCubit extends Cubit<AuthState> {
     if (_busy) return;
     _challenge = null;
     _codeStep = false;
+    _asked = null;
     emit(const SignedOut());
   }
 
@@ -228,6 +241,40 @@ class AuthCubit extends Cubit<AuthState> {
   /// after one is refused.
   bool _codeStep = false;
   bool get inCodeStep => _codeStep;
+
+  /// What the last code was asked for with, for "Send a new code". Kept only
+  /// during the code step.
+  (String, String)? _asked;
+  DateTime? _codeSentAt;
+
+  /// Until the server sends another code to this address.
+  Duration get newCodeWait {
+    final sent = _codeSentAt;
+    if (sent == null) return Duration.zero;
+    final left = const Duration(seconds: 60) - DateTime.now().difference(sent);
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  /// A new code, on the same screen; the old one stops working.
+  Future<void> sendNewCode() async {
+    final asked = _asked;
+    if (_busy || asked == null) return;
+    _busy = true;
+    emit(const AuthBusy());
+    try {
+      final response = await api.post('/auth/care/login',
+          data: {'email': asked.$1, 'password': asked.$2});
+      _challenge = response.data['data']['session_token'] as String;
+      _codeSentAt = DateTime.now();
+      emit(MfaRequired(_challenge!, newCode: true));
+    } on ApiException catch (e) {
+      _refuse(e.userMessage);
+    } catch (_) {
+      _refuse('Unable to send a new code. Please retry.');
+    } finally {
+      _busy = false;
+    }
+  }
 
   Future<void> login(String email, String password) async {
     if (_busy) return;
@@ -253,6 +300,8 @@ class AuthCubit extends Cubit<AuthState> {
         await _completeVerification(debugOtp);
       } else {
         _codeStep = true;
+        _asked = (email.trim().toLowerCase(), password);
+        _codeSentAt = DateTime.now();
         emit(MfaRequired(_challenge!));
       }
     } on ApiException catch (e) {
@@ -333,9 +382,7 @@ class AuthCubit extends Cubit<AuthState> {
       final data = Map<String, dynamic>.from(response.data['data'] as Map);
       emit(RegistrationSubmitted(data['doctor_id'].toString()));
     } on ApiException catch (e) {
-      emit(AuthFailure(e.isConflict
-          ? 'Those registration details are already in use.'
-          : e.userMessage));
+      emit(AuthFailure(signUpProblem(e)));
     } catch (_) {
       emit(const AuthFailure('Unable to submit registration. Please retry.'));
     } finally {
@@ -372,12 +419,13 @@ class AuthCubit extends Cubit<AuthState> {
       await cache?.initializeScope(data['access_token'] as String);
       _challenge = null;
       _codeStep = false;
+      _asked = null;
       emit(SignedIn(
           role: (data['user'] as Map?)?['role']?.toString() ??
               roleFromAccessToken(data['access_token'] as String)));
     } on ApiException catch (e) {
       _refuse(e.status == 401
-          ? 'The verification code is invalid or the challenge expired. Retry or sign in again.'
+          ? 'That code did not work. Check it, or send a new one.'
           : e.userMessage);
     } catch (_) {
       _refuse('Unable to verify this session. Please retry.');

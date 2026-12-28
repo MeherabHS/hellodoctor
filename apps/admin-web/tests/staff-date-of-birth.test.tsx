@@ -207,3 +207,28 @@ test('the same day in every time zone, and in Kiswahili',()=>{
     assert.equal(birthDateText(undefined,NOW),'—');
   }finally{setCurrentLocale('en');}
 });
+
+// Suspending leaves booked sessions as they are, so the Admin hears of them first (2026-12-28).
+test('suspending a Peer Navigator: the sessions still booked are named first',async t=>{
+  const s=serve(t);
+  const session=(id:string,status:string,end:string)=>({request_id:id,patient_id:'p1',patient_name:'Never Shown',support_type:'CHAT',status,start_time:'2026-12-20T09:00:00Z',end_time:end});
+  const later='2026-12-27T09:10:00Z';const over='2026-12-25T09:10:00Z';
+  const sessions=[session('r1','ACCEPTED',later),session('r2','ACCEPTED',later),session('r3','ACCEPTED',over),session('r4','PENDING',later),session('r5','CANCELLED',later)];
+  const page=(status:string)=><PeerDetail peer={peer('a1','Achieng One',status) as AdminPeerDirectoryRow} onBack={()=>{}} onDecided={()=>{}}/>;
+  for(const [status,answer,expected] of [
+    ['APPROVED',sessions,'2 sessions are still booked with this Peer Navigator. The bookings stay until you cancel them. After suspending, you can cancel them in the Peer Directory.'],
+    ['APPROVED',sessions.slice(1),'1 session is still booked with this Peer Navigator.'],
+    ['APPROVED',sessions.slice(2),null],
+    ['SUSPENDED',sessions,null],
+  ] as const){
+    clearSoftReads();
+    const v=await render(page(status));
+    try{
+      assert.ok(!words(v.root).includes('still booked'),'nothing is claimed before the answer');
+      await s.answer('a1',{sessions:answer});
+      const text=words(v.root);
+      if(expected)assert.ok(text.includes(expected),text);else assert.ok(!text.includes('still booked'),text);
+      assert.ok(!text.includes('Never Shown'),'how many, not who');
+    }finally{act(()=>v.unmount());}
+  }
+});

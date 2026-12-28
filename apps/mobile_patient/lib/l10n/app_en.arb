@@ -2232,6 +2232,20 @@
       }
     }
   },
+  "eduSearchArticles": "Search articles…",
+  "eduSearchVideos": "Search videos…",
+  "eduSearchQuizzes": "Search quizzes…",
+  "eduSearchTopic": "Search this topic…",
+  "eduSearchClear": "Clear search",
+  "eduSearchTryAnother": "Check the spelling or try another word.",
+  "eduSearchNothing": "Nothing found for “{query}”",
+  "@eduSearchNothing": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
   "eduNoArticlesTitle": "No articles yet",
   "eduNoArticlesHivBasics": "We’re preparing helpful HIV Basics content for you. Please check back soon.",
   "eduNoArticlesPrep": "We’re preparing helpful PrEP content for you. Please check back soon.",
@@ -2859,10 +2873,16 @@
       }
     }
   },
-  "otpExpired": "Code expired. Start again.",
+  "otpExpired": "Code expired. Send a new one.",
   "@otpExpired": {
     "description": "Code expired."
   },
+  "otpNewCode": "Send a new code",
+  "otpNewCodeIn": "Send a new code in {time}",
+  "@otpNewCodeIn": {"placeholders": {"time": {"type": "String"}}},
+  "otpMaybeMade": "Your account may be ready already. Go back and log in.",
+  "otpNewCodeSent": "New code sent. The old one no longer works.",
+  "otpUsedUp": "No tries left for this code. Send a new one.",
   "otpVerifyButton": "Verify and continue",
   "@otpVerifyButton": {
     "description": "Code screen button."

@@ -144,10 +144,14 @@ class UnexpectedRefreshResponse implements Exception {
 }
 
 class ApiException implements Exception {
-  const ApiException(this.status, this.message, {this.requestId, this.code});
+  const ApiException(this.status, this.message,
+      {this.requestId, this.code, this.offline = false});
   final int? status;
   final String message;
   final String? requestId;
+
+  /// The phone had no connection, so the request never left it.
+  final bool offline;
 
   /// The backend's stable machine-readable error code (e.g. `NOT_YET_OPEN`).
   /// Decide behaviour from this, never from the human `message`.
@@ -893,7 +897,10 @@ class ApiClient {
     final code = body is Map && body['error'] is Map
         ? body['error']['code']?.toString()
         : null;
-    return ApiException(status, message, requestId: requestId, code: code);
+    return ApiException(status, message,
+        requestId: requestId,
+        code: code,
+        offline: e.type == DioExceptionType.connectionError);
   }
 
   /// When the person signed in. The server ends a session a week after that,

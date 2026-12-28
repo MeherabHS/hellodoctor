@@ -1292,6 +1292,7 @@ export const en = {
     sessionsTitle: 'Booked support sessions',
     sessionsOne: '1 session is still booked with this Peer Navigator.',
     sessionsMany: '{count} sessions are still booked with this Peer Navigator.',
+    sessionsStay: 'The bookings stay until you cancel them. After suspending, you can cancel them in the Peer Directory.',
     sessionsTold: 'The patient is told in the app and by email, and can choose another time or Peer Navigator.',
     video: 'Video',
     chat: 'Chat',

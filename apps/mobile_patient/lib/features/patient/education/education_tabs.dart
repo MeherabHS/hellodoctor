@@ -13,12 +13,17 @@ import 'education_widgets.dart';
 /// Hub tab content for Videos (published YouTube entries) and Quizzes, each
 /// with its empty state. Quizzes lists standalone quizzes (Admin Quiz Manager)
 /// first, then published articles that include a quiz. All from the server.
-enum EduTabKind { videos, quizzes }
+/// Articles are what a search on the Learn tab finds, in every topic.
+enum EduTabKind { articles, videos, quizzes }
 
 class EduTabFeed extends StatefulWidget {
-  const EduTabFeed({super.key, required this.kind, required this.repo});
+  const EduTabFeed(
+      {super.key, required this.kind, required this.repo, this.query = ''});
   final EduTabKind kind;
   final BlogsRepository repo;
+
+  /// The words in the page's search box.
+  final String query;
   @override
   State<EduTabFeed> createState() => _EduTabFeedState();
 }
@@ -32,6 +37,20 @@ class _EduTabFeedState extends State<EduTabFeed> {
       ? EduFeedController(widget.repo, standaloneQuizzes: true)
       : null;
   String? _language;
+
+  @override
+  void initState() {
+    super.initState();
+    _feed.query = widget.query.trim();
+    _standalone?.query = widget.query.trim();
+  }
+
+  @override
+  void didUpdateWidget(EduTabFeed old) {
+    super.didUpdateWidget(old);
+    _feed.search(widget.query, language: _language!);
+    _standalone?.search(widget.query, language: _language!);
+  }
 
   @override
   void didChangeDependencies() {
@@ -70,12 +89,14 @@ class _EduTabFeedState extends State<EduTabFeed> {
                 (standalone != null &&
                     standalone.loading &&
                     !standalone.loaded);
-            final items = videos
-                ? _feed.items.where((a) => a.isVideo).toList()
-                : [
-                    ...?standalone?.items.where((a) => a.quiz != null),
-                    ..._feed.items.where((a) => a.quiz != null),
-                  ];
+            final items = switch (widget.kind) {
+              EduTabKind.articles => _feed.items,
+              EduTabKind.videos => _feed.items.where((a) => a.isVideo).toList(),
+              EduTabKind.quizzes => [
+                  ...?standalone?.items.where((a) => a.quiz != null),
+                  ..._feed.items.where((a) => a.quiz != null),
+                ],
+            };
             if (waiting && items.isEmpty) {
               return const Padding(
                   padding: EdgeInsets.all(32),
@@ -91,6 +112,9 @@ class _EduTabFeedState extends State<EduTabFeed> {
                 standalone.items.isEmpty;
             if (items.isEmpty && standaloneFailed) {
               return EduErrorPanel(onRetry: _retryFailed);
+            }
+            if (items.isEmpty && !_feed.hasMore && _feed.query.isNotEmpty) {
+              return EduNothingFound(query: _feed.query);
             }
             if (items.isEmpty && !_feed.hasMore) {
               return videos
@@ -129,14 +153,19 @@ class _EduTabFeedState extends State<EduTabFeed> {
                       article: a,
                       repo: widget.repo,
                       fallbackArt: _art(a.topicKey),
-                      trailingMeta: Row(children: [
-                        const Icon(Icons.quiz_outlined,
-                            size: 16, color: EduColors.meta),
-                        const SizedBox(width: 5),
-                        Text(l.eduQuizQuestions(a.quiz!.questionCount),
-                            style: const TextStyle(
-                                fontSize: 12.5, color: EduColors.meta)),
-                      ]),
+                      trailingMeta: widget.kind == EduTabKind.articles
+                          ? null
+                          : Row(children: [
+                              const Icon(Icons.quiz_outlined,
+                                  size: 16, color: EduColors.meta),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                  child: Text(
+                                      l.eduQuizQuestions(a.quiz!.questionCount),
+                                      style: const TextStyle(
+                                          fontSize: 12.5,
+                                          color: EduColors.meta))),
+                            ]),
                       onTap: () => Navigator.of(context).push(MaterialPageRoute(
                           builder: (_) => BlogDetailPage(
                               articleId: a.id, repo: widget.repo)))),

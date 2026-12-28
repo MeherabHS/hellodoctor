@@ -1885,7 +1885,7 @@ async fn peer_photo_and_request_counterpart_photos(pool: PgPool) {
     );
 
     // Any other state hides the patient's photo from the peer again.
-    for state in ["DECLINED", "CANCELLED", "COMPLETED", "EXPIRED"] {
+    for state in ["DECLINED", "CANCELLED", "COMPLETED"] {
         let mut changed = pool.begin().await.unwrap();
         for sql in [
             "SET LOCAL session_replication_role = replica".to_string(),

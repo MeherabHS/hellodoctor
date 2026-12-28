@@ -107,6 +107,16 @@ export function registrationProblem(values: Record<string, string>, agreed: bool
   return null;
 }
 
+/** What to say when sending the application did not end well, the same as in the
+ *  Care app; null leaves it to the usual message. Without an answer the account
+ *  may be there: signing in finds out. */
+export function registrationFailure(status: number, code: string, online: boolean): string | null {
+  if (status === 409) return 'Those registration details are already in use. If they are yours, sign in.';
+  if (code === 'CAPACITY_LIMIT_REACHED' || (status === 0 && !online)) return null;
+  if (status === 0 || status >= 500) return 'We could not confirm this. Your account may already exist: try signing in.';
+  return null;
+}
+
 type Accepted = { document_type: string; version: string };
 /** The body sent to the BFF: backend fields plus `turnstile_token` (the BFF
  *  verifies and removes it, and rejects any other key), the county saved

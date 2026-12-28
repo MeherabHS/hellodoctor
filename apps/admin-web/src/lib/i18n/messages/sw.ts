@@ -1291,6 +1291,7 @@ export const sw: Messages = {
     sessionsTitle: 'Vikao vya msaada vilivyowekwa',
     sessionsOne: 'Kikao 1 bado kimewekwa na Mwelekezi Rika huyu.',
     sessionsMany: 'Bado kuna vikao {count} vilivyowekwa na Mwelekezi Rika huyu.',
+    sessionsStay: 'Miadi inabaki hadi uighairi. Baada ya kumsimamisha, unaweza kuighairi kwenye Orodha ya Waelekezi Rika.',
     sessionsTold: 'Mgonjwa anaarifiwa kwenye programu na kwa barua pepe, na anaweza kuchagua muda mwingine au Mwelekezi Rika mwingine.',
     video: 'Video',
     chat: 'Soga',

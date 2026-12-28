@@ -36,7 +36,7 @@ export const SESSION_STATUS:Record<AdminPeerSession['status']|'EXPIRED',{tone:Ch
 export const sessionChip=(s:{status:AdminPeerSession['status'];start_time:string;decided_at?:string|null}):{tone:ChipTone;label:string}=>
   s.status!=='CANCELLED'||s.decided_at===null?SESSION_STATUS[sessionStatus(s)]:{tone:'neutral',label:tr(s.decided_at?'ui.cancelledByAdmin':'ui2.cancelled')};
 /** Accepted sessions still to come, as the bookings an Admin can cancel. */
-const openSessions=(sessions:AdminPeerSession[],now:number):OpenBooking[]=>sessions
+export const openSessions=(sessions:AdminPeerSession[],now:number):OpenBooking[]=>sessions
   .filter(s=>s.status==='ACCEPTED'&&Date.parse(s.end_time)>now)
   .sort((a,b)=>a.start_time.localeCompare(b.start_time))
   .map(s=>({appointment_id:s.request_id,appointment_number:patientCode(s.patient_id),patient_id:s.patient_id,patient_name:s.patient_name,modality:s.support_type,status:s.status,start_time:s.start_time,end_time:s.end_time}));

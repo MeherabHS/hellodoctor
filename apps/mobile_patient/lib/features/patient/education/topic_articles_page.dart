@@ -37,6 +37,10 @@ class _TopicArticlesPageState extends State<TopicArticlesPage> {
   late final EduFeedController _feed =
       EduFeedController(widget.repo, topic: widget.topic.apiKey);
   String? _language;
+  final _search = TextEditingController();
+
+  /// A topic that has articles keeps its search box, whatever is found.
+  bool _searchable = false;
 
   @override
   void didChangeDependencies() {
@@ -51,6 +55,7 @@ class _TopicArticlesPageState extends State<TopicArticlesPage> {
   @override
   void dispose() {
     _feed.dispose();
+    _search.dispose();
     super.dispose();
   }
 
@@ -74,7 +79,16 @@ class _TopicArticlesPageState extends State<TopicArticlesPage> {
                     context, const EdgeInsets.fromLTRB(16, 6, 16, 24)),
                 children: appearAll([
                   TopicBanner(topic: topic),
-                  const SizedBox(height: 22),
+                  if (_searchable |= _feed.items.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    EduSearchField(
+                        controller: _search,
+                        hint: l.eduSearchTopic,
+                        onChanged: (words) =>
+                            _feed.search(words, language: _language!)),
+                    const SizedBox(height: 18),
+                  ] else
+                    const SizedBox(height: 22),
                   if (_feed.loaded || _feed.items.isNotEmpty)
                     Text(l.eduArticlesCount(_feed.items.length),
                         style: const TextStyle(
@@ -90,6 +104,8 @@ class _TopicArticlesPageState extends State<TopicArticlesPage> {
                   else if (_feed.failed && _feed.items.isEmpty)
                     EduErrorPanel(
                         onRetry: () => _feed.load(language: _language!))
+                  else if (_feed.items.isEmpty && _feed.query.isNotEmpty)
+                    EduNothingFound(query: _feed.query)
                   else if (_feed.items.isEmpty)
                     EduEmptyCard(
                         asset: topic.emptyAsset,

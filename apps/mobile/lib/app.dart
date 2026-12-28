@@ -277,6 +277,44 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
 
 /// Panel 1 of the Doctor reference board. Layout only: every action still
 /// goes through the same [AuthCubit] calls as before.
+/// "Send a new code", counting down while the server would refuse it.
+class NewCodeButton extends StatefulWidget {
+  const NewCodeButton({super.key, required this.auth, required this.busy});
+  final AuthCubit auth;
+  final bool busy;
+  @override
+  State<NewCodeButton> createState() => _NewCodeButtonState();
+}
+
+class _NewCodeButtonState extends State<NewCodeButton> {
+  late final Timer _tick = Timer.periodic(
+      const Duration(seconds: 1), (_) => mounted ? setState(() {}) : null);
+  @override
+  void initState() {
+    super.initState();
+    _tick.isActive;
+  }
+
+  @override
+  void dispose() {
+    _tick.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final left = (widget.auth.newCodeWait.inMilliseconds / 1000).ceil();
+    return TextButton(
+        key: const ValueKey('code-send-new'),
+        onPressed: widget.busy || left > 0 ? null : widget.auth.sendNewCode,
+        style:
+            TextButton.styleFrom(disabledForegroundColor: context.care.slate),
+        child: Text(left > 0
+            ? 'Send a new code in ${left ~/ 60}:${'${left % 60}'.padLeft(2, '0')}'
+            : 'Send a new code'));
+  }
+}
+
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key, required this.auth});
   final AuthCubit auth;
@@ -413,6 +451,16 @@ class _LoginState extends State<LoginPage> {
                                     AfyaFormError(s.message),
                                   if (s is MfaRequired && s.error != null)
                                     AfyaFormError(s.error!),
+                                  if (s is MfaRequired && s.newCode)
+                                    Padding(
+                                        padding: const EdgeInsets.only(top: 12),
+                                        child: Text(
+                                            'New code sent. The old one no longer works.',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
+                                                color: c.care.primary))),
                                 ])),
                             const SizedBox(height: 20),
                             const Padding(
@@ -420,6 +468,7 @@ class _LoginState extends State<LoginPage> {
                                 child: AfyaSecurityNote(
                                     'Two-factor authentication (2FA) keeps your account secure.')),
                             const SizedBox(height: 10),
+                            if (m) NewCodeButton(auth: widget.auth, busy: busy),
                             if (m)
                               TextButton(
                                   onPressed:

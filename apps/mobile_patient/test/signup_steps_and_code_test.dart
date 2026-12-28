@@ -109,6 +109,105 @@ void main() {
     expect(auth.state, isA<SignedIn>());
   });
 
+  /// Requests a code like the form does, then shows the page for it. Every
+  /// code is refused; with [lost] the server fails instead of answering.
+  Future<(AuthCubit, List<String>)> pumpAsked(WidgetTester tester,
+      {bool lost = false}) async {
+    tester.view.physicalSize = const Size(411, 923);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final sent = <String>[];
+    final dio = Dio(BaseOptions(baseUrl: 'http://localhost/api/v1'));
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+      sent.add('${r.path} ${r.data}');
+      if (r.path.endsWith('/login') || r.path.endsWith('/register')) {
+        final n = sent
+            .where((s) => s.contains('/login') || s.contains('/register'))
+            .length;
+        h.resolve(Response(requestOptions: r, statusCode: 200, data: {
+          'data': {'challenge_token': 'challenge-$n', 'expires_in': 300}
+        }));
+        return;
+      }
+      h.reject(DioException(
+          requestOptions: r,
+          type: DioExceptionType.badResponse,
+          response: Response(
+              requestOptions: r,
+              statusCode: lost ? 503 : 401,
+              data: {'message': 'no'})));
+    }));
+    final auth = AuthCubit(ApiClient(dio: dio));
+    addTearDown(auth.close);
+    final asked =
+        auth.requestPatientLogin('amina.w@example.com', 'Synthetic-1!');
+    await tester.pump(const Duration(seconds: 1));
+    await asked;
+    final challenge = auth.state as EmailChallengeSent;
+    await tester.pumpWidget(MaterialApp(
+        theme: PatientTokens.theme(),
+        home: EmailOtpVerifyPage(
+            auth: auth,
+            email: 'amina.w@example.com',
+            challenge: EmailChallengeSent(
+                challengeToken: challenge.challengeToken,
+                expiresInSeconds: 300,
+                registration: lost))));
+    await tester.pumpAndSettle();
+    return (auth, sent);
+  }
+
+  final input = find.byKey(const ValueKey('otp-input'));
+  final newCode = find.byKey(const ValueKey('otp-new-code'));
+  bool canAsk(WidgetTester tester) =>
+      tester.widget<TextButton>(newCode).onPressed != null;
+  Future<void> enter(WidgetTester tester, String code) async {
+    await tester.enterText(input, code);
+    // The answer, the shake and the draining. Digits that stay in the boxes
+    // keep their waves, so the page never settles.
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  testWidgets('three wrong tries use the code up; a new one starts afresh',
+      (tester) async {
+    final (auth, sent) = await pumpAsked(tester);
+    expect(canAsk(tester), isFalse, reason: 'one code a minute');
+    expect(find.textContaining('Send a new code in'), findsOneWidget);
+    for (final code in ['111111', '222222', '333333']) {
+      await enter(tester, code);
+    }
+    expect(find.text('No tries left for this code. Send a new one.'),
+        findsOneWidget);
+    final before = sent.length;
+    await enter(tester, '444444');
+    expect(sent.length, before, reason: 'a used-up code is not sent again');
+
+    auth.codeSentAt = DateTime.now().subtract(const Duration(minutes: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(canAsk(tester), isTrue);
+    await tester.tap(newCode);
+    await tester.pumpAndSettle();
+    expect(find.text('New code sent. The old one no longer works.'),
+        findsOneWidget);
+    expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+    expect(canAsk(tester), isFalse);
+    await enter(tester, '555555');
+    expect(sent.last, contains('challenge-2'));
+    expect(find.text("That code didn't match. Try again."), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a sign-up without an answer says the account may be there',
+      (tester) async {
+    await pumpAsked(tester, lost: true);
+    await enter(tester, '482913');
+    expect(find.text('Your account may be ready already. Go back and log in.'),
+        findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final still in [false, true]) {
     testWidgets(
         'a wrong code says so and clears the boxes'
