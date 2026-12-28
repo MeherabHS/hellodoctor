@@ -56,8 +56,11 @@ COPY migrations ./migrations
 # in the same image, but it is never this image's CMD/ENTRYPOINT and opens no
 # port; it is only ever invoked by an operator overriding the container's
 # command (`docker compose run --rm --no-deps -it backend /app/admin_bootstrap`).
+# `dr_reconcile` is the same kind of tool: after a restore it erases the
+# accounts again that were erased after the backup was taken
+# (deploy/single-vm/offsite-pull/README.md).
 RUN touch src/main.rs src/lib.rs && \
-    cargo build --release --bin hellodoctor-backend --bin admin_bootstrap
+    cargo build --release --bin hellodoctor-backend --bin admin_bootstrap --bin dr_reconcile
 
 FROM debian:bookworm-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3 AS runtime
 RUN apt-get update && \
@@ -71,6 +74,7 @@ COPY --from=builder --chown=hellodoctor:hellodoctor /app/target/release/hellodoc
 # Present at /app/admin_bootstrap — not referenced by CMD/ENTRYPOINT below, so
 # it is inert until an operator explicitly invokes it via `docker compose run`.
 COPY --from=builder --chown=hellodoctor:hellodoctor /app/target/release/admin_bootstrap ./admin_bootstrap
+COPY --from=builder --chown=hellodoctor:hellodoctor /app/target/release/dr_reconcile ./dr_reconcile
 COPY --chown=hellodoctor:hellodoctor migrations ./migrations
 USER hellodoctor:hellodoctor
 EXPOSE 8080

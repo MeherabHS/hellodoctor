@@ -163,14 +163,28 @@ async fn e1_reconciliation_detects_and_corrects_backdated_restore_then_passes_ga
     let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
 
     // 1) Real erasure happens and is synced to the external journal.
+    sqlx::query("CREATE TABLE backup AS SELECT * FROM patient_profiles WHERE id=$1")
+        .bind(uid(PATIENT_PROFILE_ID))
+        .execute(&pool)
+        .await
+        .unwrap();
     erase_seeded_patient(&app, &admin).await;
     assert_eq!(sync_outbox_to_journal(&state).await.unwrap(), 1);
 
     // 2) Simulate "the database was restored to a point before the erasure":
-    // the user row, an active session and an enabled device token all
-    // reappear exactly as a PITR restore of an older backup would produce.
-    // The external journal (a separate file, never touched by this restore)
-    // is untouched and still proves the erasure happened.
+    // the user row, the profile, an active session and an enabled device
+    // token all reappear exactly as a PITR restore of an older backup would
+    // produce, and the erasure job is unknown. The external journal (a
+    // separate file, never touched by this restore) is untouched and still
+    // proves the erasure happened.
+    for sql in [
+        "DELETE FROM durable_erasure_journal_outbox",
+        "DELETE FROM account_erasure_jobs",
+        "DELETE FROM patient_profiles WHERE id IN (SELECT id FROM backup)",
+        "INSERT INTO patient_profiles SELECT * FROM backup",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
     sqlx::query("UPDATE users SET is_active=true, deleted_at=NULL, phone_number=$2 WHERE id=$1")
         .bind(uid(PATIENT_USER_ID))
         .bind("+254700000099")
@@ -254,6 +268,23 @@ async fn e1_reconciliation_detects_and_corrects_backdated_restore_then_passes_ga
         "the resurrected account must be deactivated again"
     );
 
+    // The name and the rest of the profile are erased again, too.
+    let named: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM patient_profiles WHERE id=$1 AND full_name NOT LIKE 'Deleted Patient %'",
+    )
+    .bind(uid(PATIENT_PROFILE_ID))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(named, 0);
+    let job: String =
+        sqlx::query_scalar("SELECT state FROM account_erasure_jobs WHERE profile_id=$1")
+            .bind(uid(PATIENT_PROFILE_ID))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(job, "COMPLETED");
+
     // 6) The gate must now allow normal-mode startup.
     assert!(enforce_recovery_gate(&state).await.is_ok());
 
@@ -264,6 +295,18 @@ async fn e1_reconciliation_detects_and_corrects_backdated_restore_then_passes_ga
         .unwrap();
     assert_eq!(second.status, "PASSED");
     assert!(second.reconciled_accounts.is_empty());
+
+    // 8) An account that was switched off before it was erased comes back
+    // with its details as well.
+    sqlx::query("UPDATE users SET deleted_at=NULL, email='back@example.test' WHERE id=$1")
+        .bind(uid(PATIENT_USER_ID))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let third = reconcile_after_restore(&state, &instance_id, "2026-10-29T00:00:00Z")
+        .await
+        .unwrap();
+    assert_eq!(third.reconciled_accounts, vec![uid(PATIENT_USER_ID)]);
 
     let _ = app;
 }

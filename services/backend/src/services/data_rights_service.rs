@@ -99,6 +99,31 @@ pub(crate) async fn reapply_erasure_deactivation_for_resurrected_account(
     Ok(())
 }
 
+/// Queues the rest of the erasure (profile and photo) of an account a restore
+/// brought back: its original job is newer than the restored database. Who
+/// asked for it is not known here, so the person counts as the requester.
+pub(crate) async fn queue_erasure_of_resurrected_account(
+    state: &AppState,
+    user: UserId,
+) -> Result<(), AppError> {
+    let mut tx = state.begin_authed(&AuthContext::system()).await?;
+    for kind in ["PATIENT", "DOCTOR"] {
+        let sql = format!(
+            "INSERT INTO account_erasure_jobs(id,profile_kind,profile_id,user_id,requested_by,photo_key,photo_bucket) \
+             SELECT gen_random_uuid(),$2,id,user_id,user_id,profile_picture_object_key,profile_picture_bucket \
+               FROM {} WHERE user_id=$1 ON CONFLICT (profile_kind,profile_id) DO NOTHING",
+            table(kind)?
+        );
+        sqlx::query(&sql)
+            .bind(user)
+            .bind(kind)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Disables any still-enabled device/push tokens of an account that is
 /// switched off, or erased and brought back by a restore, mirroring
 /// `disable_devices_step` exactly.

@@ -87,7 +87,7 @@ pub(crate) fn recovery_operator_authenticated(state: &AppState, headers: &Header
     operator_digest_matches(expected, presented)
 }
 
-/// `pub` (not just `pub(crate)`) so the operator-run `dr_reconcile` example
+/// `pub` (not just `pub(crate)`) so the operator-run `dr_reconcile` tool
 /// binary (Remediation E1) can authenticate itself with the exact same
 /// constant-time comparison this HTTP guard uses, rather than a second,
 /// independently-maintained implementation.

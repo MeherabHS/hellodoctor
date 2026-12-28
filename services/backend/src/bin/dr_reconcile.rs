@@ -5,11 +5,10 @@
 //! restored, RECOVERY_MODE=true database before an operator restarts the
 //! server with RECOVERY_MODE=false.
 //!
-//! Usage:
-//!   HELLODOCTOR_ENV_FILE=/etc/hellodoctor/recovery.env \
-//!   RECOVERY_OPERATOR_TOKEN=<raw operator token, never the stored digest> \
-//!     cargo run --example dr_reconcile --release -- \
-//!       --recovery-instance-id INC-2026-11-30-01 \
+//! It ships in the server image, so a restore needs no compiler. Inside the
+//! running recovery-mode container (deploy/single-vm/offsite-pull/README.md):
+//!   docker exec -e RECOVERY_OPERATOR_TOKEN hellodoctor-vm-backend-1 \
+//!     /app/dr_reconcile --recovery-instance-id INC-2026-11-30-01 \
 //!       --recovery-point "2026-11-29T23:00:00Z"
 //!
 //! Exit code 0 only on a verified PASSED outcome. Any other outcome
