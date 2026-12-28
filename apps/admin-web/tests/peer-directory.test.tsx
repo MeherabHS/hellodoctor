@@ -2,6 +2,7 @@ import React from 'react';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {act,create,type ReactTestRenderer} from 'react-test-renderer';
+import {directoryPart,typingPause} from './directory-server';
 import {PeerDirectory,PeerRecord,requestOutcomes,sessionStatus,supportedPatients,patientCode} from '../src/components/people/PeerDirectory';
 import {clearSoftReads,type AdminPeerDirectoryRow,type AdminPeerHistory,type AdminPeerSession} from '../src/lib/api';
 
@@ -49,11 +50,11 @@ test('the directory lists every peer with activity and opens a record',async()=>
   const previous=globalThis.fetch;const urls:string[]=[];
   const rows=[peer('p1','APPROVED','Grace Wanjiku',{patients_supported:2,sessions_completed:3,chat_sessions:2,call_sessions:1,last_session_at:'2026-11-14T07:00:00Z'}),peer('p2','SUSPENDED','Brian Otieno')];
   const history:AdminPeerHistory={sessions:[session('r1','aaaaa111','Amina Otieno','COMPLETED','2026-11-14T07:00:00Z',{messages:12})],status_history:[{event:'CREATED',at:'2026-11-01T08:00:00Z',by:'PEER'},{event:'APPROVED',at:'2026-11-02T08:00:00Z',by:'ADMIN'}]};
-  globalThis.fetch=async url=>{urls.push(String(url));return String(url).includes('/history')?ok(history):ok(rows);};
+  globalThis.fetch=async url=>{urls.push(String(url));return String(url).includes('/history')?ok(history):ok(directoryPart(String(url),'peers',rows as unknown as Record<string,unknown>[],{approved:1,sessions_completed:3,patients_supported:2}));};
   const opened:string[]=[];
   let view:ReactTestRenderer|undefined;
   try{
-    await act(async()=>{view=create(<PeerDirectory onOpenPatient={id=>opened.push(id)}/>);});
+    await act(async()=>{view=create(<PeerDirectory onOpenPatient={id=>opened.push(id)}/>);});await act(typingPause);
     const t=text(view!);
     assert.ok(t.includes('Grace Wanjiku')&&t.includes('Brian Otieno'),'every status is listed');
     assert.ok(t.includes('Suspended'));

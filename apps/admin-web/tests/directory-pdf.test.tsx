@@ -4,15 +4,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {act,create,type ReactTestRenderer} from 'react-test-renderer';
 import {DirectoryPdfButton} from '../src/components/people/DirectoryPdfButton';
+import {DoctorsDirectory} from '../src/components/people/DoctorsDirectory';
 import {PatientsDirectory} from '../src/components/people/PatientsDirectory';
 import {PeerDirectory} from '../src/components/people/PeerDirectory';
 import {ActivityLogPage} from '../src/components/team/ActivityLogPage';
-import type {PatientRecordItem} from '../src/data/adminStore';
 import {backendDocToStoreItem} from '../src/lib/adminProjection';
 import {clearSoftReads} from '../src/lib/api';
 import {buildDirectoryPdf,directoryFileName,doctorsReport,patientsReport,peersReport,type PeerReportRow} from '../src/lib/directoryPdf';
 import {setCurrentLocale} from '../src/lib/i18n/core';
 import {registerStepUpPrompt,setStepUpExpiry,clearStepUpExpiry} from '../src/lib/stepUp.mjs';
+import {directoryPart,typingPause} from './directory-server';
 import {allText,readPdf,type ReadPdf} from './pdf-reader';
 
 const PASSWORD='Correct horse 9!';
@@ -38,34 +39,40 @@ function browser(reply:()=>Response|Promise<Response>,reads:(url:string)=>unknow
   return {saved,posts,pdf:async(i=0):Promise<ReadPdf>=>readPdf(new Uint8Array(await saved[i].blob.arrayBuffer())),
     restore(){globalThis.fetch=before.fetch;URL.createObjectURL=before.make;URL.revokeObjectURL=before.drop;if(before.document===undefined)delete (globalThis as Record<string,unknown>).document;else (globalThis as Record<string,unknown>).document=before.document;}};
 }
-async function render(node:React.ReactElement){let v:ReactTestRenderer|undefined;await act(async()=>{v=create(node);});return v!;}
-const openDialog=(v:ReactTestRenderer)=>act(async()=>{buttons(v,'Download PDF')[0].props.onClick();});
+const settle=()=>act(async()=>{for(let i=0;i<8;i++)await new Promise(r=>setTimeout(r,2));});
+async function render(node:React.ReactElement){let v:ReactTestRenderer|undefined;clearSoftReads();await act(async()=>{v=create(node);});await settle();return v!;}
+const openDialog=async(v:ReactTestRenderer)=>{await act(async()=>{buttons(v,'Download PDF')[0].props.onClick();});await settle();};
+const pause=async()=>{await act(typingPause);await settle();};
 const type=(v:ReactTestRenderer,value:string)=>act(async()=>{field(v).props.onChange({target:{value}});});
 const send=(v:ReactTestRenderer)=>act(async()=>{await v.root.findByType('form').props.onSubmit({preventDefault(){}});});
 async function download(v:ReactTestRenderer,password=PASSWORD){await openDialog(v);await type(v,password);await send(v);}
 
 const DAY=86_400_000;
-const patient=(n:number,extra:Record<string,unknown>={})=>({key:`k${n}`,backendId:`0b1c2d3e-0000-4000-8000-0000000000${String(n).padStart(2,'0')}`,id:`#PT-000${String(n).padStart(2,'0')}`,name:`Person ${String(n).padStart(2,'0')}`,
-  chatActive:false,avatar:'',bgColor:'',meta:'1999-03-14 • FEMALE • +254711999888',cohort:'Blood O-SECRET',labs:'7 documents in vault',category:'SECRET category',dateOfBirth:'1999-03-14',gender:n%2?'FEMALE':'MALE',consultationsCount:n+2,videoVisits:n,chatSessions:2,
-  registeredAt:'2026-11-01T08:00:00Z',lastConsultAt:new Date(Date.now()-n*DAY).toISOString(),condition:'SECRET hypertension',reason:'SECRET reason',notes:'SECRET note',
-  visits:[{appointmentId:'a',appointmentNumber:'AP-SECRET',doctor:'Dr SECRET',modality:'VIDEO',status:'COMPLETED',outcome:'COMPLETED_WITH_RX',createdAt:null}],vaultRecords:[{id:'v'}],encounters:[{diag:'SECRET diagnosis'}],...extra}) as unknown as PatientRecordItem;
+/** A row as the server sends it, with facts it must never print should it send them one day. */
+const patient=(n:number)=>({id:`000${String(n).padStart(2,'0')}000-0000-4000-8000-000000000001`,user_id:`u${n}`,full_name:`Person ${String(n).padStart(2,'0')}`,
+  date_of_birth:'1999-03-14',gender:n%2?'FEMALE':'MALE',consultations_count:n+2,video_count:n,chat_count:2,created_at:'2026-11-01T08:00:00Z',last_consult_at:new Date(Date.now()-n*DAY).toISOString(),
+  phone_number:'+254711999888',blood_group:'O-SECRET',condition:'SECRET hypertension',reason:'SECRET reason',notes:'SECRET note',
+  encounters:[{doctor_name:'Dr SECRET',modality:'VIDEO',clinical_outcome:'COMPLETED_WITH_RX',created_at:'2026-01-01T00:00:00Z'}],vault_records:[{id:'v'}]});
 const patients=Array.from({length:60},(_,i)=>patient(i+1));
 const FORBIDDEN=/SECRET|1999|03-14|Mar 14|254711999888|COMPLETED_WITH_RX|hypertension|vault/i;
 
 test('patients: every matching person in the page\'s order, with the filters, and nothing clinical',async()=>{
-  const b=browser(recorded);const shuffled=[...patients].reverse();const v=await render(<PatientsDirectory patients={shuffled} onOpen={()=>{}} topSearch="person"/>);
+  const asked:string[]=[];const b=browser(recorded,url=>{asked.push(url);return directoryPart(url,'patients',patients);});const v=await render(<PatientsDirectory onOpen={()=>{}} topSearch="person"/>);
   try{
-    await act(async()=>{v.root.findByProps({'aria-label':'Gender'}).props.onChange({target:{value:'FEMALE'}});});
+    await act(async()=>{v.root.findByProps({'aria-label':'Gender'}).props.onChange({target:{value:'FEMALE'}});});await pause();
+    assert.ok(text(v).includes('Showing 1–20 of 30'),'one page of 20 is shown');
     await openDialog(v);
-    assert.ok(text(v).includes('Patients Directory, 30 people')&&text(v).includes('Search (top bar): person; Gender: Female'));
+    assert.match(asked.at(-1)!,/patient-directory\?q=person&gender=FEMALE&only=letters$/,'only the letters are counted when the window opens');
+    assert.ok(text(v).includes('Search (top bar): person; Gender: Female')&&text(v).includes('In the file: 30 people, sorted A to Z'),text(v));
     assert.equal(b.posts.length,0,'nothing is sent before the password');
-    await type(v,PASSWORD);await send(v);
+    const before=asked.length;await type(v,PASSWORD);await send(v);
+    assert.deepEqual(asked.slice(before).map(url=>url.split('?')[1]),['q=person&gender=FEMALE&order=name&only=people&limit=5001'],'one request for everybody');
     assert.deepEqual(b.posts,[{url:'/api/proxy/admin/audit/exports',body:{directory:'PATIENTS',rows:30,current_password:PASSWORD}}]);
     assert.match(b.saved[0].name,/^afyamkononi-patients-directory-\d{4}-\d\d-\d\d\.pdf$/);assert.equal(b.saved[0].blob.type,'application/pdf');
     const pdf=await b.pdf();const all=allText(pdf);
-    // Newest visit first, as on the page: persons 1, 3, 5 ... 59.
+    // By name: persons 1, 3, 5 ... 59.
     assert.deepEqual(all.match(/Person \d\d/g),Array.from({length:30},(_,i)=>`Person ${String(i*2+1).padStart(2,'0')}`));
-    assert.ok(all.includes('Search (top bar): person; Gender: Female')&&!all.includes('All patients'));
+    assert.ok(all.includes('Search (top bar): person; Gender: Female; Order: A to Z')&&!all.includes('All patients'));
     // The totals describe the 30 listed people, not all 60.
     const first=pdf.pages[0].map(t=>t.text);
     assert.equal(first[first.indexOf('Total patients')-1],'30');assert.equal(first[first.indexOf('Video consultations')-1],'900');assert.equal(first[first.indexOf('Chat consultations')-1],'60');
@@ -80,10 +87,10 @@ test('peers: the listed Peer Navigators with their search and status, and no not
   clearSoftReads();
   const peer=(n:number)=>({id:`p${n}`,full_name:`Peer ${String(n).padStart(2,'0')}`,email:`peer${n}@example.test`,phone_number:'+254700000001',county:n%2?'Kisumu':'Nairobi',organization:n===1?null:'Youth Centre',approval_status:n%4===1?'APPROVED':'SUSPENDED',approval_note:'SECRET note',
     reviewed_at:null,created_at:'2026-11-01T08:00:00Z',date_of_birth:'1999-03-14',topic:'SECRET topic',patients_supported:2,sessions_completed:3,chat_sessions:2,call_sessions:1,messages:9,last_session_at:`2026-11-${String(30-Math.floor(n/4)).padStart(2,'0')}T07:00:00Z`});
-  const b=browser(recorded,url=>url.includes('peer-directory')?Array.from({length:99},(_,i)=>peer(i+1)):[]);const v=await render(<PeerDirectory/>);
+  const b=browser(recorded,url=>directoryPart(url,'peers',Array.from({length:99},(_,i)=>peer(i+1))));const v=await render(<PeerDirectory/>);
   try{
     await act(async()=>{v.root.findByProps({'aria-label':'Status'}).props.onChange({target:{value:'APPROVED'}});});
-    await act(async()=>{v.root.findByProps({type:'search'}).props.onChange({target:{value:'Kisumu'}});});
+    await act(async()=>{v.root.findByProps({type:'search'}).props.onChange({target:{value:'Kisumu'}});});await pause();
     await download(v);
     assert.deepEqual(b.posts.map(p=>p.body),[{directory:'PEER_NAVIGATORS',rows:25,current_password:PASSWORD}]);
     assert.match(b.saved[0].name,/^afyamkononi-peer-navigators-directory-/);
@@ -100,13 +107,17 @@ test('doctors: the listed facts from the server\'s own row, never the home addre
     verified_phone:'+254722000111',email:'doctor@example.test',qualifications:['SECRET degree'],is_on_duty:n%2===1,professional_verification_status:['VERIFIED','PENDING','REJECTED'][n%3],video_count:4,chat_count:5,date_of_birth:'1999-03-14',
     encounters:[{created_at:'2026-01-01T00:00:00Z',patient_name:'SECRET patient',modality:'VIDEO',clinical_outcome:'SECRET outcome'}]});
   const doctors=Array.from({length:45},(_,i)=>backendDocToStoreItem(row(i+1),i));
-  const b=browser(recorded);const v=await render(<DirectoryPdfButton count={doctors.length} madeBy="admin@example.test" report={()=>doctorsReport(doctors,[['Search','']])}/>);
+  const b=browser(recorded);const v=await render(<DirectoryPdfButton count={doctors.length} madeBy="admin@example.test" pdf={{title:'Doctors Directory',filters:[['Search','']],letters:async()=>({D:45}),report:async(_,filters)=>doctorsReport(doctors,filters)}}/>);
   try{
-    await download(v);
+    await openDialog(v);
+    assert.ok(!text(v).includes('Order'),'the list of doctors is by name already');
+    await type(v,PASSWORD);await send(v);
     assert.deepEqual(b.posts.map(p=>p.body),[{directory:'DOCTORS',rows:45,current_password:PASSWORD}]);
     const pdf=await b.pdf();const all=allText(pdf);
-    for(const shown of ['Doctors Directory','All doctors','Made by admin@example.test',"Dr. Ng'ang'a (Jr) \\ José",'KMPDC/1001','Internal Medicine','Coast General Hospital','1 year','45 years','+254722000111','Verified','Pending review','Rejected','Yes','No'])assert.ok(all.includes(shown),shown);
+    for(const shown of ['Doctors Directory','All doctors','Order: A to Z',"Dr. Ng'ang'a (Jr) \\ José",'KMPDC/1001','Internal Medicine','Coast General Hospital','1 year','45 years','+254722000111','Verified','Pending review','Rejected','Yes','No'])assert.ok(all.includes(shown),shown);
     assert.equal(all.match(/KMPDC\/\d{4}/g)!.length,45);
+    assert.ok(pdf.count>1);
+    for(const page of pdf.pages){const said=page.map(t=>t.text).join(' ');assert.ok(said.includes('Downloaded by admin@example.test')&&/Made on \d+ \w+ \d{4}/.test(said),'who and when, on every page');}
     assert.ok(!FORBIDDEN.test(all)&&!all.includes('Plot'),FORBIDDEN.exec(all)?.[0]);
   }finally{await act(async()=>v.unmount());b.restore();}
 });
@@ -137,7 +148,7 @@ test('several pages: the header row and "Page x of y" on each, and no row is spl
 });
 
 test('an empty list cannot be downloaded',async()=>{
-  const b=browser(recorded);const v=await render(<PatientsDirectory patients={patients} onOpen={()=>{}} topSearch="nobody has this name"/>);
+  const b=browser(recorded,url=>directoryPart(url,'patients',patients));const v=await render(<PatientsDirectory onOpen={()=>{}} topSearch="nobody has this name"/>);
   try{
     const button=buttons(v,'Download PDF')[0];assert.equal(button.props.disabled,true);
     await act(async()=>{button.props.onClick();});
@@ -145,7 +156,66 @@ test('an empty list cannot be downloaded',async()=>{
   }finally{await act(async()=>v.unmount());b.restore();}
 });
 
-const button=(count=1)=><DirectoryPdfButton count={count} report={()=>peersReport([peerRow(1)],[])}/>;
+const named=(id:number,full_name:string,daysAgo:number)=>({...patient(id),full_name,last_consult_at:new Date(Date.now()-daysAgo*DAY).toISOString()});
+const somebody=[named(1,'Zawadi One',1),named(2,'Caleb Two',2),named(3,'Amina Three',3),named(4,'Brian Four',4)];
+const order=async(b:ReturnType<typeof browser>,i=0)=>allText(await b.pdf(i)).match(/(Zawadi|Caleb|Amina|Brian) /g)!.map(n=>n.trim());
+const choose=(v:ReactTestRenderer,label:string,value:string)=>act(async()=>{v.root.findByProps({'aria-label':label}).props.onChange({target:{value}});});
+const radio=(v:ReactTestRenderer,name:string,i:number)=>v.root.findAllByProps({type:'radio',name})[i];
+const confirm=(v:ReactTestRenderer)=>v.root.findAllByProps({type:'submit'}).filter(n=>n.type==='button')[0];
+
+test('only the chosen letters are read, recorded and printed; a second try reads nothing again',async()=>{
+  const asked:string[]=[];let reply=()=>answer(403,{success:false,error:{code:'FORBIDDEN',message:'x'}});
+  const b=browser(()=>reply(),url=>{asked.push(url);return directoryPart(url,'patients',somebody);});const v=await render(<PatientsDirectory onOpen={()=>{}}/>);
+  try{
+    await openDialog(v);await type(v,PASSWORD);
+    await choose(v,'First letter','D');await choose(v,'Last letter','C');
+    assert.ok(text(v).includes('Nobody has a name with these letters.')&&confirm(v).props.disabled);
+    await send(v);assert.equal(b.posts.length,0);
+    await choose(v,'First letter','B');
+    assert.ok(text(v).includes('In the file: 2 people, names B to C, sorted A to Z')&&!confirm(v).props.disabled,text(v));
+    const before=asked.length;await send(v);
+    assert.equal(b.saved.length,0,'wrong password');
+    reply=recorded;await type(v,PASSWORD);await send(v);
+    assert.deepEqual(asked.slice(before).map(url=>url.split('?')[1]),['names_from=B&names_to=C&order=name&only=people&limit=5001'],'read once');
+    assert.deepEqual(b.posts[1].body,{directory:'PATIENTS',rows:2,names_from:'B',names_to:'C',current_password:PASSWORD});
+    assert.deepEqual(await order(b),['Brian','Caleb']);
+    assert.ok(allText(await b.pdf()).includes('Names: B to C; Order: A to Z'));
+  }finally{await act(async()=>v.unmount());b.restore();}
+});
+
+test('from A to Z, or in the page\'s own order',async()=>{
+  const b=browser(recorded,url=>directoryPart(url,'patients',somebody));const v=await render(<PatientsDirectory onOpen={()=>{}}/>);
+  try{
+    await download(v);
+    await openDialog(v);await act(async()=>{radio(v,'pdf-order',1).props.onChange();});
+    assert.ok(text(v).includes('In the file: 4 people, newest visit first'),text(v));
+    await type(v,PASSWORD);await send(v);
+    assert.deepEqual(await order(b),['Amina','Brian','Caleb','Zawadi']);assert.deepEqual(await order(b,1),['Zawadi','Caleb','Amina','Brian']);
+    assert.ok(allText(await b.pdf(1)).includes('All patients; Order: Newest visit first'));
+  }finally{await act(async()=>v.unmount());b.restore();}
+});
+
+test('more than 5,000 people: one part after the other, never everybody in one file',async()=>{
+  const row=(n:number)=>({id:`d${n}`,full_name:`Dr. ${n%2?'Brian':'Moses'} ${n}`,license_number:`KMPDC/${n}`,license_authority:'KMPDC',primary_specialty:'Internal Medicine',experience_years:n,current_hospital:'Coast General Hospital',is_on_duty:true,professional_verification_status:'VERIFIED',video_count:0,chat_count:0});
+  const doctors=Array.from({length:20},(_,i)=>row(i));
+  const b=browser(recorded,url=>url.includes('only=letters')?{letters:{B:3000,M:2500,Z:5001}}:directoryPart(url,'doctors',doctors));
+  const v=await render(<DoctorsDirectory search="" onSearch={()=>{}} onOpen={()=>{}}/>);
+  try{
+    await openDialog(v);await type(v,PASSWORD);
+    assert.ok(radio(v,'pdf-who',0).props.disabled&&confirm(v).props.disabled);
+    assert.ok(text(v).includes('One file holds up to 5,000 people.')&&text(v).includes('Choose who goes into the file.'));
+    // A letter that is too long alone cannot be cut.
+    await act(async()=>{buttons(v,'Z · 5,001')[0].props.onClick();});
+    assert.ok(text(v).includes('Make the list shorter with the search')&&confirm(v).props.disabled);
+    await act(async()=>{buttons(v,'A to L · 3,000')[0].props.onClick();});
+    assert.equal(buttons(v,'A to L · 3,000')[0].props['aria-pressed'],true);
+    await send(v);
+    assert.deepEqual(b.posts.map(p=>p.body),[{directory:'DOCTORS',rows:10,names_from:'A',names_to:'L',current_password:PASSWORD}]);
+    assert.ok(!allText(await b.pdf()).includes('Moses'));
+  }finally{await act(async()=>v.unmount());b.restore();}
+});
+
+const button=()=><DirectoryPdfButton count={1} pdf={{title:'Peer Navigators Directory',filters:[],newest:'directoryPdf.newestSession',letters:async()=>({P:1}),report:async(_,filters)=>peersReport([peerRow(1)],filters)}}/>;
 
 test('no file on a wrong password, 429, a server error, an unconfirmed answer or no network',async()=>{
   let reply:()=>Response|Promise<Response>=recorded;const b=browser(()=>reply());const v=await render(button());
@@ -220,36 +290,41 @@ test('a double press sends one request and makes one file; the window is busy me
   }finally{answerNow();await act(async()=>v.unmount());b.restore();}
 });
 
-test('the file holds the people from when the dialog was opened',async()=>{
-  const b=browser(recorded);const v=await render(<PatientsDirectory patients={[patient(1),patient(2)]} onOpen={()=>{}}/>);
+test('the file and its record count the people who are there when it is made',async()=>{
+  let there=[patient(1),patient(2)];const b=browser(recorded,url=>directoryPart(url,'patients',there));const v=await render(<PatientsDirectory onOpen={()=>{}}/>);
   try{
     await openDialog(v);
-    await act(async()=>{v.update(<PatientsDirectory patients={[patient(8)]} onOpen={()=>{}}/>);});
-    assert.ok(text(v).includes('Patients Directory, 2 people'));
+    assert.ok(text(v).includes('In the file: 2 people'));
+    there=[patient(2),patient(8),patient(1)];
     await type(v,PASSWORD);await send(v);
-    assert.equal(b.posts[0].body.rows,2);assert.deepEqual(allText(await b.pdf()).match(/Person \d\d/g),['Person 01','Person 02']);
+    assert.equal(b.posts[0].body.rows,3);assert.deepEqual(allText(await b.pdf()).match(/Person \d\d/g),['Person 01','Person 02','Person 08']);
+    // Everybody left meanwhile: nothing is recorded and no file is made.
+    await openDialog(v);there=[];clearSoftReads();await type(v,PASSWORD);await send(v);
+    assert.equal(words(v.root.findByProps({role:'alert'}) as unknown as Node),'Nobody has a name with these letters.');
+    assert.equal(b.posts.length,1);assert.equal(b.saved.length,1);
   }finally{await act(async()=>v.unmount());b.restore();}
 });
 
 test('in Kiswahili the file and the dialog are in Kiswahili',async()=>{
-  setCurrentLocale('sw');const b=browser(recorded);const v=await render(<PatientsDirectory patients={[patient(1)]} onOpen={()=>{}}/>);
+  setCurrentLocale('sw');const b=browser(recorded,url=>directoryPart(url,'patients',[patient(1)]));const v=await render(<PatientsDirectory onOpen={()=>{}}/>);
   try{
-    await act(async()=>{buttons(v,'Pakua PDF')[0].props.onClick();});
-    assert.ok(text(v).includes('Orodha ya Wagonjwa, mtu 1')&&text(v).includes('Wagonjwa wote'));
+    await act(async()=>{buttons(v,'Pakua PDF')[0].props.onClick();});await settle();
+    assert.ok(text(v).includes('Orodha ya Wagonjwa')&&text(v).includes('Kwenye faili: mtu 1, yamepangwa A hadi Z'),text(v));
     await type(v,PASSWORD);await send(v);
     const all=allText(await b.pdf());
-    for(const shown of ['Orodha ya Wagonjwa','Wagonjwa wote','Umri','Mwanamke','Ukurasa 1 kati ya 1','Siri. Ina taarifa binafsi.'])assert.ok(all.includes(shown),shown);
+    for(const shown of ['Orodha ya Wagonjwa','Wagonjwa wote; Mpangilio: A hadi Z','Umri','Mwanamke','Ukurasa 1 kati ya 1','Siri. Ina taarifa binafsi.'])assert.ok(all.includes(shown),shown);
     for(const english of ['Patients','Female','Page','Confidential','Status','Made'])assert.ok(!all.includes(english),english);
   }finally{await act(async()=>v.unmount());b.restore();setCurrentLocale('en');}
 });
 
 test('the Activity Log names each download in both languages',async()=>{
-  const items=['PATIENT_DIRECTORY','DOCTOR_DIRECTORY','PEER_DIRECTORY','PATIENT_RECORD','DOCTOR_RECORD'].map((k,i)=>({id:`${i}`,at:'2026-12-26T08:00:00Z',actor_role:'ADMIN',actor_email:'a@example.test',is_you:true,action:`${k}_EXPORTED`,resource_type:'PATIENT',resource_id:null,result:'SUCCESS'}));
+  const items=['PATIENT_DIRECTORY','DOCTOR_DIRECTORY','PEER_DIRECTORY','PATIENT_RECORD','DOCTOR_RECORD'].map((k,i)=>({id:`${i}`,at:'2026-12-26T08:00:00Z',actor_role:'ADMIN',actor_email:'a@example.test',is_you:true,action:`${k}_EXPORTED`,resource_type:'PATIENT',resource_id:null,result:'SUCCESS',file:[{rows:1234},{rows:48,names:['A','F']},{rows:1,names:['M','M']}][i]??null}));
   const b=browser(recorded,()=>({items,next_before:null,server_time:'2026-12-26T08:00:00Z'}));
   try{
     for(const [locale,names] of [['en',['Downloaded the patients directory','Downloaded the doctors directory','Downloaded the Peer Navigators directory',"Downloaded a patient's full record","Downloaded a doctor's full record"]],['sw',['Alipakua orodha ya wagonjwa','Alipakua orodha ya madaktari','Alipakua orodha ya Waelekezi Rika','Alipakua rekodi kamili ya mgonjwa','Alipakua rekodi kamili ya daktari']]] as const){
+      const files=locale==='en'?['1,234 people','48 people, names A to F','1 person, names M']:['watu 1,234','watu 48, majina A hadi F','mtu 1, majina M'];
       setCurrentLocale(locale);const v=await render(<ActivityLogPage/>);let shown='';try{shown=text(v);}finally{await act(async()=>v.unmount());}
-      for(const name of names)assert.ok(shown.includes(name),name);
+      for(const name of [...names,...files])assert.ok(shown.includes(name),name);
     }
   }finally{b.restore();setCurrentLocale('en');}
 });
@@ -271,5 +346,10 @@ test('Tab goes round inside the password window and never reaches the page behin
     assert.equal(press(),'password','on from the last is the first');
     page.activeElement=stops[1];kept=0;press();assert.equal(kept,0,'in between the browser moves by itself');
     page.activeElement={name:'the window itself'};assert.equal(press(),'password');page.activeElement={name:'the window itself'};assert.equal(press(true),'confirm');
+    // Round buttons: only the chosen one of a group is a stop.
+    const round=(name:string,checked:boolean)=>({...stop(name),type:'radio',name:'who',label:name,checked});
+    const chosen=round('some',true);stops.unshift(round('everyone',false) as never,chosen as never);
+    page.activeElement=chosen;press(true);assert.equal((page.activeElement as {name:string}).name,'confirm','back from the chosen one is the last');
+    press();assert.equal(page.activeElement,chosen);
   }finally{g.document=before;}
 });

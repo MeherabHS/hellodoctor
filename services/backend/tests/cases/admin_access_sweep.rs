@@ -261,6 +261,9 @@ async fn forged_admin_role_claim_is_rejected_and_audited(pool: PgPool) {
     for path in [
         "/api/v1/admin/team",
         "/api/v1/admin/patients",
+        "/api/v1/admin/patient-directory",
+        "/api/v1/admin/doctor-directory",
+        "/api/v1/admin/peer-directory/page",
         "/api/v1/admin/activity",
     ] {
         assert_eq!(

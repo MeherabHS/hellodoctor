@@ -8,7 +8,7 @@ import {PeerDirectory,PeerRecord,sessionChip} from '../src/components/people/Pee
 import {PatientRecord} from '../src/components/people/PatientRecord';
 import {PeerNavigators} from '../src/components/people/PeerNavigators';
 import type {PatientRecordItem} from '../src/data/adminStore';
-import {backendPatientToStoreItem,keepOpenedRecord} from '../src/lib/adminProjection';
+import {directoryPart} from './directory-server';
 import {clearSoftReads} from '../src/lib/api';
 import {setCurrentLocale} from '../src/lib/i18n/core';
 import {executePeerDataRights} from '../src/lib/peopleApi';
@@ -51,7 +51,7 @@ function serve(t:TestContext,{status,names=NAMES,answer}:{status?:string;names?:
     if(path==='/admin/doctors')return ok([doctor(status)]);
     if(path.endsWith('/dossier'))return ok({...doctor(status),encounters:[],disciplinary_warnings:[],date_of_birth:null,open_bookings:[booking(8),booking(9)]});
     if(path.endsWith('/history'))return ok({sessions:[],status_history:[]});
-    return ok(path==='/admin/peers'||path==='/admin/peer-directory'?[peer]:[]);
+    return ok(path==='/admin/peers'?[peer]:path==='/admin/peer-directory/page'?directoryPart(String(input),'peers',[peer]):[]);
   });
   return state;
 }
@@ -160,11 +160,11 @@ test('a Peer Navigator\'s record offers the deletion; the record closes only whe
   await open();await click(button(v,'Erase / anonymize'));
   assert.deepEqual(erased,['p1 Grace Wanjiku']);
   assert.ok(page(v).includes('Back to Peer Directory'),'not deleted: the record stays');
-  const loads=s.asked.filter(p=>p==='/admin/peer-directory').length;
+  const loads=s.asked.filter(p=>p==='/admin/peer-directory/page').length;
   taken=true;await click(button(v,'Erase / anonymize'));
   assert.ok(!page(v).includes('Back to Peer Directory'));
   assert.deepEqual(s.sent,[{path:'/admin/peers/p1/data-rights/erase',body:{reason:'Asked to be deleted.'}}]);
-  assert.ok(s.asked.filter(p=>p==='/admin/peer-directory').length>loads,'the list is read again');
+  assert.ok(s.asked.filter(p=>p==='/admin/peer-directory/page').length>loads,'the list is read again');
 });
 
 const patientRecord=(more:Partial<PatientRecordItem>={}):PatientRecordItem=>({key:'q8',backendId:'q8',userId:'u8',name:'Amina Otieno',id:'PAT-8',chatActive:false,avatar:'',bgColor:'',meta:'',cohort:'',labs:'',category:'',encounters:[],accountActive:false,openBookings:2,
@@ -229,15 +229,6 @@ test('bookings are only listed while the account is off, and only when there are
     const v=await render(t,<PatientRecord patient={patientRecord(more)} onBack={nothing} onExport={nothing} onErase={nothing} busy={false} loadPeerSessions={async()=>[]}/>);
     assert.ok(!page(v).includes('Booked consultations')&&!button(v,'Cancel booking'),JSON.stringify(more));
   }
-});
-
-test('the 30-second refresh of the list keeps the bookings of the opened record',()=>{
-  const row={id:'q8',user_id:'u8',full_name:'Amina Otieno',created_at:'2026-12-01T08:00:00Z'};
-  const opened=backendPatientToStoreItem({...row,encounters:[],vault_records:[],account_active:false,open_bookings_count:1,open_bookings:[booking(8)]},0);
-  const after=keepOpenedRecord(backendPatientToStoreItem({...row,full_name:'Amina A. Otieno'},0),opened);
-  assert.equal(after.name,'Amina A. Otieno','the list is newer');
-  assert.deepEqual([after.accountActive,after.openBookings,after.bookings],[false,1,[booking(8)]]);
-  assert.equal(keepOpenedRecord(backendPatientToStoreItem(row,0)).bookings,undefined,'never opened');
 });
 
 test('the new cards are in Swahili, too',async t=>{

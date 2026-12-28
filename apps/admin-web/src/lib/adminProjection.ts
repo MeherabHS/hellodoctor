@@ -116,19 +116,6 @@ export function backendPatientToStoreItem(pt: any, idx: number): PatientRecordIt
   };
 }
 
-/** A row of the refreshed list, with what only the opened record knows. */
-export function keepOpenedRecord(row: PatientRecordItem, before?: PatientRecordItem): PatientRecordItem {
-  return {
-    ...row,
-    encounters: before?.encounters ?? row.encounters,
-    visits: before?.visits?.length ? before.visits : row.visits,
-    vaultRecords: before?.vaultRecords ?? row.vaultRecords,
-    accountActive: before?.accountActive,
-    openBookings: before?.openBookings,
-    bookings: before?.bookings,
-  };
-}
-
 export function backendGrievanceToStoreItem(g: any): GrievanceItem {
   return {
     id: g.grievance_number || g.id,

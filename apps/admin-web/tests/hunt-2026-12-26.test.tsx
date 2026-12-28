@@ -173,15 +173,20 @@ test('leaving a campaign with unsaved text asks first, and its history reaches o
 
 const PATIENT={key:uuid(1),backendId:uuid(1),id:'#PT-1',name:'Amina Test',gender:'FEMALE',consultationsCount:3,lastConsultAt:'2026-12-20T09:00:00Z',visits:[],vaultRecords:[]} as unknown as PatientRecordItem;
 test('a list or record that did not load says so and offers Retry, never "none yet"',async()=>{
-  let retried=0;const retry=()=>{retried++;};
-  const list=await render(<PatientsDirectory patients={[]} onOpen={()=>{}} failed onRetry={retry}/>);
-  assert.match(text(list),/Patients could not be loaded/);assert.doesNotMatch(text(list),/No patients yet/);await press(list,'Retry');
+  let retried=0;const retry=()=>{retried++;};let answer:unknown=404;
+  await withServer(()=>answer,async calls=>{
+    const list=await render(<PatientsDirectory onOpen={()=>{}}/>);
+    assert.match(text(list),/Patients could not be loaded/);assert.doesNotMatch(text(list),/No patients yet/);
+    answer={totals:{patients:0,active:0,video:0,chat:0,genders:[],matching:0},patients:[]};const before=calls.length;await press(list,'Retry');
+    assert.equal(calls.length,before+1);assert.match(text(list),/No patients yet/);assert.doesNotMatch(text(list),/could not be loaded/);
+    await act(async()=>list.unmount());
+  });
   const record=await render(<PatientRecord patient={PATIENT} onBack={()=>{}} onExport={()=>{}} onErase={()=>{}} busy={false} load="failed" onRetry={retry} loadPeerSessions={async()=>[]}/>);
   assert.match(text(record),/full record could not be loaded/);assert.doesNotMatch(text(record),/No visits yet/);await press(record,'Retry');
-  assert.equal(retried,2);
+  assert.equal(retried,1);
   const ready=await render(<PatientRecord patient={PATIENT} onBack={()=>{}} onExport={()=>{}} onErase={()=>{}} busy={false} loadPeerSessions={async()=>[]}/>);
   assert.match(text(ready),/No visits yet/);
-  for(const v of [list,record,ready])await act(async()=>v.unmount());
+  for(const v of [record,ready])await act(async()=>v.unmount());
 });
 
 test('exports and evidence use the days and times of Kenya',()=>{

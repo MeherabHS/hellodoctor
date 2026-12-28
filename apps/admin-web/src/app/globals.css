@@ -523,6 +523,26 @@ button, input, select, textarea { font-family: inherit; }
 }
 .afya-select:focus { outline: none; border-color: var(--afya-green); }
 
+/* ── Who goes into a directory's PDF ── */
+.afya-file-ask { border: 0; margin: 0 0 16px; padding: 0; min-width: 0; }
+.afya-file-ask legend { font-size: 13px; font-weight: 750; margin-bottom: 8px; padding: 0; }
+.afya-file-pick { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 11px; min-height: 50px; padding: 9px 13px; border: 1px solid var(--afya-line); border-radius: 12px; cursor: pointer; font-size: 13.5px; }
+.afya-file-pick + .afya-file-pick { margin-top: 8px; }
+.afya-file-pick:has(input:checked) { border-color: var(--afya-green); background: var(--afya-green-soft); }
+.afya-file-pick:has(input:focus-visible) { outline: 2px solid var(--afya-green); outline-offset: 2px; }
+.afya-file-pick:has(input:disabled) { opacity: 0.55; cursor: not-allowed; }
+.afya-file-pick input { width: 17px; height: 17px; margin: 0; flex-shrink: 0; accent-color: var(--afya-green); }
+.afya-file-pick .afya-select { padding: 6px 26px 6px 9px; background-position: right 8px center; }
+.afya-file-pick span { margin-left: auto; font-size: 12.5px; color: var(--afya-muted); white-space: nowrap; }
+.afya-file-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.afya-file-two .afya-file-pick { flex-wrap: nowrap; margin-top: 0; }
+.afya-file-parts { margin-bottom: 16px; padding: 11px 13px; border: 1px solid #f3dca8; border-radius: 12px; background: #fff8e8; color: #6b4a0b; font-size: 13px; line-height: 1.45; }
+.afya-file-parts div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.afya-file-parts button { min-height: 36px; padding: 8px 12px; border: 1px solid #e2bd6a; border-radius: 9px; background: #fff; color: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.afya-file-parts button[aria-pressed='true'] { background: var(--afya-green); border-color: var(--afya-green); color: #fff; }
+.afya-file-sum { margin-bottom: 10px; font-size: 13px; }
+.afya-file-sum .problem { color: var(--afya-danger-fg); }
+
 /* ── Tables ── */
 .admin-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .admin-table th {

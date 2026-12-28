@@ -6,8 +6,8 @@ use crate::domain::ids::{DoctorProfileId, PatientProfileId, UserId};
 use crate::domain::models::*;
 use crate::error::AppError;
 use crate::repository::{
-    audit_repo, consultation_repo, doctor_repo, grievance_repo, patient_repo, prescription_repo,
-    system_error_repo, AppState, DbRole,
+    audit_repo, consultation_repo, directory_search, doctor_repo, grievance_repo, patient_repo,
+    prescription_repo, system_error_repo, AppState, DbRole,
 };
 use crate::services::{data_rights_service, AuditLogEntry, AuditService, ConsultationService};
 use axum::{
@@ -671,13 +671,28 @@ pub async fn list_admin_doctors(
     let mut tx = state.begin_authed(&ctx).await?;
 
     let docs = doctor_repo::list(&mut *tx).await?;
+    let list = admin_doctor_rows(&mut tx, docs).await?;
+    tx.commit().await?;
+
+    Ok(Json(ApiResponse {
+        success: true,
+        data: list,
+    }))
+}
+
+/// Doctors as the Admin's lists show them, each with their visits counted.
+async fn admin_doctor_rows(
+    conn: &mut sqlx::PgConnection,
+    docs: Vec<DoctorProfile>,
+) -> Result<Vec<serde_json::Value>, sqlx::Error> {
     // M8-G-20: was `appointment_repo::list_all()` + three
     // `Vec::iter().filter().count()` passes per doctor — measured at ~147ms
     // just to deserialize 10,000 appointment rows before any counting began.
     // A single `GROUP BY doctor_id` aggregate (one row per doctor) measured
     // ~2.6ms for the identical result. See
     // docs/archive/MILESTONE_8_G20_ADMIN_QUERY_VERIFICATION.md.
-    let appt_counts_by_doctor = doctor_repo::count_appointments_by_doctor(&mut *tx).await?;
+    let ids: Vec<DoctorProfileId> = docs.iter().map(|d| d.id).collect();
+    let appt_counts_by_doctor = doctor_repo::count_appointments_by_doctor(conn, &ids).await?;
     let mut list = Vec::new();
     for doc in docs {
         let (completed_count, video_count, chat_count) = appt_counts_by_doctor
@@ -706,11 +721,114 @@ pub async fn list_admin_doctors(
             "chat_count": chat_count,
         }));
     }
+    Ok(list)
+}
+
+/// Which part of a directory is asked for: at most 1,000 people at a time.
+pub(super) fn directory_part(
+    search: &str,
+    (limit, offset): (Option<i64>, Option<i64>),
+    (names_from, names_to): (Option<char>, Option<char>),
+    order: Option<DirectoryOrder>,
+) -> Result<directory_search::Part, AppError> {
+    let (limit, offset) = (limit.unwrap_or(20), offset.unwrap_or(0));
+    // The search at the top of the website and the page's own, 150 letters each.
+    // One PDF holds 5,000 people; one more shows that there are too many.
+    if !(1..=5001).contains(&limit) || offset < 0 || search.chars().count() > 320 {
+        return Err(no_such_part());
+    }
+    Ok(directory_search::Part {
+        names: letters_asked(names_from, names_to)?,
+        by_name: order == Some(DirectoryOrder::Name),
+        limit,
+        offset,
+    })
+}
+
+/// The first and the last letter of the names, when not everybody is asked for.
+pub(super) fn letters_asked(
+    from: Option<char>,
+    to: Option<char>,
+) -> Result<Option<(String, String)>, AppError> {
+    match (from, to) {
+        (None, None) => Ok(None),
+        (Some(from @ 'A'..='Z'), Some(to @ 'A'..='Z')) if from <= to => {
+            Ok(Some((from.into(), to.into())))
+        }
+        _ => Err(no_such_part()),
+    }
+}
+
+/// Another order than the directory's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DirectoryOrder {
+    Name,
+}
+
+/// Less than a page: what a PDF needs. How many people are listed under each
+/// letter, or the people without the totals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DirectoryOnly {
+    Letters,
+    People,
+}
+
+pub(super) fn letters(counts: Vec<(String, i64)>) -> serde_json::Value {
+    let counts: std::collections::BTreeMap<String, i64> = counts.into_iter().collect();
+    serde_json::json!({ "letters": counts })
+}
+
+pub(super) fn no_such_part() -> AppError {
+    AppError::Validation("This part of the directory does not exist.".into())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DoctorDirectoryQuery {
+    #[serde(default)]
+    pub q: String,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+    pub names_from: Option<char>,
+    pub names_to: Option<char>,
+    pub order: Option<DirectoryOrder>,
+    pub only: Option<DirectoryOnly>,
+}
+
+/// GET /api/v1/admin/doctor-directory
+///
+/// One page of the doctors directory, searched by the server, or what its PDF needs.
+pub async fn get_doctor_directory(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Query(q): Query<DoctorDirectoryQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::ManageDoctorCredentialing)?;
+    let part = directory_part(
+        &q.q,
+        (q.limit, q.offset),
+        (q.names_from, q.names_to),
+        q.order,
+    )?;
+    let mut tx = state.begin_authed(&ctx).await?;
+    let data = if q.only == Some(DirectoryOnly::Letters) {
+        letters(doctor_repo::directory_letters(&mut *tx, &q.q).await?)
+    } else {
+        let docs = doctor_repo::directory_page(&mut *tx, &q.q, &part).await?;
+        let mut data = serde_json::json!({ "doctors": admin_doctor_rows(&mut tx, docs).await? });
+        if q.only.is_none() {
+            let (all, matching) = doctor_repo::directory_totals(&mut *tx, &q.q).await?;
+            data["totals"] = serde_json::json!({ "doctors": all, "matching": matching });
+        }
+        data
+    };
     tx.commit().await?;
 
     Ok(Json(ApiResponse {
         success: true,
-        data: list,
+        data,
     }))
 }
 
@@ -1330,6 +1448,9 @@ pub async fn create_or_toggle_slot(
 }
 
 /// GET /api/v1/admin/patients
+///
+/// Every patient at once, for an Admin website from before
+/// [`get_patient_directory`]. Can go one release later.
 pub async fn list_admin_patients(
     State(state): State<AppState>,
     ctx: AuthContext,
@@ -1337,12 +1458,84 @@ pub async fn list_admin_patients(
     abac::authorize(&ctx, Action::ViewPatientDirectory)?;
     let mut tx = state.begin_authed(&ctx).await?;
 
-    let list = patient_repo::list_for_admin(&mut *tx).await?;
+    let everyone = patient_repo::PatientDirectoryFilter::default();
+    let part = directory_search::Part {
+        limit: i64::MAX,
+        ..Default::default()
+    };
+    let list = patient_repo::directory_page(&mut *tx, &everyone, &part).await?;
     tx.commit().await?;
 
     Ok(Json(ApiResponse {
         success: true,
         data: list,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PatientDirectoryQuery {
+    #[serde(default)]
+    pub q: String,
+    pub gender: Option<Gender>,
+    pub age_from: Option<i32>,
+    pub age_to: Option<i32>,
+    pub activity: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+    pub names_from: Option<char>,
+    pub names_to: Option<char>,
+    pub order: Option<DirectoryOrder>,
+    pub only: Option<DirectoryOnly>,
+}
+
+/// GET /api/v1/admin/patient-directory
+///
+/// One page of the patient directory: the server searches, filters and sorts,
+/// so the browser never holds the whole list. For the PDF it can also send
+/// the letters or the people alone, up to 5,000 for one file.
+pub async fn get_patient_directory(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Query(q): Query<PatientDirectoryQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::ViewPatientDirectory)?;
+    let part = directory_part(
+        &q.q,
+        (q.limit, q.offset),
+        (q.names_from, q.names_to),
+        q.order,
+    )?;
+    if !matches!(
+        q.activity.as_deref(),
+        None | Some("active" | "inactive" | "none")
+    ) {
+        return Err(no_such_part());
+    }
+    let filter = patient_repo::PatientDirectoryFilter {
+        search: q.q,
+        gender: q.gender,
+        age_from: q.age_from,
+        age_to: q.age_to,
+        activity: q.activity,
+    };
+    let mut tx = state.begin_authed(&ctx).await?;
+    let data = if q.only == Some(DirectoryOnly::Letters) {
+        letters(patient_repo::directory_letters(&mut *tx, &filter).await?)
+    } else {
+        let patients = patient_repo::directory_page(&mut *tx, &filter, &part).await?;
+        let mut data = serde_json::json!({ "patients": patients });
+        if q.only.is_none() {
+            let totals = patient_repo::directory_totals(&mut *tx, &filter).await?;
+            data["totals"] = serde_json::json!(totals);
+        }
+        data
+    };
+    tx.commit().await?;
+
+    Ok(Json(ApiResponse {
+        success: true,
+        data,
     }))
 }
 

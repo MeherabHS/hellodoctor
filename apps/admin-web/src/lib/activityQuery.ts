@@ -13,6 +13,8 @@ export interface ActivityItem {
   resource_type: string;
   resource_id: string | null;
   result: string;
+  /** A directory saved as a PDF: how many people, and the first and last letter of their names. */
+  file?: { rows: number; names?: [string, string] } | null;
 }
 export interface ActivityPage { items: ActivityItem[]; next_before: string | null }
 export interface ActivityFilter { area: ActivityArea; search: string; mine: boolean; before: string | null; limit?: number }

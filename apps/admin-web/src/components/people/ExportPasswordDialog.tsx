@@ -1,7 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 'use client';
-import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react';
 import {Download,KeyRound,Trash2} from 'lucide-react';
 import {tr} from '@/lib/i18n';
 import {tabInside} from '@/lib/tabInside';
@@ -10,12 +10,18 @@ import {parseApiError} from '@/lib/i18n/apiErrors';
 /** One file with people's details, as it was asked for when its button was pressed. */
 export interface ExportRequest {
   title: string;
-  /** "Patients Directory, 134 people", or the person's name. */
+  /** "Patients Directory", or the person's name. */
   what: string;
   filters?: string;
   /** The confirm button's text, normally and while the file is being made. */
   action: string;
   busyAction: string;
+  /** What can be chosen about the file, above the password. */
+  choices?: ReactNode;
+  /** False while nothing can be made with these choices. */
+  ready?: boolean;
+  /** Reads what goes into the file before the password is sent; answers why there can be none. */
+  prepare?: () => Promise<string | null>;
   /** Sends the password to the server, which checks it and writes the audit row. */
   authorize: (password: string) => Promise<void>;
   /** Loads and saves the file. Only called after `authorize` succeeded. */
@@ -45,17 +51,20 @@ export function ExportPasswordDialog({request,onClose}:{request:ExportRequest;on
   async function submit(e:FormEvent){
     e.preventDefault();
     // The ref also stops a second press that arrives before the screen updates.
-    if(!password||password.length>128||sending.current)return;
+    if(!password||password.length>128||request.ready===false||sending.current)return;
     sending.current=true;setBusy(true);setError('');
-    let recorded=false;
+    let prepared=!request.prepare;let recorded=false;
     try{
+      const problem=await request.prepare?.();
+      if(problem){setError(problem);return;}
+      prepared=true;
       await request.authorize(password);
       recorded=true;setPassword('');
       await request.save();
       onClose();
     }catch(err){
       const {status,code}=parseApiError(err);
-      setError(recorded?tr('directoryPdf.notMade'):status===403?tr('stepUp.wrong'):status===429?tr('stepUp.locked')
+      setError(recorded||!prepared?tr('directoryPdf.notMade'):status===403?tr('stepUp.wrong'):status===429?tr('stepUp.locked')
         :code==='RESOURCE_NOT_FOUND'?tr('directoryPdf.gone'):request.erase?.failed??tr('directoryPdf.notRecorded'));
       setPassword('');input.current?.focus();
     }finally{sending.current=false;setBusy(false);}
@@ -74,6 +83,7 @@ export function ExportPasswordDialog({request,onClose}:{request:ExportRequest;on
         </div>
         <div style={{padding:'18px 22px'}}>
           {request.filters&&<div style={{fontSize:13.5,marginBottom:14,overflowWrap:'anywhere'}}><strong>{tr('directoryPdf.chosen')}:</strong> {request.filters}</div>}
+          {request.choices&&<fieldset disabled={busy} style={{border:0,margin:0,padding:0,minWidth:0}}>{request.choices}</fieldset>}
           <label className="afya-search" style={{width:'100%'}}>
             <KeyRound size={16} color="var(--afya-faint)" aria-hidden/>
             <input ref={input} type="password" aria-label={tr('stepUp.password')} placeholder={tr('stepUp.password')} autoComplete="current-password" maxLength={128} value={password} onChange={e=>{setPassword(e.target.value);setError('');}}/>
@@ -83,7 +93,7 @@ export function ExportPasswordDialog({request,onClose}:{request:ExportRequest;on
         </div>
         <div className="afya-modal-foot">
           <button type="button" className="afya-btn-secondary" disabled={busy} onClick={onClose}>{tr('stepUp.cancel')}</button>
-          <button type="submit" className="afya-btn-primary" disabled={!password||busy}><Icon size={16} aria-hidden/>{busy?request.busyAction:request.action}</button>
+          <button type="submit" className="afya-btn-primary" disabled={!password||busy||request.ready===false}><Icon size={16} aria-hidden/>{busy?request.busyAction:request.action}</button>
         </div>
       </form>
     </section>

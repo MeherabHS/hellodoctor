@@ -574,6 +574,25 @@ Admins use the same protected flow as patients and doctors (`POST /api/v1/auth/p
 ### Activity log (2026-11-14)
 `GET /api/v1/admin/activity?limit=&before=&area=&search=&actor_id=&mine=` (Admin, `ViewLogs`). Newest first from `audit_events`; `limit` 1–100 (default 50); `before` is the cursor (`next_before` in the response). `area` = `content`, `people`, `operations`, `campaigns`, `finance`, `security` or `team`. `search` matches the action name (letters, digits, spaces, `_`). `mine=true` limits to the caller. Each item: `id, at, actor_role, actor_email` (Admins only; patients and doctors by role), `is_you, action, resource_type, resource_id, result`. Before/after data, reasons, IP hashes and request ids are never returned. Admin sign-ins are recorded as `ADMIN_SIGNED_IN`. Admin Web shows it as **Admin Team → Activity Log**, refreshed every 10 s.
 
+### The Admin's directories, page by page
+
+The server searches, filters, sorts and counts; the browser gets one page. All three take `q` (up to 320 characters; every word has to be somewhere in the person's texts, in any order, without regard to case, accents and signs), `limit` (1–5001, default 20) and `offset`. Anything unknown or out of range answers 422. `totals` counts everybody, only `matching` follows the search and the filters.
+
+| Endpoint | Searches | Filters | Order | Answer |
+|---|---|---|---|---|
+| `GET /api/v1/admin/patient-directory` | Name, patient ID | `gender`, `age_from`, `age_to`, `activity` (`active`: a visit in the last 30 days, `inactive`, `none`) | Newest visit first, then name | `{totals: {patients, active, video, chat, genders, matching}, patients: [...]}` |
+| `GET /api/v1/admin/doctor-directory` | Name, registration number, specialty, hospital | – | Name | `{totals: {doctors, matching}, doctors: [...]}` |
+| `GET /api/v1/admin/peer-directory/page` | Name, county, organisation, email, phone | `status` | Newest session first, then name | `{totals: {peers, approved, sessions_completed, patients_supported, matching}, peers: [...]}` |
+
+The rows are those of `GET /admin/patients`, `/admin/doctors` and `/admin/peer-directory`, which answer with everybody at once. The first and the last of these are only there for an Admin Web from before the pages.
+
+A directory's PDF holds up to 5,000 people and is read in two requests, with the same search and filters:
+
+1. `only=letters` answers `{letters: {"A": 13, "B": 5}}`: how many people are listed under each letter. Titles ("Dr", "Prof"), case and accents do not count; a name that starts with no letter from A to Z is counted with Z.
+2. `only=people&limit=5001` answers the rows without `totals`. `names_from` and `names_to` (one capital letter each, both included) choose a part, `order=name` sorts from A to Z. A 5,001st row shows that one file is too small.
+
+Before the file is made, `POST /api/v1/admin/audit/exports` takes `{directory, rows, names_from?, names_to?, current_password}`: it checks the Admin's password and writes the audit row. `GET /api/v1/admin/activity` shows it with the Admin's email, the time and `file: {rows, names?}`.
+
 ### `GET /api/v1/admin/doctors/{id}/dossier`
 - **Purpose:** Comprehensive physician dossier including verified phone, residential address and date of birth.
 - **Auth:** `PLATFORM_ADMIN` or `COMPLIANCE`.
