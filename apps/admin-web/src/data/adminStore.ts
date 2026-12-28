@@ -4,6 +4,8 @@
 // and the admin portal UI (page.tsx). This file intentionally holds no mock/seed
 // data — every admin-web record comes from the real backend at runtime.
 
+import type {OpenBooking} from '../lib/api';
+
 export interface DoctorHistoryItem {
   key: string;
   name: string;
@@ -57,6 +59,8 @@ export interface PatientRecordItem {
   /** Known once the record is loaded; null for a family member, who has no account. */
   accountActive?: boolean | null;
   openBookings?: number;
+  /** Consultations of the account and its family that are still ahead; known once the record is loaded. */
+  bookings?: OpenBooking[];
   visits?: {
     appointmentId: string;
     appointmentNumber: string;

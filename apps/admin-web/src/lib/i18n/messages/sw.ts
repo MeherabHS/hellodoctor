@@ -1497,6 +1497,9 @@ export const sw: Messages = {
     bookedOneStays: 'Inabaki kama ilivyo na daktari haarifiwi. Ighairi kando ikihitajika.',
     bookedMany: 'Bado kuna miadi {count} ya mashauriano.',
     bookedManyStay: 'Inabaki kama ilivyo na madaktari hawaarifiwi. Ighairi kando ikihitajika.',
+    bookedTitle: 'Miadi ya mashauriano',
+    bookedCancel: 'Miadi inabaki hadi uighairi. Daktari anaarifiwa mara tu unapoighairi.',
+    cancelTold: 'Daktari anaarifiwa kwenye programu, na wengine wanaweza kuweka miadi kwa muda huo tena. Mgonjwa anapata barua pepe.',
     failed: 'Akaunti haikubadilishwa. Jaribu tena.',
   },
   away: {

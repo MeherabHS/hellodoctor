@@ -184,8 +184,21 @@ async fn a_switched_off_patients_time_goes_to_someone_else(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+    // Their record lists what is still booked, until it is cancelled.
+    let record = format!("/api/v1/admin/patients/{PATIENT_PROFILE_ID}/dossier");
+    let open = json_body(get(&app, &record, Some(&admin)).await).await;
+    let open = &open["data"];
+    assert_eq!(open["account_active"], false);
+    assert_eq!(open["open_bookings_count"], 1);
+    let listed = &open["open_bookings"][0];
+    assert_eq!(listed["appointment_id"], booking.to_string());
+    assert_eq!(listed["patient_id"], PATIENT_PROFILE_ID);
+    assert!(listed["doctor_name"].as_str().unwrap().starts_with("Dr."));
+    assert!(listed["start_time"].is_string());
     let (status, answer) = cancel(&app, &admin, booking, body).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
+    let after = json_body(get(&app, &record, Some(&admin)).await).await;
+    assert_eq!(after["data"]["open_bookings"], json!([]));
     let doctor_reads = ("DOCTOR".to_string(), "Ushauri umeghairiwa".to_string());
     assert_eq!(told(&pool, booking).await[0], doctor_reads);
     let someone = fresh_patient_token(&pool).await;

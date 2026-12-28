@@ -6,15 +6,12 @@ import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {ArrowLeft,BadgeCheck,Ban,Building2,Clock,Eye,FileText,MapPin,RotateCcw,Stethoscope,UserCheck,Users,XCircle} from 'lucide-react';
 import {getAdminDoctors,getDoctorDossier,getVerificationSubmissions,type AdminDoctor,type OpenBooking,type PendingDoctorVerification,type VerificationSubmission} from '../../lib/api';
 import {buildSearchIndex,searchIndex} from '../../lib/searchIndex';
-import {cancelBooking} from '../../lib/peopleApi';
 import {signedAddress} from '../../lib/session-key';
 import {Card,Chip,EmptyState,LoadFailed,PageHead,Pagination,SearchField,StatTile,Tabs,eatDate,type ChipTone} from '../ui/afya';
-import {ReasonDialog} from '../ui/ReasonDialog';
 import {initialsOf} from './PatientsDirectory';
 import {birthDateText,useBirthDate} from './birthDate';
-import {BookedPatients,StandingForm} from './DoctorStanding';
+import {BookedPatients,CancelBooking,StandingForm} from './DoctorStanding';
 import {NameChanges} from './NameChanges';
-import {eatDateTime} from './PeerDirectory';
 
 /**
  * People & Care → Doctor Verification (People & Care board, panels 3–5):
@@ -161,10 +158,7 @@ function ClinicianDetail({row,onBack,onOpenPatient,onChanged}:{row:Row;onBack:()
       :row.status==='REVOKED'?<button type="button" className="afya-btn-primary" onClick={()=>setDeciding(true)}><RotateCcw size={16} aria-hidden/>{tr('withdrawal.reinstate')}</button>:undefined}/>
     {deciding&&(row.status==='VERIFIED'||row.status==='REVOKED')&&<StandingForm doctor={row} status={row.status} bookings={bookings} onOpenPatient={onOpenPatient} onCancel={()=>setDeciding(false)} onChanged={onChanged}/>}
     {row.status==='REVOKED'&&(bookings===null||!!bookings?.length)&&<Card title={tr('withdrawal.contactTitle')}><BookedPatients bookings={bookings} onOpenPatient={onOpenPatient} onCancel={setCancelling}/></Card>}
-    {cancelling&&<ReasonDialog onClose={()=>setCancelling(null)} request={{
-      title:tr('withdrawal.cancelTitle'),what:`${cancelling.patient_name} · ${eatDateTime(cancelling.start_time)} · ${cancelling.appointment_number}`,
-      effects:[tr('withdrawal.cancelTold'),tr('withdrawal.cancelReason')],label:tr('access.reason'),action:tr('withdrawal.cancel'),back:tr('withdrawal.goBack'),min:8,failed:tr('withdrawal.cancelFailed'),
-      run:async reason=>{await cancelBooking(cancelling.appointment_id,reason);setBookings(list=>list&&list.filter(b=>b.appointment_id!==cancelling.appointment_id));}}}/>}
+    {cancelling&&<CancelBooking booking={cancelling} who={cancelling.patient_name} told={tr('withdrawal.cancelTold')} onClose={()=>setCancelling(null)} onCancelled={id=>setBookings(list=>list&&list.filter(b=>b.appointment_id!==id))}/>}
     <section className="admin-card">
       <Tabs label={tr('ui.clinician')} value={tab} onChange={setTab} items={[{id:'overview',label:tr('ui.overview')},{id:'history',label:tr('ui.consultationHistory'),count:history?.length}]}/>
       {tab==='overview'&&<><div className="afya-stat-grid" style={{marginBottom:16}}>

@@ -1429,7 +1429,7 @@ pub async fn get_patient_dossier(
     tx.commit().await?;
     let open_bookings = match patient.user_id {
         Some(user) => super::account_access_handlers::open_bookings(&state, &ctx, user).await?,
-        None => 0,
+        None => Vec::new(),
     };
 
     Ok(Json(ApiResponse {
@@ -1439,7 +1439,8 @@ pub async fn get_patient_dossier(
             "encounters": encounters,
             "vault_records": vault_records,
             "account_active": account_active,
-            "open_bookings_count": open_bookings,
+            "open_bookings_count": open_bookings.len(),
+            "open_bookings": open_bookings,
         }),
     }))
 }

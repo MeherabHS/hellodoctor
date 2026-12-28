@@ -546,7 +546,7 @@ Migration `20261228000001_additive_admin_levels`. The level is on the account an
 | `GET /api/v1/admin/me` | Now also `level` |
 | `POST /api/v1/admin/accounts/{user_id}/deactivate` `{reason, current_password}` | Switch an Admin's or a Patient's account off: signed out everywhere at once, no sign-in, no push messages. Nothing is deleted. Answers `open_bookings_count`. 409 for your own account, for a Doctor (withdraw) or Peer Navigator (suspend), or if already off. Audited as `ACCOUNT_DEACTIVATED` |
 | `POST /api/v1/admin/accounts/{user_id}/reactivate` `{reason, current_password}` | Switch it on again; they sign in anew. Audited as `ACCOUNT_REACTIVATED` |
-| `GET /api/v1/admin/patients/{id}/dossier` | Now also `account_active` (null for a family member and for a deleted account, which have nothing to switch) and `open_bookings_count` |
+| `GET /api/v1/admin/patients/{id}/dossier` | Now also `account_active` (null for a family member and for a deleted account, which have nothing to switch), `open_bookings_count` and `open_bookings` (of the account and its family, soonest first, with the Doctor's name; each can be cancelled while the account is off) |
 
 Admin Web asks for `GET /admin/me` first. A Content Admin gets their own portal (`components/shell/ContentAdminPortal.tsx`): the number cards and the content pages, with their email and the time across the page, nothing shown while they are in another window, and no printing. No website can prevent a screenshot, and none of this keeps data closed; the server does.
 

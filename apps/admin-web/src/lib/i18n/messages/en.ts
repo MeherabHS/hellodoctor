@@ -1498,6 +1498,9 @@ export const en = {
     bookedOneStays: 'It stays booked and the doctor is not told. Cancel it separately if needed.',
     bookedMany: '{count} consultations are still booked.',
     bookedManyStay: 'They stay booked and the doctors are not told. Cancel them separately if needed.',
+    bookedTitle: 'Booked consultations',
+    bookedCancel: 'The bookings stay until you cancel them. The doctor is told as soon as you cancel.',
+    cancelTold: 'The doctor is told in the app, and others can book the time again. The patient gets an email.',
     failed: 'The account was not changed. Try again.',
   },
   away: {

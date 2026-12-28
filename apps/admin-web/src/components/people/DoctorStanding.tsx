@@ -7,6 +7,8 @@ import {Ban,RotateCcw,XCircle} from 'lucide-react';
 import {changeDoctorStanding,type AdminDoctor,type OpenBooking} from '../../lib/api';
 import {blogErrorMessage} from '../../lib/blogErrors';
 import {Card,Chip} from '../ui/afya';
+import {cancelBooking} from '../../lib/peopleApi';
+import {ReasonDialog} from '../ui/ReasonDialog';
 import {eatDateTime} from './PeerDirectory';
 
 export type Standing='VERIFIED'|'REVOKED';
@@ -49,13 +51,26 @@ export function BookedPatients({bookings,onOpenPatient,onCancel}:{bookings:OpenB
   if(!bookings.length)return <p className="afya-stat-note" style={{margin:0}}>{tr('withdrawal.bookingsNone')}</p>;
   return <>
     <p style={{margin:'0 0 10px',fontSize:13.5}}><strong>{bookings.length===1?tr('withdrawal.bookingsOne'):tr('withdrawal.bookingsMany',{count:bookings.length})}</strong> {tr(onCancel?'withdrawal.bookingsCancel':'withdrawal.bookingsStay')}</p>
-    <ul className="afya-timeline-list">{bookings.map(b=><li key={b.appointment_id}>
-      <span className="afya-timeline-time">{eatDateTime(b.start_time)}</span>
-      <span>{onOpenPatient?<button type="button" className="afya-link-btn" onClick={()=>onOpenPatient(b.patient_id)}>{b.patient_name}</button>:b.patient_name}<span className="afya-stat-note" style={{display:'block'}}>{b.appointment_number}</span></span>
-      <span style={{display:'flex',alignItems:'center',justifyContent:'flex-end',gap:12,flexWrap:'wrap'}}>
-        <Chip tone="neutral">{tr(b.modality==='VIDEO'?'withdrawal.video':'withdrawal.chat')}</Chip>
-        {onCancel&&<button type="button" className="afya-btn-danger" style={{whiteSpace:'nowrap'}} aria-label={`${tr('withdrawal.cancel')}: ${b.patient_name}, ${b.appointment_number}`} onClick={()=>onCancel(b)}><XCircle size={15} aria-hidden/>{tr('withdrawal.cancel')}</button>}
-      </span>
-    </li>)}</ul>
+    <BookingRows bookings={bookings} who={b=>b.patient_name} onOpen={onOpenPatient&&(b=>onOpenPatient(b.patient_id))} onCancel={onCancel}/>
   </>;
+}
+
+/** One line per booking: when, with whom, how, and the button that cancels it. */
+export function BookingRows({bookings,who,onOpen,onCancel}:{bookings:OpenBooking[];who:(booking:OpenBooking)=>string;onOpen?:(booking:OpenBooking)=>void;onCancel?:(booking:OpenBooking)=>void}){
+  return <ul className="afya-timeline-list">{bookings.map(b=><li key={b.appointment_id}>
+    <span className="afya-timeline-time">{eatDateTime(b.start_time)}</span>
+    <span>{onOpen?<button type="button" className="afya-link-btn" onClick={()=>onOpen(b)}>{who(b)}</button>:who(b)}<span className="afya-stat-note" style={{display:'block'}}>{b.appointment_number}</span></span>
+    <span style={{display:'flex',alignItems:'center',justifyContent:'flex-end',gap:12,flexWrap:'wrap'}}>
+      <Chip tone="neutral">{tr(b.modality==='VIDEO'?'withdrawal.video':'withdrawal.chat')}</Chip>
+      {onCancel&&<button type="button" className="afya-btn-danger" style={{whiteSpace:'nowrap'}} aria-label={`${tr('withdrawal.cancel')}: ${who(b)}, ${b.appointment_number}`} onClick={()=>onCancel(b)}><XCircle size={15} aria-hidden/>{tr('withdrawal.cancel')}</button>}
+    </span>
+  </li>)}</ul>;
+}
+
+/** Cancels one booking that cannot take place. `who` is as in the list, `told` says who hears about it. */
+export function CancelBooking({booking,who,told,onClose,onCancelled}:{booking:OpenBooking;who:string;told:string;onClose:()=>void;onCancelled:(id:string)=>void}){
+  return <ReasonDialog onClose={onClose} request={{
+    title:tr('withdrawal.cancelTitle'),what:`${who} · ${eatDateTime(booking.start_time)} · ${booking.appointment_number}`,
+    effects:[told,tr('withdrawal.cancelReason')],label:tr('access.reason'),action:tr('withdrawal.cancel'),back:tr('withdrawal.goBack'),min:8,failed:tr('withdrawal.cancelFailed'),
+    run:async reason=>{await cancelBooking(booking.appointment_id,reason);onCancelled(booking.appointment_id);}}}/>;
 }

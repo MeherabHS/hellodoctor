@@ -10,7 +10,7 @@ use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
 use crate::domain::ids::UserId;
 use crate::error::AppError;
-use crate::repository::{session_repo, AppState, DbRole};
+use crate::repository::{doctor_repo, session_repo, AppState, DbRole};
 use crate::services::{admin_step_up, data_rights_service, AuditLogEntry, AuditService};
 use axum::{
     extract::{Path, State},
@@ -151,7 +151,7 @@ async fn set_access(
         "data": {
             "id": id, "role": role, "is_active": active,
             // The Doctors who would wait for this Patient or their family.
-            "open_bookings_count": open_bookings,
+            "open_bookings_count": open_bookings.len(),
         },
     })))
 }
@@ -161,23 +161,10 @@ pub(crate) async fn open_bookings(
     state: &AppState,
     ctx: &AuthContext,
     id: UserId,
-) -> Result<i64, AppError> {
-    let lapsed = crate::domain::join_window::lapsed_sql("$2");
+) -> Result<Vec<doctor_repo::OpenBooking>, AppError> {
+    let window = state.config.agora_token_window_after_mins;
     let mut tx = state.begin_authed(ctx).await?;
-    let count = sqlx::query_scalar(&format!(
-        "SELECT count(*) FROM appointments a \
-           JOIN doctor_schedule_slots s ON s.id = a.slot_id \
-           JOIN patient_profiles p ON p.id = a.patient_id \
-           LEFT JOIN patient_profiles g ON g.id = p.guardian_patient_id \
-           LEFT JOIN chat_conversations c ON c.appointment_id = a.id \
-          WHERE COALESCE(p.user_id, g.user_id) = $1 \
-            AND a.status::text IN ('CONFIRMED','WAITING','IN_CONSULTATION') \
-            AND NOT {lapsed}"
-    ))
-    .bind(id)
-    .bind(state.config.agora_token_window_after_mins)
-    .fetch_one(&mut *tx)
-    .await?;
+    let list = doctor_repo::list_open_bookings_of_account(&mut *tx, id, window).await?;
     tx.commit().await?;
-    Ok(count)
+    Ok(list)
 }

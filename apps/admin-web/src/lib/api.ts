@@ -89,6 +89,8 @@ export interface OpenBooking {
   appointment_number: string;
   patient_id: string;
   patient_name: string;
+  /** An older server leaves it out. */
+  doctor_name?: string;
   modality: string;
   status: string;
   start_time: string;
@@ -216,6 +218,8 @@ export interface PatientDossier {
   /** Null for a family member, who has no account of their own. */
   account_active: boolean | null;
   open_bookings_count: number;
+  /** Those of the account and its family, soonest first. An older server leaves it out. */
+  open_bookings?: OpenBooking[];
 }
 
 export interface PendingDoctorVerification {

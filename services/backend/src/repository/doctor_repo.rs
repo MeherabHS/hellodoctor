@@ -307,6 +307,7 @@ pub struct OpenBooking {
     pub appointment_number: String,
     pub patient_id: Uuid,
     pub patient_name: String,
+    pub doctor_name: String,
     pub modality: String,
     pub status: String,
     pub start_time: chrono::DateTime<chrono::Utc>,
@@ -315,23 +316,47 @@ pub struct OpenBooking {
 
 /// The patients still waiting for this doctor, soonest first. A withdrawal
 /// leaves their bookings as they are (product owner, 2026-12-27), so an Admin
-/// needs to see who to contact. A booking whose time passed is not one of them
-/// (`join_window::lapsed_sql`); `after_mins` is that window.
+/// needs to see who to contact.
 pub async fn list_open_bookings<'e, E: PgExecutor<'e>>(
     executor: E,
     id: DoctorProfileId,
     after_mins: i64,
 ) -> Result<Vec<OpenBooking>, sqlx::Error> {
+    open_bookings(executor, "a.doctor_id", id.into_inner(), after_mins).await
+}
+
+/// The bookings of an account and its family, soonest first: the Doctors who
+/// would wait for someone whose account is switched off.
+pub async fn list_open_bookings_of_account<'e, E: PgExecutor<'e>>(
+    executor: E,
+    id: UserId,
+    after_mins: i64,
+) -> Result<Vec<OpenBooking>, sqlx::Error> {
+    let owner = "COALESCE(p.user_id, g.user_id)";
+    open_bookings(executor, owner, id.into_inner(), after_mins).await
+}
+
+/// `whose` is the column that must equal `id`. A booking whose time passed is
+/// not open (`join_window::lapsed_sql`); `after_mins` is that window.
+async fn open_bookings<'e, E: PgExecutor<'e>>(
+    executor: E,
+    whose: &'static str,
+    id: Uuid,
+    after_mins: i64,
+) -> Result<Vec<OpenBooking>, sqlx::Error> {
     let lapsed = crate::domain::join_window::lapsed_sql("$2");
     sqlx::query_as::<_, OpenBooking>(&format!(
         "SELECT a.id AS appointment_id, a.appointment_number, a.patient_id, \
-                p.full_name AS patient_name, a.modality::text AS modality, \
-                a.status::text AS status, s.start_time, s.end_time \
+                p.full_name AS patient_name, d.full_name AS doctor_name, \
+                a.modality::text AS modality, a.status::text AS status, \
+                s.start_time, s.end_time \
            FROM appointments a \
            JOIN doctor_schedule_slots s ON s.id = a.slot_id \
+           JOIN doctor_profiles d ON d.id = a.doctor_id \
            JOIN patient_profiles p ON p.id = a.patient_id \
+           LEFT JOIN patient_profiles g ON g.id = p.guardian_patient_id \
            LEFT JOIN chat_conversations c ON c.appointment_id = a.id \
-          WHERE a.doctor_id = $1 \
+          WHERE {whose} = $1 \
             AND a.status::text IN ('CONFIRMED','WAITING','IN_CONSULTATION') \
             AND NOT {lapsed} \
           ORDER BY s.start_time, a.id"

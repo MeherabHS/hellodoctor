@@ -5,11 +5,15 @@ import {act,create,type ReactTestInstance,type ReactTestRenderer} from 'react-te
 import {DoctorVerification} from '../src/components/people/DoctorVerification';
 import {NameChanges} from '../src/components/people/NameChanges';
 import {PeerDirectory} from '../src/components/people/PeerDirectory';
+import {PatientRecord} from '../src/components/people/PatientRecord';
 import {PeerNavigators} from '../src/components/people/PeerNavigators';
+import type {PatientRecordItem} from '../src/data/adminStore';
+import {backendPatientToStoreItem,keepOpenedRecord} from '../src/lib/adminProjection';
 import {clearSoftReads} from '../src/lib/api';
 import {setCurrentLocale} from '../src/lib/i18n/core';
+import {executePeerDataRights} from '../src/lib/peopleApi';
 
-// New names to check, a withdrawn doctor's bookings, and deleting a Peer
+// New names to check, bookings that cannot take place, and deleting a Peer
 // Navigator's account (product owner, 2026-12-28).
 type Node=string|ReactTestInstance;
 const words=(n:Node):string=>typeof n==='string'?n:n.children.map(words).join('');
@@ -59,7 +63,7 @@ test('a doctor\'s new name is shown beside the old one and accepted',async t=>{
   assert.ok(text.includes('New names to check (1)'),'the Peer Navigator\'s name is on the other page');
   assert.ok(text.includes('Dr. Achieng One Mwangi')&&!text.includes('Grace Wanjiku Njeri'));
   assert.ok(text.includes('KMPDC-1'),'the number to look up in the register');
-  assert.ok(text.includes('28 Dec 2026'),'the day in Kenya');
+  assert.ok(text.includes('Dec 28, 2026'),'the day in Kenya');
   assert.ok(text.includes('Patients see the old name until you accept.'));
   await click(button(v,'Accept'));
   assert.deepEqual(s.sent,[{path:'/admin/name-changes/n1/decide',body:{decision:'APPROVE',note:''}}]);
@@ -151,7 +155,7 @@ test('the withdrawal form of a verified doctor cancels nothing by itself',async 
 
 test('a Peer Navigator\'s record offers the deletion; the record closes only when it was taken on',async t=>{
   const s=serve(t);const erased:string[]=[];let taken=false;
-  const v=await render(t,<PeerDirectory onErase={async(id,name)=>{erased.push(`${id} ${name}`);return taken;}}/>);
+  const v=await render(t,<PeerDirectory onErase={async(id,name)=>{erased.push(`${id} ${name}`);if(taken)await executePeerDataRights(id,'Asked to be deleted.');return taken;}}/>);
   const open=()=>click(v.root.findAllByProps({className:'admin-clickable-row'})[0]);
   await open();await click(button(v,'Erase / anonymize'));
   assert.deepEqual(erased,['p1 Grace Wanjiku']);
@@ -159,7 +163,46 @@ test('a Peer Navigator\'s record offers the deletion; the record closes only whe
   const loads=s.asked.filter(p=>p==='/admin/peer-directory').length;
   taken=true;await click(button(v,'Erase / anonymize'));
   assert.ok(!page(v).includes('Back to Peer Directory'));
+  assert.deepEqual(s.sent,[{path:'/admin/peers/p1/data-rights/erase',body:{reason:'Asked to be deleted.'}}]);
   assert.ok(s.asked.filter(p=>p==='/admin/peer-directory').length>loads,'the list is read again');
+});
+
+const patientRecord=(more:Partial<PatientRecordItem>={}):PatientRecordItem=>({key:'q8',backendId:'q8',userId:'u8',name:'Amina Otieno',id:'PAT-8',chatActive:false,avatar:'',bgColor:'',meta:'',cohort:'',labs:'',category:'',encounters:[],accountActive:false,openBookings:2,
+  bookings:[{...booking(8),doctor_name:'Dr. Baraka Two'},{...booking(9),patient_name:'Juma Otieno',doctor_name:'Dr. Chausiku Three'}],...more});
+const nothing=()=>{};
+
+test('a switched-off patient\'s bookings are listed with their doctors and cancelled one by one',async t=>{
+  const s=serve(t);let again=0;
+  const v=await render(t,<PatientRecord patient={patientRecord()} onBack={nothing} onExport={nothing} onErase={nothing} onRetry={()=>{again++;}} busy={false} loadPeerSessions={async()=>[]}/>);
+  const text=page(v);
+  assert.ok(text.includes('Booked consultations')&&text.includes('2 consultations are still booked.')&&text.includes('The doctor is told as soon as you cancel.'));
+  assert.ok(text.includes('Dr. Baraka Two')&&!text.includes('Dr. Baraka Two ·'),'their own booking names the doctor');
+  assert.ok(text.includes('Dr. Chausiku Three · Juma Otieno'),'a family member\'s booking names them, too');
+  await click(button(v,'Cancel booking'));
+  const asked=words(dialog(v));
+  assert.ok(asked.includes('Dr. Baraka Two')&&asked.includes('10:30')&&asked.includes('APT-8')&&asked.includes('The patient gets an email.'));
+  await write(v,'Misused the service.');await send(v);
+  assert.deepEqual(s.sent,[{path:'/admin/appointments/a8/cancel',body:{reason:'Misused the service.'}}]);
+  assert.equal(dialog(v),undefined);assert.equal(again,1,'the record is read again');
+  assert.ok(!page(v).includes('Dr. Baraka Two')&&page(v).includes('1 consultation is still booked.'));
+});
+
+test('bookings are only listed while the account is off, and only when there are some',async t=>{
+  serve(t);
+  const off:Partial<PatientRecordItem>[]=[{accountActive:true},{accountActive:null},{accountActive:undefined},{bookings:[]},{bookings:undefined}];
+  for(const more of off){
+    const v=await render(t,<PatientRecord patient={patientRecord(more)} onBack={nothing} onExport={nothing} onErase={nothing} busy={false} loadPeerSessions={async()=>[]}/>);
+    assert.ok(!page(v).includes('Booked consultations')&&!button(v,'Cancel booking'),JSON.stringify(more));
+  }
+});
+
+test('the 30-second refresh of the list keeps the bookings of the opened record',()=>{
+  const row={id:'q8',user_id:'u8',full_name:'Amina Otieno',created_at:'2026-12-01T08:00:00Z'};
+  const opened=backendPatientToStoreItem({...row,encounters:[],vault_records:[],account_active:false,open_bookings_count:1,open_bookings:[booking(8)]},0);
+  const after=keepOpenedRecord(backendPatientToStoreItem({...row,full_name:'Amina A. Otieno'},0),opened);
+  assert.equal(after.name,'Amina A. Otieno','the list is newer');
+  assert.deepEqual([after.accountActive,after.openBookings,after.bookings],[false,1,[booking(8)]]);
+  assert.equal(keepOpenedRecord(backendPatientToStoreItem(row,0)).bookings,undefined,'never opened');
 });
 
 test('the new cards are in Swahili, too',async t=>{

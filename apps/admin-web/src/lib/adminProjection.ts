@@ -94,6 +94,7 @@ export function backendPatientToStoreItem(pt: any, idx: number): PatientRecordIt
     userId: pt.user_id ?? null,
     accountActive: pt.account_active,
     openBookings: pt.open_bookings_count,
+    bookings: pt.open_bookings,
     visits: encounters.map((enc: any) => ({
       appointmentId: enc.appointment_id,
       appointmentNumber: enc.appointment_number ?? '',
@@ -112,6 +113,19 @@ export function backendPatientToStoreItem(pt: any, idx: number): PatientRecordIt
       diag: enc.clinical_outcome || enc.status || tr('lib.generalConsult'),
       rx: enc.clinical_outcome === 'COMPLETED_WITH_RX' ? tr('lib.rxSynced') : tr('lib.noRx'),
     })),
+  };
+}
+
+/** A row of the refreshed list, with what only the opened record knows. */
+export function keepOpenedRecord(row: PatientRecordItem, before?: PatientRecordItem): PatientRecordItem {
+  return {
+    ...row,
+    encounters: before?.encounters ?? row.encounters,
+    visits: before?.visits?.length ? before.visits : row.visits,
+    vaultRecords: before?.vaultRecords ?? row.vaultRecords,
+    accountActive: before?.accountActive,
+    openBookings: before?.openBookings,
+    bookings: before?.bookings,
   };
 }
 

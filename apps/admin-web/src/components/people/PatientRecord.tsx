@@ -5,7 +5,8 @@ import { tr } from '@/lib/i18n';
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {ArrowLeft,Download,FileText,HeartHandshake,Power,ShieldAlert} from 'lucide-react';
 import type {PatientRecordItem} from '../../data/adminStore';
-import {getAdminPatientPeerSessions,type AdminPatientPeerSession} from '../../lib/api';
+import {getAdminPatientPeerSessions,type AdminPatientPeerSession,type OpenBooking} from '../../lib/api';
+import {BookingRows,CancelBooking} from './DoctorStanding';
 import {SESSION_STATUS,sessionStatus} from './PeerDirectory';
 import type {LoadState} from '../../lib/useBackendSync';
 import {Card,Chip,EmptyState,LoadFailed,Tabs,eatDate,type ChipTone} from '../ui/afya';
@@ -17,7 +18,8 @@ import {ACTIVITY_CHIP,activityOf,ageFrom,genderLabel,initialsOf} from './Patient
  * plan, risk level, prescriptions or chat (product owner, 2026-11-14).
  * Peer Navigator sessions are listed with the doctor consultations
  * (2026-11-15): date, peer, chat or call, status. Never the topic the patient
- * wrote or any message. Opening the record is audited by the server when it
+ * wrote or any message. While the account is switched off, the consultations
+ * still booked are listed and can be cancelled (2026-12-28). Opening the record is audited by the server when it
  * loads the patient's dossier.
  */
 type Tab='timeline'|'consultations'|'attachments';
@@ -50,6 +52,10 @@ export function PatientRecord({patient,onBack,onExport,onErase,onAccess,busy,loa
   const [now]=useState(()=>Date.now());
   const age=ageFrom(patient.dateOfBirth,now);const activity=ACTIVITY_CHIP[activityOf(patient,now)];
   const off=patient.accountActive===false;
+  const [cancelling,setCancelling]=useState<OpenBooking|null>(null);const [cancelled,setCancelled]=useState<string[]>([]);
+  const booked=off?(patient.bookings??[]).filter(b=>!cancelled.includes(b.appointment_id)):[];
+  // A family member's booking carries their name, too.
+  const withWhom=(b:OpenBooking)=>[b.doctor_name??tr('ui.doctor'),...(b.patient_id===patientId?[]:[b.patient_name])].join(' · ');
   const summary:[string,ReactNode][]=[
     [tr('ui.patientId'),patient.id],[tr('ui.gender'),genderLabel(patient.gender)],[tr('ui.dateOfBirth'),patient.dateOfBirth?`${eatDate(patient.dateOfBirth)}${age!==null?tr('tpl.ageYears', { age }):''}`:'—'],
     [tr('ui.registered'),eatDate(patient.registeredAt)],[tr('ui.lastVisit'),eatDate(patient.lastConsultAt)],
@@ -71,6 +77,11 @@ export function PatientRecord({patient,onBack,onExport,onErase,onAccess,busy,loa
         <button type="button" className="afya-btn-danger" disabled={busy} onClick={onErase}><ShieldAlert size={16} aria-hidden/>{tr('ui.eraseAnonymize')}</button>
       </div>
     </section>
+    {booked.length>0&&<Card title={tr('access.bookedTitle')}>
+      <p style={{margin:'0 0 10px',fontSize:13.5}}><strong>{booked.length===1?tr('access.bookedOne'):tr('access.bookedMany',{count:booked.length})}</strong> {tr('access.bookedCancel')}</p>
+      <BookingRows bookings={booked} who={withWhom} onCancel={setCancelling}/>
+    </Card>}
+    {cancelling&&<CancelBooking booking={cancelling} who={withWhom(cancelling)} told={tr('access.cancelTold')} onClose={()=>setCancelling(null)} onCancelled={id=>{setCancelled(list=>[...list,id]);onRetry?.();}}/>}
 
     <div className="afya-two-col afya-record">
       <Card title={tr('ui.patientSummary')}>
