@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import Module from 'node:module';
 import {act,create,type ReactTestInstance,type ReactTestRenderer} from 'react-test-renderer';
 import {DoctorVerification} from '../src/components/people/DoctorVerification';
+import {directoryPart} from './directory-server';
 import {PeerDirectory,PeerRecord} from '../src/components/people/PeerDirectory';
 import {PeerDetail,PeerNavigators} from '../src/components/people/PeerNavigators';
 import {birthDateText} from '../src/components/people/birthDate';
@@ -36,13 +37,14 @@ function serve(t:TestContext,doctorStatus='VERIFIED'){
   const urls:string[]=[];const waiting=new Map<string,(r:Response)=>void>();
   const doctors=[doctor('a1','Dr. Achieng One',doctorStatus),doctor('b2','Dr. Barasa Two',doctorStatus)];
   const peers=[peer('a1','Achieng One'),peer('b2','Barasa Two')];
-  const body=(path:string):unknown=>path==='/admin/doctors'?doctors:path==='/admin/peers'||path==='/admin/peer-directory'?peers
+  const body=(path:string,url:string):unknown=>path==='/admin/doctors'?doctors:path==='/admin/peers'?peers
+    :path==='/admin/doctor-directory'?directoryPart(url,'doctors',doctors):path==='/admin/peer-directory/page'?directoryPart(url,'peers',peers)
     :path==='/admin/system-errors'?{items:[]}:path==='/admin/command/telemetry'?{active_specialists:0,completed_today:0,active_sessions_count:0,active_streams:[]}:path==='/admin/overview'?{}:path==='/admin/me'?{email:'admin@example.test',created_at:'2026-01-01T00:00:00Z'}:[];
   t.mock.method(globalThis,'fetch',async(input:string,init?:RequestInit)=>{
     const path=String(input).replace('/api/proxy','').replace(/\?.*$/,'');urls.push(`${init?.method??'GET'} ${path}`);
     const one=path.match(/^\/admin\/(?:doctors|peers)\/(\w+)\/(?:dossier|history)$/);
     if(one)return new Promise<Response>(resolve=>waiting.set(one[1],resolve));
-    return new Response(JSON.stringify({success:true,data:body(path)}));
+    return new Response(JSON.stringify({success:true,data:body(path,String(input))}));
   });
   // A failed test must not keep one of the app's two admin request slots from the next test.
   t.after(async()=>{for(const send of waiting.values())send(new Response('nope',{status:500}));await flush();});
@@ -166,7 +168,7 @@ test('doctor record: survives the 30-second list refresh, is forgotten on closin
   const s=serve(t);const {v,...b}=await portal(t);
   try{
     await openPerson(v,'Achieng One');await s.answer('a1',{date_of_birth:'1990-03-05'});
-    const lists=()=>s.urls.filter(u=>u==='GET /admin/doctors').length;const before=lists();
+    const lists=()=>s.urls.filter(u=>u==='GET /admin/doctor-directory').length;const before=lists();
     clearSoftReads();await b.poll();
     assert.ok(lists()>before,'the list was read again');
     assert.equal(shown(v),'Mar 5, 1990 (36 years)');

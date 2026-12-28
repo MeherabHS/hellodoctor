@@ -25,15 +25,20 @@ async function loadLogo():Promise<PdfImage|null>{
 
 /**
  * "Download PDF" for one of the three directories. The people and filters are
- * the ones on screen when it is pressed: `report` is read once, then. The
- * file is made after ExportPasswordDialog has had the download recorded.
+ * the ones when it is pressed: `report` is read once, then, and collects every
+ * page from the server. The file is made after ExportPasswordDialog has had
+ * the download recorded.
  */
-export function DirectoryPdfButton({count,report,madeBy}:{count:number;report:()=>DirectoryReport;madeBy?:string|null}){
+export function DirectoryPdfButton({count,report,madeBy}:{count:number;report:()=>DirectoryReport|Promise<DirectoryReport>;madeBy?:string|null}){
   const [request,setRequest]=useState<ExportRequest|null>(null);
+  const [collecting,setCollecting]=useState(false);const [failed,setFailed]=useState(false);
 
-  function open(){
-    if(!count||request)return;
-    const chosen=report();const people=chosen.rows.length;
+  async function open(){
+    if(!count||request||collecting)return;
+    setCollecting(true);setFailed(false);
+    let chosen:DirectoryReport;
+    try{chosen=await report();}catch{setFailed(true);return;}finally{setCollecting(false);}
+    const people=chosen.rows.length;
     setRequest({
       title:tr('directoryPdf.dialogTitle'),filters:chosen.filters,action:tr('directoryPdf.download'),busyAction:tr('directoryPdf.preparing'),
       what:people===1?tr('directoryPdf.person',{title:chosen.title}):tr('directoryPdf.people',{title:chosen.title,count:people}),
@@ -46,9 +51,10 @@ export function DirectoryPdfButton({count,report,madeBy}:{count:number;report:()
   }
 
   return <>
-    <button type="button" className="afya-btn-secondary" disabled={!count} title={count?undefined:tr('directoryPdf.nothing')} onClick={open}>
-      <Download size={16} aria-hidden/>{tr('directoryPdf.download')}
+    <button type="button" className="afya-btn-secondary" disabled={!count||collecting} title={count?undefined:tr('directoryPdf.nothing')} onClick={()=>void open()}>
+      <Download size={16} aria-hidden/>{tr(collecting?'directoryPdf.preparing':'directoryPdf.download')}
     </button>
+    {failed&&<span className="afya-login-error" role="alert">{tr('directoryPdf.notMade')}</span>}
     {request&&<ExportPasswordDialog request={request} onClose={()=>setRequest(null)}/>}
   </>;
 }

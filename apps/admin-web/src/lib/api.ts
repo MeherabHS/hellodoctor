@@ -188,6 +188,8 @@ export interface AdminPatient {
   date_of_birth: string;
   gender: string;
   consultations_count: number;
+  video_count: number;
+  chat_count: number;
   last_consult_at: string | null;
   created_at: string;
 }
@@ -473,8 +475,25 @@ export async function createSlot(
   });
 }
 
-export async function getAdminPatients(): Promise<AdminPatient[]> {
-  return request<AdminPatient[]>("/admin/patients");
+/** Which part of a directory is asked for: at most 1,000 people. */
+export interface PartAsked { limit: number; offset: number }
+/** One part of a directory. `totals` counts everybody, only `matching` follows the search and the filters. */
+export interface DirectoryPart<Person, Totals> { totals: Totals & { matching: number }; people: Person[] }
+
+/** The address of a directory, without the filters that are not used. */
+const directoryPath = (path: string, query: object) =>
+  `${path}?${new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => [k, String(v)]))}`;
+
+export interface PatientDirectoryQuery { q?: string; gender?: string; age_from?: number; age_to?: number; activity?: string }
+export interface PatientDirectoryTotals { patients: number; active: number; video: number; chat: number; genders: string[] }
+export async function getPatientDirectory(query: PatientDirectoryQuery & PartAsked): Promise<DirectoryPart<AdminPatient, PatientDirectoryTotals>> {
+  const { totals, patients } = await request<{ totals: PatientDirectoryTotals & { matching: number }; patients: AdminPatient[] }>(directoryPath('/admin/patient-directory', query));
+  return { totals, people: patients };
+}
+
+export async function getDoctorDirectory(query: { q?: string } & PartAsked): Promise<DirectoryPart<AdminDoctor, { doctors: number }>> {
+  const { totals, doctors } = await request<{ totals: { doctors: number; matching: number }; doctors: AdminDoctor[] }>(directoryPath('/admin/doctor-directory', query));
+  return { totals, people: doctors };
 }
 
 export async function getPatientDossier(id: string): Promise<PatientDossier> {
@@ -778,8 +797,10 @@ export interface AdminPeerDirectoryRow extends AdminPeer {
   patients_supported?: number; chat_sessions?: number; call_sessions?: number;
   messages?: number; last_session_at?: string | null;
 }
-export async function getAdminPeerDirectory(): Promise<AdminPeerDirectoryRow[]> {
-  return request<AdminPeerDirectoryRow[]>('/admin/peer-directory');
+export interface PeerDirectoryTotals { peers: number; approved: number; sessions_completed: number; patients_supported: number }
+export async function getPeerDirectory(query: { q?: string; status?: string } & PartAsked): Promise<DirectoryPart<AdminPeerDirectoryRow, PeerDirectoryTotals>> {
+  const { totals, peers } = await request<{ totals: PeerDirectoryTotals & { matching: number }; peers: AdminPeerDirectoryRow[] }>(directoryPath('/admin/peer-directory/page', query));
+  return { totals, people: peers };
 }
 /** One support session; never the topic the patient wrote or any message. */
 export interface AdminPeerSession {

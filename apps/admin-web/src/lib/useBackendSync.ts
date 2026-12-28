@@ -14,9 +14,7 @@ import type {
   GrievanceItem,
 } from '@/data/adminStore';
 import {
-  getAdminDoctors,
   getDoctorDossier,
-  getAdminPatients,
   getPatientDossier,
   getSystemErrors,
   getAdminGrievances,
@@ -31,7 +29,7 @@ import {
   IncidentAccount,
   SystemErrorLog,
 } from '@/lib/api';
-import { backendDocToStoreItem, backendPatientToStoreItem, backendGrievanceToStoreItem, keepOpenedRecord } from './adminProjection';
+import { backendDocToStoreItem, backendPatientToStoreItem, backendGrievanceToStoreItem } from './adminProjection';
 import { parseIncidentSummary, storeStatus, type IncidentSummary } from './incidentSummary';
 
 export { backendDocToStoreItem, backendPatientToStoreItem, backendGrievanceToStoreItem } from './adminProjection';
@@ -128,12 +126,15 @@ export interface ModalitySplit {
 // ─── Main Hook ──────────────────────────────────────────────────────────────
 
 /** The lists whose pages say so when they could not be loaded. */
-export type SyncedList = 'doctors' | 'patients' | 'grievances' | 'verification';
+export type SyncedList = 'grievances' | 'verification';
 export type LoadState = 'loading' | 'ready' | 'failed';
 
 interface BackendSyncCallbacks {
-  onDoctorsUpdate: (merge: Record<string, DoctorHistoryItem>) => void;
-  onPatientsUpdate: (merge: Record<string, PatientRecordItem>) => void;
+  /** The full record of the opened doctor or patient. */
+  onDoctorRecord: (doctor: DoctorHistoryItem) => void;
+  onPatientRecord: (patient: PatientRecordItem) => void;
+  /** A later round or a refresh is over: a directory on screen reads its page again. */
+  onRound: () => void;
   /** Rows for the page, and the whole-table counts (null from a backend without them). */
   onLogsUpdate: (logs: AppErrorLogItem[], summary: IncidentSummary | null) => void;
   onGrievancesUpdate: (grvs: GrievanceItem[]) => void;
@@ -143,7 +144,7 @@ interface BackendSyncCallbacks {
   onModalitySplitUpdate: (split: ModalitySplit) => void;
   onComplianceAlertsUpdate: (alerts: ComplianceAlert[]) => void;
   onListState: (list: SyncedList, failed: boolean) => void;
-  /** The full record of the opened doctor or patient. */
+  /** Whether that record is there. */
   onRecordState: (record: 'doctor' | 'patient', state: LoadState) => void;
 }
 
@@ -151,8 +152,6 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
  const cbRef=useRef(callbacks);
  useEffect(()=>{cbRef.current=callbacks;},[callbacks]);
  const epoch=useRef(0),pending=useRef<Promise<boolean>|null>(null),roundFailed=useRef(false);
- const rawDoctors=useRef<Record<string,any>>({}),rawPatients=useRef<Record<string,any>>({});
- const doctors=useRef<Record<string,DoctorHistoryItem>>({}),patients=useRef<Record<string,PatientRecordItem>>({});
  // Resolves true only when every part of the round loaded (bug audit AW-10:
  // callers could not tell a failed refresh from a good one).
  const fetchPage=useCallback(():Promise<boolean>=>{
@@ -172,18 +171,6 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
    const overview=await getAdminOverview();if(!current())return;
    cbRef.current.onOverviewUpdate(overview);
    if(overview.modality_split)cbRef.current.onModalitySplitUpdate({videoCount:overview.modality_split.videoCount,chatCount:overview.modality_split.chatCount});
-  });
-  if(activePage==='doctors')list('doctors',async()=>{
-   const rows=await getAdminDoctors();if(!current())return;
-   rawDoctors.current=Object.fromEntries(rows.map(row=>[row.id,row]));
-   doctors.current=Object.fromEntries(rows.map((row,index)=>{const mapped=backendDocToStoreItem(rawDoctors.current[row.id],index);const previous=doctors.current[row.id];return [row.id,{...mapped,encounters:previous?.encounters??mapped.encounters,dateOfBirth:previous?.dateOfBirth}];}));
-   cbRef.current.onDoctorsUpdate(doctors.current);
-  });
-  if(activePage==='patients')list('patients',async()=>{
-   const rows=await getAdminPatients();if(!current())return;
-   rawPatients.current=Object.fromEntries(rows.map(row=>[row.id,row]));
-   patients.current=Object.fromEntries(rows.map((row,index)=>[row.id,keepOpenedRecord(backendPatientToStoreItem(row,index),patients.current[row.id])]));
-   cbRef.current.onPatientsUpdate(patients.current);
   });
   // Unconditional, not gated by activePage: the sidebar's unresolved-error
   // badge (adminLogsNavBadge) is always rendered regardless of which page is
@@ -211,7 +198,9 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
  useEffect(()=>{
   const activeEpoch=epoch;
   epoch.current++;pending.current=null;
-  const stop=startScheduleSync(()=>fetchPage().then(()=>{}),{
+  // A directory loads its first page itself.
+  let first=true;
+  const stop=startScheduleSync(()=>{const again=!first;first=false;return fetchPage().then(()=>{if(again)cbRef.current.onRound();});},{
    window,document,online:()=>navigator.onLine,
    every:(callback,ms)=>window.setTimeout(callback,ms),cancel:timer=>window.clearTimeout(timer as number),
   },30000,{hasError:()=>roundFailed.current,initial:true});
@@ -219,20 +208,20 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
  },[fetchPage]);
  useEffect(()=>{
   if(!selectedDoctor)return;let active=true;cbRef.current.onRecordState('doctor','loading');
-  getDoctorDossier(selectedDoctor).then(dossier=>{if(!active)return;const mapped=backendDocToStoreItem({...rawDoctors.current[selectedDoctor],...dossier,date_of_birth:dossier.date_of_birth??null},0);doctors.current={...doctors.current,[selectedDoctor]:mapped};cbRef.current.onDoctorsUpdate(doctors.current);cbRef.current.onRecordState('doctor','ready');}).catch(()=>{if(active)cbRef.current.onRecordState('doctor','failed');});
-  return()=>{
-   active=false;
-   // The date of birth is kept only while the record is open (it may since have been erased).
-   const closed=doctors.current[selectedDoctor];
-   if(closed?.dateOfBirth===undefined)return;
-   doctors.current={...doctors.current,[selectedDoctor]:{...closed,dateOfBirth:undefined}};cbRef.current.onDoctorsUpdate(doctors.current);
-  };
+  getDoctorDossier(selectedDoctor).then(dossier=>{
+   if(!active)return;
+   cbRef.current.onDoctorRecord(backendDocToStoreItem({...dossier,date_of_birth:dossier.date_of_birth??null},0));cbRef.current.onRecordState('doctor','ready');
+  }).catch(()=>{if(active)cbRef.current.onRecordState('doctor','failed');});
+  return()=>{active=false;};
  },[selectedDoctor,recordAttempt]);
  useEffect(()=>{
   if(!selectedPatient)return;let active=true;cbRef.current.onRecordState('patient','loading');
-  getPatientDossier(selectedPatient).then(dossier=>{if(!active)return;const mapped=backendPatientToStoreItem({...rawPatients.current[selectedPatient],...(dossier.patient||{}),encounters:dossier.encounters||[],vault_records:dossier.vault_records||[],account_active:dossier.account_active,open_bookings_count:dossier.open_bookings_count,open_bookings:dossier.open_bookings},0);patients.current={...patients.current,[selectedPatient]:mapped};cbRef.current.onPatientsUpdate(patients.current);cbRef.current.onRecordState('patient','ready');}).catch(()=>{if(active)cbRef.current.onRecordState('patient','failed');});
+  getPatientDossier(selectedPatient).then(dossier=>{
+   if(!active)return;
+   cbRef.current.onPatientRecord(backendPatientToStoreItem({...dossier.patient,encounters:dossier.encounters||[],vault_records:dossier.vault_records||[],account_active:dossier.account_active,open_bookings_count:dossier.open_bookings_count,open_bookings:dossier.open_bookings},0));cbRef.current.onRecordState('patient','ready');
+  }).catch(()=>{if(active)cbRef.current.onRecordState('patient','failed');});
   return()=>{active=false;};
  },[selectedPatient,recordAttempt]);
  // Actions and the Refresh buttons use this: never a round that started earlier.
- return useCallback(()=>refreshAfterInFlight(pending.current,fetchPage),[fetchPage]);
+ return useCallback(()=>refreshAfterInFlight(pending.current,fetchPage).then(loaded=>{cbRef.current.onRound();return loaded;}),[fetchPage]);
 }

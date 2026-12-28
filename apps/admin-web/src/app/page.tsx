@@ -20,9 +20,8 @@ import { SessionTime } from '@/components/shell/SessionTime';
 import { NotificationCenter } from '@/components/shell/NotificationCenter';
 import { StepUpDialog, StepUpTimer } from '@/components/shell/StepUpDialog';
 import { PatientsDirectory } from '@/components/people/PatientsDirectory';
-import { DirectoryPdfButton } from '@/components/people/DirectoryPdfButton';
+import { DoctorsDirectory } from '@/components/people/DoctorsDirectory';
 import { ExportPasswordDialog, type ExportRequest } from '@/components/people/ExportPasswordDialog';
-import { doctorsReport } from '@/lib/directoryPdf';
 import { PatientRecord } from '@/components/people/PatientRecord';
 import { AccountAccessDialog, type AccessChange } from '@/components/people/AccountAccessDialog';
 import { PeerDirectory } from '@/components/people/PeerDirectory';
@@ -42,11 +41,11 @@ import { VideoManager } from '@/components/blogs/VideoManager';
 import {NavigationGuard,useAdminNavigation} from '@/components/navigation/NavigationGuard';
 import { TableLabels } from '@/components/ui/TableLabels';
 import { AdminSidebar, type AdminPageId } from '@/components/shell/AdminSidebar';
-import { Search } from 'lucide-react';
+import { ArrowLeft, Search } from 'lucide-react';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useBackendSync, type LoadState, type ModalitySplit, type SyncedList } from '@/lib/useBackendSync';
-import { LoadFailed } from '@/components/ui/afya';
+import { EmptyState, LoadFailed } from '@/components/ui/afya';
 import { useSlotSync } from '@/lib/useSlotSync';
 import { scheduleDay, scheduleLabel } from '@/lib/schedule';
 import {
@@ -117,8 +116,6 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
   function navigateAdmin(page:AdminPageId){if(page!==activeAdminPage)requestNavigation(()=>setActiveAdminPage(page));}
 
   // Interactive Data Stores
-  const [doctorStore, setDoctorStore] = useState<Record<string, DoctorHistoryItem>>({});
-  const [patientStore, setPatientStore] = useState<Record<string, PatientRecordItem>>({});
   const [errorLogs, setErrorLogs] = useState<AppErrorLogItem[]>([]);
   const [incidentSummary, setIncidentSummary] = useState<IncidentSummary | null>(null);
   const [grievances, setGrievances] = useState<GrievanceItem[]>([]);
@@ -160,8 +157,13 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
   const [adjudicationBusy, setAdjudicationBusy] = useState(false);
 
   // Modals Active State
-  const [selectedDoctorKey, setSelectedDoctorKey] = useState<string | null>(null);
-  const [selectedPatientKey, setSelectedPatientKey] = useState<string | null>(null);
+  // The opened records: the row of the directory first, then the full record.
+  // A patient opened from another page has no row (`record` is null until it loads).
+  const [selectedDocObj, setOpenedDoctor] = useState<DoctorHistoryItem | null>(null);
+  const [openedPatient, setOpenedPatient] = useState<{ key: string; record: PatientRecordItem | null } | null>(null);
+  const selectedDoctorKey = selectedDocObj?.key ?? null;
+  const selectedPatientKey = openedPatient?.key ?? null;
+  const selectedPatObj = openedPatient?.record ?? null;
   const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
   const [selectedGrievanceId, setSelectedGrievanceId] = useState<string | null>(null);
 
@@ -169,17 +171,16 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
   const [failedLists, setFailedLists] = useState<Partial<Record<SyncedList, boolean>>>({});
   const [recordState, setRecordState] = useState<Record<'doctor' | 'patient', LoadState>>({ doctor: 'loading', patient: 'loading' });
   const [recordAttempt, setRecordAttempt] = useState(0);
+  // Counts the refreshes, for the directories.
+  const [round, setRound] = useState(0);
 
   // Live Backend Synchronization Hook
   // Once the backend has answered at least once, its data is the source of truth —
   // including a correctly-empty result. No frontend fixture records are loaded.
   const refreshBackend = useBackendSync({
-    onDoctorsUpdate: (backendDocs) => {
-      setDoctorStore(backendDocs);
-    },
-    onPatientsUpdate: (backendPatients) => {
-      setPatientStore(backendPatients);
-    },
+    onDoctorRecord: (doctor) => setOpenedDoctor((opened) => (opened?.key === doctor.key ? doctor : opened)),
+    onPatientRecord: (record) => setOpenedPatient((opened) => (opened?.key === record.key ? { key: record.key, record } : opened)),
+    onRound: () => setRound((n) => n + 1),
     onLogsUpdate: (backendLogs, summary) => {
       setErrorLogs(backendLogs);
       setIncidentSummary(summary);
@@ -198,7 +199,7 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
     onRecordState: (record, state) => setRecordState((prev) => ({ ...prev, [record]: state })),
   }, activeAdminPage, selectedDoctorKey, selectedPatientKey, recordAttempt);
   const retryLists = () => void refreshBackend();
-  const openPatientRecord = (id: string) => requestNavigation(() => { setSelectedPatientKey(id); setActiveAdminPage('patients'); });
+  const openPatientRecord = (id: string) => requestNavigation(() => { setOpenedPatient({ key: id, record: null }); setActiveAdminPage('patients'); });
   const retryRecord = () => setRecordAttempt((n) => n + 1);
 
   // Filter States
@@ -409,7 +410,7 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
       authorize: async (password) => { result = await executePatientDataRights(patientId, trimmed, password); },
       save: async () => {
         const refreshed = await refreshBackend().catch(() => false);
-        setSelectedPatientKey(null);
+        setOpenedPatient(null);
         const notice = dataRightsNotice(result, 'Patient', refreshed);
         showToast(notice.title, notice.message, notice.icon, notice.level);
       },
@@ -435,7 +436,7 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
       const result = await (doctor ? executeDoctorDataRights : executePeerDataRights)(id, trimmed);
       // The Peer Directory loads its own list.
       const refreshed = !doctor || await refreshBackend().catch(() => false);
-      if (doctor) setSelectedDoctorKey(null);
+      if (doctor) setOpenedDoctor(null);
       const notice = dataRightsNotice(result, subject, refreshed);
       showToast(notice.title, notice.message, notice.icon, notice.level);
       return true;
@@ -487,13 +488,6 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
   const operationsWaiting = unresolvedLogsCount + pendingGrievancesCount + openDataRequests;
 
   // Filtered lists
-  const filteredDoctors = Object.values(doctorStore).filter((doc) => {
-    const text = (doc.name + ' ' + doc.registrationNumber + ' ' + doc.meta).toLowerCase();
-    const matchesSearch = !doctorSearchQuery || text.includes(doctorSearchQuery.toLowerCase());
-    return matchesSearch;
-  });
-
-
   const filteredLogs = errorLogs.filter((log) => {
     if (logQuickFilter === 'critical' && log.severity !== 'CRITICAL') return false;
     if (logQuickFilter === 'webrtc' && log.subsystem !== 'AGORA_RTC') return false;
@@ -529,8 +523,6 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
   });
 
   // Selected Modal Objects
-  const selectedDocObj = selectedDoctorKey ? doctorStore[selectedDoctorKey] || doctorStore.sabrina : null;
-  const selectedPatObj = selectedPatientKey ? patientStore[selectedPatientKey] || patientStore.sarah : null;
   const selectedLogObj = selectedLogId ? errorLogs.find((l) => l.id === selectedLogId) : null;
   const selectedGrvObj = selectedGrievanceId ? grievances.find((g) => g.id === selectedGrievanceId) : null;
 
@@ -620,72 +612,7 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
           {/* DOCTORS DIRECTORY */}
           {activeAdminPage === 'doctors' && (
             <div className="admin-page-view active" id="adminPage_doctors">
-              <div className="afya-page-head">
-                <div>
-                  <h2>{tr('ui.doctorsDirectory')}</h2>
-                  <p>{tr('ui.doctorsDirectorySubtitle')}</p>
-                </div>
-                <DirectoryPdfButton count={filteredDoctors.length} madeBy={myEmail} report={() => doctorsReport(filteredDoctors, [[tr('common.search'), doctorSearchQuery]])} />
-              </div>
-              <div className="admin-card">
-                <div className="admin-card-header" style={{ flexWrap: 'wrap', gap: '12px', alignItems: 'center' }}>
-                  <div>
-                    <div className="admin-card-title">{tr('ui.doctors')}</div>
-                    <div className="admin-card-subtitle">{tr('mix.allCount', { count: Object.keys(doctorStore).length })}</div>
-                  </div>
-                  <div style={{ position: 'relative', minWidth: '240px', maxWidth: '320px' }}>
-                    <input
-                      type="text"
-                      maxLength={150}
-                      aria-label={tr('ui.searchDoctorProfessionalRegistrationSpec')}
-                      placeholder={tr('ui.searchDoctorProfessionalRegistrationSpec')}
-                      value={doctorSearchQuery}
-                      onChange={(e) => setDoctorSearchQuery(e.target.value)}
-                      style={{ width: '100%', padding: '7px 12px', border: '1px solid #CBD5E1', borderRadius: '8px', fontSize: '11.5px', background: '#fff', outline: 'none' }}
-                    />
-                  </div>
-                </div>
-                {failedLists.doctors && <LoadFailed onRetry={retryLists}>{tr('ui.doctorsCouldNotBeLoaded')}</LoadFailed>}
-                <div style={{ overflowX: 'auto' }}>
-                  <table className="admin-table">
-                    <thead>
-                      <tr>
-                        <th>{tr('ui.doctor')}</th>
-                        <th>{tr('ui.kmpdcReg')}</th>
-                        <th>{tr('ui.videoVisits')}</th>
-                        <th>{tr('ui.chatSessions')}</th>
-                        <th>{tr('ui.actions')}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredDoctors.map((doc) => (
-                        <tr key={doc.key} className="admin-clickable-row" onClick={() => setSelectedDoctorKey(doc.key)}>
-                          <td>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                              <div style={{ width: '34px', height: '34px', borderRadius: '50%', background: doc.bgColor + '20', color: doc.bgColor, display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: '12px', flexShrink: 0 }}>
-                                {doc.avatar}
-                              </div>
-                              <div>
-                                <strong style={{ color: '#0F172A', fontSize: '13px' }}>{doc.name}</strong>
-                                <div style={{ fontSize: '10.5px', color: '#64748B' }}>{doc.meta.split('•')[0]} • {doc.residence.split('(')[0]}</div>
-                                <div style={{ fontSize: '11px', color: 'var(--afya-muted)', marginTop: '1px' }}>{doc.phone}</div>
-                              </div>
-                            </div>
-                          </td>
-                          <td><span className="badge badge-slate" style={{ fontWeight: 750 }}>{doc.registrationNumber}</span><div>{doc.professionalVerificationStatus}</div></td>
-                          <td><b>{doc.kpiVisits}</b></td>
-                          <td>{doc.kpiChats}</td>
-                          <td>
-                            <button className="admin-btn-sec" onClick={(e) => { e.stopPropagation(); setSelectedDoctorKey(doc.key); }}>
-                              {tr('ui.viewHistory')}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+              <DoctorsDirectory search={doctorSearchQuery} onSearch={setDoctorSearchQuery} onOpen={setOpenedDoctor} madeBy={myEmail} round={round} />
             </div>
           )}
           {/* PAGE 2: OPERATIONS & LIVE COMMAND CENTER — Operations board, panel 1 */}
@@ -708,7 +635,7 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
               {selectedPatientKey && selectedPatObj ? (
                 <PatientRecord
                   patient={selectedPatObj}
-                  onBack={() => setSelectedPatientKey(null)}
+                  onBack={() => setOpenedPatient(null)}
                   onExport={() => handleExportPatientData(selectedPatientKey, selectedPatObj.name)}
                   onErase={() => handleErasePatientData(selectedPatientKey, selectedPatObj.name || 'this patient')}
                   onAccess={(on) => selectedPatObj.userId && setAccessChange({ userId: selectedPatObj.userId, kind: 'PATIENT', what: `${selectedPatObj.name} · ${selectedPatObj.id}`, on, openBookings: selectedPatObj.openBookings })}
@@ -716,8 +643,13 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
                   load={recordState.patient}
                   onRetry={retryRecord}
                 />
+              ) : selectedPatientKey ? (
+                <div className="afya-stack">
+                  <button type="button" className="afya-back-link" onClick={() => setOpenedPatient(null)}><ArrowLeft size={16} aria-hidden />{tr('ui.backToPatientsDirectory')}</button>
+                  {recordState.patient === 'failed' ? <LoadFailed onRetry={retryRecord}>{tr('ui.recordCouldNotBeLoaded')}</LoadFailed> : <EmptyState title={tr('ui.loading')} />}
+                </div>
               ) : (
-                <PatientsDirectory patients={Object.values(patientStore)} onOpen={setSelectedPatientKey} topSearch={patientSearchQuery} madeBy={myEmail} failed={failedLists.patients} onRetry={retryLists} />
+                <PatientsDirectory onOpen={(record) => setOpenedPatient({ key: record.key, record })} topSearch={patientSearchQuery} madeBy={myEmail} round={round} />
               )}
             </div>
           )}
@@ -794,7 +726,7 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
 
       {/* ── MODAL 1: DOCTOR HISTORY & FINANCIAL DOSSIER ── */}
       {selectedDocObj && (
-        <div className="admin-modal-backdrop" id="adminDoctorHistoryModal" style={{ display: 'flex' }} onClick={(e) => { if (e.target === e.currentTarget) setSelectedDoctorKey(null); }}>
+        <div className="admin-modal-backdrop" id="adminDoctorHistoryModal" style={{ display: 'flex' }} onClick={(e) => { if (e.target === e.currentTarget) setOpenedDoctor(null); }}>
           <div className="admin-modal-card">
             <div style={{ background: 'linear-gradient(90deg, var(--afya-sidebar-top), #0b6b55)', color: '#fff', padding: '18px 22px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -834,7 +766,7 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
                   </div>
                 </div>
               </div>
-              <button aria-label={tr('common.close')} onClick={() => setSelectedDoctorKey(null)} style={{ background: 'transparent', border: 'none', color: '#CFE6DC', fontSize: '20px', cursor: 'pointer' }}>✕</button>
+              <button aria-label={tr('common.close')} onClick={() => setOpenedDoctor(null)} style={{ background: 'transparent', border: 'none', color: '#CFE6DC', fontSize: '20px', cursor: 'pointer' }}>✕</button>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '1px', background: '#E2E8F0', borderBottom: '1px solid #E2E8F0' }}>
@@ -901,12 +833,12 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
                 {(selectedDocObj.professionalVerificationStatus === 'VERIFIED' || selectedDocObj.professionalVerificationStatus === 'REVOKED') && (
                   <button
                     className="admin-btn-sec"
-                    onClick={() => requestNavigation(() => { setVerificationFocus(selectedDoctorKey); setSelectedDoctorKey(null); setActiveAdminPage('verification'); })}
+                    onClick={() => requestNavigation(() => { setVerificationFocus(selectedDoctorKey); setOpenedDoctor(null); setActiveAdminPage('verification'); })}
                   >
                     {tr(selectedDocObj.professionalVerificationStatus === 'VERIFIED' ? 'withdrawal.withdraw' : 'withdrawal.reinstate')}
                   </button>
                 )}
-                <button className="admin-btn-sec" onClick={() => setSelectedDoctorKey(null)}>{tr('ui.closeDossier')}</button>
+                <button className="admin-btn-sec" onClick={() => setOpenedDoctor(null)}>{tr('ui.closeDossier')}</button>
               </div>
             </div>
           </div>

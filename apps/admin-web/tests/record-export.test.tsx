@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {act,create,type ReactTestRenderer} from 'react-test-renderer';
 import {clearSoftReads} from '../src/lib/api';
 import {clearStepUpExpiry,setStepUpExpiry} from '../src/lib/stepUp.mjs';
+import {directoryPart,typingPause} from './directory-server';
 import {allText,readPdf} from './pdf-reader';
 
 // The real Admin page with a stand-in browser and server: a person's full
@@ -41,8 +42,10 @@ async function page(){
       const row=[...PATIENTS,...DOCTORS].find(p=>p.id===dossier[2])!;
       return say(200,{success:true,data:dossier[1]==='patients'?{patient:row,encounters:[],vault_records:[]}:{...row,date_of_birth:'1980-05-06',encounters:[]}});
     }
-    const lists:Record<string,unknown>={'/admin/patients':PATIENTS,'/admin/doctors':DOCTORS,'/admin/system-errors':{items:[]},'/admin/overview':{},'/admin/me':{email:'admin@example.test',created_at:'2026-01-01T00:00:00Z'},
+    const lists:Record<string,unknown>={'/admin/system-errors':{items:[]},'/admin/overview':{},'/admin/me':{email:'admin@example.test',created_at:'2026-01-01T00:00:00Z'},
       '/admin/command/telemetry':{active_specialists:0,completed_today:0,active_sessions_count:0,active_streams:[]}};
+    if(path.startsWith('/admin/patient-directory'))return say(200,{success:true,data:directoryPart(path,'patients',PATIENTS)});
+    if(path.startsWith('/admin/doctor-directory'))return say(200,{success:true,data:directoryPart(path,'doctors',DOCTORS)});
     return say(200,{success:true,data:lists[path.replace(/\?.*$/,'')]??[]});
   };
   await act(async()=>{site.view=create(<AdminPortalPage/>);});await settle();
@@ -124,7 +127,7 @@ for(const [kind,sidebar,label,type,people,path,file] of [
     try{
       await go(v,sidebar);await openPerson(v,people[0].full_name);await press(v,label);
       // Another record is opened behind the window before the password is sent.
-      if(kind==='patient')await act(async()=>{v.root.findByProps({className:'afya-back-link'}).props.onClick();});
+      if(kind==='patient'){await act(async()=>{v.root.findByProps({className:'afya-back-link'}).props.onClick();});await settle();}
       await openPerson(v,people[1].full_name);
       assert.ok(words(dialog(v) as unknown as Node).includes(people[0].full_name));p.requests.length=0;await send(v);
       assert.equal(p.requests.find(r=>r.method==='POST')!.body!.resource_id,people[0].id);
@@ -133,11 +136,24 @@ for(const [kind,sidebar,label,type,people,path,file] of [
   });
 }
 
+test('an opened patient keeps the full record while the lists are refreshed, and closes without a trace',async()=>{
+  const p=await page();const v=p.site.view;const shown=()=>words(v.root as unknown as Node);
+  try{
+    await go(v,'Patients Directory');await openPerson(v,'Amina Otieno');
+    assert.ok(shown().includes('Back to Patients Directory')&&!shown().includes('Brian Kiptoo'));
+    // The person's visits come with the full record, never with a list.
+    assert.equal(p.requests.filter(r=>r.path===`/admin/patients/${PATIENTS[0].id}/dossier`).length,1);
+    assert.ok(!p.requests.some(r=>r.path==='/admin/patients'||r.path==='/admin/doctors'),'no list is read whole');
+    await act(async()=>{v.root.findByProps({className:'afya-back-link'}).props.onClick();});await settle();
+    assert.ok(shown().includes('Brian Kiptoo')&&!shown().includes('Back to Patients Directory'));
+  }finally{await p.close();}
+});
+
 test('the Doctors page downloads its own list, with the search and the signed-in Admin',async()=>{
   const p=await page();const v=p.site.view;
   try{
     await go(v,'Doctors Directory');
-    await act(async()=>{v.root.findByProps({placeholder:'Search doctor, Professional registration #, specialty, method...'}).props.onChange({target:{value:'kamau'}});});
+    await act(async()=>{v.root.findByProps({placeholder:'Search doctor, Professional registration #, specialty, method...'}).props.onChange({target:{value:'kamau'}});});await act(typingPause);await settle();
     p.requests.length=0;await press(v,'Download PDF');await send(v);
     assert.deepEqual(p.requests.filter(r=>r.method==='POST').map(r=>[r.path,r.body]),[['/admin/audit/exports',{directory:'DOCTORS',rows:1,current_password:PASSWORD}]]);
     const all=allText(readPdf(new Uint8Array(await p.saved[0].blob.arrayBuffer())));
