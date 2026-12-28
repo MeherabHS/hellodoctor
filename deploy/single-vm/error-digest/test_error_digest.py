@@ -27,6 +27,16 @@ class MaskTests(unittest.TestCase):
         self.assertEqual(len(out), 20)
 
 
+class DatabaseTests(unittest.TestCase):
+    def test_the_password_stays_inside_the_container(self):
+        with mock.patch.object(d, "run", return_value=(0, "a\tb\n")) as run:
+            self.assertEqual(d.psql("SELECT '$HOME'"), [["a", "b"]])
+        command = run.call_args.args[0]
+        self.assertIn('PGPASSWORD="$POSTGRES_PASSWORD"', command[-3])
+        # The query is handed over as it is, never as a part of the shell's text.
+        self.assertEqual(command[-2:], ["psql", "SELECT '$HOME'"])
+
+
 class ReportTests(unittest.TestCase):
     def test_all_clear_subject(self):
         ok = d.Section("Database", lines=["Reachable."])

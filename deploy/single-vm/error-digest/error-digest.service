@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/hellodoctor/error-digest.env
-ExecStart=/usr/bin/python3 /opt/hellodoctor/error-digest/error_digest.py
+ExecStart=/usr/bin/python3 /usr/local/lib/hellodoctor-error-digest/error_digest.py
 # Needs the docker group to read container state, logs and run read-only
 # psql inside the Postgres container; nothing else.
 User=hellodoctor-digest

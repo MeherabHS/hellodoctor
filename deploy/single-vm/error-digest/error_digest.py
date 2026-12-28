@@ -51,8 +51,6 @@ from email.message import EmailMessage
 
 WINDOW_HOURS = int(os.environ.get("DIGEST_WINDOW_HOURS", "24"))
 PG_CONTAINER = os.environ.get("DIGEST_PG_CONTAINER", "hellodoctor-vm-postgres-1")
-PG_USER = os.environ.get("DIGEST_PG_USER", "hellodoctor")
-PG_DB = os.environ.get("DIGEST_PG_DB", "hellodoctor")
 COMPOSE_PROJECT = os.environ.get("DIGEST_COMPOSE_PROJECT", "hellodoctor-vm")
 DISK_WARN_PERCENT = int(os.environ.get("DIGEST_DISK_WARN_PERCENT", "80"))
 MAX_LOG_SAMPLES = 3
@@ -106,11 +104,16 @@ def run(cmd: list[str], timeout: int = 60, env: dict | None = None) -> tuple[int
 
 def psql(sql: str) -> list[list[str]] | None:
     """Rows of a read-only query, or None if the database is unreachable."""
+    # The live database wants a password on its own socket too. The container
+    # knows user, database and password, so nothing of it is stored out here.
+    inside = (
+        'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" '
+        "-At -F '\t' -v ON_ERROR_STOP=1 -c \"$1\""
+    )
     code, out = run(
         [
             "docker", "exec", "-e", "PGOPTIONS=-c default_transaction_read_only=on",
-            PG_CONTAINER, "psql", "-X", "-U", PG_USER, "-d", PG_DB,
-            "-At", "-F", "\t", "-v", "ON_ERROR_STOP=1", "-c", sql,
+            PG_CONTAINER, "sh", "-c", inside, "psql", sql,
         ]
     )
     if code != 0:

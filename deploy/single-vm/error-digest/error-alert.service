@@ -9,7 +9,7 @@ Type=oneshot
 # TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID of the backup messages.
 EnvironmentFile=/etc/hellodoctor/error-digest.env
 EnvironmentFile=/etc/hellodoctor/error-alert.env
-ExecStart=/usr/bin/python3 /opt/hellodoctor/error-digest/error_alert.py
+ExecStart=/usr/bin/python3 /usr/local/lib/hellodoctor-error-digest/error_alert.py
 User=hellodoctor-digest
 Group=docker
 StateDirectory=hellodoctor-error-alert

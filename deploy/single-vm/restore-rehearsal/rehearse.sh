@@ -99,6 +99,16 @@ open_server() {
   start_backend
 }
 
+# ../error-digest reads the errors with nothing but what the container knows.
+error_alert_reads_the_database() {
+  sql "INSERT INTO system_error_logs (trace_id, subsystem, component, severity, action_attempted, error_message, error_code, fingerprint)
+       VALUES ('rehearsal', 'REHEARSAL', 'Alert', 'ERROR', 'Rehearsal', 'Invented', 'INVENTED', 'rehearsal')"
+  (cd ../error-digest && python3 -m unittest -q test_error_digest.py test_error_alert.py &&
+    python3 -c 'from error_alert import QUERY, psql; rows = psql(QUERY); assert ["rehearsal", "ERROR", "REHEARSAL", "Alert", "INVENTED", "1"] in (rows or []), rows') \
+    || die "the error alert cannot read the database"
+  sql "DELETE FROM system_error_logs WHERE trace_id = 'rehearsal'"
+}
+
 # The database and Redis restart, as after an update of either: the running
 # server has to find them again by itself.
 restart_stores() {
@@ -166,6 +176,7 @@ settings SEED_DEV_DATA=true RECOVERY_MODE=false "STORAGE_ENCRYPTION_KEY_B64=$(op
   "EXTERNAL_ERASURE_JOURNAL_ANCHOR_KEY_B64=$(openssl rand -base64 32)" EXTERNAL_ERASURE_JOURNAL_KEY_VERSION=v1
 start_backend
 people arrive
+error_alert_reads_the_database
 install_backups
 night
 first="$NIGHT"
