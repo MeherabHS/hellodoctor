@@ -9,6 +9,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - "deploy/single-vm/error-digest/**"
       - "deploy/single-vm/nightly-dump/**"
       - "deploy/single-vm/offsite-pull/**"
       - "deploy/single-vm/restore-rehearsal/**"
