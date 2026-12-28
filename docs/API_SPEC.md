@@ -576,7 +576,7 @@ Admins use the same protected flow as patients and doctors (`POST /api/v1/auth/p
 
 ### The Admin's directories, page by page
 
-The server searches, filters, sorts and counts; the browser gets one page. All three take `q` (up to 320 characters; every word has to be somewhere in the person's texts, in any order, without regard to case, accents and signs), `limit` (1–1000, default 20) and `offset`. Anything unknown or out of range answers 422. `totals` counts everybody, only `matching` follows the search and the filters.
+The server searches, filters, sorts and counts; the browser gets one page. All three take `q` (up to 320 characters; every word has to be somewhere in the person's texts, in any order, without regard to case, accents and signs), `limit` (1–5001, default 20) and `offset`. Anything unknown or out of range answers 422. `totals` counts everybody, only `matching` follows the search and the filters.
 
 | Endpoint | Searches | Filters | Order | Answer |
 |---|---|---|---|---|
@@ -584,7 +584,14 @@ The server searches, filters, sorts and counts; the browser gets one page. All t
 | `GET /api/v1/admin/doctor-directory` | Name, registration number, specialty, hospital | – | Name | `{totals: {doctors, matching}, doctors: [...]}` |
 | `GET /api/v1/admin/peer-directory/page` | Name, county, organisation, email, phone | `status` | Newest session first, then name | `{totals: {peers, approved, sessions_completed, patients_supported, matching}, peers: [...]}` |
 
-The rows are those of `GET /admin/patients`, `/admin/doctors` and `/admin/peer-directory`, which answer with everybody at once. The first and the last of these are only there for an Admin Web from before the pages. A directory's PDF reads parts of 1,000 people.
+The rows are those of `GET /admin/patients`, `/admin/doctors` and `/admin/peer-directory`, which answer with everybody at once. The first and the last of these are only there for an Admin Web from before the pages.
+
+A directory's PDF holds up to 5,000 people and is read in two requests, with the same search and filters:
+
+1. `only=letters` answers `{letters: {"A": 13, "B": 5}}`: how many people are listed under each letter. Titles ("Dr", "Prof"), case and accents do not count; a name that starts with no letter from A to Z is counted with Z.
+2. `only=people&limit=5001` answers the rows without `totals`. `names_from` and `names_to` (one capital letter each, both included) choose a part, `order=name` sorts from A to Z. A 5,001st row shows that one file is too small.
+
+Before the file is made, `POST /api/v1/admin/audit/exports` takes `{directory, rows, names_from?, names_to?, current_password}`: it checks the Admin's password and writes the audit row. `GET /api/v1/admin/activity` shows it with the Admin's email, the time and `file: {rows, names?}`.
 
 ### `GET /api/v1/admin/doctors/{id}/dossier`
 - **Purpose:** Comprehensive physician dossier including verified phone, residential address and date of birth.

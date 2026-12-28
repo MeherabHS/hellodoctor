@@ -2,11 +2,9 @@
 
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import {clearSoftReads,type DirectoryPart,type PartAsked} from './api';
+import type {DirectoryPart,PartAsked} from './api';
 
 export const DIRECTORY_PAGE=20;
-/** People per request while a whole directory is read for its PDF (the server's limit). */
-const LARGEST_PART=1000;
 /** A search is sent when no letter was typed for this long. */
 export const TYPING_PAUSE_MS=250;
 
@@ -44,25 +42,10 @@ export function useDirectory<Query extends object,Person extends {id:string},Tot
     return()=>{active=false;clearTimeout(timer);};
   },[asked,offset,attempt,round]);
 
-  /** Everybody the search and the filters leave, in the page's order. */
-  const everyone=async():Promise<Person[]>=>{
-    for(let tries=0;tries<3;tries++){
-      clearSoftReads();
-      const people=new Map<string,Person>();let matching=0,from=0;
-      do{
-        const part=await load({...query,limit:LARGEST_PART,offset:from});
-        matching=part.totals.matching;from+=LARGEST_PART;
-        for(const person of part.people)people.set(person.id,person);
-      }while(from<matching);
-      // Somebody can join, leave or move while the parts are read.
-      if(people.size===matching)return [...people.values()];
-    }
-    throw new Error('The directory changed each time it was read.');
-  };
   const retry=()=>setAttempt(n=>n+1);
   return {
     totals:shown?.part.totals??null,people:shown?.part.people??[],offset:shown?.offset??0,failed,
     busy:!failed&&(!shown||shown.asked!==asked||shown.offset!==offset),
-    show:(next:number)=>{setAt({asked,offset:next});retry();},retry,everyone,
+    show:(next:number)=>{setAt({asked,offset:next});retry();},retry,
   };
 }

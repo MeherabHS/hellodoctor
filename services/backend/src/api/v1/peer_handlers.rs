@@ -7,12 +7,15 @@
 use crate::abac::{self, Action};
 use crate::api::json::Json;
 use crate::api::middleware::idempotency::Idempotency;
+use crate::api::v1::admin_handlers::{self, DirectoryOnly, DirectoryOrder};
 use crate::auth_context::AuthContext;
 use crate::domain::ids::UserId;
 use crate::domain::models::{User, UserRole};
 use crate::domain::validation;
 use crate::error::{AppError, Refusal};
-use crate::repository::{idempotency_repo, peer_repo, user_repo, AppState, DbRole};
+use crate::repository::{
+    directory_search, idempotency_repo, peer_repo, user_repo, AppState, DbRole,
+};
 use crate::services::audit_service::{AuditLogEntry, AuditService};
 use crate::services::auth_service::AuthService;
 use crate::services::email_templates::AlreadyTaken;
@@ -771,7 +774,11 @@ pub async fn admin_directory(
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ManagePeerNavigators)?;
     let mut tx = state.begin_authed(&ctx).await?;
-    let peers = peer_repo::directory_page(&mut *tx, "", None, 500, 0).await?;
+    let part = directory_search::Part {
+        limit: 500,
+        ..Default::default()
+    };
+    let peers = peer_repo::directory_page(&mut *tx, "", None, &part).await?;
     tx.commit().await?;
     Ok(ok(peers))
 }
@@ -784,10 +791,14 @@ pub struct PeerDirectoryQuery {
     pub status: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
+    pub names_from: Option<char>,
+    pub names_to: Option<char>,
+    pub order: Option<DirectoryOrder>,
+    pub only: Option<DirectoryOnly>,
 }
 
 /// `GET /admin/peer-directory/page` — one page of the Peer Navigators with
-/// activity counts, searched and filtered by the server. Counts only: no
+/// activity counts, searched and filtered by the server, or what the PDF needs. Counts only: no
 /// topics, no chat content.
 pub async fn admin_directory_page(
     State(state): State<AppState>,
@@ -795,19 +806,34 @@ pub async fn admin_directory_page(
     Query(q): Query<PeerDirectoryQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ManagePeerNavigators)?;
-    let (limit, offset) = super::admin_handlers::directory_part(&q.q, q.limit, q.offset)?;
+    let part = admin_handlers::directory_part(
+        &q.q,
+        (q.limit, q.offset),
+        (q.names_from, q.names_to),
+        q.order,
+    )?;
     let status = q.status.as_deref();
     if !matches!(
         status,
         None | Some("PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED")
     ) {
-        return Err(super::admin_handlers::no_such_part());
+        return Err(admin_handlers::no_such_part());
     }
     let mut tx = state.begin_authed(&ctx).await?;
-    let totals = peer_repo::directory_totals(&mut *tx, &q.q, status).await?;
-    let peers = peer_repo::directory_page(&mut *tx, &q.q, status, limit, offset).await?;
+    let data = if q.only == Some(DirectoryOnly::Letters) {
+        let counts = peer_repo::directory_letters(&mut *tx, &q.q, status).await?;
+        admin_handlers::letters(counts)
+    } else {
+        let peers = peer_repo::directory_page(&mut *tx, &q.q, status, &part).await?;
+        let mut data = json!({ "peers": peers });
+        if q.only.is_none() {
+            let totals = peer_repo::directory_totals(&mut *tx, &q.q, status).await?;
+            data["totals"] = json!(totals);
+        }
+        data
+    };
     tx.commit().await?;
-    Ok(ok(json!({ "totals": totals, "peers": peers })))
+    Ok(ok(data))
 }
 
 #[derive(serde::Serialize, sqlx::FromRow)]

@@ -4,7 +4,7 @@
 import { tr } from '@/lib/i18n';
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {Activity,ArrowLeft,CheckCircle2,Eye,Inbox,MapPin,MessageSquare,Phone,ShieldAlert,UserCheck,UserX,Users,XCircle} from 'lucide-react';
-import {getAdminPeerHistory,getPeerDirectory,type AdminPeerDirectoryRow,type AdminPeerHistory,type AdminPeerSession,type OpenBooking,type PeerApprovalStatus} from '../../lib/api';
+import {getAdminPeerHistory,getPeerDirectory,peerFile,type AdminPeerDirectoryRow,type AdminPeerHistory,type AdminPeerSession,type OpenBooking,type PeerApprovalStatus} from '../../lib/api';
 import {cancelPeerSession} from '../../lib/peopleApi';
 import {DIRECTORY_PAGE,useDirectory} from '../../lib/useDirectory';
 import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,dateLocale,eatDate,type ChipTone} from '../ui/afya';
@@ -12,6 +12,7 @@ import {initialsOf} from './PatientsDirectory';
 import {birthDateText} from './birthDate';
 import {BookingRows,CancelBooking} from './DoctorStanding';
 import {DirectoryPdfButton} from './DirectoryPdfButton';
+import type {DirectoryPdf} from './DirectoryPdfDialog';
 import {peersReport} from '../../lib/directoryPdf';
 
 /**
@@ -68,17 +69,20 @@ export function PeerDirectory({onOpenPatient,madeBy,onErase,busyId}:{onOpenPatie
   const [search,setSearch]=useState('');const [status,setStatus]=useState<''|PeerApprovalStatus>('');
   const [open,setOpen]=useState<AdminPeerDirectoryRow|null>(null);
   // Searched by name, county, organisation, email and phone; the newest session first.
-  const list=useDirectory(getPeerDirectory,{q:search.trim(),status});
+  const query={q:search.trim(),status};
+  const list=useDirectory(getPeerDirectory,query);
   const erase=async(id:string,name:string)=>{if(await onErase?.(id,name)){setOpen(null);list.retry();}};
   if(open)return <PeerRecord peer={open} onBack={()=>setOpen(null)} onOpenPatient={onOpenPatient} onErase={onErase&&(()=>void erase(open.id,open.full_name))} busy={!!busyId}/>;
 
   const {totals}=list;const value=(n:number|undefined)=>n??'—';
-  // Every listed peer, not only this page of 20.
-  const report=async()=>peersReport((await list.everyone()).map(p=>({name:p.full_name,county:p.county,organisation:p.organization??'',phone:p.phone_number,email:p.email??'',
+  const pdf:DirectoryPdf={title:tr('directoryPdf.peersTitle'),newest:'directoryPdf.newestSession',
+    filters:[[tr('common.search'),search],[tr('ui.status'),status&&PEER_STATUS[status].label]],
+    letters:()=>peerFile.letters(query),
+    report:async(asked,filters)=>peersReport((await peerFile.people({...query,...asked})).map(p=>({name:p.full_name,county:p.county,organisation:p.organization??'',phone:p.phone_number,email:p.email??'',
     patients:p.patients_supported??0,completed:p.sessions_completed??0,chat:p.chat_sessions??0,call:p.call_sessions??0,lastSession:eatDate(p.last_session_at),
-    approved:p.approval_status==='APPROVED',status:PEER_STATUS[p.approval_status]})),[[tr('common.search'),search],[tr('ui.status'),status&&PEER_STATUS[status].label]]);
+    approved:p.approval_status==='APPROVED',status:PEER_STATUS[p.approval_status]})),filters)};
   return <div className="afya-stack">
-    <PageHead title={tr('ui.peerDirectory')} subtitle={tr('ui4.everyPeerNavigatorWhoTheyHave')} actions={<DirectoryPdfButton count={totals?.matching??0} madeBy={madeBy} report={report}/>}/>
+    <PageHead title={tr('ui.peerDirectory')} subtitle={tr('ui4.everyPeerNavigatorWhoTheyHave')} actions={<DirectoryPdfButton count={totals?.matching??0} madeBy={madeBy} pdf={pdf}/>}/>
     <div className="afya-stat-grid">
       <StatTile icon={Users} tone="blue" value={value(totals?.peers)} label={tr('ui.peerNavigators')}/>
       <StatTile icon={UserCheck} tone="green" value={value(totals?.approved)} label={tr('ui.approvedAndActive')}/>

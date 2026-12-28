@@ -4,16 +4,24 @@
 import type { DoctorHistoryItem } from '../../data/adminStore';
 import { tr } from '@/lib/i18n';
 import { backendDocToStoreItem } from '../../lib/adminProjection';
-import { getDoctorDirectory } from '../../lib/api';
+import { doctorFile, getDoctorDirectory } from '../../lib/api';
 import { doctorsReport } from '../../lib/directoryPdf';
 import { DIRECTORY_PAGE, useDirectory } from '../../lib/useDirectory';
 import { LoadFailed, Pagination } from '../ui/afya';
 import { DirectoryPdfButton } from './DirectoryPdfButton';
+import type { DirectoryPdf } from './DirectoryPdfDialog';
 
 /** People & Care → Doctors Directory. The header's search box writes into the page's own. */
 export function DoctorsDirectory({ search, onSearch, onOpen, madeBy, round }: { search: string; onSearch: (text: string) => void; onOpen: (doctor: DoctorHistoryItem) => void; madeBy?: string | null; round?: number }) {
-  const list = useDirectory(getDoctorDirectory, { q: search.trim() }, round);
+  const query = { q: search.trim() };
+  const list = useDirectory(getDoctorDirectory, query, round);
   const doctors = list.people.map((doc, i) => backendDocToStoreItem(doc, list.offset + i));
+  // The list is by name already, so the PDF has no other order to choose.
+  const pdf: DirectoryPdf = {
+    title: tr('ui.doctorsDirectory'), filters: [[tr('common.search'), search]],
+    letters: () => doctorFile.letters(query),
+    report: async (asked, filters) => doctorsReport((await doctorFile.people({ ...query, ...asked })).map(backendDocToStoreItem), filters),
+  };
 
   return (
     <>
@@ -22,7 +30,7 @@ export function DoctorsDirectory({ search, onSearch, onOpen, madeBy, round }: { 
           <h2>{tr('ui.doctorsDirectory')}</h2>
           <p>{tr('ui.doctorsDirectorySubtitle')}</p>
         </div>
-        <DirectoryPdfButton count={list.totals?.matching ?? 0} madeBy={madeBy} report={async () => doctorsReport((await list.everyone()).map(backendDocToStoreItem), [[tr('common.search'), search]])} />
+        <DirectoryPdfButton count={list.totals?.matching ?? 0} madeBy={madeBy} pdf={pdf} />
       </div>
       <div className="admin-card">
         <div className="admin-card-header" style={{ flexWrap: 'wrap', gap: '12px', alignItems: 'center' }}>

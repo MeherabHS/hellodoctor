@@ -5,7 +5,8 @@
 //!
 //! Privacy: Admins are named by email; patient and doctor actors appear only
 //! by role. `before_data`, `after_data`, `reason`, IP hashes and request ids
-//! are never returned, since they can hold clinical or personal detail. Every
+//! are never returned, since they can hold clinical or personal detail; only a
+//! saved directory tells its number of people and their letters. Every
 //! filter is bound as a query parameter (no SQL is built from input).
 use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
@@ -96,6 +97,7 @@ type EventRow = (
     String,
     Option<Uuid>,
     String,
+    Option<serde_json::Value>,
 );
 
 /// GET /api/v1/admin/activity
@@ -127,7 +129,8 @@ pub async fn list_activity(
 
     let mut tx = state.begin_authed(&ctx).await?;
     let rows: Vec<EventRow> = sqlx::query_as(
-        "SELECT id, created_at, actor_id, actor_role::text, action, resource_type, resource_id, result \
+        "SELECT id, created_at, actor_id, actor_role::text, action, resource_type, resource_id, result, \
+                CASE WHEN action LIKE '%\\_DIRECTORY\\_EXPORTED' THEN after_data END \
          FROM audit_events \
          WHERE ($1::timestamptz IS NULL OR created_at < $1) \
            AND (cardinality($2::text[]) = 0 OR resource_type = ANY($2)) \
@@ -182,7 +185,7 @@ pub async fn list_activity(
     let items: Vec<_> = rows
         .into_iter()
         .map(
-            |(id, at, actor, role, action, resource_type, resource_id, result)| {
+            |(id, at, actor, role, action, resource_type, resource_id, result, file)| {
                 serde_json::json!({
                     "id": id,
                     "at": at,
@@ -193,6 +196,7 @@ pub async fn list_activity(
                     "resource_type": resource_type,
                     "resource_id": resource_id,
                     "result": result,
+                    "file": file,
                 })
             },
         )
@@ -410,6 +414,9 @@ pub struct RecordExportRequest {
     pub directory: ExportedDirectory,
     /// People in the file.
     pub rows: u32,
+    /// First and last letter of their names, when not everybody is in it.
+    pub names_from: Option<char>,
+    pub names_to: Option<char>,
     pub current_password: String,
 }
 
@@ -445,6 +452,10 @@ pub async fn record_export(
             "There is nothing to download in this directory.".into(),
         ));
     }
+    let mut file = serde_json::json!({ "rows": body.rows });
+    if let Some(names) = super::admin_handlers::letters_asked(body.names_from, body.names_to)? {
+        file["names"] = serde_json::json!(names);
+    }
     crate::services::admin_step_up::confirm_password(
         &state,
         &ctx,
@@ -463,7 +474,7 @@ pub async fn record_export(
             None,
             "SUCCESS",
         )
-        .with_after(serde_json::json!({ "rows": body.rows })),
+        .with_after(file),
     )
     .await?;
     Ok(Json(

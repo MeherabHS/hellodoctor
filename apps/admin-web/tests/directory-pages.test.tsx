@@ -67,22 +67,3 @@ test('a failed page says so, keeps what is on screen and can be tried again',asy
   assert.deepEqual([p.list.failed,p.list.offset],[false,20],'the same page button works again');
   await p.close();
 });
-
-test('everybody is read in parts of 1,000, each person once, also when the list moves meanwhile',async()=>{
-  let moved=false;
-  const p=await mount(asked=>{
-    // One person joins at the top after the first part: everybody else moves down by one.
-    if(asked.limit===1000&&asked.offset===1000&&!moved){moved=true;return {totals:{people:2501,matching:2501},people:people(999,1999)};}
-    return some(moved?2501:2500)(asked);
-  });
-  p.asked.length=0;let got:Person[]=[];await act(async()=>{got=await p.list.everyone();});
-  assert.equal(got.length,2501);assert.equal(new Set(got.map(x=>x.id)).size,2501);
-  assert.deepEqual(p.asked.map(a=>a.offset),[0,1000,2000,0,1000,2000],'read a second time');
-  await p.close();
-});
-
-test('a list that never holds still makes no file',async()=>{
-  const p=await mount(asked=>({totals:{people:3,matching:3},people:people(0,asked.limit===1000?2:3)}));
-  await assert.rejects(p.list.everyone());
-  await p.close();
-});

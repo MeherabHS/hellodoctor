@@ -6,11 +6,12 @@ import {useState} from 'react';
 import {Activity,Eye,MessageSquare,Users,Video} from 'lucide-react';
 import type {PatientRecordItem} from '../../data/adminStore';
 import {backendPatientToStoreItem} from '../../lib/adminProjection';
-import {getPatientDirectory,type AdminPatient} from '../../lib/api';
+import {getPatientDirectory,patientFile,type AdminPatient} from '../../lib/api';
 import {DIRECTORY_PAGE,useDirectory} from '../../lib/useDirectory';
 import {patientsReport} from '../../lib/directoryPdf';
 import {Chip,EmptyState,LoadFailed,PageHead,Pagination,SearchField,StatTile,eatDate,type ChipTone} from '../ui/afya';
 import {DirectoryPdfButton} from './DirectoryPdfButton';
+import type {DirectoryPdf} from './DirectoryPdfDialog';
 
 /**
  * People & Care → Patients Directory (docs/design/admin, People & Care board,
@@ -52,18 +53,21 @@ export function PatientsDirectory({onOpen,topSearch='',madeBy,round}:{onOpen:(pa
   // Activity is judged against the time the directory was opened.
   const [now]=useState(()=>Date.now());
   const ages=AGE_GROUPS.find(a=>a.id===ageGroup);
-  const list=useDirectory(getPatientDirectory,{q:`${topSearch} ${search}`.trim(),gender,age_from:ages?.min,age_to:ages?.max,activity},round);
+  const query={q:`${topSearch} ${search}`.trim(),gender,age_from:ages?.min,age_to:ages?.max,activity};
+  const list=useDirectory(getPatientDirectory,query,round);
   const {totals}=list;
   const page=list.people.map((p,i)=>backendPatientToStoreItem(p,list.offset+i));
   const value=(n:number|undefined)=>n??'—';
-  // Every listed patient, not only this page of 20; the age, never the date of birth.
+  // For the PDF: the age, never the date of birth.
   const line=(row:AdminPatient,i:number)=>{const p=backendPatientToStoreItem(row,i);const state=activityOf(p,now);return {name:p.name,id:p.id,age:ageFrom(p.dateOfBirth,now),gender:genderLabel(p.gender),
     consultations:p.consultationsCount??0,video:p.videoVisits??0,chat:p.chatSessions??0,lastVisit:eatDate(p.lastConsultAt),active:state==='active',status:ACTIVITY_CHIP[state]};};
-  const report=async()=>patientsReport((await list.everyone()).map(line),
-    [[tr('directoryPdf.topSearch'),topSearch],[tr('common.search'),search],[tr('ui.gender'),gender&&genderLabel(gender)],[tr('ui.ageGroup'),ages?.label],[tr('ui.status'),activity&&ACTIVITY_CHIP[activity].label]],ACTIVE_WINDOW_DAYS);
+  const pdf:DirectoryPdf={title:tr('ui.patientsDirectory'),newest:'directoryPdf.newestVisit',
+    filters:[[tr('directoryPdf.topSearch'),topSearch],[tr('common.search'),search],[tr('ui.gender'),gender&&genderLabel(gender)],[tr('ui.ageGroup'),ages?.label],[tr('ui.status'),activity&&ACTIVITY_CHIP[activity].label]],
+    letters:()=>patientFile.letters(query),
+    report:async(asked,filters)=>patientsReport((await patientFile.people({...query,...asked})).map(line),filters,ACTIVE_WINDOW_DAYS)};
 
   return <div className="afya-stack">
-    <PageHead title={tr('ui.patientsDirectory')} subtitle={tr('ui4.findPatientsAndReviewTheirVisit')} actions={<DirectoryPdfButton count={totals?.matching??0} madeBy={madeBy} report={report}/>}/>
+    <PageHead title={tr('ui.patientsDirectory')} subtitle={tr('ui4.findPatientsAndReviewTheirVisit')} actions={<DirectoryPdfButton count={totals?.matching??0} madeBy={madeBy} pdf={pdf}/>}/>
     <div className="afya-stat-grid">
       <StatTile icon={Users} tone="green" value={value(totals?.patients)} label={tr('ui.totalPatients')}/>
       <StatTile icon={Activity} tone="green" value={value(totals?.active)} label={tr('tpl.activeLastDays', { days: ACTIVE_WINDOW_DAYS })}/>

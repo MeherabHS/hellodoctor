@@ -148,8 +148,10 @@ async fn investigate_admin_doctor_grievance_queries(pool: PgPool) {
     let patients = hellodoctor_backend::repository::patient_repo::directory_page(
         &pool,
         &Default::default(),
-        i64::MAX,
-        0,
+        &hellodoctor_backend::repository::directory_search::Part {
+            limit: i64::MAX,
+            ..Default::default()
+        },
     )
     .await
     .unwrap();

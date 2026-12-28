@@ -135,20 +135,15 @@ pub async fn directory_totals<'e, E: PgExecutor<'e>>(
     .await
 }
 
-/// One page, the patients with the newest visit first.
-pub async fn directory_page<'e, E: PgExecutor<'e>>(
+/// How many of the patients a filter leaves are listed under each letter.
+pub async fn directory_letters<'e, E: PgExecutor<'e>>(
     executor: E,
     filter: &PatientDirectoryFilter,
-    limit: i64,
-    offset: i64,
-) -> Result<Vec<AdminPatient>, sqlx::Error> {
+) -> Result<Vec<(String, i64)>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "WITH {}, {DIRECTORY_PEOPLE} \
-         SELECT id, user_id, full_name, date_of_birth, gender, consultations_count, video_count, \
-                chat_count, last_consult_at, created_at \
-           FROM people WHERE {} \
-          ORDER BY last_consult_at DESC NULLS LAST, lower(full_name), id LIMIT $6 OFFSET $7",
+        "WITH {}, {DIRECTORY_PEOPLE} SELECT {}, COUNT(*) FROM people WHERE {} GROUP BY 1",
         directory_search::asked(),
+        directory_search::letter("full_name"),
         directory_filter()
     ))
     .bind(&filter.search)
@@ -156,8 +151,39 @@ pub async fn directory_page<'e, E: PgExecutor<'e>>(
     .bind(filter.age_from)
     .bind(filter.age_to)
     .bind(filter.activity.as_deref())
-    .bind(limit)
-    .bind(offset)
+    .fetch_all(executor)
+    .await
+}
+
+/// One part, the patients with the newest visit first or from A to Z.
+pub async fn directory_page<'e, E: PgExecutor<'e>>(
+    executor: E,
+    filter: &PatientDirectoryFilter,
+    part: &directory_search::Part,
+) -> Result<Vec<AdminPatient>, sqlx::Error> {
+    let order = if part.by_name {
+        directory_search::by_name("full_name")
+    } else {
+        "last_consult_at DESC NULLS LAST, lower(full_name), id".into()
+    };
+    sqlx::query_as(&format!(
+        "WITH {}, {DIRECTORY_PEOPLE} \
+         SELECT id, user_id, full_name, date_of_birth, gender, consultations_count, video_count, \
+                chat_count, last_consult_at, created_at \
+           FROM people WHERE {} AND {} ORDER BY {order} LIMIT $6 OFFSET $7",
+        directory_search::asked(),
+        directory_filter(),
+        directory_search::under_letters("full_name", 8)
+    ))
+    .bind(&filter.search)
+    .bind(filter.gender)
+    .bind(filter.age_from)
+    .bind(filter.age_to)
+    .bind(filter.activity.as_deref())
+    .bind(part.limit)
+    .bind(part.offset)
+    .bind(part.names.as_ref().map(|(from, _)| from))
+    .bind(part.names.as_ref().map(|(_, to)| to))
     .fetch_all(executor)
     .await
 }

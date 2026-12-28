@@ -284,25 +284,49 @@ pub async fn directory_totals<'e, E: PgExecutor<'e>>(
     .await
 }
 
-/// One page, the Peer Navigators with the newest session first.
-pub async fn directory_page<'e, E: PgExecutor<'e>>(
+/// How many of the Peer Navigators a filter leaves are listed under each letter.
+pub async fn directory_letters<'e, E: PgExecutor<'e>>(
     executor: E,
     search: &str,
     status: Option<&str>,
-    limit: i64,
-    offset: i64,
-) -> Result<Vec<PeerDirectoryRow>, sqlx::Error> {
+) -> Result<Vec<(String, i64)>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "WITH {}, {DIRECTORY_PEOPLE} \
-         SELECT * FROM people WHERE {} \
-          ORDER BY last_session_at DESC NULLS LAST, lower(full_name), id LIMIT $3 OFFSET $4",
+        "WITH {}, {DIRECTORY_PEOPLE} SELECT {}, COUNT(*) FROM people WHERE {} GROUP BY 1",
         directory_search::asked(),
+        directory_search::letter("full_name"),
         directory_filter()
     ))
     .bind(search)
     .bind(status)
-    .bind(limit)
-    .bind(offset)
+    .fetch_all(executor)
+    .await
+}
+
+/// One part, the Peer Navigators with the newest session first or from A to Z.
+pub async fn directory_page<'e, E: PgExecutor<'e>>(
+    executor: E,
+    search: &str,
+    status: Option<&str>,
+    part: &directory_search::Part,
+) -> Result<Vec<PeerDirectoryRow>, sqlx::Error> {
+    let order = if part.by_name {
+        directory_search::by_name("full_name")
+    } else {
+        "last_session_at DESC NULLS LAST, lower(full_name), id".into()
+    };
+    sqlx::query_as(&format!(
+        "WITH {}, {DIRECTORY_PEOPLE} \
+         SELECT * FROM people WHERE {} AND {} ORDER BY {order} LIMIT $3 OFFSET $4",
+        directory_search::asked(),
+        directory_filter(),
+        directory_search::under_letters("full_name", 5)
+    ))
+    .bind(search)
+    .bind(status)
+    .bind(part.limit)
+    .bind(part.offset)
+    .bind(part.names.as_ref().map(|(from, _)| from))
+    .bind(part.names.as_ref().map(|(_, to)| to))
     .fetch_all(executor)
     .await
 }

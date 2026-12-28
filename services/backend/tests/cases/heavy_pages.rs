@@ -171,7 +171,10 @@ async fn the_patient_directory_is_searched_and_filtered_by_the_server(pool: PgPo
     let long = format!("doctor-directory?q={}", "a".repeat(321));
     for asked in [
         "patient-directory?limit=0",
-        "patient-directory?limit=1001",
+        "patient-directory?limit=5002",
+        "patient-directory?names_from=A",
+        "patient-directory?names_from=B&names_to=A",
+        "doctor-directory?names_from=a&names_to=b",
         "patient-directory?offset=-1",
         "patient-directory?activity=ill",
         "peer-directory/page?status=ILL",
@@ -180,6 +183,40 @@ async fn the_patient_directory_is_searched_and_filtered_by_the_server(pool: PgPo
         let status = part(&app, asked).await.status();
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{asked}");
     }
+}
+
+/// What the PDF of a directory asks for: the letters first, then the people
+/// of the chosen ones, without counting anything a second time.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_directory_is_read_by_letters_for_its_pdf(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    for (name, gender) in [
+        ("Brian Zed", "MALE"),
+        ("1st Baby Zed", "OTHER"),
+        ("Amina Zed", "FEMALE"),
+        ("dr. Cyrus Zed", "MALE"),
+        ("\u{c1}bel Zed", "MALE"),
+    ] {
+        add_patient(&pool, name, gender, "2000-01-01").await;
+    }
+    // Titles and accents do not count; what starts with no letter comes last.
+    let found = directory(&app, "?q=zed&only=letters").await;
+    assert_eq!(found, json!({"letters": {"A": 2, "B": 1, "C": 1, "Z": 1}}));
+    let men = directory(&app, "?q=zed&gender=MALE&only=letters").await;
+    assert_eq!(men, json!({"letters": {"A": 1, "B": 1, "C": 1}}));
+
+    let sorted = [
+        "\u{c1}bel Zed",
+        "Amina Zed",
+        "Brian Zed",
+        "dr. Cyrus Zed",
+        "1st Baby Zed",
+    ];
+    let all = directory(&app, "?q=zed&only=people&order=name&limit=5001").await;
+    assert_eq!(names(&all), sorted);
+    assert!(all.get("totals").is_none());
+    let some = "?q=zed&only=people&order=name&limit=5001&names_from=B&names_to=C";
+    assert_eq!(names(&directory(&app, some).await), sorted[2..4]);
 }
 
 /// Accounts with a doctor or Peer Navigator profile each: "Staff 01 Zed" ...
@@ -226,6 +263,18 @@ async fn everybody_once(app: &axum::Router, asked: &str, people: usize) {
     assert_eq!(seen.len(), people);
 }
 
+/// The 45 of [`add_staff`] by letters, and from A to Z in one answer.
+async fn for_its_pdf(app: &axum::Router, directory: &str) {
+    let letters = shown(app, &format!("{directory}?q=zed&only=letters")).await;
+    assert_eq!(letters, json!({"letters": {"S": 45}}));
+    let file = format!("{directory}?q=zed&only=people&order=name&limit=5001");
+    let people = shown(app, &format!("{file}&names_from=S&names_to=T")).await;
+    let sorted: Vec<String> = (1..=45).map(|n| format!("Staff {n:02} Zed")).collect();
+    assert_eq!(names(&people), sorted);
+    let others = shown(app, &format!("{file}&names_from=A&names_to=R")).await;
+    assert!(names(&others).is_empty());
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn the_doctors_directory_is_searched_page_by_page(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
@@ -256,6 +305,7 @@ async fn the_doctors_directory_is_searched_page_by_page(pool: PgPool) {
     let whole = whole.as_array().unwrap();
     assert_eq!(whole.iter().find(|d| d["id"] == third["id"]), Some(third));
 
+    for_its_pdf(&app, "doctor-directory").await;
     // Name, registration number, specialty and hospital.
     for query in [
         "zed%20staff03",
@@ -322,6 +372,7 @@ async fn the_peer_directory_is_searched_and_filtered_by_the_server(pool: PgPool)
     let whole = whole.as_array().unwrap();
     assert!(whole.contains(&first["peers"][0]));
 
+    for_its_pdf(&app, "peer-directory/page").await;
     // Name, county, organisation, email and phone, as it is written or dialled.
     for (query, name) in [
         ("?q=zed%2012", "Staff 12 Zed"),
@@ -372,6 +423,13 @@ async fn a_directory_of_many_patients_is_read_page_by_page(pool: PgPool) {
     assert_eq!(first["totals"]["matching"], 30_000);
     assert_eq!(names(&first).len(), 20);
     assert!(first.to_string().len() < 10_000);
+
+    let started = std::time::Instant::now();
+    let file = directory(&app, "?q=many&only=people&order=name&limit=5001").await;
+    let took = started.elapsed();
+    eprintln!("5,001 of 30,000 patients for a PDF: {took:?}");
+    assert!(took.as_secs() < 4, "one file took {took:?}");
+    assert_eq!(names(&file).len(), 5001);
 
     let mut seen = std::collections::HashSet::new();
     for (offset, rows) in [(0, 20), (20, 20), (40, 5), (60, 0)] {

@@ -41,10 +41,10 @@ export interface PeerReportRow {
 
 const NONE = '—';
 const total = (values: number[]) => values.reduce((sum, v) => sum + v, 0);
-function filterText(filters: readonly ReportFilter[], everyone: MessageKey): string {
-  const used = filters.filter(([, value]) => value?.trim());
-  return used.length ? used.map(([label, value]) => `${label}: ${value!.trim()}`).join('; ') : tr(everyone);
-}
+/** The filters in use, or an empty text. */
+export const usedFilters = (filters: readonly ReportFilter[]): string =>
+  filters.filter(([, value]) => value?.trim()).map(([label, value]) => `${label}: ${value!.trim()}`).join('; ');
+const filterText = (filters: readonly ReportFilter[], everyone: MessageKey): string => usedFilters(filters) || tr(everyone);
 
 export function patientsReport(rows: readonly PatientReportRow[], filters: readonly ReportFilter[], activeDays: number): DirectoryReport {
   return {
@@ -162,6 +162,7 @@ export function buildDirectoryPdf(report: DirectoryReport, { at, by, logo }: Mad
   const madeOn = tr('directoryPdf.madeOn', {
     time: at.toLocaleString(lang === 'sw' ? 'sw-KE' : 'en-GB', { timeZone: 'Africa/Nairobi', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }),
   });
+  const downloadedBy = by ? wrapText(tr('directoryPdf.downloadedBy', { email: by }), INNER / 2, 9, 'regular', 1)[0] : null;
   const after = (i: number) => report.columns[i].align === 'right' && report.columns[i + 1]?.align !== 'right' ? AFTER_NUMBER : PAD_X;
   const widths = columnWidths(report, i => PAD_X + after(i));
   let x = MARGIN;
@@ -182,11 +183,11 @@ export function buildDirectoryPdf(report: DirectoryReport, { at, by, logo }: Mad
     return top + headHeight;
   };
 
-  // First page: who we are, what this is, when and by whom, then the totals.
+  // First page: who we are, what this is, when and by whom (on the other pages too), then the totals.
   let page = pdf.addPage();
   if (logo) page.image(MARGIN, 24, 34, 34);
   page.text(MARGIN + (logo ? 42 : 0), 46, 'AfyaMkononi', { size: 16, font: 'bold', color: INK });
-  const made = [madeOn, ...(by ? [wrapText(tr('directoryPdf.madeBy', { email: by }), INNER / 2, 9, 'regular', 1)[0]] : [])];
+  const made = downloadedBy ? [madeOn, downloadedBy] : [madeOn];
   made.forEach((line, i) => page.text(RIGHT, (made.length > 1 ? 38 : 45) + i * 13, line, { size: 9, color: MUTED, align: 'right' }));
   page.line(MARGIN, 66, RIGHT, 66, GREEN, 1.5);
   page.text(MARGIN, 95, report.title, { size: 21, font: 'bold', color: INK });
@@ -216,7 +217,7 @@ export function buildDirectoryPdf(report: DirectoryReport, { at, by, logo }: Mad
       page = pdf.addPage();
       page.text(MARGIN, 34, 'AfyaMkononi', { size: 9, font: 'bold', color: GREEN });
       page.text(MARGIN + textWidth('AfyaMkononi', 9, 'bold') + 8, 34, report.title, { size: 9, color: MUTED });
-      page.text(RIGHT, 34, madeOn, { size: 9, color: MUTED, align: 'right' });
+      page.text(RIGHT, 34, downloadedBy ? `${downloadedBy} · ${madeOn}` : madeOn, { size: 9, color: MUTED, align: 'right' });
       y = tableHead(page, 44);
     }
     cells.forEach((cell, i) => cell.lines.forEach((line, n) =>

@@ -155,23 +155,47 @@ pub async fn directory_totals<'e, E: PgExecutor<'e>>(
     .await
 }
 
-/// One page of the doctors that [`list`] lists.
-pub async fn directory_page<'e, E: PgExecutor<'e>>(
+/// How many of the doctors a search leaves are listed under each letter.
+pub async fn directory_letters<'e, E: PgExecutor<'e>>(
     executor: E,
     search: &str,
-    limit: i64,
-    offset: i64,
-) -> Result<Vec<DoctorProfile>, sqlx::Error> {
+) -> Result<Vec<(String, i64)>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "WITH {} SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
-           FROM doctor_profiles WHERE deleted_at IS NULL AND {} \
-          ORDER BY full_name, id LIMIT $2 OFFSET $3",
+        "WITH {} SELECT {}, COUNT(*) \
+           FROM doctor_profiles WHERE deleted_at IS NULL AND {} GROUP BY 1",
         directory_search::asked(),
+        directory_search::letter("full_name"),
         directory_filter()
     ))
     .bind(search)
-    .bind(limit)
-    .bind(offset)
+    .fetch_all(executor)
+    .await
+}
+
+/// One part of the doctors that [`list`] lists.
+pub async fn directory_page<'e, E: PgExecutor<'e>>(
+    executor: E,
+    search: &str,
+    part: &directory_search::Part,
+) -> Result<Vec<DoctorProfile>, sqlx::Error> {
+    let order = if part.by_name {
+        directory_search::by_name("full_name")
+    } else {
+        "full_name, id".into()
+    };
+    sqlx::query_as(&format!(
+        "WITH {} SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
+           FROM doctor_profiles WHERE deleted_at IS NULL AND {} AND {} \
+          ORDER BY {order} LIMIT $2 OFFSET $3",
+        directory_search::asked(),
+        directory_filter(),
+        directory_search::under_letters("full_name", 4)
+    ))
+    .bind(search)
+    .bind(part.limit)
+    .bind(part.offset)
+    .bind(part.names.as_ref().map(|(from, _)| from))
+    .bind(part.names.as_ref().map(|(_, to)| to))
     .fetch_all(executor)
     .await
 }
