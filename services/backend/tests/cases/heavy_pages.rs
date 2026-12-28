@@ -2,6 +2,7 @@
 //! (2026-12-28).
 use super::*;
 use hellodoctor_backend::repository::with_request_limits;
+use serde_json::json;
 
 /// A hundred slots of a quarter of an hour, one after the other.
 async fn add_slots(pool: &PgPool, first: &str) {
