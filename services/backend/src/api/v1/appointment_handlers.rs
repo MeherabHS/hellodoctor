@@ -148,15 +148,17 @@ fn booking_created(res: &AppointmentBookingResult) -> Response {
 /// `doctor_present`, which only Agora's signed callback sets and which starts
 /// the recovery rules. A report older than 30 minutes (an app that was closed
 /// without leaving), or from before the doctor's End call, no longer counts.
+/// Doctor Web reports joining as `CALL_INITIATED` and leaving as `CALL_ENDED`.
 const DOCTOR_IN_CALL_SQL: &str = "COALESCE((\
-    SELECT e.event_type IN ('DOCTOR_JOINED','DOCTOR_RECONNECTED') \
+    SELECT e.event_type IN ('DOCTOR_JOINED','DOCTOR_RECONNECTED','CALL_INITIATED') \
            AND e.created_at > clock_timestamp() - interval '30 minutes' \
            AND (cs.call_ended_at IS NULL OR e.created_at > cs.call_ended_at) \
       FROM consultation_sessions cs \
       JOIN consultation_telemetry_events e ON e.session_id = cs.id \
      WHERE cs.appointment_id = a.id AND e.actor_perspective = 'DOCTOR' \
        AND e.event_type IN ('DOCTOR_JOINED','DOCTOR_RECONNECTING',\
-                            'DOCTOR_RECONNECTED','DOCTOR_DISCONNECTED') \
+                            'DOCTOR_RECONNECTED','DOCTOR_DISCONNECTED',\
+                            'CALL_INITIATED','CALL_ENDED') \
      ORDER BY e.ingest_seq DESC LIMIT 1), FALSE)";
 
 pub async fn get_appointment(

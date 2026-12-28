@@ -243,6 +243,24 @@ pub async fn insert_telemetry_event<'e, E: PgExecutor<'e>>(
     Ok(())
 }
 
+/// Whether this side of the consultation has already reported `event_type`.
+pub async fn has_telemetry_event<'e, E: PgExecutor<'e>>(
+    executor: E,
+    session_id: Uuid,
+    event_type: &str,
+    perspective: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM consultation_telemetry_events \
+          WHERE session_id = $1 AND event_type = $2 AND actor_perspective = $3)",
+    )
+    .bind(session_id)
+    .bind(event_type)
+    .bind(perspective)
+    .fetch_one(executor)
+    .await
+}
+
 /// Ordered by `ingest_seq` (insertion order), not just `occurred_at` — this
 /// is what lets timeline reconstruction resolve same-timestamp events
 /// deterministically, independent of client clock skew between the patient
