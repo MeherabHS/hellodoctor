@@ -480,10 +480,11 @@ export interface DataRightsOutcome {
   job_id?: string;
 }
 
-export async function executePatientDataRights(id: string, reason: string): Promise<DataRightsOutcome> {
+/** Needs the Admin's own password every time (product owner, 2026-12-28). */
+export async function executePatientDataRights(id: string, reason: string, password: string): Promise<DataRightsOutcome> {
   return request<DataRightsOutcome>(`/admin/patients/${id}/data-rights/erase`, {
     method: "POST",
-    body: JSON.stringify({ reason }),
+    body: JSON.stringify({ reason, current_password: password }),
   });
 }
 

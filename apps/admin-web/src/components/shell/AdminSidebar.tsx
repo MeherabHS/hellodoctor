@@ -18,6 +18,7 @@ export type AdminPageId =
   | 'compliance'
   | 'logs'
   | 'grievances'
+  | 'dataRequests'
   | 'campaigns'
   | 'blogs'
   | 'facilities'
@@ -61,6 +62,7 @@ export const ADMIN_NAV: NavGroup[] = [
       {id: 'slots', label: 'nav.slots'},
       {id: 'logs', label: 'nav.logs'},
       {id: 'grievances', label: 'nav.grievances'},
+      {id: 'dataRequests', label: 'nav.dataRequests'},
       {id: 'compliance', label: 'nav.compliance'},
     ],
   },

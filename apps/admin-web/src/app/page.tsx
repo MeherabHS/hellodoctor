@@ -32,6 +32,7 @@ import { IncidentsPage } from '@/components/operations/IncidentsPage';
 import { incidentCounts, type IncidentSummary } from '@/lib/incidentSummary';
 import { AuditPage } from '@/components/operations/AuditPage';
 import { GrievancesPage } from '@/components/operations/GrievancesPage';
+import { DataRequestsPage } from '@/components/operations/DataRequestsPage';
 import { FacilityManager } from '@/components/facilities/FacilityManager';
 import { QuizManager } from '@/components/blogs/QuizManager';
 import { VideoManager } from '@/components/blogs/VideoManager';
@@ -117,6 +118,8 @@ function AdminPortalContent() {
   const [errorLogs, setErrorLogs] = useState<AppErrorLogItem[]>([]);
   const [incidentSummary, setIncidentSummary] = useState<IncidentSummary | null>(null);
   const [grievances, setGrievances] = useState<GrievanceItem[]>([]);
+  // Patients' account and data requests still waiting for an answer.
+  const [openDataRequests, setOpenDataRequests] = useState(0);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [commandTelemetry, setCommandTelemetry] = useState<CommandTelemetry | null>(null);
   const [commandNeedsReviewOnly, setCommandNeedsReviewOnly] = useState(false);
@@ -190,6 +193,7 @@ function AdminPortalContent() {
     onRecordState: (record, state) => setRecordState((prev) => ({ ...prev, [record]: state })),
   }, activeAdminPage, selectedDoctorKey, selectedPatientKey, recordAttempt);
   const retryLists = () => void refreshBackend();
+  const openPatientRecord = (id: string) => requestNavigation(() => { setSelectedPatientKey(id); setActiveAdminPage('patients'); });
   const retryRecord = () => setRecordAttempt((n) => n + 1);
 
   // Filter States
@@ -228,6 +232,7 @@ function AdminPortalContent() {
     slots: { title: tr('ui.slotMatrixLocks'), breadcrumb: tr('ui.operationsSafetyDoctorScheduleSlotsBlock') },
     logs: { title: 'App Errors & Incidents', breadcrumb: 'Operations & Safety · Track, triage and resolve platform incidents' },
     grievances: { title: tr('ui.consultationGrievances'), breadcrumb: tr('ui.operationsSafetyComplaintsAdjudicationAn') },
+    dataRequests: { title: tr('dataRequests.title'), breadcrumb: tr('dataRequests.breadcrumb') },
     compliance: { title: tr('ui.rxQAAudit'), breadcrumb: tr('ui.operationsSafetyPrescriptionAndDoctorAns') },
     blogs: { title: tr('ui.articles'), breadcrumb: tr('ui.contentHealthArticlesByTopic') },
     videos: { title: tr('ui.videos'), breadcrumb: tr('ui.contentYoutubeVideosForThePatient') },
@@ -376,8 +381,8 @@ function AdminPortalContent() {
     showToast(tr('ui.doctorDataExported'), tr('ui.fullRecordDownloadedAsJson'), '📥', 'success');
   });
 
-  async function handleErasePatientData(patientId: string, displayName: string) {
-    if (dataRightsBusy) return;
+  function handleErasePatientData(patientId: string, displayName: string) {
+    if (dataRightsBusy || exportRequest) return;
     const reason = window.prompt(
       tr('tpl.erasePatientPrompt', { name: displayName })
     );
@@ -387,19 +392,19 @@ function AdminPortalContent() {
       showToast(tr('ui.invalidReason'), tr('ui.justificationMustBe8300Characters'), '⚠️', 'warning');
       return;
     }
-    if (!window.confirm(tr('tpl.eraseConfirm', { name: displayName }))) return;
-    setDataRightsBusy(patientId);
-    try {
-      const result = await executePatientDataRights(patientId, trimmed);
-      const refreshed = await refreshBackend().catch(() => false);
-      setSelectedPatientKey(null);
-      const notice = dataRightsNotice(result, 'Patient', refreshed);
-      showToast(notice.title, notice.message, notice.icon, notice.level);
-    } catch (error) {
-      showToast(tr('ui.requestFailed'), apiErrorMessage(error, tr('ui.theBackendRejectedThisRequest')), '⚠️', 'warning');
-    } finally {
-      setDataRightsBusy(null);
-    }
+    // The password is asked for every time (product owner, 2026-12-28).
+    let result: Awaited<ReturnType<typeof executePatientDataRights>>;
+    setExportRequest({
+      title: tr('dataRequests.eraseTitle'), what: tr('tpl.eraseConfirm', { name: displayName }), action: tr('dataRequests.eraseTitle'), busyAction: tr('ui2.working'),
+      erase: { care: tr('dataRequests.passwordNote'), failed: tr('dataRequests.eraseFailed') },
+      authorize: async (password) => { result = await executePatientDataRights(patientId, trimmed, password); },
+      save: async () => {
+        const refreshed = await refreshBackend().catch(() => false);
+        setSelectedPatientKey(null);
+        const notice = dataRightsNotice(result, 'Patient', refreshed);
+        showToast(notice.title, notice.message, notice.icon, notice.level);
+      },
+    });
   }
 
   async function handleEraseDoctorData(doctorId: string, displayName: string) {
@@ -465,6 +470,7 @@ function AdminPortalContent() {
   // table, IGNORED excluded): see lib/incidentSummary.ts.
   const unresolvedLogsCount = incidentCounts(incidentSummary, errorLogs).actionable;
   const pendingGrievancesCount = grievances.filter((g) => g.status === 'PENDING_REVIEW' || g.status === 'UNDER_INVESTIGATION').length;
+  const operationsWaiting = unresolvedLogsCount + pendingGrievancesCount + openDataRequests;
 
   // Filtered lists
   const filteredDoctors = Object.values(doctorStore).filter((doc) => {
@@ -554,10 +560,11 @@ function AdminPortalContent() {
           verification: verificationQueue.length > 0 ? { label: String(verificationQueue.length), tone: 'blue' } : undefined,
           logs: unresolvedLogsCount > 0 ? { label: tr('ui4.newCount', { count: unresolvedLogsCount }), tone: 'red' } : undefined,
           grievances: pendingGrievancesCount > 0 ? { label: `${pendingGrievancesCount} open`, tone: 'red' } : undefined,
+          dataRequests: openDataRequests > 0 ? { label: String(openDataRequests), tone: 'red' } : undefined,
         }}
         groupBadges={{
           people: verificationQueue.length > 0 ? { label: String(verificationQueue.length), tone: 'blue' } : undefined,
-          operations: unresolvedLogsCount + pendingGrievancesCount > 0 ? { label: String(unresolvedLogsCount + pendingGrievancesCount), tone: 'red' } : undefined,
+          operations: operationsWaiting > 0 ? { label: String(operationsWaiting), tone: 'red' } : undefined,
         }}
       />
 
@@ -567,7 +574,7 @@ function AdminPortalContent() {
         <header className="admin-topbar">
           <button type="button" className="admin-top-icon-btn admin-menu-button" aria-label={tr('common.openMenu')} aria-expanded={menuOpen} aria-controls="adminMenu" onClick={() => setMenuOpen(true)}>
             <Menu size={20} aria-hidden />
-            {verificationQueue.length + unresolvedLogsCount + pendingGrievancesCount > 0 && <span className="badge-dot" />}
+            {verificationQueue.length + operationsWaiting > 0 && <span className="badge-dot" />}
           </button>
           <nav className="admin-topbar-left admin-trail" aria-label={tr('ui.breadcrumb')}>
             {pageTrail(activeAdminPage).slice(0, -1).map(part => (
@@ -598,7 +605,7 @@ function AdminPortalContent() {
 
             <LanguageSwitch />
 
-            <NotificationCenter pendingApplications={verificationQueue.length} onOpen={(page) => navigateAdmin(page)} />
+            <NotificationCenter pendingApplications={verificationQueue.length} openDataRequests={openDataRequests} onDataRequests={setOpenDataRequests} onOpen={(page) => navigateAdmin(page)} />
 
             <button
               type="button"
@@ -750,7 +757,7 @@ function AdminPortalContent() {
           {/* PAGE 5: DOCTOR VERIFICATION — People & Care board, panels 3 to 5 */}
           {activeAdminPage === 'verification' && (
             <div className="admin-page-view active" id="adminPage_verification">
-              <DoctorVerification queue={verificationQueue} busy={verificationBusy} failed={failedLists.verification} onRetry={retryLists} onDecide={handleVerificationAction} focusId={verificationFocus} onFocused={() => setVerificationFocus(null)} onStandingChanged={retryLists} onOpenPatient={(id) => requestNavigation(() => { setSelectedPatientKey(id); setActiveAdminPage('patients'); })} />
+              <DoctorVerification queue={verificationQueue} busy={verificationBusy} failed={failedLists.verification} onRetry={retryLists} onDecide={handleVerificationAction} focusId={verificationFocus} onFocused={() => setVerificationFocus(null)} onStandingChanged={retryLists} onOpenPatient={openPatientRecord} />
             </div>
           )}
 
@@ -790,6 +797,13 @@ function AdminPortalContent() {
             </div>
           )}
 
+          {/* PAGE: ACCOUNT & DATA REQUESTS from the Patient app */}
+          {activeAdminPage === 'dataRequests' && (
+            <div className="admin-page-view active" id="adminPage_dataRequests">
+              <DataRequestsPage onOpenPatient={openPatientRecord} onOpenCount={setOpenDataRequests} />
+            </div>
+          )}
+
           {/* PAGE: ADMIN CAMPAIGN MANAGER */}
           {activeAdminPage === 'blogs' && <div className="admin-page-view active" id="adminPage_blogs"><BlogManager /></div>}
           {activeAdminPage === 'facilities' && <div className="admin-page-view active" id="adminPage_facilities"><FacilityManager /></div>}
@@ -798,7 +812,7 @@ function AdminPortalContent() {
           {activeAdminPage === 'topics' && <div className="admin-page-view active" id="adminPage_topics"><TopicsPage /></div>}
           {activeAdminPage === 'team' && <div className="admin-page-view active" id="adminPage_team"><AdminTeamPage /></div>}
           {activeAdminPage === 'peers' && <div className="admin-page-view active" id="adminPage_peers"><PeerNavigators /></div>}
-          {activeAdminPage === 'peerDirectory' && <div className="admin-page-view active" id="adminPage_peerDirectory"><PeerDirectory madeBy={myEmail} onOpenPatient={(id) => requestNavigation(() => { setSelectedPatientKey(id); setActiveAdminPage('patients'); })} /></div>}
+          {activeAdminPage === 'peerDirectory' && <div className="admin-page-view active" id="adminPage_peerDirectory"><PeerDirectory madeBy={myEmail} onOpenPatient={openPatientRecord} /></div>}
           {activeAdminPage === 'activity' && <div className="admin-page-view active" id="adminPage_activity"><ActivityLogPage /></div>}
           {activeAdminPage === 'profile' && <div className="admin-page-view active" id="adminPage_profile"><AdminProfilePage email={myEmail} photo={myPhoto} onPhotoChanged={() => setPhotoRevision(v => v + 1)} /></div>}
           {activeAdminPage === 'campaigns' && (

@@ -16,14 +16,14 @@ export type AdminNotice =
 
 export type NoticeTone = 'info' | 'success' | 'warning' | 'urgent';
 /** Page ids from components/shell/AdminSidebar.tsx. */
-export type NoticePage = 'verification' | 'peers' | 'patients' | 'grievances' | 'logs' | 'blogs' | 'quizzes' | 'topics' | 'facilities' | 'campaigns' | 'team' | 'compliance' | 'activity';
+export type NoticePage = 'verification' | 'peers' | 'patients' | 'grievances' | 'dataRequests' | 'logs' | 'blogs' | 'quizzes' | 'topics' | 'facilities' | 'campaigns' | 'team' | 'compliance' | 'activity';
 export interface NoticeView {title: string; body: string; page: NoticePage; tone: NoticeTone}
 
 const PAGE_BY_RESOURCE: Record<string, NoticePage> = {
   ADMIN_ARTICLE: 'blogs', ARTICLE_QUIZ: 'quizzes', ARTICLE_CATEGORY: 'topics', DOCTOR_ARTICLE: 'blogs',
   HEALTH_FACILITY: 'facilities', CAMPAIGN: 'campaigns', NOTIFICATION_CAMPAIGN: 'campaigns',
   DOCTOR_PROFILE: 'verification', PEER_NAVIGATOR: 'peers', PATIENT_PROFILE: 'patients', PATIENT: 'patients', ERASURE_JOB: 'patients',
-  DATA_RIGHTS_REQUEST: 'patients', PATIENT_DATA_REQUEST: 'patients',
+  DATA_RIGHTS_REQUEST: 'patients', PATIENT_DATA_REQUEST: 'dataRequests',
   GRIEVANCE_REPORT: 'grievances', SYSTEM_ERROR: 'logs', SYSTEM_ERROR_LOG: 'logs', HEALTH_ANSWER: 'compliance',
   ADMIN_INVITATION: 'team',
 };
@@ -47,6 +47,8 @@ const ACTION_TITLE: Record<string, string> = {
   COMPLIANCE_ALERTS_VIEWED: 'Flagged prescriptions viewed',
   ADMIN_RECORD_VIEWED: 'Record details viewed',
   ADMIN_ACTION: 'Admin action',
+  ACCOUNT_DELETION_REQUESTED: 'Account deletion asked for',
+  PATIENT_DATA_REQUESTED: 'Patient data request',
   DATA_RIGHTS_ERASURE_REQUESTED: 'Account deletion requested',
   DATA_RIGHTS_PATIENT_ERASED: 'Patient account deleted',
   DATA_RIGHTS_PATIENT_ANONYMIZED: 'Patient account anonymized',
@@ -68,8 +70,15 @@ const ACTION_TITLE: Record<string, string> = {
   SYSTEM_ERROR_ACKNOWLEDGED: 'Incident acknowledged',
   SYSTEM_ERROR_RESOLVED: 'Incident resolved',
 };
-const URGENT = new Set(['AUTH_ROLE_MISMATCH', 'CONCURRENT_LIVE_PARTICIPATION_DETECTED', 'DATA_RIGHTS_ERASURE_REQUESTED']);
-const ATTENTION = new Set(['DOCTOR_PROFILE_CREATED', 'PEER_NAVIGATOR_CREATED']);
+const URGENT = new Set(['AUTH_ROLE_MISMATCH', 'CONCURRENT_LIVE_PARTICIPATION_DETECTED', 'DATA_RIGHTS_ERASURE_REQUESTED', 'ACCOUNT_DELETION_REQUESTED']);
+const ATTENTION = new Set(['DOCTOR_PROFILE_CREATED', 'PEER_NAVIGATOR_CREATED', 'PATIENT_DATA_REQUESTED']);
+/** What is waiting for an Admin, instead of who did it. */
+const WAITING_TEXT: Record<string, MessageKey | undefined> = {
+  DOCTOR_PROFILE_CREATED: 'notice.doctorWaiting',
+  PEER_NAVIGATOR_CREATED: 'notice.peerWaiting',
+  ACCOUNT_DELETION_REQUESTED: 'notice.deletionWaiting',
+  PATIENT_DATA_REQUESTED: 'notice.dataRequestWaiting',
+};
 const ROLES = new Set(['ADMIN', 'DOCTOR', 'PEER', 'PATIENT', 'SYSTEM']);
 
 export function describeNotice(n: AdminNotice): NoticeView {
@@ -90,7 +99,7 @@ export function describeNotice(n: AdminNotice): NoticeView {
   const title = Object.hasOwn(ACTION_TITLE, n.action) ? tr(`notice.${n.action}` as MessageKey) : humanize(n.action);
   const page = PAGE_BY_RESOURCE[n.resource_type] ?? 'activity';
   const tone: NoticeTone = URGENT.has(n.action) ? 'urgent' : ATTENTION.has(n.action) ? 'warning' : 'info';
-  const body = n.action === 'DOCTOR_PROFILE_CREATED' ? tr('notice.doctorWaiting')
-    : n.action === 'PEER_NAVIGATOR_CREATED' ? tr('notice.peerWaiting') : tr('notice.byWho', {who});
+  const waiting = WAITING_TEXT[n.action];
+  const body = waiting ? tr(waiting) : tr('notice.byWho', {who});
   return {title, body, page, tone};
 }
