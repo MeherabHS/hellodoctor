@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
+import 'package:hellodoctor_mobile/core/time/kenya_time.dart';
 import 'package:hellodoctor_mobile/core/widgets/kenyan_ring.dart';
 import 'package:hellodoctor_mobile/core/widgets/motion.dart';
 import 'package:hellodoctor_mobile/core/widgets/pill_bottom_nav.dart';
@@ -51,6 +52,12 @@ ApiClient _api() {
 }
 
 final _soon = DateTime.now().add(const Duration(hours: 2));
+
+/// Six this morning in Kenya, wherever the test runs.
+DateTime _early() {
+  final day = kenyaTime(DateTime.now());
+  return kenyaWallTime(day.year, day.month, day.day, 6, 0);
+}
 
 PeerInboxItem _item(String id, String status,
         {String name = 'Amina M.',
@@ -845,10 +852,8 @@ void main() {
       (tester) async {
     _phone(tester, height: 3400);
     final repo = _FakeRepo();
-    final now = DateTime.now();
-    final early = DateTime(now.year, now.month, now.day, 6);
     await tester.pumpWidget(
-        _host(Scaffold(body: PeerScheduleTab(repo: repo, clock: () => early))));
+        _host(Scaffold(body: PeerScheduleTab(repo: repo, clock: _early))));
     await tester.pumpAndSettle();
     // 8:00-10:00 by default: 12 slots.
     expect(find.text('Create 12 Slots'), findsOneWidget);
@@ -869,7 +874,7 @@ void main() {
 
   // 2026-12-27 is a Sunday, the first day of its week.
   for (var d = 27; d < 34; d++) {
-    final day = DateTime(2026, 12, d, 6);
+    final day = kenyaWallTime(2026, 12, d, 6, 0);
     testWidgets(
         'schedule: a tap keeps the page where it is, ${peerWeekdays[day.weekday - 1]}',
         (tester) async {
@@ -898,11 +903,8 @@ void main() {
   testWidgets('schedule: a closed time menu lays out only the chosen time',
       (tester) async {
     _phone(tester, height: 3400);
-    final now = DateTime.now();
-    await tester.pumpWidget(_host(Scaffold(
-        body: PeerScheduleTab(
-            repo: _FakeRepo(),
-            clock: () => DateTime(now.year, now.month, now.day, 6)))));
+    await tester.pumpWidget(_host(
+        Scaffold(body: PeerScheduleTab(repo: _FakeRepo(), clock: _early))));
     await tester.pumpAndSettle();
     final start = find.byKey(const ValueKey('peer-start-time'));
     final end = find.byKey(const ValueKey('peer-end-time'));
@@ -942,11 +944,8 @@ void main() {
       (tester) async {
     _phone(tester, height: 3400);
     final repo = _FakeRepo();
-    final now = DateTime.now();
-    await tester.pumpWidget(_host(Scaffold(
-        body: PeerScheduleTab(
-            repo: repo,
-            clock: () => DateTime(now.year, now.month, now.day, 6)))));
+    await tester.pumpWidget(
+        _host(Scaffold(body: PeerScheduleTab(repo: repo, clock: _early))));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const ValueKey('peer-preset-3')));
     await tester.pumpAndSettle();
@@ -995,9 +994,8 @@ void main() {
   testWidgets('my schedule lists slots with names and a summary',
       (tester) async {
     _phone(tester, height: 3400);
-    final now = DateTime.now();
     // Slots are Kenyan times, wherever the phone is.
-    final day = peerDay(DateTime(now.year, now.month, now.day, 6));
+    final day = peerDay(_early());
     final booked = day.add(const Duration(hours: 10, minutes: 10));
     final repo = _FakeRepo(items: [
       PeerInboxItem(
@@ -1010,10 +1008,7 @@ void main() {
           status: 'ACCEPTED'),
     ]);
     await tester.pumpWidget(_host(Scaffold(
-        body: PeerScheduleTab(
-            repo: repo,
-            initialMode: 1,
-            clock: () => DateTime(now.year, now.month, now.day, 6)))));
+        body: PeerScheduleTab(repo: repo, initialMode: 1, clock: _early))));
     await tester.pumpAndSettle();
     expect(find.text('Your Schedule'), findsOneWidget);
     expect(find.text('Booked by Amina M.'), findsOneWidget);

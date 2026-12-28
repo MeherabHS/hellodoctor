@@ -190,6 +190,8 @@ restart_stores() {
     if curl -fsS http://127.0.0.1:18080/healthz > /dev/null 2>&1; then break; fi
     sleep 1
   done
+  # One code a minute per person, and Redis still knows about the last one.
+  sleep 60
   people present ada carol
   [ "$started" = "$(docker inspect -f '{{.State.StartedAt}}' "$BACKEND")" ] || die "the server had to restart, too"
 }

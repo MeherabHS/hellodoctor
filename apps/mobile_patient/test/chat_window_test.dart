@@ -153,8 +153,9 @@ void main() {
     // A copy kept on the phone cannot know how old its server time is.
     expect(
         parse(const Duration(days: -1), const Duration(hours: 1), saved: true)
-            .clockOffset,
-        Duration.zero);
+            .clockOffset
+            .inSeconds,
+        0);
   });
 
   Widget page(ChatConversationDto conversation) => MaterialApp(

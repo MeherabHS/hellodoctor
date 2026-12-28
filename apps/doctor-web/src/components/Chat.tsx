@@ -205,7 +205,7 @@ export function ChatThread({ chat, profile, appointment, onBack, action, gap, vi
     try {
       const message=await post<Message>(`chat/${chat.id}/messages`,{content:value},submission.current.key);
       lastActivity.current=Date.now();
-      messages.setData(previous=>[...(previous??[]).filter(m=>m.id!==message.id),message]);setContent(typed=>typed===value?'':typed);submission.current=null;onSent?.(message.sent_at);
+      messages.setData(previous=>[...(previous??[]).filter(m=>m.id!==message.id),message]);setContent('');submission.current=null;onSent?.(message.sent_at);
     } catch(e) { setError(errorText(e)); if(e instanceof Error && 'status' in e && (e.status===403 || e.status===409)) setServerLocked(true); }
     finally {busyRef.current=false;setSending(false);}
   }

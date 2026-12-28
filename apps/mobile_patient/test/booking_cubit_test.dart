@@ -6,6 +6,7 @@ import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_models.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_repository.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/home/home_models.dart';
 
 const _slotJsonDay1Morning = {
   'id': 'slot-1',
@@ -26,6 +27,20 @@ const _slotJsonDay2 = {
   'end_time': '2026-11-03T07:10:00Z',
 };
 
+AppointmentSummaryDto _booking(String id,
+        {String doctor = 'doc-1', String start = '2026-11-02T07:00:00Z'}) =>
+    AppointmentSummaryDto.fromJson({
+      'id': id,
+      'appointment_number': 'APT-$id',
+      'doctor_id': doctor,
+      'doctor_display_name': 'Dr. Sample',
+      'primary_specialty': 'General',
+      'modality': 'VIDEO',
+      'status': 'CONFIRMED',
+      'start_time': start,
+      'end_time': '2026-11-02T07:10:00Z',
+    });
+
 /// Stubs only the methods each test needs, per this project's established
 /// no-mockito convention (see `family_profiles_cubit_test.dart`'s harness).
 class FakeBookingRepository extends BookingRepository {
@@ -37,6 +52,20 @@ class FakeBookingRepository extends BookingRepository {
   BookingResultDto? bookResult;
   Object? bookError;
   Map<String, dynamic>? lastBookArgs;
+
+  /// This patient's bookings, as the server lists them.
+  List<AppointmentSummaryDto> own = const [];
+  Object? ownError;
+  String? ownAskedFor;
+
+  @override
+  Future<List<AppointmentSummaryDto>> myAppointments(String status,
+      {String? profileId, int offset = 0}) async {
+    ownAskedFor = '$status ${profileId ?? 'self'}';
+    if (ownError != null) throw ownError!;
+    return own;
+  }
+
   int uploadCallCount = 0;
   int? uploadResult;
 
@@ -156,6 +185,49 @@ void main() {
       expect(cubit.state.slots.map((s) => s.id), ['slot-1', 'slot-2']);
       expect(cubit.state.selectedSlotId, 'slot-1');
       expect(cubit.state.canProceed, isTrue);
+    });
+
+    for (final (what, error) in [
+      (
+        'the answer was lost',
+        const ApiException(null, 'Timed out.', clientKind: 'TIMEOUT')
+      ),
+      (
+        'an earlier try had booked it',
+        const ApiException(409, 'Selected time slot is already booked.')
+      ),
+    ]) {
+      test('shows the booking that was made: $what', () async {
+        repo.slotsResult = [DoctorSlotDto.fromJson(_slotJsonDay1Morning)];
+        await cubit.loadSlots();
+        cubit.selectSlot('slot-1');
+        repo.bookError = error;
+        repo.own = [
+          _booking('apt-0', start: '2026-11-02T06:50:00Z'),
+          _booking('apt-9', doctor: 'doc-2'),
+          _booking('apt-1'),
+        ];
+        expect(await cubit.submit(profileId: 'dep-1'), isTrue);
+        expect(cubit.state.result?.appointmentId, 'apt-1');
+        expect(cubit.state.result?.appointmentNumber, 'APT-apt-1');
+        expect(cubit.state.submitError, isNull);
+        expect(cubit.state.submitting, isFalse);
+        expect(repo.ownAskedFor, 'upcoming dep-1');
+      });
+    }
+
+    test('keeps the message when their bookings cannot be read', () async {
+      repo.ownError = const ApiException(null, 'Offline.');
+      await bookFirstSlot(
+          const ApiException(null, 'Timed out.', clientKind: 'TIMEOUT'));
+      expect(cubit.state.submitError, isNotNull);
+      expect(cubit.state.result, isNull);
+      expect(cubit.state.selectedSlotId, 'slot-1');
+    });
+
+    test('a refusal for another reason does not ask', () async {
+      await bookFirstSlot(const ApiException(422, 'Check the reason.'));
+      expect(repo.ownAskedFor, isNull);
     });
 
     test('lets the time go once the server says it is taken', () async {

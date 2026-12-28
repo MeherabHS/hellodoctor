@@ -223,3 +223,23 @@ previous version calls does. The one exception is a lock on something nobody may
 previous version then refuses is written under step 3. What is no longer used goes in the next release, without that name. A
 unit test refuses the obvious mistakes; the rest is for the reviewer. A trigger may be replaced only by one
 that does the same for everything the previous version does.
+
+**Locks.** A change waits at most 5 seconds for a table another query is using. Then it stops, nothing of
+that migration is kept, and the backend starts again and tries once more by itself. If it keeps restarting,
+`$C logs backend` names the change that waits: release it at a quieter moment.
+On a table with many rows, add a rule as `NOT VALID` and check it with `VALIDATE CONSTRAINT` in the next
+migration, so nobody waits while the old rows are read.
+
+### The seconds while the server restarts
+
+The proxy can hold a request for a moment instead of answering 502. In the live
+`/etc/hellodoctor/Caddyfile.digitalocean` (not the repository's Caddyfile), inside the `reverse_proxy` of the API:
+
+```
+lb_try_duration 5s
+lb_try_interval 250ms
+```
+
+Keep a copy of the file, run `caddy validate` on the new one, then `caddy reload`.
+
+If the server or its disk is lost, see [SERVER_RECOVERY.md](../SERVER_RECOVERY.md).
