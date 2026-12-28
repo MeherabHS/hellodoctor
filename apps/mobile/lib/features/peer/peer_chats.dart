@@ -10,6 +10,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/media/camera_return.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/chat_live.dart';
 import '../../core/network/keep_fresh.dart';
@@ -379,6 +380,7 @@ class _PeerChatPageState extends State<PeerChatPage> {
         interval: const Duration(seconds: 10),
         intervalFor: () => _live.pollEvery(const Duration(seconds: 10)),
         hasError: () => _pollFailed);
+    unawaited(_collectPhoto());
   }
 
   @override
@@ -471,18 +473,30 @@ class _PeerChatPageState extends State<PeerChatPage> {
   /// The picked photo, after the person has checked it and turned it upright
   /// if needed (product owner, 2026-12-23).
   Future<(Uint8List, String)?> _pick(ImageSource source) async {
-    final picked = await _read(source);
-    if (picked == null || !mounted) return null;
+    final file = await _camera.pick(_photoPlace, source);
+    return file == null ? null : _checked(file);
+  }
+
+  CameraReturn get _camera => CameraReturn(widget.repo.api);
+  String get _photoPlace => 'peer-chat:${widget.chatId}';
+
+  /// Taken for this chat when Android closed the app behind the camera.
+  Future<void> _collectPhoto() async {
+    final photos = await _camera.collect(_photoPlace);
+    if (photos.isEmpty || !mounted) return;
+    await _sendPhoto(() => _checked(photos.first));
+  }
+
+  Future<(Uint8List, String)?> _checked(XFile file) async {
+    final picked = await _read(file);
+    if (!mounted) return null;
     final photo = await reviewPhoto(context, picked.$1, picked.$2);
     return photo == null ? null : (photo.bytes, photo.mimeType);
   }
 
-  /// Camera or gallery; the picker's own copy is deleted once read so the
-  /// photo is not left in a generic disk cache.
-  Future<(Uint8List, String)?> _read(ImageSource source) async {
-    final file = await ImagePicker().pickImage(
-        source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
-    if (file == null) return null;
+  /// The picker's own copy is deleted once read so the photo is not left in a
+  /// generic disk cache.
+  Future<(Uint8List, String)> _read(XFile file) async {
     final name = file.name.toLowerCase();
     final png = name.endsWith('.png');
     try {
@@ -583,9 +597,13 @@ class _PeerChatPageState extends State<PeerChatPage> {
     if (choice == 'refer') return _refer();
     final source =
         choice == 'camera' ? ImageSource.camera : ImageSource.gallery;
+    await _sendPhoto(() => (widget.pickImage ?? _pick)(source));
+  }
+
+  Future<void> _sendPhoto(Future<(Uint8List, String)?> Function() take) async {
     setState(() => _sending = true);
     try {
-      final picked = await (widget.pickImage ?? _pick)(source);
+      final picked = await take();
       if (picked == null) return;
       final key = _photoSend.of('${sha256.convert(picked.$1)}');
       final message =

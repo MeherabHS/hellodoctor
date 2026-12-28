@@ -15,6 +15,7 @@ import '../../../core/network/keep_fresh.dart';
 import '../../../core/network/retry_key.dart';
 import '../../../core/network/screen_refresh.dart';
 import '../../../core/l10n/kenya_time.dart';
+import '../../../core/media/camera_return.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/availability_refresh.dart';
 import '../../../core/network/chat_live.dart';
@@ -1151,6 +1152,7 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
     _readPending = true;
     if (_messages != null) _toBottom();
     _load();
+    unawaited(_collectPhoto());
   }
 
   @override
@@ -1233,12 +1235,28 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
     }
   }
 
-  /// Camera or gallery; the picker's own copy is deleted once read.
   Future<(Uint8List, String)?> _pick(ImageSource source) async {
+    final file = await _camera.pick(_photoPlace, source);
+    return file == null ? null : _checked(file);
+  }
+
+  CameraReturn get _camera => CameraReturn(widget.repo.api);
+  String get _photoPlace => 'peer-chat:${widget.chatId}';
+
+  /// Taken for this chat when Android closed the app behind the camera.
+  Future<void> _collectPhoto() async {
+    final photos = await _camera.collect(_photoPlace);
+    if (photos.isEmpty || !mounted) return;
+    await _sendPhoto(() => _checked(photos.first));
+  }
+
+  /// The picker's own copy is deleted once read.
+  Future<(Uint8List, String)?> _checked(XFile file) async {
+    if (!mounted) {
+      unawaited(deletePickedSourceFile(file.path));
+      return null;
+    }
     final l = AppLocalizations.of(context);
-    final file = await ImagePicker().pickImage(
-        source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
-    if (file == null) return null;
     final name = file.name.toLowerCase();
     final mime = name.endsWith('.png')
         ? 'image/png'
@@ -1296,9 +1314,14 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
                               Navigator.pop(sheet, ImageSource.gallery)),
                     ]))));
     if (source == null || !mounted) return;
+    await _sendPhoto(() => (widget.pickImage ?? _pick)(source));
+  }
+
+  Future<void> _sendPhoto(Future<(Uint8List, String)?> Function() take) async {
+    final l = AppLocalizations.of(context);
     setState(() => _sending = true);
     try {
-      final picked = await (widget.pickImage ?? _pick)(source);
+      final picked = await take();
       if (picked == null || !mounted) return;
       final key = _photoSend.of('${sha256.convert(picked.$1)}');
       final m =

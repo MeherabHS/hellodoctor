@@ -8,6 +8,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../core/media/camera_return.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/validation/upload_validation.dart';
@@ -121,7 +122,18 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
   @override
   void initState() {
     super.initState();
-    _loadUploaded();
+    _openWithPhoto();
+  }
+
+  CameraReturn get _camera => CameraReturn(widget.repo.api);
+  String get _photoPlace => 'intake:${widget.appointmentId}';
+
+  /// With the photo taken here when Android closed the app behind the camera.
+  Future<void> _openWithPhoto() async {
+    await _loadUploaded();
+    final photos = await _camera.collect(_photoPlace);
+    if (photos.isEmpty || !mounted || !_canChange) return;
+    await _pick(() => _addXFile(photos.first));
   }
 
   Future<void> _loadUploaded() async {
@@ -252,11 +264,7 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
   }
 
   Future<void> _pickCamera() async {
-    final picked = await ImagePicker().pickImage(
-        source: ImageSource.camera,
-        imageQuality: 85,
-        maxWidth: 2000,
-        maxHeight: 2000);
+    final picked = await _camera.pick(_photoPlace, ImageSource.camera);
     if (picked != null) await _addXFile(picked);
   }
 

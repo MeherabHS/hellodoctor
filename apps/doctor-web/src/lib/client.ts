@@ -153,6 +153,10 @@ export function recordCallTelemetry(appointment:string,event:CallEvent,measureme
   callReports = sent;
   return sent;
 }
+/** Said once a minute during a call, so the patient's waiting room notices when
+ * this tab was closed without leaving. Said again in a minute if it is lost. */
+export const stillInCall = (appointment:string) =>
+  post(`consultations/${appointment}/telemetry/events`,{events:[]}).catch(()=>undefined);
 // XMLHttpRequest exposes actual browser-to-BFF byte progress. Credentials remain
 // in HttpOnly cookies; access/refresh tokens never enter this client transport.
 export function uploadPrescription<T>(appointmentId: string, body: unknown, key: string,

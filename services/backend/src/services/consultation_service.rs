@@ -35,6 +35,49 @@ pub const TELEMETRY_EVENT_TYPES: &[&str] = &[
     "CALL_ENDED",
 ];
 
+/// While in a call the doctor's page says once a minute that it is still open
+/// (a report without events). One that was killed cannot say that it left, but
+/// it stops saying this.
+const STILL_HERE_GAP_SECS: i64 = 150;
+/// Longer than any report counts as "in the call" (30 minutes).
+const STILL_HERE_KEEP_SECS: u64 = 3600;
+
+fn still_here_key(appointment_id: Uuid) -> String {
+    format!("doctor-still-here:{appointment_id}")
+}
+
+/// Any real report starts afresh, so a page that never says "still here" is
+/// judged by its reports alone.
+async fn note_doctor_page(state: &AppState, appointment_id: Uuid, still_here: bool) {
+    let Ok(mut redis) = state.redis.get().await else {
+        return;
+    };
+    let mut command = deadpool_redis::redis::cmd(if still_here { "SET" } else { "DEL" });
+    command.arg(still_here_key(appointment_id));
+    if still_here {
+        command
+            .arg(Utc::now().timestamp())
+            .arg("EX")
+            .arg(STILL_HERE_KEEP_SECS);
+    }
+    let noted: Result<(), _> = command.query_async(&mut redis).await;
+    if let Err(error) = noted {
+        tracing::warn!(%error, "The doctor's call page could not be noted");
+    }
+}
+
+/// Whether the doctor's page used to say that it is still open and stopped.
+pub async fn doctor_page_went_quiet(state: &AppState, appointment_id: Uuid) -> bool {
+    let Ok(mut redis) = state.redis.get().await else {
+        return false;
+    };
+    let last: Result<Option<i64>, _> = deadpool_redis::redis::cmd("GET")
+        .arg(still_here_key(appointment_id))
+        .query_async(&mut redis)
+        .await;
+    matches!(last, Ok(Some(at)) if Utc::now().timestamp() - at > STILL_HERE_GAP_SECS)
+}
+
 /// What an app reports only after it was in the call. Doctor Web says
 /// `CALL_INITIATED` once it has joined and `CALL_ENDED` when it leaves.
 fn proves_joined(perspective: &str, event_type: &str) -> bool {
@@ -385,6 +428,7 @@ impl ConsultationService {
 
         let zero = BigDecimal::from(0);
         let hundred = BigDecimal::from(100);
+        let still_here = events.is_empty();
         let mut accepted = 0usize;
         let joined = format!("{perspective}_JOINED");
         let mut joined_known = false;
@@ -443,6 +487,9 @@ impl ConsultationService {
         }
 
         tx.commit().await?;
+        if perspective == "DOCTOR" {
+            note_doctor_page(state, appointment_id, still_here).await;
+        }
         Ok(accepted)
     }
 

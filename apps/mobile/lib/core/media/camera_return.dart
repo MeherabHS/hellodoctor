@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -9,7 +10,7 @@ import '../network/api_client.dart';
 
 /// On a phone with little memory Android may close this app while its camera is
 /// open. The photo then waits in the picker plugin, and nothing says what it
-/// was taken for. This notes the place (one consultation) before the camera
+/// was taken for. This notes the place (one consultation or chat) before the camera
 /// opens, so only that place gets the photo, and only for [_keep].
 class CameraReturn {
   CameraReturn(this._api,
@@ -27,6 +28,18 @@ class CameraReturn {
   static Future<List<XFile>> _fromPicker() async {
     if (defaultTargetPlatform != TargetPlatform.android) return const [];
     return (await ImagePicker().retrieveLostData()).files ?? const [];
+  }
+
+  /// A photo for [place] from the camera or the gallery.
+  Future<XFile?> pick(String place, ImageSource source) async {
+    final camera = source == ImageSource.camera;
+    if (camera) unawaited(opening(place));
+    try {
+      return await ImagePicker().pickImage(
+          source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
+    } finally {
+      if (camera) unawaited(closed());
+    }
   }
 
   /// Right before the camera opens for [place]; it does not wait for this.

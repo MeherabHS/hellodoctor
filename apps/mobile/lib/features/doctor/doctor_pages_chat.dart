@@ -519,6 +519,9 @@ class _ChatThreadState extends State<ChatThreadPage> {
     load();
     unawaited(ack('CHAT_OPENED'));
     unawaited(ack('CONSULTATION_OPENED'));
+    // Taken for this chat when Android closed the app behind the camera.
+    unawaited(_attachPhoto(
+        () async => (await _camera.collect(_photoPlace)).firstOrNull));
     // A live nudge for this conversation fetches it at once.
     _live = LiveChatHook(
         wants: (nudge) => nudge.concerns(widget.chat.id),
@@ -774,8 +777,9 @@ class _ChatThreadState extends State<ChatThreadPage> {
                     ]))));
     if (select == null || !mounted) return;
     if (select != 'file') {
-      await _attachPhoto(
-          select == 'camera' ? ImageSource.camera : ImageSource.gallery);
+      final source =
+          select == 'camera' ? ImageSource.camera : ImageSource.gallery;
+      await _attachPhoto(() => _camera.pick(_photoPlace, source));
       return;
     }
     try {
@@ -816,12 +820,15 @@ class _ChatThreadState extends State<ChatThreadPage> {
     }
   }
 
+  CameraReturn get _camera =>
+      CameraReturn(context.read<DoctorCubit>().repo.api);
+  String get _photoPlace => 'chat:${widget.chat.id}';
+
   /// Camera or gallery. The picker's own copy is deleted once read, so the
   /// clinical photo is not left in a generic disk cache.
-  Future<void> _attachPhoto(ImageSource source) async {
+  Future<void> _attachPhoto(Future<XFile?> Function() take) async {
     try {
-      final file = await ImagePicker().pickImage(
-          source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
+      final file = await take();
       if (file == null || !mounted) return;
       final name = file.name.toLowerCase();
       final png = name.endsWith('.png');

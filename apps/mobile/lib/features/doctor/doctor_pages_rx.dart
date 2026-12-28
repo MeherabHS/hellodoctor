@@ -398,21 +398,12 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
   }
 
   Future<void> pick(ImageSource source) async {
-    final picker = ImagePicker();
     final List<XFile> selected;
     if (source == ImageSource.gallery) {
-      selected = await picker.pickMultiImage(
-          imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
+      selected = await ImagePicker()
+          .pickMultiImage(imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
     } else {
-      final camera = _camera;
-      unawaited(camera.opening(appointment?.id ?? ''));
-      final XFile? one;
-      try {
-        one = await picker.pickImage(
-            source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
-      } finally {
-        unawaited(camera.closed());
-      }
+      final one = await _camera.pick(appointment?.id ?? '', source);
       selected = one == null ? <XFile>[] : [one];
     }
     if (selected.isEmpty || !mounted) return;

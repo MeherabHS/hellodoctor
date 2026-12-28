@@ -178,6 +178,30 @@ void main() {
     expect(reports.last, 'DOCTOR_DISCONNECTED');
   });
 
+  testWidgets('an open call says once a minute that it is still there',
+      (tester) async {
+    int said() => [
+          for (final (i, asked) in server.asked.indexed)
+            if (asked == 'POST /consultations/a1/telemetry/events' &&
+                ((server.bodies[i] as Map)['events'] as List).isEmpty)
+              i
+        ].length;
+    await call(tester);
+    expect(said(), 0);
+    await tester.pump(const Duration(minutes: 1));
+    expect(said(), 1);
+    // Losing one is no error for the doctor.
+    server.answers['/consultations/a1/telemetry/events'] = 500;
+    await tester.pump(const Duration(minutes: 1));
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    server.answers['/consultations/a1/telemetry/events'] = <String, dynamic>{};
+    await tester.pump(const Duration(minutes: 1));
+    expect(said(), 3);
+    await hangUp(tester);
+    expect(said(), 3, reason: 'a closed page says nothing');
+  });
+
   testWidgets('a failed answer keeps the files that are shown', (tester) async {
     files = [file('f1')];
     await call(tester);

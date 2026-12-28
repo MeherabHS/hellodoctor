@@ -800,6 +800,16 @@ class DoctorRepository {
               screen: 'Telehealth', operation: 'call_telemetry'));
   final _callReports = CallReports();
 
+  /// Said once a minute during a call, so the patient's waiting room notices
+  /// when this app was closed without leaving.
+  Future<void> stillInCall(String id) async {
+    try {
+      requireOnline();
+      await api.post('/consultations/$id/telemetry/events',
+          data: {'events': const []});
+    } catch (_) {/* said again in a minute */}
+  }
+
   Future<dynamic> uploadPrescription(
       String id, String base64Photo, String? notes,
       {String? mimeType, void Function(int, int)? onSendProgress}) async {

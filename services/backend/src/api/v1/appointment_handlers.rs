@@ -149,6 +149,8 @@ fn booking_created(res: &AppointmentBookingResult) -> Response {
 /// the recovery rules. A report older than 30 minutes (an app that was closed
 /// without leaving), or from before the doctor's End call, no longer counts.
 /// Doctor Web reports joining as `CALL_INITIATED` and leaving as `CALL_ENDED`.
+/// A page that says "still here" and then stops is noticed within minutes
+/// (`doctor_page_went_quiet`).
 const DOCTOR_IN_CALL_SQL: &str = "COALESCE((\
     SELECT e.event_type IN ('DOCTOR_JOINED','DOCTOR_RECONNECTED','CALL_INITIATED') \
            AND e.created_at > clock_timestamp() - interval '30 minutes' \
@@ -221,6 +223,8 @@ pub async fn get_appointment(
     )) = summary
     {
         data["lapsed"] = serde_json::json!(lapsed);
+        let doctor_in_call = doctor_in_call
+            && !crate::services::consultation_service::doctor_page_went_quiet(&state, id).await;
         data["doctor_in_call"] = serde_json::json!(doctor_in_call);
         let status = data["status"].as_str().unwrap_or_default().to_string();
         let modality = data["modality"].as_str().unwrap_or_default().to_string();

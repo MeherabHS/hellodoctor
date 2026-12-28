@@ -1171,6 +1171,10 @@ class ApiClient {
     }
   }
 
+  /// Stores a value beside the session; it is cleared with it at sign-out.
+  Future<void> writeSessionValue(String key, String value) =>
+      _serializeSessionStorage(() => _storage.write(key, value));
+
   Future<void> clearSession() async {
     ++_sessionGeneration;
     authDiag('session.clear', {'gen': _sessionGeneration});

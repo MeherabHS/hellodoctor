@@ -22,6 +22,7 @@
 //! exactly like the existing MFA challenge endpoints.
 use crate::api::middleware::request_context::{self, REQUEST_CONTEXT};
 use crate::crypto;
+use crate::domain::ids::UserId;
 use crate::domain::models::UserRole;
 use crate::domain::validation;
 use crate::email_delivery::{self, OtpEmailKind, TransactionalEmailKind};
@@ -46,6 +47,13 @@ pub const PASSWORD_RESET_OTP_TTL_SECONDS: i64 = 300;
 /// password on a slow connection, short enough that an authorization a user
 /// abandons mid-flow doesn't stay valid indefinitely.
 const PASSWORD_RESET_AUTHORIZATION_TTL_SECONDS: i64 = 600;
+
+/// How long the same completion may be sent again after its answer got lost.
+const REPEAT_ANSWER_SECS: u64 = 600;
+
+fn completed_key(authorization_hash: &str) -> String {
+    format!("password-reset-done:{authorization_hash}")
+}
 
 pub struct PasswordResetService;
 
@@ -275,6 +283,9 @@ impl PasswordResetService {
         .await?
         else {
             tx.commit().await?;
+            if Self::completed_before(state, &authorization_hash, new_password).await? {
+                return Ok(());
+            }
             return Err(invalid());
         };
         let Some(authorization_expires_at) = request.authorization_expires_at else {
@@ -340,6 +351,9 @@ impl PasswordResetService {
             .with_after(serde_json::json!({ "sessions_revoked": revoked })),
         )
         .await?;
+        // Before the commit, so that a repeat which waited for it finds this.
+        // If the commit fails, the password does not match and nothing is said.
+        Self::remember_completed(state, &authorization_hash, user.id).await;
         tx.commit().await?;
 
         tracing::info!(
@@ -365,6 +379,53 @@ impl PasswordResetService {
             .await;
         }
         Ok(())
+    }
+
+    /// Notes that this authorization set a password, for a repeat whose first
+    /// answer got lost. Without Redis the repeat is refused, as it used to be.
+    async fn remember_completed(state: &AppState, authorization_hash: &str, user: UserId) {
+        let Ok(mut redis) = state.redis.get().await else {
+            return;
+        };
+        let noted: Result<(), _> = deadpool_redis::redis::cmd("SET")
+            .arg(completed_key(authorization_hash))
+            .arg(user.to_string())
+            .arg("EX")
+            .arg(REPEAT_ANSWER_SECS)
+            .query_async(&mut redis)
+            .await;
+        if let Err(error) = noted {
+            tracing::warn!(%error, "A completed password reset could not be noted");
+        }
+    }
+
+    /// Whether this very completion was done already: the same authorization
+    /// and the password the account has now. Nothing happens a second time.
+    async fn completed_before(
+        state: &AppState,
+        authorization_hash: &str,
+        new_password: &str,
+    ) -> Result<bool, AppError> {
+        let Ok(mut redis) = state.redis.get().await else {
+            return Ok(false);
+        };
+        let noted: Result<Option<String>, _> = deadpool_redis::redis::cmd("GET")
+            .arg(completed_key(authorization_hash))
+            .query_async(&mut redis)
+            .await;
+        drop(redis);
+        let noted = noted.unwrap_or(None);
+        let Some(user) = noted.and_then(|id| id.parse::<Uuid>().ok()) else {
+            return Ok(false);
+        };
+        let password_hash = user_repo::find_by_id(&state.auth_db, UserId::from(user))
+            .await?
+            .filter(|u| u.is_active)
+            .and_then(|u| u.password_hash);
+        match password_hash {
+            Some(hash) => crypto::verify_password_async(new_password.to_owned(), hash).await,
+            None => Ok(false),
+        }
     }
 
     /// Admins were excluded until the product owner asked for Admin Web

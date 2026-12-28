@@ -2,7 +2,7 @@
 
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { useResource } from '../lib/client';
+import { stillInCall, useResource } from '../lib/client';
 import { startScheduleSync } from '../lib/schedule-sync';
 import { Appointment, Conversation, Profile, RecordDto, consultationAction, consultationIntent, rxDispatchAllowed } from '../lib/contracts';
 import { useAgoraCall } from '../lib/useAgoraCall';
@@ -55,6 +55,12 @@ export function Telehealth({ appointment: a, appointments, select, profile, phot
   const eligible = a !== null && consultationAction({ ...a, join: joinInfo }, now) === 'call';
   const call = useAgoraCall(eligible ? a!.id : null, gate?.opensAt);
   const callActive = ['connecting', 'waiting-for-remote', 'connected', 'reconnecting'].includes(call.state.phase);
+  const inRoom = callActive && call.state.phase !== 'connecting';
+  useEffect(() => {
+    if (!inRoom || !apptId) return;
+    const saying = setInterval(() => void stillInCall(apptId), 60000);
+    return () => clearInterval(saying);
+  }, [inRoom, apptId]);
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
   useEffect(() => { if (call.state.phase === 'connected' && call.state.remotePresent) setConnectedAt(t => t ?? Date.now()); if (!callActive) setConnectedAt(null); }, [call.state.phase, call.state.remotePresent, callActive]);
   const stage = useRef<HTMLDivElement>(null);

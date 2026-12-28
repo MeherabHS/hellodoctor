@@ -14,6 +14,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/time_format.dart';
+import '../../../core/media/camera_return.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/notifications/battery_optimization.dart';
 import '../../../core/widgets/patient_widgets.dart';
@@ -127,6 +128,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
       ..load();
     unawaited(_ack('CHAT_OPENED'));
     unawaited(_ack('CONSULTATION_OPENED'));
+    unawaited(_collectPhoto());
     var serverLocked = false;
     _stateSubscription = _cubit.stream.listen((state) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -304,13 +306,26 @@ class _PatientChatPageState extends State<PatientChatPage> {
     if (source == null || !mounted) return;
     final XFile? file;
     try {
-      file = await ImagePicker().pickImage(
-          source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
+      file = await _camera.pick(_photoPlace, source);
     } catch (_) {
       if (mounted) _attachProblem(l10n.chatAttachInvalid);
       return;
     }
-    if (file == null || !mounted) return;
+    if (file != null) await _sendPhoto(file);
+  }
+
+  CameraReturn get _camera => CameraReturn(widget.repo.api);
+  String get _photoPlace => 'chat:${widget.conversation.id}';
+
+  /// Taken for this chat when Android closed the app behind the camera.
+  Future<void> _collectPhoto() async {
+    final photos = await _camera.collect(_photoPlace);
+    if (photos.isNotEmpty) await _sendPhoto(photos.first);
+  }
+
+  Future<void> _sendPhoto(XFile file) async {
+    if (!mounted) return deletePickedSourceFile(file.path);
+    final l10n = AppLocalizations.of(context);
     final name = file.name.toLowerCase();
     final mime = name.endsWith('.png')
         ? 'image/png'

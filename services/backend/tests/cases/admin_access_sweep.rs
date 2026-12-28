@@ -45,14 +45,24 @@ where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = axum::http::Response<Body>>,
 {
+    settled_answer(send).await.status()
+}
+
+/// Like [`settled`], with the whole answer.
+async fn settled_answer<F, Fut>(send: F) -> axum::http::Response<Body>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = axum::http::Response<Body>>,
+{
     for _ in 0..10 {
-        let status = send().await.status();
+        let answer = send().await;
+        let status = answer.status();
         if status != StatusCode::TOO_MANY_REQUESTS && status != StatusCode::SERVICE_UNAVAILABLE {
-            return status;
+            return answer;
         }
         tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     }
-    send().await.status()
+    send().await
 }
 
 async fn clear_rate_limits(redis: &deadpool_redis::Pool) {
@@ -129,6 +139,58 @@ async fn a_content_admin_reads_only_the_numbers_and_the_content(pool: PgPool) {
     }
     let me = settled(|| get(&app, "/api/v1/admin/me", Some(&admin))).await;
     assert_eq!(me, StatusCode::OK, "still signed in at the end");
+}
+
+/// Admin never sees medical details or where a file is kept, whatever the
+/// database holds. A route added later is covered by itself.
+#[sqlx::test(migrations = "./migrations")]
+async fn no_admin_answer_holds_medical_fields_or_storage_names(pool: PgPool) {
+    let mut config = test_config();
+    config.global_ip_rate_limit_per_min = 100_000;
+    let redis = deadpool_redis::Config::from_url(&config.redis_url)
+        .create_pool(Some(deadpool_redis::Runtime::Tokio1))
+        .unwrap();
+    let (app, pool) = test_app_with_config(pool, config).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    book_and_confirm(&app, &patient).await;
+    sqlx::query("UPDATE patient_profiles SET blood_group='AB-', weight_kg=61.5")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut paths = admin_paths();
+    for kind in ["patient", "doctor"] {
+        let query = format!("SELECT id FROM {kind}_profiles");
+        let ids: Vec<Uuid> = sqlx::query_scalar(&query).fetch_all(&pool).await.unwrap();
+        for id in ids {
+            paths.push(format!("/api/v1/admin/{kind}s/{id}/dossier"));
+        }
+    }
+
+    let (mut read, mut dossiers) = (0, 0);
+    for path in &paths {
+        clear_rate_limits(&redis).await;
+        let answer = settled_answer(|| get(&app, path, Some(&admin))).await;
+        if !answer.status().is_success() {
+            continue;
+        }
+        read += 1;
+        dossiers += usize::from(path.ends_with("/dossier"));
+        let bytes = answer.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8_lossy(&bytes);
+        for word in [
+            "blood_group",
+            "weight_kg",
+            "\"AB-\"",
+            "object_key",
+            "object_bucket",
+            "password_hash",
+        ] {
+            assert!(!text.contains(word), "{path} holds {word}");
+        }
+    }
+    assert!(read >= 20, "read {read} answers");
+    assert!(dossiers >= 2, "read {dossiers} dossiers");
 }
 
 #[sqlx::test(migrations = "./migrations")]

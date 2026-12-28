@@ -595,6 +595,39 @@ async fn reset_authorization_cannot_be_reused_after_completion(pool: PgPool) {
     assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
 }
 
+/// The answer got lost and the person taps again: the password is set, so
+/// that is the answer. Nothing happens twice, and only for a few minutes.
+#[sqlx::test(migrations = "./migrations")]
+async fn the_same_completion_again_is_answered_as_done(pool: PgPool) {
+    let (_, pool, mut state) = test_app_and_state(pool).await;
+    with_password_reset_enabled(&mut state);
+    let redis = state.redis.clone();
+    reset_owned_redis(&redis).await;
+    let app = hellodoctor_backend::api::create_router(state);
+    let email = hellodoctor_backend::seed::SEED_DOCTOR1_EMAIL;
+    let requested = request_reset(&app, email).await;
+    let code = requested["data"]["debug_otp_code"].as_str().unwrap();
+    let verified = json_body(verify_otp(&app, email, code).await).await;
+    let authorization = verified["data"]["reset_authorization"].as_str().unwrap();
+
+    let send = |password: &'static str| {
+        let app = app.clone();
+        async move { complete_reset(&app, authorization, password).await.status() }
+    };
+    assert_eq!(send("Str0ng!FirstPassw0rd").await, StatusCode::OK);
+    assert_eq!(send("Str0ng!FirstPassw0rd").await, StatusCode::OK);
+    assert_eq!(send("Str0ng!OtherPassw0rd").await, StatusCode::UNAUTHORIZED);
+    let resets: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM audit_events WHERE action='PASSWORD_RESET'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(resets, 1);
+
+    reset_owned_redis(&redis).await;
+    assert_eq!(send("Str0ng!FirstPassw0rd").await, StatusCode::UNAUTHORIZED);
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn expired_otp_is_rejected(pool: PgPool) {
     let (_, pool, mut state) = test_app_and_state(pool).await;
