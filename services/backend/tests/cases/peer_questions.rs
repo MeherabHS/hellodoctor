@@ -611,6 +611,7 @@ async fn review_accounts_and_real_users_never_mix(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn the_migration_can_be_undone_until_a_peer_is_asked(pool: PgPool) {
     const BEFORE: i64 = 20261224000001;
+    const ITSELF: i64 = 20261224000002;
     const RULES: &str = "SELECT jsonb_build_object(\
         'policies', (SELECT jsonb_agg(to_jsonb(p) ORDER BY tablename, policyname) FROM pg_policies p \
             WHERE tablename IN ('health_questions','health_answers')), \
@@ -649,6 +650,9 @@ async fn the_migration_can_be_undone_until_a_peer_is_asked(pool: PgPool) {
     assert!(listed(&app, &patient, ASK, &kept).await.is_some());
 
     let asked = ask_peers(&app, &patient).await;
+    // Each newer migration is undone on its own before this one refuses.
+    migrator.undo(&pool, ITSELF).await.unwrap();
+    let rules: Value = sqlx::query_scalar(RULES).fetch_one(&pool).await.unwrap();
     assert!(migrator.undo(&pool, BEFORE).await.is_err());
     assert_eq!(stored_answers(&pool, &asked).await, (0, "OPEN".into()));
     let refused: Value = sqlx::query_scalar(RULES).fetch_one(&pool).await.unwrap();
