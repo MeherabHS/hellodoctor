@@ -128,17 +128,18 @@ fn validate_profile_fields(
     weight_kg: Option<&BigDecimal>,
     relationship: Option<&str>,
 ) -> Result<Option<String>, AppError> {
+    // The lengths are those of the columns in `patient_profiles`.
     if let Some(name) = full_name {
-        if name.trim().is_empty() || name.chars().count() > 150 {
+        if name.trim().is_empty() || name.chars().count() > 120 {
             return Err(AppError::Validation(
-                "full_name must contain 1-150 characters.".into(),
+                "full_name must contain 1-120 characters.".into(),
             ));
         }
     }
     if let Some(bg) = blood_group {
-        if bg.chars().count() > 10 {
+        if bg.chars().count() > 5 {
             return Err(AppError::Validation(
-                "blood_group must be at most 10 characters.".into(),
+                "blood_group must be at most 5 characters.".into(),
             ));
         }
     }

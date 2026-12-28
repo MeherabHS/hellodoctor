@@ -50,6 +50,38 @@ async fn traces(pool: &PgPool, user: Uuid) -> (Vec<String>, Vec<String>) {
     (told, logged)
 }
 
+/// The longest name the database holds is accepted, one letter more is a
+/// message to the person and not a server fault.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_name_longer_than_the_column_is_refused_with_a_message(pool: PgPool) {
+    const PATIENT: &str = "/api/v1/patients/me";
+    let (app, pool) = test_app(pool).await;
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    // Not checked yet, so the name is saved and does not wait.
+    sqlx::query(
+        "UPDATE doctor_profiles SET professional_verification_status='PENDING' WHERE user_id=$1",
+    )
+    .bind(uid(DOCTOR1_USER_ID))
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (token, uri) in [(&doctor, DOCTOR), (&patient, PATIENT)] {
+        let (status, body) = rename(&app, token, uri, &"é".repeat(121)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{uri}: {body}");
+        let (status, body) = rename(&app, token, uri, &"é".repeat(120)).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+    }
+    for (group, expected) in [
+        ("O+ pos", StatusCode::UNPROCESSABLE_ENTITY),
+        ("AB+", StatusCode::OK),
+    ] {
+        let body = json!({ "blood_group": group });
+        let res = send(&app, "PATCH", PATIENT, Some(&patient), Some(&body), None).await;
+        assert_eq!(res.status(), expected, "{group}");
+    }
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn a_verified_doctors_new_name_waits_for_an_admin(pool: PgPool) {
     let (app, pool) = test_app(pool).await;

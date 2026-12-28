@@ -665,12 +665,12 @@ pub async fn update_own_profile(
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::DoctorManageProfile)?;
     let name = match &body.full_name {
-        Some(name) => Some(validate_text_field(name, "full_name", 150)?),
+        Some(name) => Some(validate_text_field(name, "full_name", 120)?),
         None => None,
     };
     if name.as_deref() == Some("") {
         return Err(AppError::Validation(
-            "full_name must contain 1-150 characters.".into(),
+            "full_name must contain 1-120 characters.".into(),
         ));
     }
     ctx.doctor_profile_id(&state).await?;
