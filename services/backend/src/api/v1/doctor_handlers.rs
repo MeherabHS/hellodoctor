@@ -3,10 +3,13 @@
 use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
 use crate::domain::ids::DoctorProfileId;
+use crate::domain::models::DoctorProfile;
+use crate::domain::validation::validate_text_field;
 use crate::error::AppError;
 use crate::rate_limit;
 use crate::repository::{doctor_repo, AppState};
 use crate::services::audit_service::{AuditLogEntry, AuditService};
+use crate::services::name_change::{self, Person};
 use crate::services::qna::{self, QnaChannel};
 use crate::services::slot_hold::{self, Hold};
 use axum::{
@@ -168,14 +171,26 @@ pub async fn get_own_profile(
     abac::authorize(&ctx, Action::DoctorRead)?;
     let id = ctx.doctor_profile_id(&state).await?;
     let mut tx = state.begin_authed(&ctx).await?;
-    let doc = doctor_repo::find_by_id(&mut *tx, id)
+    let profile = doctor_repo::find_by_id(&mut *tx, id)
         .await?
         .ok_or_else(|| AppError::NotFound("Doctor profile not found.".into()))?;
+    let pending_name = name_change::waiting(&mut tx, &ctx).await?;
     tx.commit().await?;
     Ok(Json(ApiResponse {
         success: true,
-        data: doc,
+        data: OwnProfile {
+            profile,
+            pending_name,
+        },
     }))
+}
+
+#[derive(Serialize)]
+struct OwnProfile {
+    #[serde(flatten)]
+    profile: DoctorProfile,
+    /// The new name that waits for an Admin; `full_name` is what Patients see.
+    pending_name: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -649,24 +664,26 @@ pub async fn update_own_profile(
     Json(body): Json<DoctorProfileUpdate>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::DoctorManageProfile)?;
-    if let Some(ref name) = body.full_name {
-        if name.trim().is_empty() || name.chars().count() > 150 {
-            return Err(AppError::Validation(
-                "full_name must contain 1-150 characters.".into(),
-            ));
-        }
+    let name = match &body.full_name {
+        Some(name) => Some(validate_text_field(name, "full_name", 150)?),
+        None => None,
+    };
+    if name.as_deref() == Some("") {
+        return Err(AppError::Validation(
+            "full_name must contain 1-150 characters.".into(),
+        ));
     }
-    let id = ctx.doctor_profile_id(&state).await?;
+    ctx.doctor_profile_id(&state).await?;
     let mut tx = state.begin_authed(&ctx).await?;
-    let result = sqlx::query("UPDATE doctor_profiles SET full_name=COALESCE($2,full_name), updated_at=$3 WHERE id=$1 AND deleted_at IS NULL")
-        .bind(id).bind(body.full_name).bind(Utc::now()).execute(&mut *tx).await?;
+    // A checked Doctor's new name waits for an Admin.
+    let pending = match &name {
+        Some(name) => name_change::save(&mut tx, &ctx, Person::Doctor, name).await?,
+        None => name_change::waiting(&mut tx, &ctx).await?,
+    };
     tx.commit().await?;
-    if result.rows_affected() != 1 {
-        return Err(AppError::NotFound("Doctor profile not found.".into()));
-    }
     Ok(Json(ApiResponse {
         success: true,
-        data: json!({"updated": true}),
+        data: json!({"updated": pending.is_none(), "pending_name": pending}),
     }))
 }
 

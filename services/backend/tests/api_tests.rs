@@ -64,6 +64,8 @@ mod admin_step_up;
 mod admission_capacity_bench;
 #[path = "cases/admission_control_fairness.rs"]
 mod admission_control_fairness;
+#[path = "cases/booking_cancelled.rs"]
+mod booking_cancelled;
 #[path = "cases/consultation_join_window.rs"]
 mod consultation_join_window;
 #[path = "cases/consultation_live_fields.rs"]
@@ -100,6 +102,8 @@ mod grievance_appeals;
 mod incident_noise;
 #[path = "cases/intake_removal_and_doctor_window.rs"]
 mod intake_removal_and_doctor_window;
+#[path = "cases/name_changes.rs"]
+mod name_changes;
 #[path = "cases/notification_localization_preferences.rs"]
 mod notification_localization_preferences;
 #[path = "cases/one_email_one_role.rs"]
@@ -165,6 +169,8 @@ mod transactional_email_dispatch;
 mod transactional_email_triggers;
 #[path = "cases/web_session_limit.rs"]
 mod web_session_limit;
+#[path = "cases/whole_account_deletion.rs"]
+mod whole_account_deletion;
 
 // ============================================================================
 // Test configuration & fixed test secrets (never real secrets — same shape as

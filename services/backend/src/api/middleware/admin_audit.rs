@@ -68,7 +68,7 @@ pub fn resource_type_for(route: &str) -> &'static str {
         .unwrap_or_default();
     match first {
         "patients" | "patient-data-requests" => "PATIENT",
-        "doctors" => "DOCTOR_PROFILE",
+        "doctors" | "name-changes" => "DOCTOR_PROFILE",
         "peers" | "peer-directory" => "PEER_NAVIGATOR",
         "articles" | "article-categories" => "ARTICLE",
         "facilities" | "facility-services" => "FACILITY",

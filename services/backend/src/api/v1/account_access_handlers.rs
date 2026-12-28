@@ -156,7 +156,12 @@ async fn set_access(
     })))
 }
 
-async fn open_bookings(state: &AppState, ctx: &AuthContext, id: UserId) -> Result<i64, AppError> {
+/// Consultations of the account and its family that are still ahead.
+pub(crate) async fn open_bookings(
+    state: &AppState,
+    ctx: &AuthContext,
+    id: UserId,
+) -> Result<i64, AppError> {
     let lapsed = crate::domain::join_window::lapsed_sql("$2");
     let mut tx = state.begin_authed(ctx).await?;
     let count = sqlx::query_scalar(&format!(

@@ -162,14 +162,27 @@ async fn e1_reconciliation_detects_and_corrects_backdated_restore_then_passes_ga
     configure_journal(&mut state, &dir);
     let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
 
-    // 1) Real erasure happens and is synced to the external journal.
-    sqlx::query("CREATE TABLE backup AS SELECT * FROM patient_profiles WHERE id=$1")
-        .bind(uid(PATIENT_PROFILE_ID))
-        .execute(&pool)
-        .await
-        .unwrap();
+    // 1) Real erasure happens and is synced to the external journal: the
+    // Patient's and that of the family member they look after.
+    let child = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO patient_profiles(id,user_id,guardian_patient_id,full_name,date_of_birth,gender,relationship) \
+         VALUES($1,NULL,$2,'Synthetic child','2016-01-01','OTHER','Child')",
+    )
+    .bind(child)
+    .bind(uid(PATIENT_PROFILE_ID))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TABLE backup AS SELECT * FROM patient_profiles WHERE $1 IN (id,guardian_patient_id)",
+    )
+    .bind(uid(PATIENT_PROFILE_ID))
+    .execute(&pool)
+    .await
+    .unwrap();
     erase_seeded_patient(&app, &admin).await;
-    assert_eq!(sync_outbox_to_journal(&state).await.unwrap(), 1);
+    assert_eq!(sync_outbox_to_journal(&state).await.unwrap(), 2);
 
     // 2) Simulate "the database was restored to a point before the erasure":
     // the user row, the profile, an active session and an enabled device
@@ -181,7 +194,8 @@ async fn e1_reconciliation_detects_and_corrects_backdated_restore_then_passes_ga
         "DELETE FROM durable_erasure_journal_outbox",
         "DELETE FROM account_erasure_jobs",
         "DELETE FROM patient_profiles WHERE id IN (SELECT id FROM backup)",
-        "INSERT INTO patient_profiles SELECT * FROM backup",
+        "INSERT INTO patient_profiles SELECT * FROM backup WHERE guardian_patient_id IS NULL",
+        "INSERT INTO patient_profiles SELECT * FROM backup WHERE guardian_patient_id IS NOT NULL",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
@@ -268,11 +282,12 @@ async fn e1_reconciliation_detects_and_corrects_backdated_restore_then_passes_ga
         "the resurrected account must be deactivated again"
     );
 
-    // The name and the rest of the profile are erased again, too.
+    // The names and the rest of both profiles are erased again, too.
     let named: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM patient_profiles WHERE id=$1 AND full_name NOT LIKE 'Deleted Patient %'",
+        "SELECT count(*) FROM patient_profiles WHERE id IN ($1,$2) AND full_name NOT LIKE 'Deleted Patient %'",
     )
     .bind(uid(PATIENT_PROFILE_ID))
+    .bind(child)
     .fetch_one(&pool)
     .await
     .unwrap();

@@ -15,6 +15,7 @@ use crate::error::{AppError, Refusal};
 use crate::repository::{idempotency_repo, peer_repo, user_repo, AppState, DbRole};
 use crate::services::audit_service::{AuditLogEntry, AuditService};
 use crate::services::auth_service::AuthService;
+use crate::services::name_change::{self, Person};
 use crate::services::qna::{self, QnaChannel};
 use crate::{crypto, ip_jail, rate_limit};
 use axum::{
@@ -23,7 +24,7 @@ use axum::{
     response::IntoResponse,
 };
 use chrono::{DateTime, Duration, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::net::SocketAddr;
 use uuid::Uuid;
@@ -400,7 +401,22 @@ pub async fn get_profile(
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::PeerSelf)?;
-    Ok(ok(own_profile(&state, &ctx).await?))
+    let profile = own_profile(&state, &ctx).await?;
+    let mut tx = state.begin_authed(&ctx).await?;
+    let pending_name = name_change::waiting(&mut tx, &ctx).await?;
+    tx.commit().await?;
+    Ok(ok(OwnProfile {
+        profile,
+        pending_name,
+    }))
+}
+
+#[derive(Serialize)]
+struct OwnProfile {
+    #[serde(flatten)]
+    profile: peer_repo::PeerProfile,
+    /// The new name that waits for an Admin; `full_name` is what Patients see.
+    pending_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -438,10 +454,14 @@ pub async fn update_profile(
     };
     let profile = own_profile(&state, &ctx).await?;
     let mut tx = state.begin_authed(&ctx).await?;
+    // An approved Peer Navigator's new name waits for an Admin.
+    let pending_name = match &full_name {
+        Some(name) => name_change::save(&mut tx, &ctx, Person::Peer, name).await?,
+        None => name_change::waiting(&mut tx, &ctx).await?,
+    };
     peer_repo::update_own(
         &mut *tx,
         profile.id,
-        full_name.as_deref(),
         county.as_deref(),
         organization.as_deref(),
         bio.as_deref(),
@@ -451,7 +471,10 @@ pub async fn update_profile(
         .await?
         .ok_or_else(|| AppError::NotFound("Peer profile not found.".into()))?;
     tx.commit().await?;
-    Ok(ok(updated))
+    Ok(ok(OwnProfile {
+        profile: updated,
+        pending_name,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -902,6 +925,7 @@ pub async fn admin_decide(
     let current = peer_repo::find_by_id(&mut *tx, peer_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Peer Navigator not found.".into()))?;
+    crate::services::data_rights_service::guard_peer_decision(&mut tx, peer_id).await?;
     if !allowed_from.contains(&current.approval_status.as_str()) {
         return Err(AppError::Conflict(format!(
             "A {} Peer Navigator cannot be {}.",

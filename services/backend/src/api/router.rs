@@ -625,6 +625,9 @@ fn protected_routes() -> Router<AppState> {
         .route("/appointments/:id/trace-ack", axum::routing::post(crate::api::v1::trace_handlers::acknowledge))
         .route("/admin/grievances/:id/timeline", get(crate::api::v1::trace_handlers::grievance_timeline))
         .route("/admin/appointments/:id/reschedule", axum::routing::post(crate::api::v1::trace_handlers::reschedule))
+        .route("/admin/name-changes", get(crate::api::v1::name_change_handlers::list))
+        .route("/admin/name-changes/:id/decide", axum::routing::post(crate::api::v1::name_change_handlers::decide))
+        .route("/admin/appointments/:id/cancel", axum::routing::post(crate::api::v1::trace_handlers::cancel))
         // Notifications (own-inbox only; see notification_handlers.rs)
         .route("/notifications", get(notification_handlers::list_own_notifications))
         .route("/notifications/unread-count", get(notification_handlers::unread_count))
@@ -800,6 +803,7 @@ fn protected_routes() -> Router<AppState> {
         .route("/admin/patients/:id/peer-sessions", get(crate::api::v1::peer_handlers::admin_patient_sessions))
         .route("/admin/peers/:peer_id/history", get(crate::api::v1::peer_handlers::admin_history))
         .route("/admin/peer-sessions/:request_id/timeline", get(crate::api::v1::peer_handlers::admin_peer_session_timeline))
+        .route("/admin/peers/:peer_id/data-rights/erase", axum::routing::post(admin_handlers::execute_peer_data_rights))
         .route("/admin/peers/:peer_id/:action", axum::routing::post(crate::api::v1::peer_handlers::admin_decide))
         .route(
             "/admin/doctors",

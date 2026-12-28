@@ -284,6 +284,9 @@ async fn resolve_and_render(
         "CONSULTATION_CONFIRMED" => {
             resolve_consultation_confirmed(state, claim.related_entity_id).await
         }
+        "CONSULTATION_CANCELLED" => {
+            resolve_consultation_cancelled(state, claim.related_entity_id).await
+        }
         "CONSULTATION_BOOKED_DOCTOR" => {
             resolve_doctor_consultation_booked(state, claim.related_entity_id).await
         }
@@ -350,6 +353,30 @@ async fn resolve_consultation_confirmed(
         doctor_name: &details.doctor_name,
     };
     Ok(Some(tmpl::render_consultation_confirmed(
+        &params,
+        &state.email_assets,
+        &state.email_links,
+    )))
+}
+
+async fn resolve_consultation_cancelled(
+    state: &AppState,
+    appointment_id: Uuid,
+) -> Result<Option<RenderedEmail>, AppError> {
+    let Some(details) =
+        crate::services::AppointmentService::consultation_email_details(state, appointment_id)
+            .await?
+    else {
+        return Ok(None);
+    };
+    let params = tmpl::ConsultationCancelledParams {
+        first_name: &details.recipient_name,
+        consultation_id: &details.appointment_number,
+        appointment_date: &details.date_label,
+        appointment_time: &details.time_label,
+        timezone: "EAT",
+    };
+    Ok(Some(tmpl::render_consultation_cancelled(
         &params,
         &state.email_assets,
         &state.email_links,

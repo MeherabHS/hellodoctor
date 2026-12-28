@@ -162,22 +162,21 @@ pub async fn update_profile_picture<'e, E: PgExecutor<'e>>(
 }
 
 /// Partial update of the peer's own profile text; `None` keeps the value.
+/// The name has its own way (`services::name_change`).
 pub async fn update_own<'e, E: PgExecutor<'e>>(
     executor: E,
     id: Uuid,
-    full_name: Option<&str>,
     county: Option<&str>,
     organization: Option<&str>,
     bio: Option<&str>,
 ) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query(
-        "UPDATE peer_profiles SET full_name = COALESCE($2, full_name), county = COALESCE($3, county), \
-         organization = CASE WHEN $4::text IS NULL THEN organization ELSE NULLIF($4, '') END, \
-         bio = CASE WHEN $5::text IS NULL THEN bio ELSE NULLIF($5, '') END, \
+        "UPDATE peer_profiles SET county = COALESCE($2, county), \
+         organization = CASE WHEN $3::text IS NULL THEN organization ELSE NULLIF($3, '') END, \
+         bio = CASE WHEN $4::text IS NULL THEN bio ELSE NULLIF($4, '') END, \
          updated_at = clock_timestamp() WHERE id = $1",
     )
     .bind(id)
-    .bind(full_name)
     .bind(county)
     .bind(organization)
     .bind(bio)

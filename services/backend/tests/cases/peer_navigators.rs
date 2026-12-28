@@ -1348,12 +1348,19 @@ async fn peer_emails_are_queued_and_account_names_resolve(pool: PgPool) {
         first_name(rendered_from.user_id.into_inner()).await,
         "Neema"
     );
+    // A verified doctor's name changes only as an Admin.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.current_role','ADMIN',true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     let doctor_user: Uuid = sqlx::query_scalar(
         "UPDATE doctor_profiles SET full_name = 'Dr. Jane Mwangi'          WHERE id = (SELECT id FROM doctor_profiles WHERE deleted_at IS NULL LIMIT 1) RETURNING user_id",
     )
-    .fetch_one(&pool)
+    .fetch_one(&mut *tx)
     .await
     .unwrap();
+    tx.commit().await.unwrap();
     assert_eq!(first_name(doctor_user).await, "Jane");
     let (patient_user, patient_name): (Uuid, String) = sqlx::query_as(
         "SELECT user_id, full_name FROM patient_profiles          WHERE user_id IS NOT NULL AND guardian_patient_id IS NULL LIMIT 1",

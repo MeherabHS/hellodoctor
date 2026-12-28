@@ -9,7 +9,7 @@ use crate::repository::{
     audit_repo, consultation_repo, doctor_repo, grievance_repo, patient_repo, prescription_repo,
     system_error_repo, AppState, DbRole,
 };
-use crate::services::{AuditLogEntry, AuditService, ConsultationService};
+use crate::services::{data_rights_service, AuditLogEntry, AuditService, ConsultationService};
 use axum::{
     extract::{Path, Query, State},
     response::IntoResponse,
@@ -1419,7 +1419,16 @@ pub async fn get_patient_dossier(
     }
 
     let vault_records = prescription_repo::list_intake_documents_for_patient(&mut *tx, id).await?;
+    // For switching the account off: a family member has none of their own.
+    let account_active: Option<bool> = sqlx::query_scalar("SELECT is_active FROM users WHERE id=$1")
+        .bind(patient.user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
     tx.commit().await?;
+    let open_bookings = match patient.user_id {
+        Some(user) => super::account_access_handlers::open_bookings(&state, &ctx, user).await?,
+        None => 0,
+    };
 
     Ok(Json(ApiResponse {
         success: true,
@@ -1427,6 +1436,8 @@ pub async fn get_patient_dossier(
             "patient": patient,
             "encounters": encounters,
             "vault_records": vault_records,
+            "account_active": account_active,
+            "open_bookings_count": open_bookings,
         }),
     }))
 }
@@ -1469,14 +1480,21 @@ pub async fn execute_patient_data_rights(
         "PATIENT_DATA_ERASURE",
     )
     .await?;
-    let outcome = crate::services::data_rights_service::execute_patient_erasure(
+    let outcome = data_rights_service::execute_patient_erasure(
         &state,
         &ctx,
         PatientProfileId::from(id),
         reason,
     )
     .await?;
-    Ok((
+    Ok(data_rights_answer(outcome))
+}
+
+/// 202 while something is still to do, 200 when the whole account is done.
+fn data_rights_answer(
+    outcome: data_rights_service::DataRightsOutcome,
+) -> (axum::http::StatusCode, Json<ApiResponse<serde_json::Value>>) {
+    (
         if outcome.outcome == "PENDING" {
             axum::http::StatusCode::ACCEPTED
         } else {
@@ -1484,9 +1502,29 @@ pub async fn execute_patient_data_rights(
         },
         Json(ApiResponse {
             success: true,
-            data: serde_json::json!({ "outcome": outcome.outcome, "job_id":outcome.job_id }),
+            data: serde_json::json!({
+                "outcome": outcome.outcome,
+                "job_id": outcome.job_id,
+                "family_members": outcome.family_members,
+            }),
         }),
-    ))
+    )
+}
+
+/// POST /api/v1/admin/peers/:peer_id/data-rights/erase — the same for a Peer
+/// Navigator. The profile stays without the person, and no Patient can find or
+/// book it.
+pub async fn execute_peer_data_rights(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path(id): Path<Uuid>,
+    Json(body): Json<DataRightsExecutionRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::ExecuteDataRightsAction)?;
+    crate::services::admin_step_up::require(&state, &ctx).await?;
+    let reason = validated_data_rights_reason(&body.reason)?;
+    let outcome = data_rights_service::execute_peer_erasure(&state, &ctx, id, reason).await?;
+    Ok(data_rights_answer(outcome))
 }
 
 /// POST /api/v1/admin/doctors/:id/data-rights/erase — doctor-side mirror of
@@ -1500,24 +1538,14 @@ pub async fn execute_doctor_data_rights(
     abac::authorize(&ctx, Action::ExecuteDataRightsAction)?;
     crate::services::admin_step_up::require(&state, &ctx).await?;
     let reason = validated_data_rights_reason(&body.reason)?;
-    let outcome = crate::services::data_rights_service::execute_doctor_erasure(
+    let outcome = data_rights_service::execute_doctor_erasure(
         &state,
         &ctx,
         DoctorProfileId::from(id),
         reason,
     )
     .await?;
-    Ok((
-        if outcome.outcome == "PENDING" {
-            axum::http::StatusCode::ACCEPTED
-        } else {
-            axum::http::StatusCode::OK
-        },
-        Json(ApiResponse {
-            success: true,
-            data: serde_json::json!({ "outcome": outcome.outcome, "job_id":outcome.job_id }),
-        }),
-    ))
+    Ok(data_rights_answer(outcome))
 }
 
 /// GET /api/v1/admin/doctors/pending-verification

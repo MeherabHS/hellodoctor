@@ -375,6 +375,7 @@ async fn insert_dependent(
     )
     .await?;
     patient_repo::insert(&mut *tx, dependent).await?;
+    crate::services::data_rights_service::guard_family_member(&mut tx, ctx.user_id).await?;
     tx.commit().await?;
     Ok(())
 }

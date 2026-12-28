@@ -215,6 +215,8 @@ pub struct NotificationQuery {
 const ATTENTION_ACTIONS: &[&str] = &[
     "DOCTOR_PROFILE_CREATED",
     "PEER_NAVIGATOR_CREATED",
+    // A checked Doctor or Peer Navigator asked for a new name.
+    "NAME_CHANGE_REQUESTED",
     "DATA_RIGHTS_ERASURE_REQUESTED",
     // Written by the patient's own request (data_rights_handlers::submit).
     "ACCOUNT_DELETION_REQUESTED",

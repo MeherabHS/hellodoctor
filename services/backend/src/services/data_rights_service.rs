@@ -3,6 +3,11 @@
 //! Durable, capability-separated erasure. Completion means the login is disabled,
 //! sessions revoked, profile scrubbed, device registrations disabled and personal
 //! avatar deletion confirmed. Clinical/financial history is retained by its FKs.
+//!
+//! Everything that belongs to the account goes with it (2026-12-28): the family
+//! members a Patient looks after each get a job of their own, and the address
+//! leaves the record of sent emails. A Peer Navigator's profile is kept without
+//! the person, because Patients' sessions point to it.
 use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
 use crate::domain::ids::{DoctorProfileId, PatientProfileId, UserId};
@@ -16,6 +21,8 @@ use uuid::Uuid;
 pub struct DataRightsOutcome {
     pub outcome: &'static str,
     pub job_id: Uuid,
+    /// Profiles deleted with this one: a Patient's family members.
+    pub family_members: usize,
 }
 #[derive(sqlx::FromRow)]
 struct Job {
@@ -29,17 +36,19 @@ struct Job {
     photo_key: Option<String>,
     photo_bucket: Option<String>,
 }
-fn outcome(job: Job) -> DataRightsOutcome {
+/// The account is done when each of its profiles is, and only gone without a
+/// trace when each of them is.
+fn outcome(job_id: Uuid, jobs: &[Job]) -> DataRightsOutcome {
+    let all = |wanted: &str| jobs.iter().all(|j| j.outcome.as_deref() == Some(wanted));
     DataRightsOutcome {
-        job_id: job.id,
-        outcome: if job.state == "COMPLETED" {
-            match job.outcome.as_deref() {
-                Some("HARD_DELETED") => "HARD_DELETED",
-                Some("ANONYMIZED") => "ANONYMIZED",
-                _ => "PENDING",
-            }
-        } else {
+        job_id,
+        family_members: jobs.len().saturating_sub(1),
+        outcome: if jobs.is_empty() || jobs.iter().any(|j| j.state != "COMPLETED") {
             "PENDING"
+        } else if all("HARD_DELETED") {
+            "HARD_DELETED"
+        } else {
+            "ANONYMIZED"
         },
     }
 }
@@ -47,6 +56,7 @@ fn table(kind: &str) -> Result<&'static str, AppError> {
     match kind {
         "PATIENT" => Ok("patient_profiles"),
         "DOCTOR" => Ok("doctor_profiles"),
+        "PEER" => Ok("peer_profiles"),
         _ => Err(AppError::Conflict("Invalid erasure subject.".into())),
     }
 }
@@ -54,11 +64,40 @@ pub(crate) fn short_suffix(id: Uuid) -> String {
     id.simple().to_string()[..12].to_string()
 }
 
+/// The login goes: no address, no password, no session. The address also
+/// leaves the record of sent emails, and what was not sent yet is not sent.
+async fn remove_login(conn: &mut PgConnection, user: UserId) -> Result<(), AppError> {
+    let email: Option<Option<String>> = sqlx::query_scalar("SELECT email FROM users WHERE id=$1")
+        .bind(user)
+        .fetch_optional(&mut *conn)
+        .await?;
+    if let Some(email) = email.flatten() {
+        sqlx::query(
+            "UPDATE email_outbox SET recipient_email='', updated_at=now(), \
+                    delivery_status=CASE WHEN delivery_status='CREATED' \
+                                         THEN 'SUPERSEDED' ELSE delivery_status END \
+              WHERE lower(recipient_email)=lower($1)",
+        )
+        .bind(email)
+        .execute(&mut *conn)
+        .await?;
+    }
+    let phone = format!("ERASED{}", short_suffix(user.into_inner()));
+    user_repo::anonymize_and_deactivate(&mut *conn, user, &phone).await?;
+    sqlx::query(
+        "UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE user_id=$1",
+    )
+    .bind(user)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// Remediation E1: re-applies the exact same login-deactivation and
-/// session-revocation mutations as `deactivate_step` (reusing
-/// `user_repo::anonymize_and_deactivate`, never a second hand-rolled delete
-/// path), for a user whose `account_erasure_jobs` row does not exist in a
-/// restored database because the restore predates the original erasure.
+/// session-revocation mutations as `deactivate_step` (`remove_login`, never a
+/// second hand-rolled delete path), for a user whose `account_erasure_jobs`
+/// row does not exist in a restored database because the restore predates the
+/// original erasure.
 /// Device-token disabling is a separate call (`disable_device_tokens_for`
 /// below) mirroring `disable_devices_step`'s own separate transaction — this
 /// function makes no atomicity claim beyond its own single update statement.
@@ -70,14 +109,7 @@ pub(crate) async fn reapply_erasure_deactivation_for_resurrected_account(
 ) -> Result<(), AppError> {
     let ctx = AuthContext::system();
     let mut tx = state.begin_authed_as(&ctx, DbRole::AuthWorker).await?;
-    let phone = format!("ERASED{}", short_suffix(user.into_inner()));
-    user_repo::anonymize_and_deactivate(&mut *tx, user, &phone).await?;
-    sqlx::query(
-        "UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE user_id=$1",
-    )
-    .bind(user)
-    .execute(&mut *tx)
-    .await?;
+    remove_login(&mut tx, user).await?;
     AuditService::log_in_tx(
         &mut *tx,
         AuditLogEntry::new(
@@ -101,13 +133,14 @@ pub(crate) async fn reapply_erasure_deactivation_for_resurrected_account(
 
 /// Queues the rest of the erasure (profile and photo) of an account a restore
 /// brought back: its original job is newer than the restored database. Who
-/// asked for it is not known here, so the person counts as the requester.
+/// asked for it is not known here, so the person counts as the requester. The
+/// family members follow from the Patient's own job (`family_step`).
 pub(crate) async fn queue_erasure_of_resurrected_account(
     state: &AppState,
     user: UserId,
 ) -> Result<(), AppError> {
     let mut tx = state.begin_authed(&AuthContext::system()).await?;
-    for kind in ["PATIENT", "DOCTOR"] {
+    for kind in ["PATIENT", "DOCTOR", "PEER"] {
         let sql = format!(
             "INSERT INTO account_erasure_jobs(id,profile_kind,profile_id,user_id,requested_by,photo_key,photo_bucket) \
              SELECT gen_random_uuid(),$2,id,user_id,user_id,profile_picture_object_key,profile_picture_bucket \
@@ -154,15 +187,46 @@ pub(crate) async fn guard_device_registration(
     user: UserId,
 ) -> Result<(), AppError> {
     lock_account_registration(conn, user).await?;
-    let erasing: bool =
+    if is_being_erased(conn, user).await? {
+        return Err(AppError::Forbidden(
+            "Device registration is unavailable for this account.".into(),
+        ));
+    }
+    Ok(())
+}
+async fn is_being_erased(conn: &mut PgConnection, user: UserId) -> Result<bool, AppError> {
+    let erasing =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM account_erasure_jobs WHERE user_id=$1)")
             .bind(user)
             .fetch_one(conn)
             .await?;
-    if erasing {
-        return Err(AppError::Forbidden(
-            "Device registration is unavailable for this account.".into(),
-        ));
+    Ok(erasing)
+}
+/// Asked after a family member was added, in the same transaction: the new row
+/// holds the Patient's profile, which a deletion request locks. So either the
+/// deletion finds the family member, or the family member is refused here.
+pub(crate) async fn guard_family_member(
+    conn: &mut PgConnection,
+    user: UserId,
+) -> Result<(), AppError> {
+    if is_being_erased(conn, user).await? {
+        return Err(AppError::Forbidden("This account is being deleted.".into()));
+    }
+    Ok(())
+}
+/// A deleted Peer Navigator's profile never goes before Patients again.
+pub(crate) async fn guard_peer_decision(
+    conn: &mut PgConnection,
+    peer: Uuid,
+) -> Result<(), AppError> {
+    let erased: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM account_erasure_jobs WHERE profile_kind='PEER' AND profile_id=$1)",
+    )
+    .bind(peer)
+    .fetch_one(conn)
+    .await?;
+    if erased {
+        return Err(AppError::Conflict("This account was deleted.".into()));
     }
     Ok(())
 }
@@ -182,6 +246,14 @@ pub async fn execute_doctor_erasure(
     _reason: &str,
 ) -> Result<DataRightsOutcome, AppError> {
     request(state, ctx, id.into_inner(), "DOCTOR").await
+}
+pub async fn execute_peer_erasure(
+    state: &AppState,
+    ctx: &AuthContext,
+    id: Uuid,
+    _reason: &str,
+) -> Result<DataRightsOutcome, AppError> {
+    request(state, ctx, id, "PEER").await
 }
 async fn request(
     state: &AppState,
@@ -239,12 +311,16 @@ async fn request(
         }
     }
     let mut tx = state.begin_authed(ctx).await?;
-    let job = sqlx::query_as("SELECT * FROM account_erasure_jobs WHERE id=$1")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+    // The family's jobs carry the same account.
+    let jobs: Vec<Job> = sqlx::query_as(
+        "SELECT j.* FROM account_erasure_jobs j JOIN account_erasure_jobs asked ON asked.id=$1 \
+          WHERE j.id=asked.id OR j.user_id=asked.user_id",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
-    Ok(outcome(job))
+    Ok(outcome(id, &jobs))
 }
 async fn claim_job(state: &AppState, only: Option<Uuid>) -> Result<Option<Uuid>, AppError> {
     let ctx = AuthContext::system();
@@ -274,10 +350,7 @@ async fn deactivate_step(state: &AppState, id: Uuid, claim: Uuid) -> Result<(), 
     let job = locked_job(&mut tx, id, claim).await?;
     if job.state == "PENDING_LOGIN" {
         if let Some(user) = job.user_id {
-            let phone = format!("ERASED{}", short_suffix(user.into_inner()));
-            user_repo::anonymize_and_deactivate(&mut *tx, user, &phone).await?;
-            sqlx::query("UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE user_id=$1")
-                .bind(user).execute(&mut *tx).await?;
+            remove_login(&mut tx, user).await?;
         }
         sqlx::query("UPDATE account_erasure_jobs SET state='PENDING_PROFILE',updated_at=clock_timestamp() WHERE id=$1")
             .bind(id).execute(&mut *tx).await?;
@@ -285,32 +358,80 @@ async fn deactivate_step(state: &AppState, id: Uuid, claim: Uuid) -> Result<(), 
     tx.commit().await?;
     Ok(())
 }
+/// The family members a Patient looks after have no account of their own, so
+/// nobody could ask for them later. Each gets a job, once the login is gone and
+/// no more can be added. Answers the jobs that are still to do.
+async fn family_step(state: &AppState, id: Uuid, claim: Uuid) -> Result<Vec<Uuid>, AppError> {
+    let ctx = AuthContext::system();
+    let mut tx = state.begin_authed(&ctx).await?;
+    let job = locked_job(&mut tx, id, claim).await?;
+    let mut open = Vec::new();
+    if job.profile_kind == "PATIENT" && job.state == "PENDING_PROFILE" && job.user_id.is_some() {
+        let family: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM patient_profiles WHERE guardian_patient_id=$1 ORDER BY id",
+        )
+        .bind(job.profile_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        for member in &family {
+            super::profile_picture_service::lock_profile_picture(&mut *tx, *member).await?;
+            sqlx::query(
+                "INSERT INTO account_erasure_jobs(id,profile_kind,profile_id,user_id,requested_by,photo_key,photo_bucket) \
+                 SELECT gen_random_uuid(),'PATIENT',id,$2,$3,profile_picture_object_key,profile_picture_bucket \
+                   FROM patient_profiles WHERE id=$1 ON CONFLICT (profile_kind,profile_id) DO NOTHING",
+            )
+            .bind(member)
+            .bind(job.user_id)
+            .bind(job.requested_by)
+            .execute(&mut *tx)
+            .await?;
+        }
+        open = sqlx::query_scalar(
+            "SELECT id FROM account_erasure_jobs \
+              WHERE profile_kind='PATIENT' AND profile_id=ANY($1) AND state<>'COMPLETED' \
+              ORDER BY id",
+        )
+        .bind(&family)
+        .fetch_all(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(open)
+}
+/// `false` if clinical history still points to the profile.
+async fn delete_profile(tx: &mut Transaction<'_, Postgres>, job: &Job) -> Result<bool, AppError> {
+    let mut savepoint = tx.begin().await?;
+    let sql = format!("DELETE FROM {} WHERE id=$1", table(&job.profile_kind)?);
+    match sqlx::query(&sql)
+        .bind(job.profile_id)
+        .execute(&mut *savepoint)
+        .await
+    {
+        Ok(_) => {
+            savepoint.commit().await?;
+            Ok(true)
+        }
+        Err(e) if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("23503") => {
+            savepoint.rollback().await?;
+            Ok(false)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
 async fn scrub_step(state: &AppState, id: Uuid, claim: Uuid) -> Result<(), AppError> {
     let ctx = AuthContext::system();
     let mut tx = state.begin_authed(&ctx).await?;
     let job = locked_job(&mut tx, id, claim).await?;
     if job.state == "PENDING_PROFILE" {
         super::profile_picture_service::lock_profile_picture(&mut *tx, job.profile_id).await?;
-        let mut savepoint = tx.begin().await?;
-        let sql = format!("DELETE FROM {} WHERE id=$1", table(&job.profile_kind)?);
-        let deleted = match sqlx::query(&sql)
-            .bind(job.profile_id)
-            .execute(&mut *savepoint)
-            .await
-        {
-            Ok(_) => {
-                savepoint.commit().await?;
-                true
-            }
-            Err(e) if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("23503") => {
-                savepoint.rollback().await?;
-                false
-            }
-            Err(e) => return Err(e.into()),
-        };
+        let deleted = job.profile_kind != "PEER" && delete_profile(&mut tx, &job).await?;
         if !deleted {
             let suffix = short_suffix(job.profile_id);
-            if job.profile_kind == "PATIENT" {
+            if job.profile_kind == "PEER" {
+                // Suspended: no Patient sees the profile or can book it.
+                sqlx::query("UPDATE peer_profiles SET full_name=$2,organization=NULL,bio=NULL,approval_status='SUSPENDED',approval_note=NULL,profile_picture_object_key=NULL,profile_picture_bucket=NULL,profile_picture_content_hash=NULL,profile_picture_mime_type=NULL,profile_picture_size_bytes=NULL,profile_picture_updated_at=NULL,updated_at=clock_timestamp() WHERE id=$1")
+                    .bind(job.profile_id).bind(format!("Deleted Peer {suffix}")).execute(&mut *tx).await?;
+            } else if job.profile_kind == "PATIENT" {
                 sqlx::query("UPDATE patient_profiles SET full_name=$2,date_of_birth=DATE '1900-01-01',residential_address=NULL,blood_group=NULL,weight_kg=NULL,emergency_contact_phone=NULL,emergency_contact_relation=NULL,profile_picture_object_key=NULL,profile_picture_bucket=NULL,profile_picture_content_hash=NULL,profile_picture_mime_type=NULL,profile_picture_size_bytes=NULL,profile_picture_updated_at=NULL,updated_at=clock_timestamp() WHERE id=$1")
                     .bind(job.profile_id).bind(format!("Deleted Patient {suffix}")).execute(&mut *tx).await?;
             } else {
@@ -318,6 +439,12 @@ async fn scrub_step(state: &AppState, id: Uuid, claim: Uuid) -> Result<(), AppEr
                     .bind(job.profile_id).bind(format!("Deleted Doctor {suffix}")).bind(format!("ERASED{suffix}")).execute(&mut *tx).await?;
             }
         }
+        // Both names of a requested name change belong to the person, too. After
+        // the profile, so one that was being saved meanwhile is found.
+        sqlx::query("DELETE FROM name_change_requests WHERE user_id=$1")
+            .bind(job.user_id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("UPDATE account_erasure_jobs SET state='PENDING_MEDIA',outcome=$2,updated_at=clock_timestamp() WHERE id=$1")
             .bind(id).bind(if deleted {"HARD_DELETED"} else {"ANONYMIZED"}).execute(&mut *tx).await?;
     }
@@ -384,11 +511,17 @@ async fn finish_step(state: &AppState, id: Uuid, claim: Uuid) -> Result<(), AppE
         let action = match (job.profile_kind.as_str(), job.outcome.as_deref()) {
             ("PATIENT", Some("HARD_DELETED")) => "DATA_RIGHTS_PATIENT_ERASED",
             ("PATIENT", _) => "DATA_RIGHTS_PATIENT_ANONYMIZED",
+            ("PEER", _) => "DATA_RIGHTS_PEER_ANONYMIZED",
             ("DOCTOR", Some("HARD_DELETED")) => "DATA_RIGHTS_DOCTOR_ERASED",
             _ => "DATA_RIGHTS_DOCTOR_ANONYMIZED",
         };
+        let resource = match job.profile_kind.as_str() {
+            "PATIENT" => "PATIENT_PROFILE",
+            "PEER" => "PEER_NAVIGATOR",
+            _ => "DOCTOR_PROFILE",
+        };
         AuditService::log_in_tx(&mut *tx,AuditLogEntry::new(Some(job.requested_by),ctx.role,action,
-            if job.profile_kind=="PATIENT" {"PATIENT_PROFILE"} else {"DOCTOR_PROFILE"},Some(job.profile_id),"SUCCESS")
+            resource,Some(job.profile_id),"SUCCESS")
             .with_after(serde_json::json!({"outcome":job.outcome,"login_deactivated":job.user_id.is_some(),"media_cleanup":"CONFIRMED"}))).await?;
     }
     tx.commit().await?;
@@ -398,11 +531,26 @@ async fn process_claim(state: &AppState, id: Uuid, claim: Uuid) {
     let result = async {
         deactivate_step(state, id, claim).await?;
         disable_devices_step(state, id, claim).await?;
+        // The family first: a profile that others point to cannot go.
+        for member in family_step(state, id, claim).await? {
+            if let Some(claim) = claim_job(state, Some(member)).await? {
+                let result = async {
+                    deactivate_step(state, member, claim).await?;
+                    scrub_step(state, member, claim).await?;
+                    finish_step(state, member, claim).await
+                }
+                .await;
+                settle_claim(state, member, claim, result).await;
+            }
+        }
         scrub_step(state, id, claim).await?;
-        finish_step(state, id, claim).await?;
-        Ok::<(), AppError>(())
+        finish_step(state, id, claim).await
     }
     .await;
+    settle_claim(state, id, claim, result).await;
+}
+/// A step that failed leaves its job for the next pass.
+async fn settle_claim(state: &AppState, id: Uuid, claim: Uuid, result: Result<(), AppError>) {
     if result.is_err() {
         // Fixed diagnostic code, never raw SQL/storage errors, object keys or PII.
         metrics::counter!("account_erasure_retry_total").increment(1);
