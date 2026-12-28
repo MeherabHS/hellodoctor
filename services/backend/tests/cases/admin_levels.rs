@@ -143,7 +143,7 @@ async fn the_database_keeps_levels_to_admins_and_away_from_the_api_role(pool: Pg
 
 #[sqlx::test(migrations = "./migrations")]
 async fn an_admin_is_switched_off_at_once_and_can_be_switched_on_again(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
+    let (app, pool, state) = test_app_and_state(pool).await;
     let founder = make_token(uid(ADMIN_USER_ID), "ADMIN");
     let (id, token) = new_admin(&app, &pool, 1, json!("FOUNDING")).await;
     let me = "/api/v1/admin/me";
@@ -175,6 +175,8 @@ async fn an_admin_is_switched_off_at_once_and_can_be_switched_on_again(pool: PgP
     let (status, _) = change(&app, &founder, id, "reactivate").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(get(&app, me, Some(&token)).await.status(), refused);
+    // One code per address each minute: the first sign-in above used this one.
+    expire_otp_delivery_cooldown(&state, "admin1@example.test").await;
     assert_eq!(
         admin_login(&app, "admin1@example.test").await,
         StatusCode::OK
