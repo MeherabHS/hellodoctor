@@ -2,6 +2,7 @@
 
 use crate::domain::ids::{PatientProfileId, UserId};
 use crate::domain::models::{Gender, PatientProfile};
+use crate::repository::directory_search;
 use bigdecimal::BigDecimal;
 use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::PgExecutor;
@@ -58,6 +59,135 @@ pub async fn update_profile_picture<'e, E: PgExecutor<'e>>(
     Ok(result.rows_affected())
 }
 
+/// What the Admin's patient directory is asked for.
+#[derive(Debug, Default)]
+pub struct PatientDirectoryFilter {
+    /// Words of a name or a patient ID, in any order; every one has to match.
+    pub search: String,
+    pub gender: Option<Gender>,
+    pub age_from: Option<i32>,
+    pub age_to: Option<i32>,
+    /// `active` (a visit in the last 30 days), `inactive` or `none` (no visit yet).
+    pub activity: Option<String>,
+}
+
+/// The numbers above the directory (all patients, whatever is searched for)
+/// and how many patients the search and the filters leave.
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct PatientDirectoryTotals {
+    pub patients: i64,
+    pub active: i64,
+    pub video: i64,
+    pub chat: i64,
+    pub genders: Vec<String>,
+    pub matching: i64,
+}
+
+/// Every patient with their visits.
+const DIRECTORY_PEOPLE: &str = "people AS ( \
+         SELECT p.id, p.user_id, p.full_name, p.date_of_birth, p.gender, p.created_at, \
+                COALESCE(a.total, 0) AS consultations_count, \
+                COALESCE(a.video, 0) AS video_count, COALESCE(a.chat, 0) AS chat_count, \
+                a.newest AS last_consult_at, \
+                CASE WHEN a.newest IS NULL THEN 'none' \
+                     WHEN a.newest >= now() - INTERVAL '30 days' THEN 'active' \
+                     ELSE 'inactive' END AS activity \
+           FROM patient_profiles p \
+           LEFT JOIN (SELECT patient_id, COUNT(*) AS total, \
+                             COUNT(*) FILTER(WHERE modality='VIDEO') AS video, \
+                             COUNT(*) FILTER(WHERE modality='CHAT') AS chat, \
+                             MAX(created_at) AS newest \
+                        FROM appointments GROUP BY patient_id) a ON a.patient_id = p.id)";
+
+/// The rows a [`PatientDirectoryFilter`] leaves. An ID is found as it is
+/// shown on the page ("#PT-1A2B3").
+fn directory_filter() -> String {
+    format!(
+        "($2::gender_enum IS NULL OR gender = $2) \
+         AND ($3::int IS NULL OR date_part('year', age(CURRENT_DATE, date_of_birth)) >= $3) \
+         AND ($4::int IS NULL OR date_part('year', age(CURRENT_DATE, date_of_birth)) <= $4) \
+         AND ($5::text IS NULL OR activity = $5) AND {}",
+        directory_search::matches(&["full_name", "'pt' || id::text"])
+    )
+}
+
+pub async fn directory_totals<'e, E: PgExecutor<'e>>(
+    executor: E,
+    filter: &PatientDirectoryFilter,
+) -> Result<PatientDirectoryTotals, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "WITH {}, {DIRECTORY_PEOPLE} \
+         SELECT COUNT(*) AS patients, COUNT(*) FILTER(WHERE activity = 'active') AS active, \
+                COALESCE(SUM(video_count), 0)::bigint AS video, \
+                COALESCE(SUM(chat_count), 0)::bigint AS chat, \
+                COALESCE(ARRAY_AGG(DISTINCT gender::text), '{{}}') AS genders, \
+                COUNT(*) FILTER(WHERE {}) AS matching \
+           FROM people",
+        directory_search::asked(),
+        directory_filter()
+    ))
+    .bind(&filter.search)
+    .bind(filter.gender)
+    .bind(filter.age_from)
+    .bind(filter.age_to)
+    .bind(filter.activity.as_deref())
+    .fetch_one(executor)
+    .await
+}
+
+/// How many of the patients a filter leaves are listed under each letter.
+pub async fn directory_letters<'e, E: PgExecutor<'e>>(
+    executor: E,
+    filter: &PatientDirectoryFilter,
+) -> Result<Vec<(String, i64)>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "WITH {}, {DIRECTORY_PEOPLE} SELECT {}, COUNT(*) FROM people WHERE {} GROUP BY 1",
+        directory_search::asked(),
+        directory_search::letter("full_name"),
+        directory_filter()
+    ))
+    .bind(&filter.search)
+    .bind(filter.gender)
+    .bind(filter.age_from)
+    .bind(filter.age_to)
+    .bind(filter.activity.as_deref())
+    .fetch_all(executor)
+    .await
+}
+
+/// One part, the patients with the newest visit first or from A to Z.
+pub async fn directory_page<'e, E: PgExecutor<'e>>(
+    executor: E,
+    filter: &PatientDirectoryFilter,
+    part: &directory_search::Part,
+) -> Result<Vec<AdminPatient>, sqlx::Error> {
+    let order = if part.by_name {
+        directory_search::by_name("full_name")
+    } else {
+        "last_consult_at DESC NULLS LAST, lower(full_name), id".into()
+    };
+    sqlx::query_as(&format!(
+        "WITH {}, {DIRECTORY_PEOPLE} \
+         SELECT id, user_id, full_name, date_of_birth, gender, consultations_count, video_count, \
+                chat_count, last_consult_at, created_at \
+           FROM people WHERE {} AND {} ORDER BY {order} LIMIT $6 OFFSET $7",
+        directory_search::asked(),
+        directory_filter(),
+        directory_search::under_letters("full_name", 8)
+    ))
+    .bind(&filter.search)
+    .bind(filter.gender)
+    .bind(filter.age_from)
+    .bind(filter.age_to)
+    .bind(filter.activity.as_deref())
+    .bind(part.limit)
+    .bind(part.offset)
+    .bind(part.names.as_ref().map(|(from, _)| from))
+    .bind(part.names.as_ref().map(|(_, to)| to))
+    .fetch_all(executor)
+    .await
+}
+
 /// One row of the Admin's patient directory. Admins see no medical facts, so
 /// none are read here; the phone and the rest of the profile are not either.
 #[derive(Debug, serde::Serialize, sqlx::FromRow)]
@@ -72,26 +202,6 @@ pub struct AdminPatient {
     pub chat_count: i64,
     pub last_consult_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
-}
-
-pub async fn list_for_admin<'e, E: PgExecutor<'e>>(
-    executor: E,
-) -> Result<Vec<AdminPatient>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT p.id, p.user_id, p.full_name, p.date_of_birth, p.gender, p.created_at, \
-                COALESCE(a.total, 0) AS consultations_count, \
-                COALESCE(a.video, 0) AS video_count, COALESCE(a.chat, 0) AS chat_count, \
-                a.newest AS last_consult_at \
-         FROM patient_profiles p \
-         LEFT JOIN (SELECT patient_id, COUNT(*) AS total, \
-                           COUNT(*) FILTER(WHERE modality='VIDEO') AS video, \
-                           COUNT(*) FILTER(WHERE modality='CHAT') AS chat, \
-                           MAX(created_at) AS newest \
-                      FROM appointments GROUP BY patient_id) a ON a.patient_id = p.id \
-         ORDER BY p.created_at DESC",
-    )
-    .fetch_all(executor)
-    .await
 }
 
 pub async fn find_by_id<'e, E: PgExecutor<'e>>(

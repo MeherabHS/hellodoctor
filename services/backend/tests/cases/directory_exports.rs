@@ -82,6 +82,46 @@ async fn every_file_needs_the_password_and_is_on_record(pool: PgPool) {
     assert_eq!(wrong, 1);
 }
 
+/// The Activity Log says who saved which directory, when, how many people and
+/// which letters of the alphabet.
+#[sqlx::test(migrations = "./migrations")]
+async fn the_activity_log_shows_every_saved_directory(pool: PgPool) {
+    let (app, _) = test_app(pool).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    for directory in ["PATIENTS", "DOCTORS", "PEER_NAVIGATORS"] {
+        let mut some = file(directory, SEED_ADMIN_PASSWORD);
+        some["names_from"] = json!("F");
+        some["names_to"] = json!("A");
+        assert_eq!(
+            export(&app, Some(&admin), some.clone()).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        some["names_from"] = json!("A");
+        some["names_to"] = json!("F");
+        assert_eq!(export(&app, Some(&admin), some).await, StatusCode::OK);
+    }
+    let everybody = file("PATIENTS", SEED_ADMIN_PASSWORD);
+    assert_eq!(export(&app, Some(&admin), everybody).await, StatusCode::OK);
+
+    let log = get(&app, "/api/v1/admin/activity?limit=100", Some(&admin)).await;
+    let log = json_body(log).await["data"]["items"].clone();
+    let (saved, other): (Vec<&Value>, Vec<&Value>) =
+        log.as_array().unwrap().iter().partition(|i| {
+            i["action"]
+                .as_str()
+                .unwrap()
+                .ends_with("DIRECTORY_EXPORTED")
+        });
+    let files: Vec<&Value> = saved.iter().map(|i| &i["file"]).collect();
+    let letters = json!({"rows": 134, "names": ["A", "F"]});
+    assert_eq!(files, [&json!({"rows": 134}), &letters, &letters, &letters]);
+    for entry in saved {
+        assert!(entry["actor_email"].as_str().unwrap().contains('@'));
+        assert!(entry["at"].is_string());
+    }
+    assert!(other.iter().all(|i| i["file"].is_null()));
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn guessing_the_password_is_stopped(pool: PgPool) {
     let (app, pool) = test_app(pool).await;

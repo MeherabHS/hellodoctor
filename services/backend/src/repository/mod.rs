@@ -16,6 +16,7 @@ pub mod audit_repo;
 pub mod campaign_repo;
 pub mod chat_repo;
 pub mod consultation_repo;
+pub mod directory_search;
 pub mod doctor_repo;
 pub mod email_outbox_repo;
 pub mod grievance_repo;

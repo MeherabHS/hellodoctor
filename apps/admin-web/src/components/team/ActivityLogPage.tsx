@@ -6,6 +6,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {Activity,Clock,Radio,ShieldCheck} from 'lucide-react';
 import {getActivity,humanize,SEARCH_PATTERN,type ActivityArea,type ActivityItem} from '../../lib/activityApi';
 import {carryIntoOlder} from '../../lib/activityQuery';
+import {fileText} from '../../lib/directoryFile';
 import {Card,Chip,EmptyState,PageHead,SearchField,StatTile,Tabs,type ChipTone} from '../ui/afya';
 
 /**
@@ -166,7 +167,7 @@ export function ActivityLogPage(){
             {i.is_you&&<Chip tone="info">{tr('ui.you')}</Chip>}
             {i.actor_email&&<Chip tone="outlined">{tr('ui.admin')}</Chip>}
           </div></td>
-          <td>{ACTION_LABEL[i.action]??humanize(i.action)}</td>
+          <td>{ACTION_LABEL[i.action]??humanize(i.action)}{i.file&&<div className="afya-stat-note">{fileText(i.file.rows,i.file.names)}</div>}</td>
           <td><div>{RESOURCE_LABEL[i.resource_type]??humanize(i.resource_type)}</div>{i.resource_id&&<div className="afya-stat-note afya-mono" title={i.resource_id}>{i.resource_id.slice(0,8)}</div>}</td>
           <td><Chip tone={RESULT_TONE[i.result]??'neutral'}>{humanize(i.result)}</Chip></td>
         </tr>)}</tbody>
