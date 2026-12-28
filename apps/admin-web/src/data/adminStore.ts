@@ -53,6 +53,10 @@ export interface PatientRecordItem {
   consultationsCount?: number;
   lastConsultAt?: string | null;
   registeredAt?: string | null;
+  userId?: string | null;
+  /** Known once the record is loaded; null for a family member, who has no account. */
+  accountActive?: boolean | null;
+  openBookings?: number;
   visits?: {
     appointmentId: string;
     appointmentNumber: string;

@@ -82,6 +82,9 @@ export const ADMIN_NAV: NavGroup[] = [
   {key: 'team', label: 'nav.team', icon: UserCog, pages: [{id: 'team', label: 'nav.admins'}, {id: 'activity', label: 'nav.activity'}]},
 ];
 
+/** The groups a Content Admin sees (product owner, 2026-12-28), open from the start. */
+export const CONTENT_ADMIN_GROUPS = ['dashboard', 'content'];
+
 /** Breadcrumb for the top bar: [group, page], or [page] for single-page groups. */
 export function pageTrail(page: AdminPageId): string[] {
   const group = ADMIN_NAV.find(g => g.pages.some(p => p.id === page));
@@ -102,6 +105,7 @@ export function AdminSidebar({
   menuOpen = false,
   onCloseMenu,
   footer,
+  only,
 }: {
   active: AdminPageId;
   onNavigate: (page: AdminPageId) => void;
@@ -112,6 +116,8 @@ export function AdminSidebar({
   onCloseMenu?: () => void;
   /** Shown at the end of the phone menu only. */
   footer?: ReactNode;
+  /** Keys of the groups to show; all of them without it. */
+  only?: string[];
 }) {
   const {t} = useT();
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -138,7 +144,7 @@ export function AdminSidebar({
   }, [menuOpen]);
   const activeGroup = groupOf(active);
   // The active page's group is always open; others open on demand.
-  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [open, setOpen] = useState<Record<string, boolean>>(() => Object.fromEntries((only ?? []).map(key => [key, true])));
   const isOpen = (key: string) => key === activeGroup || open[key] === true;
 
   return (
@@ -156,7 +162,7 @@ export function AdminSidebar({
       </div>
 
       <nav className="admin-sidebar-nav">
-        {ADMIN_NAV.map(group => {
+        {ADMIN_NAV.filter(group => !only || only.includes(group.key)).map(group => {
           const Icon = group.icon;
           if (group.pages.length === 1) {
             const page = group.pages[0];

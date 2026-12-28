@@ -17,7 +17,8 @@ A Founding Admin switches an Admin's or a Patient's account off with
 `POST /api/v1/admin/accounts/{user_id}/deactivate` (docs/API_SPEC.md, "Admin
 levels and switching accounts off"). It works at once on every device, deletes
 nothing and can be undone. Withdraw a Doctor and suspend a Peer Navigator on
-their own pages.
+their own pages. Bookings stay: cancel the ones that cannot take place with
+`POST /api/v1/admin/appointments/{id}/cancel`, which tells the Patient.
 
 ## PHI/document incident
 

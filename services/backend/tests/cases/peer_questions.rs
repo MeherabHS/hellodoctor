@@ -670,7 +670,12 @@ async fn the_database_shows_questions_only_to_checked_people(pool: PgPool) {
         .unwrap();
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
     ask_peers(&app, &patient).await;
-    ask(&app, &patient, json!({"question_text": "Is one missed dose dangerous?"})).await;
+    ask(
+        &app,
+        &patient,
+        json!({"question_text": "Is one missed dose dangerous?"}),
+    )
+    .await;
     let api = role_pool(&pool, "hellodoctor_api").await;
     let doctor = uid(DOCTOR1_USER_ID);
 

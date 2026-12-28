@@ -3,7 +3,7 @@
 'use client';
 import { tr } from '@/lib/i18n';
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
-import {ArrowLeft,Download,FileText,HeartHandshake,ShieldAlert} from 'lucide-react';
+import {ArrowLeft,Download,FileText,HeartHandshake,Power,ShieldAlert} from 'lucide-react';
 import type {PatientRecordItem} from '../../data/adminStore';
 import {getAdminPatientPeerSessions,type AdminPatientPeerSession} from '../../lib/api';
 import {SESSION_STATUS,sessionStatus} from './PeerDirectory';
@@ -31,7 +31,7 @@ const STATUS_TONE:Record<string,ChipTone>={COMPLETED:'success',CANCELLED:'neutra
 const title=(s:string)=>s?s.charAt(0)+s.slice(1).toLowerCase().replaceAll('_',' '):'—';
 const modality=(m:string)=>m==='VIDEO'?tr('ui2.videoConsultation'):m==='CHAT'?'24h chat consultation':title(m);
 
-export function PatientRecord({patient,onBack,onExport,onErase,busy,load='ready',onRetry,loadPeerSessions=getAdminPatientPeerSessions}:{patient:PatientRecordItem;onBack:()=>void;onExport:()=>void;onErase:()=>void;busy:boolean;load?:LoadState;onRetry?:()=>void;loadPeerSessions?:(patientId:string)=>Promise<AdminPatientPeerSession[]>}){
+export function PatientRecord({patient,onBack,onExport,onErase,onAccess,busy,load='ready',onRetry,loadPeerSessions=getAdminPatientPeerSessions}:{patient:PatientRecordItem;onBack:()=>void;onExport:()=>void;onErase:()=>void;/** Switch the account on (true) or off. */onAccess?:(on:boolean)=>void;busy:boolean;load?:LoadState;onRetry?:()=>void;loadPeerSessions?:(patientId:string)=>Promise<AdminPatientPeerSession[]>}){
   const [tab,setTab]=useState<Tab>('timeline');
   const patientId=patient.backendId??patient.key;
   const [peerSessions,setPeerSessions]=useState<AdminPatientPeerSession[]>([]);
@@ -49,6 +49,7 @@ export function PatientRecord({patient,onBack,onExport,onErase,busy,load='ready'
   const known=load==='ready';
   const [now]=useState(()=>Date.now());
   const age=ageFrom(patient.dateOfBirth,now);const activity=ACTIVITY_CHIP[activityOf(patient,now)];
+  const off=patient.accountActive===false;
   const summary:[string,ReactNode][]=[
     [tr('ui.patientId'),patient.id],[tr('ui.gender'),genderLabel(patient.gender)],[tr('ui.dateOfBirth'),patient.dateOfBirth?`${eatDate(patient.dateOfBirth)}${age!==null?tr('tpl.ageYears', { age }):''}`:'—'],
     [tr('ui.registered'),eatDate(patient.registeredAt)],[tr('ui.lastVisit'),eatDate(patient.lastConsultAt)],
@@ -60,10 +61,12 @@ export function PatientRecord({patient,onBack,onExport,onErase,busy,load='ready'
     <section className="admin-card afya-profile-head">
       <span className="afya-avatar lg" aria-hidden>{initialsOf(patient.name)}</span>
       <div style={{flex:1,minWidth:0}}>
-        <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}}><h2 style={{margin:0,fontSize:22,fontWeight:800}}>{patient.name}</h2><Chip tone={activity.tone}>{activity.label}</Chip></div>
+        <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}}><h2 style={{margin:0,fontSize:22,fontWeight:800}}>{patient.name}</h2>{off?<Chip tone="danger">{tr('access.switchedOff')}</Chip>:<Chip tone={activity.tone}>{activity.label}</Chip>}</div>
         <div className="afya-profile-meta"><span>{patient.id}</span><span>{genderLabel(patient.gender)}{age!==null?tr('mix.ageSuffix', { age }):''}</span><span>{tr('mix.registeredOn', { date: eatDate(patient.registeredAt) })}</span></div>
       </div>
       <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+        {/* A family member has no account; until the record is loaded nobody knows. */}
+        {onAccess&&patient.userId&&typeof patient.accountActive==='boolean'&&<button type="button" className={off?'afya-btn-secondary':'afya-btn-danger'} disabled={busy} onClick={()=>onAccess(off)}><Power size={15} aria-hidden/>{tr(off?'access.onAccount':'access.offAccount')}</button>}
         <button type="button" className="afya-btn-secondary" disabled={busy} onClick={onExport}><Download size={16} aria-hidden/>{busy?tr('ui2.working'):tr('ui2.exportDataJson2')}</button>
         <button type="button" className="afya-btn-danger" disabled={busy} onClick={onErase}><ShieldAlert size={16} aria-hidden/>{tr('ui.eraseAnonymize')}</button>
       </div>

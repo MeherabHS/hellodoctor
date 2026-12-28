@@ -1419,11 +1419,13 @@ pub async fn get_patient_dossier(
     }
 
     let vault_records = prescription_repo::list_intake_documents_for_patient(&mut *tx, id).await?;
-    // For switching the account off: a family member has none of their own.
-    let account_active: Option<bool> = sqlx::query_scalar("SELECT is_active FROM users WHERE id=$1")
-        .bind(patient.user_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    // For switching the account off: a family member has none of their own, and
+    // a deleted account cannot be switched on again.
+    let account_active: Option<bool> =
+        sqlx::query_scalar("SELECT is_active FROM users WHERE id=$1 AND deleted_at IS NULL")
+            .bind(patient.user_id)
+            .fetch_optional(&mut *tx)
+            .await?;
     tx.commit().await?;
     let open_bookings = match patient.user_id {
         Some(user) => super::account_access_handlers::open_bookings(&state, &ctx, user).await?,

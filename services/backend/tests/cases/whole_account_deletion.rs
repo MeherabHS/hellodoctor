@@ -318,6 +318,16 @@ async fn an_admin_sees_if_an_account_is_on_and_what_is_still_booked(pool: PgPool
     let family = json_body(get(&app, &uri, Some(&admin)).await).await;
     assert!(family["data"]["account_active"].is_null());
     assert_eq!(family["data"]["open_bookings_count"], 0);
+
+    // Nor is a deleted account there to be switched on.
+    sqlx::query("UPDATE users SET is_active=FALSE, deleted_at=now() WHERE id=$1")
+        .bind(uid(PATIENT_USER_ID))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let gone = json_body(get(&app, &dossier(PATIENT_PROFILE_ID), Some(&admin)).await).await;
+    assert_eq!(gone["success"], true);
+    assert!(gone["data"]["account_active"].is_null());
 }
 
 fn dossier(id: &str) -> String {

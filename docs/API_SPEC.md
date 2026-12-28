@@ -546,6 +546,9 @@ Migration `20261228000001_additive_admin_levels`. The level is on the account an
 | `GET /api/v1/admin/me` | Now also `level` |
 | `POST /api/v1/admin/accounts/{user_id}/deactivate` `{reason, current_password}` | Switch an Admin's or a Patient's account off: signed out everywhere at once, no sign-in, no push messages. Nothing is deleted. Answers `open_bookings_count`. 409 for your own account, for a Doctor (withdraw) or Peer Navigator (suspend), or if already off. Audited as `ACCOUNT_DEACTIVATED` |
 | `POST /api/v1/admin/accounts/{user_id}/reactivate` `{reason, current_password}` | Switch it on again; they sign in anew. Audited as `ACCOUNT_REACTIVATED` |
+| `GET /api/v1/admin/patients/{id}/dossier` | Now also `account_active` (null for a family member and for a deleted account, which have nothing to switch) and `open_bookings_count` |
+
+Admin Web asks for `GET /admin/me` first. A Content Admin gets their own portal (`components/shell/ContentAdminPortal.tsx`): the number cards and the content pages, with their email and the time across the page, nothing shown while they are in another window, and no printing. No website can prevent a screenshot, and none of this keeps data closed; the server does.
 
 **Password confirmation:** inviting and resending re-check the signed-in Admin's password (Argon2id), so a hijacked session alone cannot add Admins. A wrong password answers 403 (the session stays valid) and is audited as `ADMIN_REAUTH_FAILED`; after 5 wrong passwords in 15 minutes the check answers 429 (correct passwords never count). Revoking needs no password, since it only removes access.
 
@@ -605,6 +608,25 @@ Doctor each time and are audited as `DOCTOR_PROFESSIONAL_REVOKE` and
 does not tell the patients: the answer and the dossier list the ones still ahead as
 `open_bookings` (appointment, patient, type, status, start and end), so an Admin can
 contact them.
+
+### Cancelling a booking that cannot take place (2026-12-28)
+`POST /api/v1/admin/appointments/{id}/cancel` `{reason}` (`ManageSlots`, reason of 8 to 300
+characters). Only for a booking that has not started, when the Doctor is not verified any
+more or an account is switched off or deleted; otherwise 409, since it can be moved
+instead. The Patient is told in the app and by email (`CONSULTATION_CANCELLED`), reminders
+stop, and the time is free again. The reason stays in the audit log.
+
+### New names of checked people (2026-12-28)
+Migration `20261228000004_additive_name_change_requests`. A verified Doctor or approved Peer
+Navigator who saves a new name keeps the old one until an Admin has compared the new one
+with the register; the rest of the profile is saved at once. Their own profile shows the new
+name as `pending_name`. Before the first approval a name still changes directly. The
+database refuses a direct change, too.
+
+| Route | Contract |
+| --- | --- |
+| `GET /api/v1/admin/name-changes` | Those waiting, oldest first: `id, role, profile_id, old_name, new_name, created_at` |
+| `POST /api/v1/admin/name-changes/{id}/decide` | `{decision: APPROVE or REJECT, note}`; step-up; a rejection needs the note, which the person reads |
 
 Mutation response: `{ "success": true, "data": { "doctor_id": "...",
 "professional_verification_status": "VERIFIED", "status": "VERIFIED",
@@ -771,7 +793,11 @@ The App Errors & Incidents page no longer offers "Simulate failure"; Admin Web h
 - `PATCH /api/v1/admin/patient-data-requests/{id}` (Admin): `{status: IN_REVIEW|COMPLETED|DECLINED, response, current_password}`. Final answers cannot be changed (`409`).
 - `POST /api/v1/admin/patients/{id}/data-rights/erase` (Admin): `{reason, current_password}`.
 
-The last two need the Admin's own password every time; the two-minute unlock of `POST /admin/reauth` does not count. A wrong one answers `403`, is audited, and five in 15 minutes pause further checks.
+The deletion of a Patient includes their family members, who have no account of their own: each gets a job, and the answer says how many in `family_members`, beside `outcome` and `job_id`. It also empties the email address in the list of sent emails. Until every job is finished the outcome is `PENDING`, and the server goes on by itself. A family member cannot be added meanwhile (`403`).
+
+`POST /api/v1/admin/peers/{peer_id}/data-rights/erase` (Admin, two-minute unlock, as for Doctors) deletes a Peer Navigator's account the same way: name, contact details, organization, bio and photo go, and they cannot be approved again (`409`). Not changed by a deletion: the short name ("Amina O.") in a past Peer Navigator session, which the database keeps fixed.
+
+The patient's erase and the answer to a request need the Admin's own password every time; the two-minute unlock of `POST /admin/reauth` does not count. A wrong one answers `403`, is audited, and five in 15 minutes pause further checks.
 
 ## Email pictures (2026-12-23)
 

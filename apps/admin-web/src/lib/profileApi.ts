@@ -2,9 +2,10 @@
 
 import {request} from './api';
 import {parseApiError} from './i18n/apiErrors';
+import type {AdminLevel} from './teamApi';
 
 /** The signed-in Admin's own profile (backend admin_profile_handlers.rs). */
-export interface AdminMe { email: string | null; /** Last three digits only. */ phone: string; created_at: string; has_photo: boolean; photo_updated_at: string | null }
+export interface AdminMe { email: string | null; level: AdminLevel; /** Last three digits only. */ phone: string; created_at: string; has_photo: boolean; photo_updated_at: string | null }
 
 export const getMe = () => request<AdminMe>('/admin/me');
 

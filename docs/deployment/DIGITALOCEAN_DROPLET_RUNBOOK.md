@@ -203,6 +203,9 @@ For an update that went wrong on a running system. The previous image digests ar
    `compose.env`, run `$C up -d`, then V1 to V3 of section 8. Nothing entered since the update is lost.
    **When going back past `additive admin levels`,** first switch every Content Admin off (Admin Team), because
    the older version gives every Admin all rights. Switch them on again after the next update.
+   Past `additive name change requests`, a checked Doctor or Peer Navigator who saves a new name gets
+   an error; names that wait for an Admin go on waiting. Past `additive peer erasure`, an unfinished
+   deletion of a Peer Navigator waits, too. Both go on after the next update.
 4. **Any other new line:** the previous version refuses to start, on purpose. Fix the new version and
    release again. Restore the dump from before the update only when that cannot wait: everything
    entered since then is lost.
@@ -214,5 +217,6 @@ refuses every database change it does not know.
 version can live with is named `<version>_additive_<what>.up.sql`. It adds tables, columns that are
 optional or have a default, indexes, wider rules, or functions under a new name. It does not remove or rename
 anything, narrow a rule, add a value the previous version cannot read, or change what a function the
-previous version calls does. What is no longer used goes in the next release, without that name. A
+previous version calls does. The one exception is a lock on something nobody may do anyway; what the
+previous version then refuses is written under step 3. What is no longer used goes in the next release, without that name. A
 unit test refuses the obvious mistakes; the rest is for the reviewer.

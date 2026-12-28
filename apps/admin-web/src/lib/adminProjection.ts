@@ -91,6 +91,9 @@ export function backendPatientToStoreItem(pt: any, idx: number): PatientRecordIt
     consultationsCount: pt.consultations_count ?? encounters.length,
     lastConsultAt: pt.last_consult_at ?? encounters.map((e) => e.created_at).filter(Boolean).sort().at(-1) ?? null,
     registeredAt: pt.created_at ?? null,
+    userId: pt.user_id ?? null,
+    accountActive: pt.account_active,
+    openBookings: pt.open_bookings_count,
     visits: encounters.map((enc: any) => ({
       appointmentId: enc.appointment_id,
       appointmentNumber: enc.appointment_number ?? '',

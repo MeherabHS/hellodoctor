@@ -13,7 +13,10 @@ async fn cancel(app: &axum::Router, token: &str, id: Uuid, body: Value) -> (Stat
     let status = res.status();
     // A request the server cannot read is refused in plain text.
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 async fn withdraw(pool: &PgPool) {

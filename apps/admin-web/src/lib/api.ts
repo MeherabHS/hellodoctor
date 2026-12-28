@@ -213,6 +213,9 @@ export interface PatientDossier {
     security_status: string;
     created_at: string;
   }>;
+  /** Null for a family member, who has no account of their own. */
+  account_active: boolean | null;
+  open_bookings_count: number;
 }
 
 export interface PendingDoctorVerification {

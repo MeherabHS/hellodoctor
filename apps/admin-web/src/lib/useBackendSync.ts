@@ -182,7 +182,7 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
   if(activePage==='patients')list('patients',async()=>{
    const rows=await getAdminPatients();if(!current())return;
    rawPatients.current=Object.fromEntries(rows.map(row=>[row.id,row]));
-   patients.current=Object.fromEntries(rows.map((row,index)=>{const mapped=backendPatientToStoreItem(row,index);const previous=patients.current[row.id];return [row.id,{...mapped,encounters:previous?.encounters??mapped.encounters,visits:previous?.visits?.length?previous.visits:mapped.visits,vaultRecords:previous?.vaultRecords??mapped.vaultRecords}];}));
+   patients.current=Object.fromEntries(rows.map((row,index)=>{const mapped=backendPatientToStoreItem(row,index);const previous=patients.current[row.id];return [row.id,{...mapped,encounters:previous?.encounters??mapped.encounters,visits:previous?.visits?.length?previous.visits:mapped.visits,vaultRecords:previous?.vaultRecords??mapped.vaultRecords,accountActive:previous?.accountActive,openBookings:previous?.openBookings}];}));
    cbRef.current.onPatientsUpdate(patients.current);
   });
   // Unconditional, not gated by activePage: the sidebar's unresolved-error
@@ -230,7 +230,7 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
  },[selectedDoctor,recordAttempt]);
  useEffect(()=>{
   if(!selectedPatient)return;let active=true;cbRef.current.onRecordState('patient','loading');
-  getPatientDossier(selectedPatient).then(dossier=>{if(!active)return;const mapped=backendPatientToStoreItem({...rawPatients.current[selectedPatient],...(dossier.patient||{}),encounters:dossier.encounters||[],vault_records:dossier.vault_records||[]},0);patients.current={...patients.current,[selectedPatient]:mapped};cbRef.current.onPatientsUpdate(patients.current);cbRef.current.onRecordState('patient','ready');}).catch(()=>{if(active)cbRef.current.onRecordState('patient','failed');});
+  getPatientDossier(selectedPatient).then(dossier=>{if(!active)return;const mapped=backendPatientToStoreItem({...rawPatients.current[selectedPatient],...(dossier.patient||{}),encounters:dossier.encounters||[],vault_records:dossier.vault_records||[],account_active:dossier.account_active,open_bookings_count:dossier.open_bookings_count},0);patients.current={...patients.current,[selectedPatient]:mapped};cbRef.current.onPatientsUpdate(patients.current);cbRef.current.onRecordState('patient','ready');}).catch(()=>{if(active)cbRef.current.onRecordState('patient','failed');});
   return()=>{active=false;};
  },[selectedPatient,recordAttempt]);
  // Actions and the Refresh buttons use this: never a round that started earlier.
