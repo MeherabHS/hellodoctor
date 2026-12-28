@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'package:dio/dio.dart';
+import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'api_client.dart';
@@ -211,8 +212,32 @@ String clientErrorKind(Object error) {
     RangeError() => 'RangeError',
     AssertionError() => 'AssertionError',
     PlatformException() => 'PlatformException',
+    FirebaseException(plugin: 'firebase_messaging', :final message) =>
+      pushFailureKind(message),
     _ => 'Exception',
   };
+}
+
+/// Why Google gave this phone no address for notifications. Google answers
+/// with a few fixed words (`GmsRpc` in its Android library). Only those are
+/// looked for; the text itself is never sent.
+String pushFailureKind(String? message) {
+  const meanings = {
+    'SERVICE_NOT_AVAILABLE': 'PUSH_UNREACHABLE',
+    'INTERNAL_SERVER_ERROR': 'PUSH_UNREACHABLE',
+    'InternalServerError': 'PUSH_UNREACHABLE',
+    'Service is unavailable': 'PUSH_UNREACHABLE',
+    'TIMEOUT': 'PUSH_UNREACHABLE',
+    'FIS_AUTH_ERROR': 'PUSH_REFUSED',
+    'AUTHENTICATION_FAILED': 'PUSH_REFUSED',
+    'INVALID_SENDER': 'PUSH_REFUSED',
+    'valid API key': 'PUSH_REFUSED',
+    'MISSING_INSTANCEID_SERVICE': 'PUSH_UNSUPPORTED',
+  };
+  for (final MapEntry(key: words, value: kind) in meanings.entries) {
+    if ((message ?? '').contains(words)) return kind;
+  }
+  return 'PUSH_FAILED';
 }
 
 String startupErrorReference(Object error) {
@@ -234,7 +259,9 @@ String safeClientScreen(String value) => const {
       'Telehealth',
       'Settings',
       'Notifications',
-      'Patients'
+      'Patients',
+      'Home',
+      'NotificationSettings',
     }.contains(value)
         ? value
         : 'Application';
@@ -261,7 +288,15 @@ String safeClientOperation(String value) => const {
       'response_parse',
       'push_init',
       'register_device',
-      'revoke_device'
+      'revoke_device',
+      'delete_photo',
+      'end_call',
+      'fetch_document_bytes',
+      'fetch_photo',
+      'join_eligibility',
+      'prescription_correction',
+      'update_slot_status',
+      'upload_photo',
     }.contains(value)
         ? value
         : 'unhandled_async';

@@ -29,8 +29,11 @@ class PushRegistration {
   final Future<String?> Function() token;
   final Future<void> Function(String token) send;
 
-  /// Told about the first failure only; the retries stay quiet.
+  /// Told once, when [reportedAfter] tries in a row have failed. A phone that
+  /// is offline for a moment, or that Google does not answer at once, usually
+  /// registers at the next try.
   final void Function(Object error, StackTrace stack) onError;
+  static const reportedAfter = 3;
 
   static const firstRetry = Duration(minutes: 1);
   static const slowestRetry = Duration(minutes: 16);
@@ -41,7 +44,7 @@ class PushRegistration {
   String? _sent;
   bool _busy = false;
   bool _again = false;
-  bool _reported = false;
+  int _failures = 0;
   bool _closed = false;
 
   Future<void> attempt() async {
@@ -60,8 +63,7 @@ class PushRegistration {
           registered = await _register();
         } catch (error, stack) {
           registered = false;
-          if (!_reported) onError(error, stack);
-          _reported = true;
+          if (++_failures == reportedAfter) onError(error, stack);
         }
       } while (_again && !_closed);
     } finally {
@@ -70,6 +72,7 @@ class PushRegistration {
     if (_closed) return;
     if (registered) {
       _wait = firstRetry;
+      _failures = 0;
       return;
     }
     _retry = Timer(_wait, () => unawaited(attempt()));

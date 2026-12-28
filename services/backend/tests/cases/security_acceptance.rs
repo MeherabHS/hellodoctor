@@ -3,7 +3,7 @@
 use super::*;
 use axum::http::{HeaderMap, Method, Uri};
 use hellodoctor_backend::crypto;
-use hellodoctor_backend::error::AppError;
+use hellodoctor_backend::error::{AppError, Refusal};
 use hellodoctor_backend::repository::session_repo;
 use hellodoctor_backend::services::auth_service::{device_proof, AuthService};
 use hmac::{Hmac, Mac};
@@ -260,7 +260,10 @@ async fn bound_refresh_stolen_credential_cannot_revoke_or_cross_family(pool: PgP
             Some((&denied, &Method::POST, &uri))
         )
         .await,
-        Err(AppError::Unauthorized(_))
+        Err(AppError::Refused {
+            reason: Refusal::SessionEnded,
+            ..
+        })
     ));
     assert_eq!(family_state(&pool, other_family).await, (1, 0, 1));
 }
@@ -311,7 +314,10 @@ async fn bound_refresh_survives_lost_replies(pool: PgPool) {
     assert_eq!(family_state(&pool, family).await, (6, 6, 0));
     assert!(matches!(
         renew(&state, &current).await,
-        Err(AppError::Unauthorized(_))
+        Err(AppError::Refused {
+            reason: Refusal::SessionEnded,
+            ..
+        })
     ));
     assert_eq!(theft_alerts(&pool).await, 1);
 }

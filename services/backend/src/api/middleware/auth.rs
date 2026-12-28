@@ -165,8 +165,13 @@ async fn check_active_session(
     .map_err(|error| {
         AppError::service_unavailable(format!("Session validation unavailable: {error}"))
     })?;
+    // The token itself is genuine (its signature and lifetime were checked
+    // above): this sign-in has ended, which is no incident.
     let (session, actual_role, device_key, admin_level) = active.ok_or_else(|| {
-        AppError::Unauthorized("This session is no longer available. Please sign in again.".into())
+        AppError::refused(
+            crate::error::Refusal::SessionEnded,
+            "This session is no longer available. Please sign in again.",
+        )
     })?;
     if let Some(thumbprint) = device_key {
         let token = headers

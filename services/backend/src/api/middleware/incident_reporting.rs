@@ -9,7 +9,8 @@
 //! ([`IncidentDisposition`], carried on [`ErrorResponseInfo`]) whether it is
 //! an incident at all:
 //!
-//! - **Expected** (wrong password or code, an expired access token, an
+//! - **Expected** (wrong password or code, an expired access token, a
+//!   sign-in that has ended or that the server no longer knows, an
 //!   incomplete profile, step-up required, validation, booking conflicts,
 //!   consultation-window refusals, routine rate limiting): not an incident.
 //!   Counted in `incident_suppressed_total{disposition,code,reason}` and
@@ -286,6 +287,8 @@ mod tests {
             Refusal::AttemptsLocked,
             Refusal::StepUpPasswordIncorrect,
             Refusal::NotSignedIn,
+            Refusal::SessionEnded,
+            Refusal::SessionUnknown,
         ];
         for reason in refusals {
             let error = AppError::refused(reason, "Fixed message.");

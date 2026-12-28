@@ -1104,8 +1104,9 @@ impl AuthService {
         let identity = session_repo::find_by_token_hash(&state.auth_db, &presented_hash)
             .await?
             .ok_or_else(|| {
-                AppError::Unauthorized(
-                    "Refresh token is invalid, expired, or has been revoked.".into(),
+                AppError::refused(
+                    Refusal::SessionUnknown,
+                    "Refresh token is invalid, expired, or has been revoked.",
                 )
             })?;
         // A stolen credential cannot rotate OR revoke a bound family through
@@ -1132,8 +1133,9 @@ impl AuthService {
             .await?
             .ok_or_else(|| AppError::Unauthorized("Refresh token is invalid.".into()))?;
         if session.revoked_at.is_some() {
-            return Err(AppError::Unauthorized(
-                "Refresh token has been revoked.".into(),
+            return Err(AppError::refused(
+                Refusal::SessionEnded,
+                "Refresh token has been revoked.",
             ));
         }
         let now = Utc::now();

@@ -210,6 +210,14 @@ pub enum Refusal {
     /// these (product owner, 2026-12-23). A forged, tampered or malformed
     /// token is not this; it stays security-visible.
     NotSignedIn,
+    /// A genuine sign-in that has ended: signed out here or on another phone,
+    /// after a new password, or because the account was switched off. The app
+    /// asks the person to sign in again.
+    SessionEnded,
+    /// A refresh token the server has no record of: an app left over from a
+    /// removed account or an earlier database. Many from one network are not
+    /// this (see `auth_abuse::unknown_sign_in`).
+    SessionUnknown,
 }
 
 impl Refusal {
@@ -219,7 +227,9 @@ impl Refusal {
             | Refusal::InvalidVerificationCode
             | Refusal::AccessTokenExpired
             | Refusal::RefreshTokenExpired
-            | Refusal::NotSignedIn => StatusCode::UNAUTHORIZED,
+            | Refusal::NotSignedIn
+            | Refusal::SessionEnded
+            | Refusal::SessionUnknown => StatusCode::UNAUTHORIZED,
             Refusal::AttemptsLocked
             | Refusal::VerificationPending
             | Refusal::StepUpPasswordIncorrect => StatusCode::FORBIDDEN,
@@ -249,6 +259,8 @@ impl Refusal {
             Refusal::StepUpPasswordIncorrect => "step_up_password_incorrect",
             Refusal::NoProfilePicture => "no_profile_picture",
             Refusal::NotSignedIn => "not_signed_in",
+            Refusal::SessionEnded => "session_ended",
+            Refusal::SessionUnknown => "session_unknown",
         }
     }
 }
@@ -841,6 +853,8 @@ mod tests {
                 AppError::Forbidden(m.into()),
             ),
             (Refusal::ProfileIncomplete, AppError::NotFound(m.into())),
+            (Refusal::SessionEnded, AppError::Unauthorized(m.into())),
+            (Refusal::SessionUnknown, AppError::Unauthorized(m.into())),
         ];
         for (reason, generic) in cases {
             let (typed_status, typed_body, typed_info) = parts(AppError::refused(reason, m)).await;

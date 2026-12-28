@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:dio/dio.dart';
+import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -248,6 +250,22 @@ void main() {
     expect(clientErrorKind(const FormatException('x')), 'FormatException');
     expect(clientErrorKind(RangeError('x')), 'RangeError');
     expect(clientErrorKind(PlatformException(code: 'x')), 'PlatformException');
+    final push = {
+      'java.io.IOException: SERVICE_NOT_AVAILABLE': 'PUSH_UNREACHABLE',
+      'java.io.IOException: FIS_AUTH_ERROR': 'PUSH_REFUSED',
+      'java.io.IOException: MISSING_INSTANCEID_SERVICE': 'PUSH_UNSUPPORTED',
+      'something private': 'PUSH_FAILED',
+      null: 'PUSH_FAILED',
+    };
+    for (final MapEntry(key: message, value: kind) in push.entries) {
+      final error =
+          FirebaseException(plugin: 'firebase_messaging', message: message);
+      expect(clientErrorKind(error), kind);
+      expect(
+          '${clientIncidentPayload(error, StackTrace.empty, screen: 'Notifications', operation: 'push_init')}',
+          isNot(contains('private')));
+    }
+    expect(clientErrorKind(FirebaseException(plugin: 'core')), 'Exception');
     expect(clientErrorKind(Error()), 'Error');
     expect(clientErrorKind(Exception('x')), 'Exception');
     expect(clientErrorKind(ArgumentError('x')), 'Exception');
@@ -255,5 +273,28 @@ void main() {
         clientIncidentPayload(StateError('private'), StackTrace.empty,
             screen: 'Application', operation: 'x')['error_type'],
         'StateError');
+  });
+
+  test('every place and action the app reports arrives under its own name', () {
+    final screens = RegExp(r"screen(?::| =) '(\w+)'");
+    final operations = RegExp(r"operation: '(\w+)'");
+    var found = 0;
+    for (final file in Directory('lib')
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.dart'))
+        .where((f) => !f.path.endsWith('client_error_reporter.dart'))) {
+      final text = file.readAsStringSync();
+      if (!text.contains('ClientErrorReporter')) continue;
+      for (final name in screens.allMatches(text).map((m) => m.group(1)!)) {
+        expect(safeClientScreen(name), name, reason: file.path);
+        found++;
+      }
+      for (final name in operations.allMatches(text).map((m) => m.group(1)!)) {
+        expect(safeClientOperation(name), name, reason: file.path);
+        found++;
+      }
+    }
+    expect(found, greaterThan(20));
   });
 }
