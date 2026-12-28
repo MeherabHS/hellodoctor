@@ -220,6 +220,60 @@ async fn a_deleted_patients_name_leaves_their_peer_requests(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM peer_requests").await, 2);
 }
 
+/// `scripts/old_deletions_finish.sql`, for Patients deleted before the names
+/// in support requests and the family members went with the account.
+#[sqlx::test(migrations = "./migrations")]
+async fn older_deletions_are_finished_like_new_ones(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let someone = fresh_patient_token(&pool).await;
+    let address = "older.peer@example.test";
+    let (_, _, slots) = approved_peer_with_slots(&app, &pool, address, "+254712000914", 2).await;
+    for (token, slot) in [(&patient, &slots[0]), (&someone, &slots[1])] {
+        let ask = json!({"slot_id": slot, "support_type": "CHAT", "topic": "Synthetic"});
+        let res = post(&app, "/api/v1/peer-requests", Some(token), &ask).await;
+        assert_eq!(res.status(), StatusCode::CREATED);
+    }
+    let (child, photo) = family_member(&pool, &state, "Synthetic Child").await;
+    // What the older version left: the Patient's own profile was done.
+    sqlx::query(
+        "INSERT INTO account_erasure_jobs(id,profile_kind,profile_id,user_id,requested_by,state,outcome) \
+         VALUES(gen_random_uuid(),'PATIENT',$1,$2,$3,'COMPLETED','ANONYMIZED')",
+    )
+    .bind(uid(PATIENT_PROFILE_ID))
+    .bind(uid(PATIENT_USER_ID))
+    .bind(uid(ADMIN_USER_ID))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let look = || async {
+        let sql = include_str!("../../scripts/old_deletions_look.sql");
+        let found: (i64, i64, i64, i64) = sqlx::query_as(sql).fetch_one(&pool).await.unwrap();
+        (found.0, found.1, found.2)
+    };
+    let finish = || async {
+        let sql = include_str!("../../scripts/old_deletions_finish.sql");
+        sqlx::raw_sql(sql).execute(&pool).await.unwrap();
+        retry_pending_erasures(&state).await.unwrap();
+    };
+    assert_eq!(look().await, (1, 1, 1));
+
+    finish().await;
+    assert_eq!(look().await, (2, 0, 0));
+    assert_eq!(person(&pool, child).await, None);
+    assert!(!photo_exists(&state, &photo).await);
+    let names = "SELECT count(*) FROM peer_requests WHERE patient_display_name<>'Deleted patient'";
+    assert_eq!(count(&pool, names).await, 1, "the other patient's stays");
+    let logged = "SELECT count(*) FROM audit_events WHERE action IN \
+                  ('DATA_RIGHTS_OLD_NAMES_REMOVED','DATA_RIGHTS_PATIENT_ERASED')";
+    assert_eq!(count(&pool, logged).await, 2);
+
+    // A second run finds nothing left to do.
+    finish().await;
+    assert_eq!(look().await, (2, 0, 0));
+    assert_eq!(count(&pool, logged).await, 2);
+}
+
 /// The request was checked before the deletion began and writes after it.
 #[sqlx::test(migrations = "./migrations")]
 async fn no_family_member_is_added_to_an_account_that_is_being_deleted(pool: PgPool) {

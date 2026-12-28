@@ -242,6 +242,8 @@ lb_try_duration 5s
 lb_try_interval 250ms
 ```
 
-Keep a copy of the file, run `caddy validate` on the new one, then `caddy reload`.
+Keep a copy of the file and run `caddy validate` on the new one. Then restart the proxy container, which takes
+about a second: the file says `admin off`, so `caddy reload` does not work. Write into the existing file
+(`cat new > file`), because a replaced file is not seen inside the container until it is created again.
 
 If the server or its disk is lost, see [SERVER_RECOVERY.md](../SERVER_RECOVERY.md).
