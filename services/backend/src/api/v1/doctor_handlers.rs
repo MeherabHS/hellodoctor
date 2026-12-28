@@ -4,9 +4,11 @@ use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
 use crate::domain::ids::DoctorProfileId;
 use crate::error::AppError;
+use crate::rate_limit;
 use crate::repository::{doctor_repo, AppState};
 use crate::services::audit_service::{AuditLogEntry, AuditService};
 use crate::services::qna::{self, QnaChannel};
+use crate::services::slot_hold::{self, Hold};
 use axum::{
     extract::{Path, Query, State},
     response::IntoResponse,
@@ -86,11 +88,60 @@ pub async fn get_doctor_slots(
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::AnyAuthenticated)?;
     let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
-    let slots =
+    let mut slots =
         doctor_repo::list_slots_for_doctor(&state.db, DoctorProfileId::from(id), review).await?;
+    let ids: Vec<Uuid> = slots.iter().map(|slot| slot.id).collect();
+    let held = slot_hold::held_by_others(&state.redis, ctx.user_id, &ids).await;
+    slots.retain(|slot| !held.contains(&slot.id));
     Ok(Json(ApiResponse {
         success: true,
         data: slots,
+    }))
+}
+
+/// `POST /doctors/:id/slots/:slot_id/hold` — keeps this time for the patient
+/// for two minutes while they confirm (`services::slot_hold`). `status` is
+/// `HELD`, `BUSY` (another patient is confirming it) or `TAKEN` (no longer
+/// open); `seconds_left` is how long the hold still lasts. Booking works
+/// without a hold too, as in older app versions.
+pub async fn hold_slot(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path((id, slot_id)): Path<(Uuid, Uuid)>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::BookAppointment)?;
+    rate_limit::check_slot_hold_limit(&state.redis, &ctx.user_id.to_string()).await?;
+    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
+    let open = doctor_repo::list_slots_for_doctor(&state.db, DoctorProfileId::from(id), review)
+        .await?
+        .iter()
+        .any(|slot| slot.id == slot_id);
+    let data = if !open {
+        json!({ "status": "TAKEN", "seconds_left": 0 })
+    } else {
+        match slot_hold::take(&state.redis, ctx.user_id, slot_id).await? {
+            Hold::Yours(left) => json!({ "status": "HELD", "seconds_left": left }),
+            Hold::Theirs(left) => json!({ "status": "BUSY", "seconds_left": left }),
+        }
+    };
+    Ok(Json(ApiResponse {
+        success: true,
+        data,
+    }))
+}
+
+/// `DELETE /doctors/:id/slots/:slot_id/hold` — the patient left without
+/// booking: the time is open to everyone again at once.
+pub async fn release_slot(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path((_, slot_id)): Path<(Uuid, Uuid)>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::BookAppointment)?;
+    slot_hold::release(&state.redis, ctx.user_id, slot_id).await;
+    Ok(Json(ApiResponse {
+        success: true,
+        data: json!({ "released": true }),
     }))
 }
 

@@ -79,6 +79,8 @@ sequenceDiagram
   - Refresh tokens are strictly single-use.
   - Under a family lock, consume the old row and insert a valid successor in the same transaction. Preserve consumed token hashes to detect replay; successor insertion failure rolls back consumption.
   - **Security Rule:** If a previously used (rotated) refresh token is presented, this triggers reuse detection. The system will immediately revoke the entire token family, terminating all active sessions for that device and forcing a re-authentication.
+  - **A lost answer is not reuse (2026-12-28):** on a weak network the phone may never get the new tokens and asks again with the old one. When the request is signed with that phone's own key and the tokens it missed were never used, those are withdrawn and new ones are given; the session's end does not move. If they were used, or the session has no device key (websites), it is reuse as above and Admins are alerted. The phones renew only when the access token ends within two minutes.
+- **Many wrong passwords from one network (2026-12-28):** 20 in 15 minutes flag the address for 30 minutes and alert Admins once. A flagged address gets 10 sign-in tries a minute; people already signed in are not affected. Before, everyone on that network was shut out. An attack is slowed, not stopped, by this: what protects an account is its own lock after 5 wrong passwords and the emailed code. Admin invitation links still refuse a flagged address.
 
 #### How the mobile apps open (2026-12-26)
 

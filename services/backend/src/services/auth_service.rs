@@ -779,12 +779,7 @@ impl AuthService {
         device_key: Option<String>,
         care: CareRole,
     ) -> Result<LoginResponseDto, AppError> {
-        if ip_jail::is_ip_jailed(&state.redis, ip).await? {
-            return Err(AppError::refused(
-                Refusal::AttemptsLocked,
-                "Too many failed login attempts from this network. Try again later.",
-            ));
-        }
+        ip_jail::check_network(&state.redis, ip).await?;
 
         let mut tx = state.auth_db.begin().await?;
 
@@ -971,12 +966,7 @@ impl AuthService {
         session_token: &str,
         otp_code: &str,
     ) -> Result<LoginResponseDto, AppError> {
-        if ip_jail::is_ip_jailed(&state.redis, ip).await? {
-            return Err(AppError::refused(
-                Refusal::AttemptsLocked,
-                "Too many failed login attempts from this network. Try again later.",
-            ));
-        }
+        ip_jail::check_network(&state.redis, ip).await?;
 
         let mut tx = state.auth_db.begin().await?;
 
@@ -1106,7 +1096,8 @@ impl AuthService {
             })?;
         // A stolen credential cannot rotate OR revoke a bound family through
         // reuse detection without first proving possession of its device key.
-        if let Some(key) = device_proof::family_thumbprint(state, identity.token_family_id).await? {
+        let device_key = device_proof::family_thumbprint(state, identity.token_family_id).await?;
+        if let Some(key) = &device_key {
             let (headers, method, uri) = request
                 .ok_or_else(|| AppError::Unauthorized("Session proof is required.".into()))?;
             device_proof::verify(
@@ -1115,7 +1106,7 @@ impl AuthService {
                 method,
                 uri,
                 presented_refresh_token,
-                Some(&key),
+                Some(key),
             )
             .await?;
         }
@@ -1131,7 +1122,17 @@ impl AuthService {
                 "Refresh token has been revoked.".into(),
             ));
         }
-        if session.rotated_at.is_some() {
+        let now = Utc::now();
+        // On a weak network the renewal can succeed and its reply get lost;
+        // the app then asks again with the token it still has (2026-12-28:
+        // that signed people out and told Admins of a theft). When this phone
+        // has just proven its key and nothing issued since was ever used, the
+        // undelivered token is retired and a new one issued. Anything else,
+        // and every session without a device key, stays reuse.
+        let recovered = session.rotated_at.is_some()
+            && device_key.is_some()
+            && session_repo::retire_undelivered_successor(&mut tx, &session, now).await?;
+        if session.rotated_at.is_some() && !recovered {
             session_repo::revoke_family(&mut *tx, session.token_family_id).await?;
             tx.commit().await?;
             // A rotated refresh token presented again means it was copied:
@@ -1149,7 +1150,6 @@ impl AuthService {
                     .into(),
             ));
         }
-        let now = Utc::now();
         if now >= session.expires_at {
             return Err(AppError::refused(
                 Refusal::RefreshTokenExpired,
@@ -1173,7 +1173,7 @@ impl AuthService {
             session.token_family_id,
             &state.config.jwt_ed25519_private_key_b64,
         )?;
-        if !session_repo::consume_refresh_token(&mut tx, session.id, now).await? {
+        if !recovered && !session_repo::consume_refresh_token(&mut tx, session.id, now).await? {
             return Err(AppError::Unauthorized(
                 "Refresh token is no longer usable.".into(),
             ));
@@ -1191,7 +1191,7 @@ impl AuthService {
         };
         session_repo::insert_session(&mut *tx, &successor).await?;
         tx.commit().await?;
-        tracing::info!(event = "SESSION_REFRESHED", session_id = %successor.id, "Session refreshed");
+        tracing::info!(event = "SESSION_REFRESHED", session_id = %successor.id, after_lost_reply = recovered, "Session refreshed");
         Ok((access_token, new_refresh_raw))
     }
 

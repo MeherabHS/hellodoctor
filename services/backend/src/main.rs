@@ -152,6 +152,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn connect_role(max_connections: u32, dsn: String) -> Result<sqlx::PgPool, sqlx::Error> {
+    let options = repository::with_lock_timeout(dsn.parse()?);
     PgPoolOptions::new()
         .max_connections(max_connections)
         .acquire_timeout(std::time::Duration::from_secs(5))
@@ -162,7 +163,7 @@ async fn connect_role(max_connections: u32, dsn: String) -> Result<sqlx::PgPool,
         // into `sqlx_pool_acquire_wait_seconds` -- additive-only, changes
         // nothing about pool behavior, timeouts, or connection handling.
         .acquire_time_level(log::LevelFilter::Info)
-        .connect(&dsn)
+        .connect_with(options)
         .await
 }
 

@@ -11,13 +11,14 @@
 //! their own appointments (`/doctor/appointments` is doctor-scoped only).
 
 use crate::abac::{self, Action};
+use crate::api::middleware::idempotency::Idempotency;
 use crate::auth_context::AuthContext;
 use crate::domain::ids::PatientProfileId;
 use crate::domain::models::{Gender, PatientProfile};
 use crate::domain::validation::{normalize_kenya_phone_number, validate_published_text};
 use crate::error::AppError;
 use crate::rate_limit;
-use crate::repository::{patient_repo, AppState};
+use crate::repository::{idempotency_repo, patient_repo, AppState};
 use crate::services::qna::QnaChannel;
 use axum::{
     extract::{Path, Query, State},
@@ -305,10 +306,10 @@ pub struct DependentProfileCreate {
 pub async fn create_dependent_profile(
     State(state): State<AppState>,
     ctx: AuthContext,
+    idempotency: Idempotency,
     Json(body): Json<DependentProfileCreate>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::PatientManageProfile)?;
-    rate_limit::check_dependent_creation_limit(&state.redis, &ctx.user_id.to_string()).await?;
     let normalized_emergency_phone = validate_profile_fields(
         Some(&body.full_name),
         body.blood_group.as_deref(),
@@ -320,7 +321,6 @@ pub async fn create_dependent_profile(
     )?;
 
     let self_id = ctx.patient_profile_id(&state).await?;
-    let mut tx = state.begin_authed(&ctx).await?;
     let now = Utc::now();
     let dependent = PatientProfile {
         id: PatientProfileId::new(),
@@ -337,8 +337,20 @@ pub async fn create_dependent_profile(
         created_at: now,
         updated_at: now,
     };
-    patient_repo::insert(&mut *tx, &dependent).await?;
-    tx.commit().await?;
+    let dependent = match idempotency.created(&state, &ctx).await? {
+        Some(id) => added_dependent(&state, &ctx, id).await?,
+        None => {
+            rate_limit::check_dependent_creation_limit(&state.redis, &ctx.user_id.to_string())
+                .await?;
+            match insert_dependent(&state, &ctx, &idempotency, &dependent).await {
+                Ok(()) => dependent,
+                Err(error) => {
+                    let id = idempotency.created_or(&state, &ctx, error).await?;
+                    added_dependent(&state, &ctx, id).await?
+                }
+            }
+        }
+    };
     Ok((
         axum::http::StatusCode::CREATED,
         Json(ApiResponse {
@@ -346,6 +358,39 @@ pub async fn create_dependent_profile(
             data: dependent,
         }),
     ))
+}
+
+async fn insert_dependent(
+    state: &AppState,
+    ctx: &AuthContext,
+    idempotency: &Idempotency,
+    dependent: &PatientProfile,
+) -> Result<(), AppError> {
+    let mut tx = state.begin_authed(ctx).await?;
+    idempotency_repo::record_created(
+        &mut *tx,
+        idempotency.key().as_ref(),
+        ctx.user_id,
+        dependent.id.into(),
+    )
+    .await?;
+    patient_repo::insert(&mut *tx, dependent).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The answer to a repeated request: the profile its first attempt added.
+async fn added_dependent(
+    state: &AppState,
+    ctx: &AuthContext,
+    id: uuid::Uuid,
+) -> Result<PatientProfile, AppError> {
+    let mut tx = state.begin_authed(ctx).await?;
+    let dependent = patient_repo::find_by_id(&mut *tx, id.into())
+        .await?
+        .ok_or_else(|| AppError::NotFound("Patient profile not found.".into()))?;
+    tx.commit().await?;
+    Ok(dependent)
 }
 
 /// `PATCH /patients/me/profiles/:id` — update one dependent's own fields.
@@ -480,6 +525,7 @@ pub async fn list_own_appointments(
                 d.full_name AS doctor_display_name, d.primary_specialty, \
                 d.profile_picture_size_bytes, d.profile_picture_updated_at, \
                 c.expires_at AS chat_expires_at, c.is_locked AS chat_locked, \
+                c.last_message_at IS NOT NULL AS chat_has_messages, \
                 cs.status::text AS consultation_session_status, cs.recovery_state AS consultation_recovery_state, \
                 cs.empty_room_deadline, cs.patient_present, cs.doctor_present, \
                 {lapsed} AS lapsed \
@@ -524,6 +570,9 @@ pub async fn list_own_appointments(
                 "status": r.get::<String, _>("status"),
                 "chat_expires_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("chat_expires_at"),
                 "chat_locked": r.get::<Option<bool>, _>("chat_locked"),
+                // A finished video consultation stays in Messages while there
+                // is something to read (product owner, 2026-12-28).
+                "chat_has_messages": r.get::<bool, _>("chat_has_messages"),
                 "clinical_outcome": r.get::<Option<String>, _>("clinical_outcome"),
                 "completed_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("completed_at"),
                 "missed_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("missed_at"),
@@ -787,10 +836,10 @@ pub struct SubmitQuestionRequest {
 pub async fn submit_question(
     State(state): State<AppState>,
     ctx: AuthContext,
+    idempotency: Idempotency,
     Json(body): Json<SubmitQuestionRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::SubmitHealthQuestion)?;
-    rate_limit::check_question_submission_limit(&state.redis, &ctx.user_id.to_string()).await?;
     let text = validate_published_text(&body.question_text, "Your question", 4000)?;
     let category = body
         .category
@@ -801,22 +850,31 @@ pub async fn submit_question(
     let author_id = ctx
         .acting_patient_profile_id(&state, body.profile_id)
         .await?;
-    let mut tx = state.begin_authed(&ctx).await?;
-    let now = Utc::now();
-    let row = sqlx::query(
-        "INSERT INTO health_questions (id, author_patient_id, question_text, category, channel, status, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $6, 'OPEN', $5, $5) \
-         RETURNING id, question_text, category, channel, status, created_at, updated_at",
-    )
-    .bind(uuid::Uuid::new_v4())
-    .bind(author_id)
-    .bind(text)
-    .bind(category)
-    .bind(now)
-    .bind(body.channel.as_str())
-    .fetch_one(&mut *tx)
-    .await?;
-    tx.commit().await?;
+    let channel = body.channel.as_str();
+    let row = match idempotency.created(&state, &ctx).await? {
+        Some(id) => asked_question(&state, &ctx, id).await?,
+        None => {
+            rate_limit::check_question_submission_limit(&state.redis, &ctx.user_id.to_string())
+                .await?;
+            match insert_question(
+                &state,
+                &ctx,
+                &idempotency,
+                author_id,
+                text,
+                category,
+                channel,
+            )
+            .await
+            {
+                Ok(row) => row,
+                Err(error) => {
+                    let id = idempotency.created_or(&state, &ctx, error).await?;
+                    asked_question(&state, &ctx, id).await?
+                }
+            }
+        }
+    };
     Ok((
         axum::http::StatusCode::CREATED,
         Json(ApiResponse {
@@ -832,4 +890,52 @@ pub async fn submit_question(
             }),
         }),
     ))
+}
+
+async fn insert_question(
+    state: &AppState,
+    ctx: &AuthContext,
+    idempotency: &Idempotency,
+    author_id: PatientProfileId,
+    text: String,
+    category: Option<String>,
+    channel: &str,
+) -> Result<sqlx::postgres::PgRow, AppError> {
+    let id = uuid::Uuid::new_v4();
+    let mut tx = state.begin_authed(ctx).await?;
+    idempotency_repo::record_created(&mut *tx, idempotency.key().as_ref(), ctx.user_id, id).await?;
+    let row = sqlx::query(
+        "INSERT INTO health_questions (id, author_patient_id, question_text, category, channel, status, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $6, 'OPEN', $5, $5) \
+         RETURNING id, question_text, category, channel, status, created_at, updated_at",
+    )
+    .bind(id)
+    .bind(author_id)
+    .bind(text)
+    .bind(category)
+    .bind(Utc::now())
+    .bind(channel)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+/// The answer to a repeated request: the question its first attempt asked.
+async fn asked_question(
+    state: &AppState,
+    ctx: &AuthContext,
+    id: uuid::Uuid,
+) -> Result<sqlx::postgres::PgRow, AppError> {
+    let mut tx = state.begin_authed(ctx).await?;
+    let row = sqlx::query(
+        "SELECT id, question_text, category, channel, status, created_at, updated_at \
+         FROM health_questions WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Question not found.".into()))?;
+    tx.commit().await?;
+    Ok(row)
 }

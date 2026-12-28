@@ -36,6 +36,8 @@ Implementation details and evidence are appended after source changes. Dynamic t
 
 ## Implemented changes
 
+Changed 2026-12-28 (see `AUTH_SECURITY.md` §2.2): a flagged address is slowed to 10 sign-in tries a minute instead of being shut out, and a refresh whose answer was lost is recovered when the device key proves the same phone.
+
 The outer `admission` layer now owns process/service/route pressure before auth work. In addition, `auth_service::abuse` reserves five attempts per normalized account and realm per 15 minutes before account lookup, regardless of IP and independent of the post-failure jail. It deliberately does not reset on password success. Patient registration also uses this control. Existing per-IP controls remain. Authenticated requests reserve a shared account plus cost-class budget after JWT verification and before active-session SQL: normal 120/min, consultation 240/min, upload 20/min, payment 30/min, expensive 60/min. These are initial policy values, not measured deployment capacity.
 
 Every asynchronous password path uses the same four-permit **try-acquire** bulkhead. There are zero semaphore waiters. Once admitted, the blocking closure owns the permit until actual Argon2 completion, even if the HTTP request is cancelled. Cold dummy-hash initialization moved into that worker. Password parameters are unchanged. `argon2_active_workers` and `argon2_operations_total` expose actual admitted worker activity. Saturation is a controlled 503; it is not counted as a wrong password by account/IP jail logic.

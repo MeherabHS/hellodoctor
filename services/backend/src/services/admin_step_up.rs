@@ -140,6 +140,21 @@ pub async fn confirm_and_grant(
     Ok(())
 }
 
+/// For what is done to one patient's account or data (product owner,
+/// 2026-12-28): the password comes with the request itself, every time. The
+/// two-minute unlock of [`require`] does not count.
+pub async fn require_password(
+    state: &AppState,
+    ctx: &AuthContext,
+    password: &str,
+    audit_resource: &'static str,
+) -> Result<(), AppError> {
+    if !state.config.admin_step_up_required {
+        return Ok(());
+    }
+    confirm_password(state, ctx, password, audit_resource).await
+}
+
 /// Call at the top of a sensitive Admin handler, after `abac::authorize`.
 pub async fn require(state: &AppState, ctx: &AuthContext) -> Result<(), AppError> {
     if !state.config.admin_step_up_required {

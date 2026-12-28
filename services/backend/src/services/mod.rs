@@ -29,6 +29,7 @@ pub mod prescription_service;
 pub mod profile_picture_service;
 pub mod qna;
 pub mod security_retention;
+pub mod slot_hold;
 pub mod upload_security_service;
 
 pub use agora_token_service::AgoraTokenService;

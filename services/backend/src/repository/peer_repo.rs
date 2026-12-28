@@ -340,6 +340,17 @@ pub async fn open_slots<'e, E: PgExecutor<'e>>(
 // Requests (Phase 2, migration 20261222000005_peer_requests)
 // ---------------------------------------------------------------------------
 
+/// A request nobody answered before its start time has expired (product
+/// owner, 2026-12-28). Read from the clock, so it is true to the second even
+/// when no background job runs; the stored row stays PENDING. Needs
+/// `peer_requests r` and `peer_slots s`.
+macro_rules! request_status {
+    () => {
+        "CASE WHEN r.status = 'PENDING' AND s.start_time <= clock_timestamp() THEN 'EXPIRED' \
+         ELSE r.status END"
+    };
+}
+
 /// The parties and state of one request, for authorization and transitions.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct PeerRequestCore {
@@ -508,7 +519,8 @@ pub async fn pending_count_for_patient<'e, E: PgExecutor<'e>>(
     patient_user_id: UserId,
 ) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT count(*) FROM peer_requests WHERE patient_user_id = $1 AND status = 'PENDING'",
+        "SELECT count(*) FROM peer_requests r JOIN peer_slots s ON s.id = r.slot_id \
+         WHERE r.patient_user_id = $1 AND r.status = 'PENDING' AND s.start_time > clock_timestamp()",
     )
     .bind(patient_user_id)
     .fetch_one(executor)
@@ -519,10 +531,12 @@ pub async fn find_request_for_update<'e, E: PgExecutor<'e>>(
     executor: E,
     id: Uuid,
 ) -> Result<Option<PeerRequestCore>, sqlx::Error> {
-    sqlx::query_as::<_, PeerRequestCore>(
-        "SELECT id, patient_user_id, peer_user_id, peer_id, slot_id, status \
-         FROM peer_requests WHERE id = $1 FOR UPDATE",
-    )
+    sqlx::query_as::<_, PeerRequestCore>(concat!(
+        "SELECT r.id, r.patient_user_id, r.peer_user_id, r.peer_id, r.slot_id, ",
+        request_status!(),
+        " AS status FROM peer_requests r JOIN peer_slots s ON s.id = r.slot_id \
+         WHERE r.id = $1 FOR UPDATE OF r",
+    ))
     .bind(id)
     .fetch_optional(executor)
     .await
@@ -549,15 +563,18 @@ pub async fn set_request_status<'e, E: PgExecutor<'e>>(
     Ok(())
 }
 
-const PATIENT_REQUEST_SELECT: &str =
+const PATIENT_REQUEST_SELECT: &str = concat!(
     "SELECT r.id, r.peer_id, p.full_name AS peer_name, s.start_time, s.end_time, \
-     r.support_type, r.topic, r.status, r.decline_note, r.created_at, r.decided_at, \
+     r.support_type, r.topic, ",
+    request_status!(),
+    " AS status, r.decline_note, r.created_at, r.decided_at, \
      cv.id AS conversation_id, r.missed_at, \
      (SELECT max(rf.created_at) FROM peer_referrals rf WHERE rf.request_id = r.id) AS referred_at, \
      EXISTS (SELECT 1 FROM peer_call_sessions pc WHERE pc.request_id = r.id AND pc.status = 'ENDED') AS call_ended \
      FROM peer_requests r JOIN peer_slots s ON s.id = r.slot_id \
      LEFT JOIN peer_profiles p ON p.id = r.peer_id \
-     LEFT JOIN peer_conversations cv ON cv.request_id = r.id";
+     LEFT JOIN peer_conversations cv ON cv.request_id = r.id"
+);
 
 pub async fn patient_requests<'e, E: PgExecutor<'e>>(
     executor: E,
@@ -585,13 +602,16 @@ pub async fn patient_request<'e, E: PgExecutor<'e>>(
     .await
 }
 
-const PEER_REQUEST_SELECT: &str =
+const PEER_REQUEST_SELECT: &str = concat!(
     "SELECT r.id, r.patient_display_name, r.patient_age_range, s.start_time, s.end_time, \
-     r.support_type, r.topic, r.status, r.created_at, r.decided_at, cv.id AS conversation_id, \
+     r.support_type, r.topic, ",
+    request_status!(),
+    " AS status, r.created_at, r.decided_at, cv.id AS conversation_id, \
      r.missed_at, (SELECT max(rf.created_at) FROM peer_referrals rf WHERE rf.request_id = r.id) AS referred_at, \
      EXISTS (SELECT 1 FROM peer_call_sessions pc WHERE pc.request_id = r.id AND pc.status = 'ENDED') AS call_ended \
      FROM peer_requests r JOIN peer_slots s ON s.id = r.slot_id \
-     LEFT JOIN peer_conversations cv ON cv.request_id = r.id";
+     LEFT JOIN peer_conversations cv ON cv.request_id = r.id"
+);
 
 pub async fn peer_inbox<'e, E: PgExecutor<'e>>(
     executor: E,
@@ -599,8 +619,9 @@ pub async fn peer_inbox<'e, E: PgExecutor<'e>>(
     status: Option<&str>,
 ) -> Result<Vec<PeerInboxRequest>, sqlx::Error> {
     sqlx::query_as::<_, PeerInboxRequest>(&format!(
-        "{PEER_REQUEST_SELECT} WHERE r.peer_user_id = $1 AND ($2::text IS NULL OR r.status = $2) \
-         ORDER BY (r.status = 'PENDING') DESC, s.start_time LIMIT 300"
+        "SELECT * FROM ({PEER_REQUEST_SELECT} WHERE r.peer_user_id = $1) q \
+         WHERE $2::text IS NULL OR q.status = $2 \
+         ORDER BY (q.status = 'PENDING') DESC, q.start_time LIMIT 300"
     ))
     .bind(peer_user_id)
     .bind(status)

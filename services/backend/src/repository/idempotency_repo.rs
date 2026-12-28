@@ -2,6 +2,7 @@
 
 use crate::domain::ids::UserId;
 use crate::domain::models::IdempotencyRecord;
+use crate::error::AppError;
 use chrono::{DateTime, Utc};
 use sqlx::PgExecutor;
 use uuid::Uuid;
@@ -48,6 +49,29 @@ pub async fn record_in_tx<'e, E: PgExecutor<'e>>(
     .execute(executor)
     .await?;
     Ok(())
+}
+
+/// Records which row a create request makes, inside the transaction that
+/// makes it. Call it first: a second request with the same key then waits
+/// here, before any other effect, and fails once the first one commits.
+/// Only the id is kept, never the answer, so no personal text is copied into
+/// this table; a repeat reads the row itself (`Idempotency::created`).
+pub async fn record_created<'e, E: PgExecutor<'e>>(
+    executor: E,
+    key: Option<&RequestKey>,
+    user_id: UserId,
+    created_id: Uuid,
+) -> Result<(), AppError> {
+    let Some(key) = key else { return Ok(()) };
+    record_in_tx(executor, key, user_id, created_id, 201, "")
+        .await
+        .map_err(|error| {
+            if is_key_taken(&error) {
+                AppError::Conflict("This was already sent.".into())
+            } else {
+                error.into()
+            }
+        })
 }
 
 /// `true` when an INSERT failed because the key is already recorded.

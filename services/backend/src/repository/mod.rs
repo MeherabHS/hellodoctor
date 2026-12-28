@@ -6,6 +6,7 @@ pub mod article_repo;
 use crate::auth_context::AuthContext;
 use crate::config::{AppConfig, StorageProvider};
 use crate::error::AppError;
+use sqlx::postgres::PgConnectOptions;
 use sqlx::{PgPool, Postgres, Transaction};
 use std::sync::Arc;
 
@@ -28,6 +29,15 @@ pub mod prescription_repo;
 pub mod session_repo;
 pub mod system_error_repo;
 pub mod user_repo;
+
+/// Bounds every lock wait of the request-serving pools (row, advisory and
+/// unique-index waits), so one stuck transaction cannot hold up others without
+/// end. A wait that passes it is answered 503 "try again" (`error.rs`): well
+/// before the 10-second request limit, which would answer a bare 408.
+/// Migrations use their own connection and are not affected.
+pub fn with_lock_timeout(options: PgConnectOptions) -> PgConnectOptions {
+    options.options([("lock_timeout", "5s")])
+}
 
 /// Which of the five least-privilege capability-role pools a transaction should
 /// run against. Chosen by the service/handler code based on *what operation is

@@ -2746,3 +2746,77 @@ async fn a_lone_early_peer_call_join_does_not_end_the_call(pool: PgPool) {
         0
     );
 }
+
+/// A request nobody answered expires at its start time (product owner,
+/// 2026-12-28): the patient is told once, it no longer counts as waiting, and
+/// it can't be answered or cancelled any more.
+#[sqlx::test(migrations = "./migrations")]
+async fn an_unanswered_request_expires_at_its_start_time(pool: PgPool) {
+    use hellodoctor_backend::services::notification_scheduler::run_unanswered_peer_request_pass;
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let (peer, peer_id, slots) =
+        approved_peer_with_slots(&app, &pool, PEER_EMAIL, "+254711220051", 1).await;
+    let peer_id: Uuid = peer_id.parse().unwrap();
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let me = uid(PATIENT_PROFILE_ID);
+    let now = Utc::now();
+    let hour = Duration::hours(1);
+    let late = programme_peer_session(&pool, peer_id, me, now - hour, "PENDING").await;
+    let old = programme_peer_session(&pool, peer_id, me, now - hour * 50, "PENDING").await;
+    let older = programme_peer_session(&pool, peer_id, me, now - hour * 60, "PENDING").await;
+    let answered = programme_peer_session(&pool, peer_id, me, now - hour * 3, "ACCEPTED").await;
+    let waiting = programme_peer_session(&pool, peer_id, me, now + hour * 3, "PENDING").await;
+
+    let mine = json_body(get(&app, "/api/v1/peer-requests", Some(&patient)).await).await;
+    let status = |id: Uuid| {
+        let id = id.to_string();
+        let mine = mine["data"].as_array().unwrap();
+        mine.iter().find(|r| r["id"] == *id).unwrap()["status"].clone()
+    };
+    for expired in [late, old, older] {
+        assert_eq!(status(expired), "EXPIRED");
+    }
+    assert_eq!(status(answered), "ACCEPTED");
+    assert_eq!(status(waiting), "PENDING");
+
+    // The peer sees it apart from the requests still waiting.
+    for (filter, count) in [("PENDING", 1), ("EXPIRED", 3)] {
+        let uri = format!("/api/v1/peer/requests?status={filter}");
+        let inbox = json_body(get(&app, &uri, Some(&peer)).await).await;
+        assert_eq!(inbox["data"].as_array().unwrap().len(), count, "{filter}");
+    }
+    let nothing = serde_json::json!({});
+    for (uri, token) in [
+        (format!("/api/v1/peer/requests/{late}/accept"), &peer),
+        (format!("/api/v1/peer/requests/{late}/decline"), &peer),
+        (format!("/api/v1/peer-requests/{late}/cancel"), &patient),
+    ] {
+        let refused = post(&app, &uri, Some(token), &nothing).await;
+        assert_eq!(refused.status(), StatusCode::CONFLICT, "{uri}");
+    }
+
+    // Three expired requests don't use up the limit of three waiting ones.
+    let asked = post(
+        &app,
+        "/api/v1/peer-requests",
+        Some(&patient),
+        &serde_json::json!({"slot_id": slots[0], "support_type": "CHAT", "topic": "Asking again"}),
+    )
+    .await;
+    assert_eq!(asked.status(), StatusCode::CREATED);
+
+    // Told once, about the recent one only.
+    let told = run_unanswered_peer_request_pass(&state, now).await.unwrap();
+    assert_eq!(told, 1);
+    let told = run_unanswered_peer_request_pass(&state, now).await.unwrap();
+    assert_eq!(told, 0, "told twice");
+    let about: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT related_entity_id, title FROM notifications \
+          WHERE user_id = $1 AND dedup_key LIKE 'peer_request_expired:%'",
+    )
+    .bind(uid(PATIENT_USER_ID))
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(about, [(late, "No reply in time".to_string())]);
+}

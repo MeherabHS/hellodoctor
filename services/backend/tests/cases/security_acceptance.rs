@@ -229,13 +229,23 @@ async fn bound_refresh_stolen_credential_cannot_revoke_or_cross_family(pool: PgP
         (2, 0, 1),
         "stolen consumed credential must not trigger family revocation without its key"
     );
+    // The successor is used, so the first token coming back is a copy.
+    let used = signed_proof("POST", uri.path(), &successor, Uuid::new_v4());
+    let (_, successor) = AuthService::refresh_session_with_proof(
+        &state,
+        &successor,
+        Some((&used, &Method::POST, &uri)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(family_state(&pool, family).await, (3, 0, 1));
     let reuse = signed_proof("POST", uri.path(), &raw, Uuid::new_v4());
     assert!(matches!(
         AuthService::refresh_session_with_proof(&state, &raw, Some((&reuse, &Method::POST, &uri)))
             .await,
         Err(AppError::Unauthorized(_))
     ));
-    assert_eq!(family_state(&pool, family).await, (2, 2, 0));
+    assert_eq!(family_state(&pool, family).await, (3, 3, 0));
     let denied = signed_proof("POST", uri.path(), &successor, Uuid::new_v4());
     assert!(matches!(
         AuthService::refresh_session_with_proof(
@@ -249,26 +259,106 @@ async fn bound_refresh_stolen_credential_cannot_revoke_or_cross_family(pool: PgP
     assert_eq!(family_state(&pool, other_family).await, (1, 0, 1));
 }
 
+/// Renews `raw` with a fresh, valid proof from the family's own phone.
+async fn renew(state: &AppState, raw: &str) -> Result<String, AppError> {
+    let uri: Uri = "/api/v1/auth/refresh".parse().unwrap();
+    let proof = signed_proof("POST", uri.path(), raw, Uuid::new_v4());
+    AuthService::refresh_session_with_proof(state, raw, Some((&proof, &Method::POST, &uri)))
+        .await
+        .map(|(_, refresh)| refresh)
+}
+
+async fn theft_alerts(pool: &PgPool) -> i64 {
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM system_error_logs \
+         WHERE subsystem = 'SECURITY' AND error_message LIKE '%SESSION_REFRESH_REUSE_DETECTED%'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// The renewal succeeds, its reply never arrives, and the phone asks again
+/// with the token it still has: no sign-out and no theft alert, however often
+/// that happens. A token that really comes back later still ends the family.
 #[sqlx::test(migrations = "./migrations")]
-async fn bound_refresh_concurrent_valid_proofs_preserve_reuse_revocation(pool: PgPool) {
+async fn bound_refresh_survives_lost_replies(pool: PgPool) {
+    let (_, pool, state) = test_app_and_state(pool).await;
+    let (family, held) = bound_family(&pool, uid(PATIENT_USER_ID), &thumbprint()).await;
+    let lost = renew(&state, &held).await.unwrap();
+    renew(&state, &held).await.unwrap();
+    let arrived = renew(&state, &held).await.unwrap();
+    assert_eq!(family_state(&pool, family).await, (4, 0, 1));
+
+    // The token that did arrive works, and its own reply may be lost too.
+    renew(&state, &arrived).await.unwrap();
+    let current = renew(&state, &arrived).await.unwrap();
+    assert_eq!(family_state(&pool, family).await, (6, 0, 1));
+    assert_eq!(theft_alerts(&pool).await, 0);
+
+    // A token that was replaced before anyone used it is not a way in.
+    assert!(matches!(
+        renew(&state, &lost).await,
+        Err(AppError::Unauthorized(_))
+    ));
+    assert_eq!(family_state(&pool, family).await, (6, 6, 0));
+    assert!(matches!(
+        renew(&state, &current).await,
+        Err(AppError::Unauthorized(_))
+    ));
+    assert_eq!(theft_alerts(&pool).await, 1);
+}
+
+/// Signing out, expiry and a switched-off account end the session whether or
+/// not the last reply was lost.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_lost_reply_never_outlives_the_session(pool: PgPool) {
+    let (_, pool, state) = test_app_and_state(pool).await;
+    for (owner, ending) in [
+        (
+            PATIENT_USER_ID,
+            "UPDATE auth_sessions SET revoked_at = now() WHERE token_family_id = $1",
+        ),
+        (
+            PATIENT_USER_ID,
+            "UPDATE auth_sessions SET expires_at = now() - interval '1 second' \
+             WHERE token_family_id = $1",
+        ),
+        (
+            DOCTOR1_USER_ID,
+            "UPDATE users SET is_active = false WHERE id = \
+             (SELECT user_id FROM auth_sessions WHERE token_family_id = $1 LIMIT 1)",
+        ),
+    ] {
+        let (family, held) = bound_family(&pool, uid(owner), &thumbprint()).await;
+        renew(&state, &held).await.unwrap();
+        sqlx::query(ending).bind(family).execute(&pool).await.unwrap();
+        let refused = renew(&state, &held).await.unwrap_err();
+        assert!(refused.is_unauthorized(), "{ending}: {refused:?}");
+        let usable: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM auth_sessions WHERE token_family_id = $1 \
+             AND revoked_at IS NULL AND rotated_at IS NULL AND expires_at > now()",
+        )
+        .bind(family)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(usable, 0, "{ending}");
+    }
+}
+
+/// Two copies of one renewal from the same phone: one after the other under
+/// the family lock, never two live tokens, and no false theft alert.
+#[sqlx::test(migrations = "./migrations")]
+async fn bound_refresh_concurrent_valid_proofs_leave_one_live_token(pool: PgPool) {
     let (_, pool, state) = test_app_and_state(pool).await;
     let (family, raw) = bound_family(&pool, uid(PATIENT_USER_ID), &thumbprint()).await;
-    let uri: Uri = "/api/v1/auth/refresh".parse().unwrap();
-    let first = signed_proof("POST", uri.path(), &raw, Uuid::new_v4());
-    let second = signed_proof("POST", uri.path(), &raw, Uuid::new_v4());
-    let (a, b) = tokio::join!(
-        AuthService::refresh_session_with_proof(&state, &raw, Some((&first, &Method::POST, &uri))),
-        AuthService::refresh_session_with_proof(&state, &raw, Some((&second, &Method::POST, &uri)))
-    );
-    assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1);
-    assert!(
-        matches!(a, Err(AppError::Unauthorized(_))) || matches!(b, Err(AppError::Unauthorized(_)))
-    );
-    assert_eq!(
-        family_state(&pool, family).await,
-        (2, 2, 0),
-        "a valid-key ancestor reuse must revoke the racing successor, not leave a zombie family"
-    );
+    let (a, b) = tokio::join!(renew(&state, &raw), renew(&state, &raw));
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert_ne!(a, b);
+    assert_eq!(family_state(&pool, family).await, (3, 0, 1));
+    assert_eq!(theft_alerts(&pool).await, 0);
 }
 
 #[sqlx::test(migrations = "./migrations")]

@@ -5,7 +5,7 @@ use crate::auth_context::AuthContext;
 use crate::domain::ids::{PatientProfileId, UserId};
 use crate::domain::models::*;
 use crate::error::AppError;
-use crate::repository::{consultation_repo, grievance_repo, AppState, DbRole};
+use crate::repository::{consultation_repo, grievance_repo, idempotency_repo, AppState, DbRole};
 use crate::services::audit_service::{AuditLogEntry, AuditService};
 use chrono::Utc;
 use uuid::Uuid;
@@ -15,6 +15,7 @@ pub struct GrievanceService;
 impl GrievanceService {
     /// Patient files formal medical grievance (Star-Rating-Free). `consultation_id` must be
     /// a real `consultation_sessions.id` — the FK constraint enforces this at the DB level.
+    #[allow(clippy::too_many_arguments)]
     pub async fn submit_grievance(
         state: &AppState,
         ctx: &AuthContext,
@@ -23,8 +24,11 @@ impl GrievanceService {
         target_type: GrievanceTarget,
         category: String,
         claim_summary: String,
+        key: Option<&idempotency_repo::RequestKey>,
     ) -> Result<GrievanceReport, AppError> {
         let mut tx = state.begin_authed(ctx).await?;
+        let grv_id = Uuid::new_v4();
+        idempotency_repo::record_created(&mut *tx, key, ctx.user_id, grv_id).await?;
 
         let session = consultation_repo::find_by_id(&mut *tx, consultation_id)
             .await?
@@ -33,8 +37,6 @@ impl GrievanceService {
             .bind(format!("consultation-trace:{}", session.appointment_id))
             .execute(&mut *tx)
             .await?;
-
-        let grv_id = Uuid::new_v4();
 
         let mut report = GrievanceReport {
             id: grv_id,

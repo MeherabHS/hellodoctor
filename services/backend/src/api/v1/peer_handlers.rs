@@ -6,12 +6,13 @@
 
 use crate::abac::{self, Action};
 use crate::api::json::Json;
+use crate::api::middleware::idempotency::Idempotency;
 use crate::auth_context::AuthContext;
 use crate::domain::ids::UserId;
 use crate::domain::models::{User, UserRole};
 use crate::domain::validation;
 use crate::error::{AppError, Refusal};
-use crate::repository::{peer_repo, user_repo, AppState, DbRole};
+use crate::repository::{idempotency_repo, peer_repo, user_repo, AppState, DbRole};
 use crate::services::audit_service::{AuditLogEntry, AuditService};
 use crate::services::auth_service::AuthService;
 use crate::services::qna::{self, QnaChannel};
@@ -302,12 +303,7 @@ pub async fn login(
             "Too many failed login attempts for this account. Try again later.",
         ));
     }
-    if ip_jail::is_ip_jailed(&state.redis, &ip).await? {
-        return Err(AppError::refused(
-            Refusal::AttemptsLocked,
-            "Too many failed login attempts from this network. Try again later.",
-        ));
-    }
+    ip_jail::check_network(&state.redis, &ip).await?;
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
     match AuthService::peer_login_step1(&state, &email, &payload.password).await {
         Ok((session_token, debug_code)) => {
@@ -1161,14 +1157,15 @@ pub struct CreatePeerRequest {
 
 /// `POST /peer-requests` — the patient asks for one of a peer's open slots.
 /// The slot is held (REQUESTED) until the peer accepts or declines, or the
-/// patient cancels.
+/// patient cancels. A request nobody answered expires at its start time
+/// (`peer_repo::request_status!`), and the scheduler tells the patient.
 pub async fn create_request(
     State(state): State<AppState>,
     ctx: AuthContext,
+    idempotency: Idempotency,
     Json(body): Json<CreatePeerRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::BookAppointment)?;
-    rate_limit::check_booking_limit(&state.redis, &ctx.user_id.to_string()).await?;
     let support_type = match body.support_type.as_str() {
         "CHAT" | "CALL" => body.support_type.clone(),
         _ => {
@@ -1178,9 +1175,55 @@ pub async fn create_request(
         }
     };
     let topic = text_field(&body.topic, 3, 300, "Topic")?;
-    let patient_id = ctx.patient_profile_id(&state).await?;
-    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
-    let mut tx = state.begin_authed(&ctx).await?;
+    let created = match idempotency.created(&state, &ctx).await? {
+        Some(id) => sent_request(&state, &ctx, id).await?,
+        None => {
+            rate_limit::check_booking_limit(&state.redis, &ctx.user_id.to_string()).await?;
+            let key = idempotency.key();
+            match insert_request(&state, &ctx, key, body.slot_id, support_type, topic).await {
+                Ok(created) => created,
+                Err(error) => {
+                    let id = idempotency.created_or(&state, &ctx, error).await?;
+                    sent_request(&state, &ctx, id).await?
+                }
+            }
+        }
+    };
+    Ok((StatusCode::CREATED, ok(created)))
+}
+
+/// The answer to a repeated request: the one its first attempt made.
+async fn sent_request(
+    state: &AppState,
+    ctx: &AuthContext,
+    id: Uuid,
+) -> Result<peer_repo::PatientPeerRequest, AppError> {
+    let mut tx = state.begin_authed(ctx).await?;
+    let mut request = peer_repo::patient_request(&mut *tx, ctx.user_id, id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Request not found.".into()))?;
+    tx.commit().await?;
+    peer_repo::mark_call_closed(
+        std::slice::from_mut(&mut request),
+        state.config.agora_token_window_after_mins,
+        Utc::now(),
+    );
+    Ok(request)
+}
+
+async fn insert_request(
+    state: &AppState,
+    ctx: &AuthContext,
+    key: Option<idempotency_repo::RequestKey>,
+    slot_id: Uuid,
+    support_type: String,
+    topic: String,
+) -> Result<peer_repo::PatientPeerRequest, AppError> {
+    let id = Uuid::new_v4();
+    let patient_id = ctx.patient_profile_id(state).await?;
+    let review = crate::services::play_review::is_review_user(state, ctx.user_id).await?;
+    let mut tx = state.begin_authed(ctx).await?;
+    idempotency_repo::record_created(&mut *tx, key.as_ref(), ctx.user_id, id).await?;
     let profile = crate::repository::patient_repo::find_by_id(&mut *tx, patient_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Patient profile not found.".into()))?;
@@ -1193,7 +1236,7 @@ pub async fn create_request(
     }
     let taken =
         || AppError::Conflict("This time is no longer available. Please choose another.".into());
-    let peer_id = peer_repo::open_slot_peer(&mut tx, body.slot_id)
+    let peer_id = peer_repo::open_slot_peer(&mut tx, slot_id)
         .await?
         .ok_or_else(taken)?;
     let peer_user = peer_repo::approved_peer_user(&mut *tx, peer_id)
@@ -1208,7 +1251,6 @@ pub async fn create_request(
             "This Peer Navigator is not available.".into(),
         ));
     }
-    let id = Uuid::new_v4();
     let display = peer_display_name(&profile.full_name);
     // The age band on Kenya's date (bug audit backend 14).
     let today = crate::domain::kenya_time::kenya_today(Utc::now());
@@ -1220,7 +1262,7 @@ pub async fn create_request(
         ctx.user_id,
         peer_id,
         peer_user,
-        body.slot_id,
+        slot_id,
         &support_type,
         &topic,
         &display,
@@ -1234,12 +1276,12 @@ pub async fn create_request(
             _ => e.into(),
         },
     )?;
-    if !peer_repo::hold_slot(&mut tx, body.slot_id).await? {
+    if !peer_repo::hold_slot(&mut tx, slot_id).await? {
         return Err(taken());
     }
-    notify_peer_event(&state, &mut tx, peer_user, "PEER_REQUEST_NEW", id).await?;
-    let email =
-        queue_session_email(&state, &mut tx, peer_user, "PEER_SESSION_REQUESTED", id).await?;
+    notify_peer_event(state, &mut tx, peer_user, "PEER_REQUEST_NEW", id).await?;
+    let email_id =
+        queue_session_email(state, &mut tx, peer_user, "PEER_SESSION_REQUESTED", id).await?;
     let mut created = peer_repo::patient_request(&mut *tx, ctx.user_id, id)
         .await?
         .ok_or_else(|| AppError::internal("Peer request could not be read back.".into()))?;
@@ -1249,8 +1291,8 @@ pub async fn create_request(
         state.config.agora_token_window_after_mins,
         Utc::now(),
     );
-    send_queued_emails(&state, email.into_iter().collect());
-    Ok((StatusCode::CREATED, ok(created)))
+    send_queued_emails(state, email_id.into_iter().collect());
+    Ok(created)
 }
 
 /// `GET /peer-requests` — the patient's own requests, newest first.
@@ -1283,6 +1325,11 @@ pub async fn cancel_request(
         .await?
         .filter(|r| r.patient_user_id == ctx.user_id)
         .ok_or_else(|| AppError::NotFound("Request not found.".into()))?;
+    if core.status == "EXPIRED" {
+        return Err(AppError::Conflict(
+            "This request has already closed because its time came without a reply.".into(),
+        ));
+    }
     if core.status != "PENDING" {
         return Err(AppError::Conflict(
             "Only a request that is still waiting can be cancelled.".into(),
@@ -1319,6 +1366,15 @@ pub async fn cancel_request(
     Ok(ok(updated))
 }
 
+const REQUEST_STATUSES: [&str; 6] = [
+    "PENDING",
+    "ACCEPTED",
+    "DECLINED",
+    "CANCELLED",
+    "COMPLETED",
+    "EXPIRED",
+];
+
 #[derive(Deserialize)]
 pub struct PeerInboxQuery {
     pub status: Option<String>,
@@ -1333,9 +1389,7 @@ pub async fn list_inbox(
     abac::authorize(&ctx, Action::PeerSelf)?;
     let status = match q.status.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         None => None,
-        Some(s @ ("PENDING" | "ACCEPTED" | "DECLINED" | "CANCELLED" | "COMPLETED")) => {
-            Some(s.to_owned())
-        }
+        Some(s) if REQUEST_STATUSES.contains(&s) => Some(s.to_owned()),
         Some(_) => return Err(AppError::Validation("Unknown request status.".into())),
     };
     let mut tx = state.begin_authed(&ctx).await?;
@@ -1386,6 +1440,11 @@ pub async fn decide_request(
         .await?
         .filter(|r| r.peer_user_id == ctx.user_id)
         .ok_or_else(|| AppError::NotFound("Request not found.".into()))?;
+    if core.status == "EXPIRED" {
+        return Err(AppError::Conflict(
+            "This request has closed: its start time passed before it was answered.".into(),
+        ));
+    }
     if core.status != "PENDING" {
         return Err(AppError::Conflict(
             "This request has already been answered or cancelled.".into(),
@@ -1510,12 +1569,7 @@ pub async fn care_login(
             "Too many failed login attempts for this account. Try again later.",
         ));
     }
-    if ip_jail::is_ip_jailed(&state.redis, &ip).await? {
-        return Err(AppError::refused(
-            Refusal::AttemptsLocked,
-            "Too many failed login attempts from this network. Try again later.",
-        ));
-    }
+    ip_jail::check_network(&state.redis, &ip).await?;
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
     match AuthService::care_any_login_step1(&state, &email, &payload.password).await {
         Ok((session_token, debug_code)) => {

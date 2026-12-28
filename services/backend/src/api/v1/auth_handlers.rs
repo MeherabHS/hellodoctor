@@ -324,12 +324,7 @@ pub async fn patient_login(
             "Too many failed login attempts for this account. Try again later.",
         ));
     }
-    if ip_jail::is_ip_jailed(&state.redis, &ip).await? {
-        return Err(AppError::refused(
-            Refusal::AttemptsLocked,
-            "Too many failed login attempts from this network. Try again later.",
-        ));
-    }
+    ip_jail::check_network(&state.redis, &ip).await?;
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
 
     match AuthService::request_patient_email_otp(
@@ -679,12 +674,7 @@ pub async fn doctor_login(
             "Too many failed login attempts for this account. Try again later.",
         ));
     }
-    if ip_jail::is_ip_jailed(&state.redis, &ip).await? {
-        return Err(AppError::refused(
-            Refusal::AttemptsLocked,
-            "Too many failed login attempts from this network. Try again later.",
-        ));
-    }
+    ip_jail::check_network(&state.redis, &ip).await?;
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
 
     match AuthService::doctor_login_step1(&state, &normalized_email, &payload.password).await {
@@ -755,12 +745,7 @@ pub async fn admin_login(
             "Too many failed login attempts for this account. Try again later.",
         ));
     }
-    if ip_jail::is_ip_jailed(&state.redis, &ip).await? {
-        return Err(AppError::refused(
-            Refusal::AttemptsLocked,
-            "Too many failed login attempts from this network. Try again later.",
-        ));
-    }
+    ip_jail::check_network(&state.redis, &ip).await?;
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
 
     match AuthService::admin_login_step1(&state, &normalized_email, &payload.password).await {
@@ -972,12 +957,7 @@ pub async fn request_password_reset(
 ) -> Result<impl IntoResponse, AppError> {
     let ip = addr.ip().to_string();
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
-    if ip_jail::is_ip_jailed(&state.redis, &ip).await? {
-        return Err(AppError::refused(
-            Refusal::AttemptsLocked,
-            "Too many failed attempts from this network. Try again later.",
-        ));
-    }
+    ip_jail::check_network(&state.redis, &ip).await?;
 
     let debug_otp_code =
         crate::services::PasswordResetService::request_reset(&state, &payload.email).await?;

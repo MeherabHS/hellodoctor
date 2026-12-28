@@ -177,6 +177,46 @@ impl Idempotency {
         Err(error)
     }
 
+    /// The row an earlier request with this key created
+    /// (`idempotency_repo::record_created`). Call only after the handler's
+    /// ABAC check; the handler then reads the row under the caller's own RLS.
+    pub async fn created(
+        &self,
+        state: &AppState,
+        ctx: &AuthContext,
+    ) -> Result<Option<Uuid>, AppError> {
+        let Some(request) = &self.request else {
+            return Ok(None);
+        };
+        let (route, key_hash) = (&request.route, &request.key_hash);
+        let mut tx = state.begin_authed(ctx).await?;
+        let record = idempotency_repo::find(&mut *tx, route, key_hash, ctx.user_id).await?;
+        tx.commit().await?;
+        let Some(record) = record else {
+            return Ok(None);
+        };
+        if record.request_hash != request.request_hash {
+            return Err(AppError::Conflict(
+                "Idempotency-Key was already used with a different request body.".into(),
+            ));
+        }
+        Ok(record.response_body_ref)
+    }
+
+    /// After a failed create: the row a request with the same key made first;
+    /// otherwise the failure stands.
+    pub async fn created_or(
+        &self,
+        state: &AppState,
+        ctx: &AuthContext,
+        error: AppError,
+    ) -> Result<Uuid, AppError> {
+        match self.created(state, ctx).await {
+            Ok(Some(id)) => Ok(id),
+            _ => Err(error),
+        }
+    }
+
     /// Only explicitly authorized booking/upload handlers mark their successful
     /// responses as replayable. Reads, credentials, and other mutations never do.
     pub fn finish(&self, appointment_id: Uuid, mut response: Response) -> Response {

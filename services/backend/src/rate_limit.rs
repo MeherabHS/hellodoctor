@@ -224,7 +224,8 @@ pub async fn check_global_ip_limit(
 /// busy carrier address after a handful of ordinary sign-ins. Brute force is
 /// stopped by `ip_jail` instead, unchanged: an account locks after 5 failed
 /// attempts from any IP, and an IP that fails against 20 different accounts
-/// is jailed. This remains a volume backstop for one address.
+/// is slowed to a few sign-ins a minute. This remains a volume backstop for
+/// one address.
 pub const LOGIN_ATTEMPTS_PER_IP_PER_15_MIN: u32 = 300;
 
 /// Volume backstop per IP for sign-in endpoints: fails closed, same principle
@@ -242,6 +243,12 @@ pub async fn check_login_attempt_limit(pool: &Pool, ip: &str) -> Result<(), AppE
 /// Resource-exhaustion guard: fails closed when the store is unavailable.
 pub async fn check_booking_limit(pool: &Pool, user_id: &str) -> Result<(), AppError> {
     check_and_increment(pool, &format!("ratelimit:booking:{user_id}"), 10, 3600).await
+}
+
+/// Tapping times while choosing one. Over the limit a time is simply not
+/// kept while the patient confirms; booking has its own limit.
+pub async fn check_slot_hold_limit(pool: &Pool, user_id: &str) -> Result<(), AppError> {
+    check_and_increment(pool, &format!("ratelimit:slothold:{user_id}"), 30, 600).await
 }
 
 /// Resource-exhaustion guard: fails closed when the store is unavailable.

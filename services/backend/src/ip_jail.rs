@@ -17,8 +17,15 @@
 //!   DISTINCT accounts (a credential-stuffing/scanning signature, not normal
 //!   user behavior — a real carrier-NAT IP's legitimate traffic fails its own
 //!   small set of accounts' passwords sometimes, it does not fail dozens of
-//!   different accounts in a quarter hour)? Only this breadth pattern jails
-//!   the IP itself, and it gets a longer cooldown because it's a stronger signal.
+//!   different accounts in a quarter hour)? Only this breadth pattern flags
+//!   the IP itself, for longer because it's a stronger signal.
+//!
+//! A flagged IP is slowed, not shut out (product owner, 2026-12-28: twenty
+//! mistakes on one carrier address stopped everyone behind it, signed in or
+//! not, for half an hour). [`check_network`] lets a few sign-in attempts a
+//! minute through, so scanning crawls while a real person waits a minute at
+//! most; every request that is not a sign-in is untouched. The account lock,
+//! the emailed code and the Admin alert are unchanged.
 //!
 //! Both checks fail **closed** on a Redis outage — a brute-force/credential
 //! endpoint must not silently disable its own abuse control just because the
@@ -35,14 +42,16 @@ const ACCOUNT_FAILURE_WINDOW_SECS: i64 = 900; // 15 minutes
 const ACCOUNT_JAIL_COOLDOWN_SECS: i64 = 900; // 15 minutes
 
 /// How many distinct accounts one IP may fail logins against before the IP
-/// itself (not just those accounts) gets jailed. Set well above what a real
+/// itself (not just those accounts) gets flagged. Set well above what a real
 /// carrier-NAT IP's organic traffic would ever produce in the same window.
 const IP_BREADTH_THRESHOLD: usize = 20;
 const IP_BREADTH_WINDOW_SECS: i64 = 900; // 15 minutes
-/// Longer than the account cooldown: IP-breadth jailing is a stronger,
-/// rarer signal (scanning/credential-stuffing), so a longer lockout is an
-/// acceptable tradeoff even against shared-IP collateral impact.
-const IP_JAIL_COOLDOWN_SECS: i64 = 1800; // 30 minutes
+/// Longer than the account cooldown: IP breadth is a stronger, rarer signal
+/// (scanning/credential-stuffing).
+const IP_FLAG_SECS: i64 = 1800; // 30 minutes
+/// Sign-in attempts a flagged IP still gets, right or wrong, password and
+/// emailed code together.
+pub const FLAGGED_NETWORK_ATTEMPTS_PER_MIN: u32 = 10;
 
 /// The sign-in surface of an account key (`patient`, `doctor`, `peer`,
 /// `admin`, `password-reset`), never the address after it.
@@ -78,7 +87,9 @@ pub async fn is_account_jailed(pool: &Pool, account_key: &str) -> Result<bool, A
 }
 
 /// True if this IP has recently shown a credential-stuffing/scanning pattern
-/// (failed logins against many distinct accounts). Also fails closed.
+/// (failed logins against many distinct accounts). Also fails closed. Sign-in
+/// uses [`check_network`]; only Admin invitation links refuse a flagged IP
+/// outright.
 pub async fn is_ip_jailed(pool: &Pool, ip: &str) -> Result<bool, AppError> {
     let mut conn = pool.get().await.map_err(redis_unavailable)?;
     let jailed: Option<String> = conn
@@ -88,22 +99,49 @@ pub async fn is_ip_jailed(pool: &Pool, ip: &str) -> Result<bool, AppError> {
     Ok(jailed.is_some())
 }
 
+/// Called by every sign-in step before it looks at a password or code. An
+/// ordinary IP passes; a flagged one gets
+/// [`FLAGGED_NETWORK_ATTEMPTS_PER_MIN`]. Fails closed like the checks above.
+pub async fn check_network(pool: &Pool, ip: &str) -> Result<(), AppError> {
+    if !is_ip_jailed(pool, ip).await? {
+        return Ok(());
+    }
+    match crate::rate_limit::check_and_increment(
+        pool,
+        &format!("ratelimit:login-flagged:{ip}"),
+        FLAGGED_NETWORK_ATTEMPTS_PER_MIN,
+        60,
+    )
+    .await
+    {
+        Err(AppError::RateLimitExceeded(_)) => Err(AppError::RateLimitExceeded(
+            "Too many sign-ins from this network right now. Please wait a minute and try again."
+                .into(),
+        )),
+        other => other,
+    }
+}
+
 /// Records a failed login attempt against `account_key` from `ip`. Updates
 /// both dimensions independently: the account's own failure counter (jailing
 /// just that account past the threshold), and the IP's set of distinct
-/// targeted accounts in the current window (jailing the IP itself only once
+/// targeted accounts in the current window (flagging the IP itself only once
 /// its breadth — not raw volume — crosses the threshold).
 pub async fn record_failure(pool: &Pool, ip: &str, account_key: &str) -> Result<(), AppError> {
     let mut conn = pool.get().await.map_err(redis_unavailable)?;
 
     let acct_key = format!("failcount:acct:{account_key}");
-    let acct_count: u32 = conn.incr(&acct_key, 1).await.map_err(redis_unavailable)?;
-    if acct_count == 1 {
-        let _: () = conn
-            .expire(&acct_key, ACCOUNT_FAILURE_WINDOW_SECS)
-            .await
-            .map_err(redis_unavailable)?;
-    }
+    // Counted and given its expiry in one step, so an interruption can never
+    // leave a counter that lasts for ever; one left that way before gets its
+    // expiry here.
+    let acct_count: u32 = deadpool_redis::redis::cmd("EVAL")
+        .arg("local n=redis.call('INCR',KEYS[1]); if redis.call('TTL',KEYS[1])<0 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n")
+        .arg(1)
+        .arg(&acct_key)
+        .arg(ACCOUNT_FAILURE_WINDOW_SECS)
+        .query_async(&mut conn)
+        .await
+        .map_err(redis_unavailable)?;
     if acct_count >= ACCOUNT_FAILURE_THRESHOLD {
         let _: () = conn
             .set_ex(
@@ -128,31 +166,43 @@ pub async fn record_failure(pool: &Pool, ip: &str, account_key: &str) -> Result<
         );
     }
 
-    let targets_key = format!("ip_targets:{ip}");
-    let _: () = conn
-        .sadd(&targets_key, account_key)
+    // One step, so an interruption cannot leave a set that never expires. The
+    // window runs from the first failure: restarting it at each one let
+    // ordinary mistakes on a busy carrier IP add up all day. Only the failure
+    // that raises the flag reports it, so one wave is one alert.
+    let (breadth, newly_flagged): (usize, bool) = deadpool_redis::redis::cmd("EVAL")
+        .arg(
+            r#"
+redis.call('SADD', KEYS[1], ARGV[1])
+if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[2]) end
+local breadth = redis.call('SCARD', KEYS[1])
+if breadth >= tonumber(ARGV[3]) and redis.call('SET', KEYS[2], '1', 'NX', 'EX', ARGV[4]) then
+    return {breadth, 1}
+end
+return {breadth, 0}
+"#,
+        )
+        .arg(2)
+        .arg(format!("ip_targets:{ip}"))
+        .arg(format!("jailed:ip:{ip}"))
+        .arg(account_key)
+        .arg(IP_BREADTH_WINDOW_SECS)
+        .arg(IP_BREADTH_THRESHOLD)
+        .arg(IP_FLAG_SECS)
+        .query_async(&mut conn)
         .await
         .map_err(redis_unavailable)?;
-    let _: () = conn
-        .expire(&targets_key, IP_BREADTH_WINDOW_SECS)
-        .await
-        .map_err(redis_unavailable)?;
-    let breadth: usize = conn.scard(&targets_key).await.map_err(redis_unavailable)?;
-    if breadth >= IP_BREADTH_THRESHOLD {
-        let _: () = conn
-            .set_ex(format!("jailed:ip:{ip}"), "1", IP_JAIL_COOLDOWN_SECS as u64)
-            .await
-            .map_err(redis_unavailable)?;
+    if newly_flagged {
         // Security alert (ERROR, every Admin is notified): one address failing
         // against IP_BREADTH_THRESHOLD different accounts in 15 minutes is
-        // the credential-stuffing signature this jail exists for, set well
-        // above what carrier-NAT traffic produces. The address is kept so an
-        // Admin can act on it at the edge.
+        // the credential-stuffing signature, set well above what carrier-NAT
+        // traffic produces. The address is kept so an Admin can act on it at
+        // the edge.
         tracing::warn!(
             incident = crate::system_error::log_class::SECURITY_ALERT,
             ip = %ip,
             distinct_accounts = breadth,
-            "IP jailed after credential-stuffing-shaped failure pattern"
+            "Sign-in slowed for an address after a credential-stuffing-shaped failure pattern"
         );
     }
 

@@ -216,6 +216,9 @@ const ATTENTION_ACTIONS: &[&str] = &[
     "DOCTOR_PROFILE_CREATED",
     "PEER_NAVIGATOR_CREATED",
     "DATA_RIGHTS_ERASURE_REQUESTED",
+    // Written by the patient's own request (data_rights_handlers::submit).
+    "ACCOUNT_DELETION_REQUESTED",
+    "PATIENT_DATA_REQUESTED",
     "AUTH_ROLE_MISMATCH",
     "CONCURRENT_LIVE_PARTICIPATION_DETECTED",
 ];
@@ -232,8 +235,9 @@ type NoticeRow = (
 
 /// GET /api/v1/admin/notifications — pop-up notifications for every Admin
 /// (product owner, 2026-11-14): other Admins' actions, new doctor
-/// applications, new grievances, new app incidents and security events since
-/// `since`. Carries no patient names, complaint text or error details; the
+/// applications, new grievances, patients' account and data requests, new app
+/// incidents and security events since `since`, and how many of those
+/// requests still wait for an answer, however old they are. Carries no patient names, complaint text or error details; the
 /// grievance is identified by its number and the incident by severity and
 /// component only.
 pub async fn notifications(
@@ -288,6 +292,11 @@ pub async fn notifications(
     .bind(since)
     .fetch_all(&mut *tx)
     .await?;
+    let open_data_requests: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM patient_data_requests WHERE status IN ('SUBMITTED', 'IN_REVIEW')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     let admin_ids: Vec<Uuid> = events.iter().filter_map(|e| e.6).collect();
@@ -334,7 +343,11 @@ pub async fn notifications(
     let items: Vec<serde_json::Value> = items.into_iter().map(|(_, v)| v).collect();
     Ok(Json(ApiResponse {
         success: true,
-        data: serde_json::json!({ "items": items, "server_time": now }),
+        data: serde_json::json!({
+            "items": items,
+            "open_data_requests": open_data_requests,
+            "server_time": now,
+        }),
     }))
 }
 

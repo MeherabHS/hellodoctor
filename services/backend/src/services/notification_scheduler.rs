@@ -109,6 +109,9 @@ pub fn start(state: AppState) {
             if let Err(error) = run_missed_session_pass(&state).await {
                 tracing::error!(error = ?error, "missed-session marking failed");
             }
+            if let Err(error) = run_unanswered_peer_request_pass(&state, now).await {
+                tracing::error!(error = ?error, "unanswered peer request pass failed");
+            }
             if let Err(e) = run_daily_summary_pass(&state, now).await {
                 tracing::error!(error = ?e, "notification scheduler: daily-summary pass failed");
             }
@@ -928,6 +931,67 @@ pub async fn run_missed_session_pass(
         );
     }
     Ok(marked)
+}
+
+/// Tells patients, once, that nobody answered their peer support request
+/// before its start time (product owner, 2026-12-28). The request has expired
+/// by the clock already (`peer_repo::request_status!`); this only sends the
+/// message. The 30 seconds let an answer given at the last moment commit
+/// first, and requests from before yesterday are left in peace.
+///
+/// Sent as `PEER_REQUEST_DECLINED`, the type every installed app already
+/// opens on the patient's own requests.
+pub async fn run_unanswered_peer_request_pass(
+    state: &AppState,
+    now: DateTime<Utc>,
+) -> Result<u64, sqlx::Error> {
+    let unanswered: Vec<(Uuid, UserId, String)> = sqlx::query_as(
+        "SELECT r.id, r.patient_user_id, u.preferred_language \
+           FROM peer_requests r \
+           JOIN peer_slots s ON s.id = r.slot_id \
+           JOIN users u ON u.id = r.patient_user_id \
+          WHERE r.status = 'PENDING' \
+            AND s.start_time <= $1 - INTERVAL '30 seconds' \
+            AND s.start_time > $1 - INTERVAL '1 day' \
+            AND u.is_active = TRUE AND u.deleted_at IS NULL \
+            AND NOT EXISTS (SELECT 1 FROM notifications n \
+                             WHERE n.dedup_key = 'peer_request_expired:' || r.id::text) \
+          ORDER BY s.start_time LIMIT 200",
+    )
+    .bind(now)
+    .fetch_all(&state.system_db)
+    .await?;
+    let mut told = 0;
+    for (request_id, patient, language) in unanswered {
+        let (title, body) = if language == "sw" {
+            (
+                "Hujapata jibu kwa wakati",
+                "Samahani, mwelekezi rika hakuweza kujibu kabla ya muda uliochagua, kwa hiyo ombi limefungwa. Chagua muda mwingine wakati wowote ukiwa tayari.",
+            )
+        } else {
+            (
+                "No reply in time",
+                "Sorry, your peer navigator couldn't reply before the time you chose, so the request has closed. Pick another time whenever you're ready.",
+            )
+        };
+        let mut conn = state.system_db.acquire().await?;
+        let new = notification_repo::insert_if_new(
+            &mut *conn,
+            Uuid::new_v4(),
+            patient,
+            "PEER_REQUEST_DECLINED",
+            title,
+            body,
+            Some("PEER_REQUEST"),
+            Some(request_id),
+            None,
+            &format!("peer_request_expired:{request_id}"),
+            None,
+        )
+        .await?;
+        told += u64::from(new);
+    }
+    Ok(told)
 }
 
 /// Retries physical deletion after the expiry transaction has removed all
