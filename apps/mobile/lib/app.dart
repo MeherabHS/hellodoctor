@@ -355,7 +355,7 @@ class _LoginState extends State<LoginPage> {
                                     const EdgeInsets.symmetric(horizontal: 28),
                                 child: Text(
                                     m
-                                        ? 'Enter the verification code for this secure session.'
+                                        ? 'Enter the code we emailed you. It can take a minute to arrive.'
                                         : 'Sign in to your professional account',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
