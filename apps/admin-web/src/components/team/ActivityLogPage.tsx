@@ -50,6 +50,10 @@ const ACTION_LABEL: Record<string, string> = {
   get DOCTOR_PROFESSIONAL_REINSTATE(){return tr('activity.doctorReinstated')},
   get ACCOUNT_DEACTIVATED(){return tr('activity.accountOff')},
   get ACCOUNT_REACTIVATED(){return tr('activity.accountOn')},
+  get NAME_CHANGE_REQUESTED(){return tr('activity.nameAsked')},
+  get NAME_CHANGE_APPROVED(){return tr('activity.nameAccepted')},
+  get NAME_CHANGE_REJECTED(){return tr('activity.nameKept')},
+  get ADMIN_CANCELLED_APPOINTMENT(){return tr('activity.bookingCancelled')},
   get SYSTEM_ERROR_RESOLVED(){return tr('activity.incidentResolved')},
   get SYSTEM_ERROR_ACKNOWLEDGED(){return tr('activity.incidentInvestigating')},
 };

@@ -3,7 +3,7 @@
 'use client';
 import { tr } from '@/lib/i18n';
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
-import {Activity,ArrowLeft,CheckCircle2,Eye,Inbox,MapPin,MessageSquare,Phone,UserCheck,UserX,Users,XCircle} from 'lucide-react';
+import {Activity,ArrowLeft,CheckCircle2,Eye,Inbox,MapPin,MessageSquare,Phone,ShieldAlert,UserCheck,UserX,Users,XCircle} from 'lucide-react';
 import {getAdminPeerDirectory,getAdminPeerHistory,type AdminPeerDirectoryRow,type AdminPeerHistory,type AdminPeerSession,type PeerApprovalStatus} from '../../lib/api';
 import {buildSearchIndex,searchIndex} from '../../lib/searchIndex';
 import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,dateLocale,eatDate,type ChipTone} from '../ui/afya';
@@ -54,7 +54,8 @@ export function supportedPatients(sessions:AdminPeerSession[]):Supported[]{
   return [...by.values()].sort((a,b)=>b.last.localeCompare(a.last));
 }
 
-export function PeerDirectory({onOpenPatient,madeBy}:{onOpenPatient?:(patientId:string)=>void;madeBy?:string|null}){
+/** `onErase` deletes the account of a Peer Navigator and answers whether the server took it on; `busyId` is the one being deleted. */
+export function PeerDirectory({onOpenPatient,madeBy,onErase,busyId}:{onOpenPatient?:(patientId:string)=>void;madeBy?:string|null;onErase?:(id:string,name:string)=>Promise<boolean>;busyId?:string|null}){
   const [peers,setPeers]=useState<AdminPeerDirectoryRow[]|null>(null);const [loadError,setLoadError]=useState(false);const [revision,setRevision]=useState(0);
   const [search,setSearch]=useState('');const [status,setStatus]=useState<''|PeerApprovalStatus>('');const [offset,setOffset]=useState(0);
   const [openId,setOpenId]=useState<string|null>(null);
@@ -65,7 +66,8 @@ export function PeerDirectory({onOpenPatient,madeBy}:{onOpenPatient?:(patientId:
   const open=(peers??[]).find(p=>p.id===openId)??null;
   // The last row of a page can leave the list while that page is open.
   const start=offset<rows.length?offset:0;
-  if(open)return <PeerRecord peer={open} onBack={()=>setOpenId(null)} onOpenPatient={onOpenPatient}/>;
+  const erase=async(id:string,name:string)=>{if(await onErase?.(id,name)){setOpenId(null);setRevision(v=>v+1);}};
+  if(open)return <PeerRecord peer={open} onBack={()=>setOpenId(null)} onOpenPatient={onOpenPatient} onErase={onErase&&(()=>void erase(open.id,open.full_name))} busy={!!busyId}/>;
 
   const all=peers??[];const sum=(k:keyof AdminPeerDirectoryRow)=>all.reduce((n,p)=>n+Number(p[k]??0),0);
   const value=(n:number)=>peers?n:'—';
@@ -126,7 +128,7 @@ export function requestOutcomes(sessions:AdminPeerSession[],now=Date.now()){
 
 type Tab='sessions'|'patients'|'timeline';
 
-export function PeerRecord({peer,onBack,onOpenPatient,load=getAdminPeerHistory}:{peer:AdminPeerDirectoryRow;onBack:()=>void;onOpenPatient?:(patientId:string)=>void;load?:(id:string)=>Promise<AdminPeerHistory>}){
+export function PeerRecord({peer,onBack,onOpenPatient,onErase,busy=false,load=getAdminPeerHistory}:{peer:AdminPeerDirectoryRow;onBack:()=>void;onOpenPatient?:(patientId:string)=>void;onErase?:()=>void;busy?:boolean;load?:(id:string)=>Promise<AdminPeerHistory>}){
   // Kept with the peer's id, so one peer's record never shows under another.
   const [loaded,setLoaded]=useState<{id:string;history:AdminPeerHistory}|null>(null);const [error,setError]=useState(false);const [revision,setRevision]=useState(0);
   const history=loaded?.id===peer.id?loaded.history:null;
@@ -155,6 +157,7 @@ export function PeerRecord({peer,onBack,onOpenPatient,load=getAdminPeerHistory}:
         <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}}><h2 style={{margin:0,fontSize:22,fontWeight:800}}>{peer.full_name}</h2><Chip tone={PEER_STATUS[peer.approval_status].tone}>{PEER_STATUS[peer.approval_status].label}</Chip></div>
         <div className="afya-profile-meta"><span>{tr('ui.peerNavigator')}</span><span><MapPin size={14} aria-hidden/>{peer.county}</span><span>{tr('mix.lastSession', { date: eatDate(peer.last_session_at) })}</span></div>
       </div>
+      {onErase&&<button type="button" className="afya-btn-danger" disabled={busy} onClick={onErase}><ShieldAlert size={16} aria-hidden/>{busy?tr('ui2.working'):tr('ui.eraseAnonymize')}</button>}
     </section>
     <div className="afya-stat-grid" aria-label={tr('peerStats.label')}>
       <StatTile icon={Inbox} tone="blue" value={history?outcomes.received:'—'} label={tr('peerStats.received')} note={history&&outcomes.waiting?tr('peerStats.waiting',{count:outcomes.waiting}):undefined}/>

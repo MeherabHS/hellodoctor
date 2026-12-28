@@ -8,6 +8,7 @@ import {decideAdminPeer,getAdminPeerHistory,getAdminPeers,recordAdminView,type A
 import {blogErrorMessage} from '../../lib/blogErrors';
 import {buildSearchIndex,searchIndex} from '../../lib/searchIndex';
 import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,eatDate,type ChipTone} from '../ui/afya';
+import {NameChanges} from './NameChanges';
 import {initialsOf} from './PatientsDirectory';
 import {birthDateText,useBirthDate} from './birthDate';
 
@@ -56,6 +57,7 @@ export function PeerNavigators({onChanged}:{onChanged?:(pending:number)=>void}){
       <StatTile icon={BadgeCheck} tone="green" value={value(count('APPROVED'))} label={tr('ui.approved')}/>
       <StatTile icon={XCircle} tone="red" value={value(count('REJECTED')+count('SUSPENDED'))} label={tr('ui.rejectedOrSuspended')}/>
     </div>
+    <NameChanges role="PEER" onDecided={()=>setRevision(v=>v+1)}/>
     <section className="admin-card">
       <Tabs label={tr('ui.peerStatus')} value={tab} onChange={v=>{setTab(v);setOffset(0);}} items={[
         {id:'PENDING',label:tr('ui.pendingReview'),count:peers?count('PENDING'):undefined},{id:'APPROVED',label:tr('ui.approved'),count:peers?count('APPROVED'):undefined},

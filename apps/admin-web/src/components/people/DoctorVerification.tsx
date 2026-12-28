@@ -6,11 +6,15 @@ import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {ArrowLeft,BadgeCheck,Ban,Building2,Clock,Eye,FileText,MapPin,RotateCcw,Stethoscope,UserCheck,Users,XCircle} from 'lucide-react';
 import {getAdminDoctors,getDoctorDossier,getVerificationSubmissions,type AdminDoctor,type OpenBooking,type PendingDoctorVerification,type VerificationSubmission} from '../../lib/api';
 import {buildSearchIndex,searchIndex} from '../../lib/searchIndex';
+import {cancelBooking} from '../../lib/peopleApi';
 import {signedAddress} from '../../lib/session-key';
 import {Card,Chip,EmptyState,LoadFailed,PageHead,Pagination,SearchField,StatTile,Tabs,eatDate,type ChipTone} from '../ui/afya';
+import {ReasonDialog} from '../ui/ReasonDialog';
 import {initialsOf} from './PatientsDirectory';
 import {birthDateText,useBirthDate} from './birthDate';
 import {BookedPatients,StandingForm} from './DoctorStanding';
+import {NameChanges} from './NameChanges';
+import {eatDateTime} from './PeerDirectory';
 
 /**
  * People & Care → Doctor Verification (People & Care board, panels 3–5):
@@ -18,7 +22,8 @@ import {BookedPatients,StandingForm} from './DoctorStanding';
  * the existing handlers and endpoints. Doctors may upload supporting documents
  * and resubmit after a rejection (Doctor Web redesign, 2026-11-14); those are
  * shown read-only here. A verified doctor can be withdrawn and put back
- * (DoctorStanding). No Request Changes, messaging or photos exist.
+ * (DoctorStanding), and a withdrawn doctor's bookings cancelled. A verified
+ * doctor's new name waits here (NameChanges). No Request Changes, messaging or photos exist.
  */
 type Status=AdminDoctor['professional_verification_status'];
 type TabId=Status|'ALL';
@@ -76,6 +81,7 @@ export function DoctorVerification({queue,busy,failed=false,onRetry,onDecide,foc
       <StatTile icon={BadgeCheck} tone="green" value={doctors?count('VERIFIED'):'—'} label={tr('ui.verified')}/>
       <StatTile icon={XCircle} tone="red" value={doctors?count('REJECTED'):'—'} label={tr('ui.rejected')}/>
     </div>
+    <NameChanges role="DOCTOR" registration={id=>rows.find(r=>r.id===id)?.license} onDecided={()=>{setRevision(v=>v+1);onStandingChanged?.();}}/>
     <section className="admin-card">
       <Tabs label={tr('ui.verificationStatus')} value={tab} onChange={v=>{setTab(v);setOffset(0);}} items={[{id:'PENDING',label:tr('ui.pendingReview'),count:queue.length},{id:'VERIFIED',label:tr('ui.verified'),count:doctors?count('VERIFIED'):undefined},{id:'REJECTED',label:tr('ui.rejected'),count:doctors?count('REJECTED'):undefined},{id:'REVOKED',label:tr('withdrawal.status'),count:doctors?count('REVOKED'):undefined},{id:'ALL',label:tr('ui.all'),count:doctors?rows.length:undefined}]}/>
       <div className="afya-filter-bar"><SearchField label={tr('ui.searchDoctors')} placeholder={tr('ui.searchByNameKmpdcNumberSpecialty')} value={search} onChange={v=>{setSearch(v);setOffset(0);}}/></div>
@@ -146,7 +152,7 @@ function ApplicationReview({row,busy,onBack,onDecide}:{row:Row;busy:boolean;onBa
 function ClinicianDetail({row,onBack,onOpenPatient,onChanged}:{row:Row;onBack:()=>void;onOpenPatient?:(id:string)=>void;onChanged:(status:Status)=>void}){
   const [tab,setTab]=useState<'overview'|'history'>('overview');
   const [history,setHistory]=useState<Encounter[]|null>(null);const [failed,setFailed]=useState(false);const [dob,setDob]=useState<string|null|undefined>(undefined);
-  const [bookings,setBookings]=useState<OpenBooking[]|null|undefined>(undefined);const [deciding,setDeciding]=useState(false);
+  const [bookings,setBookings]=useState<OpenBooking[]|null|undefined>(undefined);const [deciding,setDeciding]=useState(false);const [cancelling,setCancelling]=useState<OpenBooking|null>(null);
   useEffect(()=>{let active=true;getDoctorDossier(row.id).then(d=>{if(!active)return;setDob(d.date_of_birth??null);setBookings(d.open_bookings??null);setHistory(((d as unknown as {encounters?:Encounter[]}).encounters??[]).slice().sort((a,b)=>b.created_at.localeCompare(a.created_at)));}).catch(()=>{if(active){setFailed(true);setBookings(null);}});return()=>{active=false;};},[row.id]);
   const d=row.doctor;
   return <div className="afya-stack">
@@ -154,7 +160,11 @@ function ClinicianDetail({row,onBack,onOpenPatient,onChanged}:{row:Row;onBack:()
     <ProfileHead row={row} actions={deciding?undefined:row.status==='VERIFIED'?<button type="button" className="afya-btn-danger" onClick={()=>setDeciding(true)}><Ban size={16} aria-hidden/>{tr('withdrawal.withdraw')}</button>
       :row.status==='REVOKED'?<button type="button" className="afya-btn-primary" onClick={()=>setDeciding(true)}><RotateCcw size={16} aria-hidden/>{tr('withdrawal.reinstate')}</button>:undefined}/>
     {deciding&&(row.status==='VERIFIED'||row.status==='REVOKED')&&<StandingForm doctor={row} status={row.status} bookings={bookings} onOpenPatient={onOpenPatient} onCancel={()=>setDeciding(false)} onChanged={onChanged}/>}
-    {row.status==='REVOKED'&&(bookings===null||!!bookings?.length)&&<Card title={tr('withdrawal.contactTitle')}><BookedPatients bookings={bookings} onOpenPatient={onOpenPatient}/></Card>}
+    {row.status==='REVOKED'&&(bookings===null||!!bookings?.length)&&<Card title={tr('withdrawal.contactTitle')}><BookedPatients bookings={bookings} onOpenPatient={onOpenPatient} onCancel={setCancelling}/></Card>}
+    {cancelling&&<ReasonDialog onClose={()=>setCancelling(null)} request={{
+      title:tr('withdrawal.cancelTitle'),what:`${cancelling.patient_name} · ${eatDateTime(cancelling.start_time)} · ${cancelling.appointment_number}`,
+      effects:[tr('withdrawal.cancelTold'),tr('withdrawal.cancelReason')],label:tr('access.reason'),action:tr('withdrawal.cancel'),back:tr('withdrawal.goBack'),min:8,failed:tr('withdrawal.cancelFailed'),
+      run:async reason=>{await cancelBooking(cancelling.appointment_id,reason);setBookings(list=>list&&list.filter(b=>b.appointment_id!==cancelling.appointment_id));}}}/>}
     <section className="admin-card">
       <Tabs label={tr('ui.clinician')} value={tab} onChange={setTab} items={[{id:'overview',label:tr('ui.overview')},{id:'history',label:tr('ui.consultationHistory'),count:history?.length}]}/>
       {tab==='overview'&&<><div className="afya-stat-grid" style={{marginBottom:16}}>

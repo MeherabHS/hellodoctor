@@ -4,6 +4,7 @@
 import { tr, LanguageSwitch, useT } from '@/lib/i18n';
 import { apiErrorMessage } from '@/lib/i18n/apiErrors';
 import { dataRightsNotice } from '../lib/dataRightsOutcome';
+import { executePeerDataRights } from '../lib/peopleApi';
 
 import { GrievanceInvestigation } from '@/components/GrievanceInvestigation';
 import { CampaignManager } from '@/components/campaigns/CampaignManager';
@@ -411,27 +412,32 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
     });
   }
 
-  async function handleEraseDoctorData(doctorId: string, displayName: string) {
-    if (dataRightsBusy) return;
+  /** A Doctor or a Peer Navigator. Answers whether the server took it on. */
+  async function handleEraseStaffData(subject: 'Doctor' | 'Peer', id: string, displayName: string): Promise<boolean> {
+    if (dataRightsBusy) return false;
+    const doctor = subject === 'Doctor';
     const reason = window.prompt(
-      tr('tpl.eraseDoctorPrompt', { name: displayName })
+      tr(doctor ? 'tpl.eraseDoctorPrompt' : 'tpl.erasePeerPrompt', { name: displayName })
     );
-    if (!reason || !reason.trim()) return;
+    if (!reason || !reason.trim()) return false;
     const trimmed = reason.trim();
     if (trimmed.length < 8 || trimmed.length > 300) {
       showToast(tr('ui.invalidReason'), tr('ui.justificationMustBe8300Characters'), '⚠️', 'warning');
-      return;
+      return false;
     }
-    if (!window.confirm(tr('tpl.eraseConfirm', { name: displayName }))) return;
-    setDataRightsBusy(doctorId);
+    if (!window.confirm(tr('tpl.eraseConfirm', { name: displayName }))) return false;
+    setDataRightsBusy(id);
     try {
-      const result = await executeDoctorDataRights(doctorId, trimmed);
-      const refreshed = await refreshBackend().catch(() => false);
-      setSelectedDoctorKey(null);
-      const notice = dataRightsNotice(result, 'Doctor', refreshed);
+      const result = await (doctor ? executeDoctorDataRights : executePeerDataRights)(id, trimmed);
+      // The Peer Directory loads its own list.
+      const refreshed = !doctor || await refreshBackend().catch(() => false);
+      if (doctor) setSelectedDoctorKey(null);
+      const notice = dataRightsNotice(result, subject, refreshed);
       showToast(notice.title, notice.message, notice.icon, notice.level);
+      return true;
     } catch (error) {
       showToast(tr('ui.requestFailed'), apiErrorMessage(error, tr('ui.theBackendRejectedThisRequest')), '⚠️', 'warning');
+      return false;
     } finally {
       setDataRightsBusy(null);
     }
@@ -770,7 +776,7 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
           {activeAdminPage === 'topics' && <div className="admin-page-view active" id="adminPage_topics"><TopicsPage /></div>}
           {activeAdminPage === 'team' && <div className="admin-page-view active" id="adminPage_team"><AdminTeamPage /></div>}
           {activeAdminPage === 'peers' && <div className="admin-page-view active" id="adminPage_peers"><PeerNavigators /></div>}
-          {activeAdminPage === 'peerDirectory' && <div className="admin-page-view active" id="adminPage_peerDirectory"><PeerDirectory madeBy={myEmail} onOpenPatient={openPatientRecord} /></div>}
+          {activeAdminPage === 'peerDirectory' && <div className="admin-page-view active" id="adminPage_peerDirectory"><PeerDirectory madeBy={myEmail} onOpenPatient={openPatientRecord} busyId={dataRightsBusy} onErase={(id, name) => handleEraseStaffData('Peer', id, name)} /></div>}
           {activeAdminPage === 'activity' && <div className="admin-page-view active" id="adminPage_activity"><ActivityLogPage /></div>}
           {activeAdminPage === 'profile' && <div className="admin-page-view active" id="adminPage_profile"><AdminProfilePage email={myEmail} photo={myPhoto} onPhotoChanged={reloadMyPhoto} /></div>}
           {activeAdminPage === 'campaigns' && (
@@ -884,7 +890,7 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
                   className="admin-btn-sec"
                   style={{ color: '#DC2626', borderColor: '#FCA5A5' }}
                   disabled={dataRightsBusy === selectedDoctorKey}
-                  onClick={() => selectedDoctorKey && handleEraseDoctorData(selectedDoctorKey, selectedDocObj?.name || 'this doctor')}
+                  onClick={() => selectedDoctorKey && void handleEraseStaffData('Doctor', selectedDoctorKey, selectedDocObj?.name || 'this doctor')}
                 >
                   {tr('ui.eraseAnonymizeData')}
                 </button>
