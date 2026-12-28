@@ -1,7 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 use crate::domain::ids::UserId;
-use crate::domain::models::{User, UserRole};
+use crate::domain::models::{AdminLevel, User, UserRole};
 use chrono::Utc;
 use sqlx::PgExecutor;
 use uuid::Uuid;
@@ -198,6 +198,22 @@ pub async fn set_preferred_language<'e, E: PgExecutor<'e>>(
     sqlx::query("UPDATE users SET preferred_language = $2 WHERE id = $1")
         .bind(id)
         .bind(language)
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
+/// Sets what an Admin may do. Only `DbRole::AuthWorker` may, in the
+/// transaction that creates the account. Like the date of birth it is not a
+/// field of [`User`]: the sign-in check reads it with every request.
+pub async fn set_admin_level<'e, E: PgExecutor<'e>>(
+    executor: E,
+    id: UserId,
+    level: AdminLevel,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET admin_level=$2 WHERE id=$1")
+        .bind(id)
+        .bind(level.as_str())
         .execute(executor)
         .await?;
     Ok(())

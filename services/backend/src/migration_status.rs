@@ -64,6 +64,7 @@ use std::collections::BTreeSet;
 // Re-expand for 6F's restricted Patient quiz functions (20261129000001).
 // Re-expand for the website Patient legal documents (20261222000025).
 // Re-expand for the website Doctor legal documents (20261222000026).
+// Re-expand for the Admin levels (20261228000001).
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 /// How a migration says that the release before it can go on working with the

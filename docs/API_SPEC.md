@@ -528,12 +528,24 @@ Migration `20261216000001_admin_invitations` (reversible). There is no Admin sel
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/v1/admin/team` | `admins` (id, email, phone, is_active, created_at, `invited_by` email, `invited_at`) and the latest 200 `invitations` with status `PENDING`/`ACCEPTED`/`REVOKED`/`EXPIRED` |
-| `POST /api/v1/admin/team/invitations` `{email, current_password}` | Invite (strict email charset; 409 if already an account or an open invitation). Sends the `ADMIN_INVITATION` email. Audited |
-| `POST /api/v1/admin/team/invitations/{id}/resend` `{current_password}` | Replace the token, restart the 5 minutes, resend. Audited |
+| `GET /api/v1/admin/team` | `admins` (id, email, phone, `level`, is_active, created_at, `invited_by` email, `invited_at`) and the latest 200 `invitations` with `level` and status `PENDING`/`ACCEPTED`/`REVOKED`/`EXPIRED` |
+| `POST /api/v1/admin/team/invitations` `{email, level?, current_password}` | Invite as `FOUNDING` or `CONTENT` (without a choice: `CONTENT`; strict email charset; 409 if already an account or an open invitation). Sends the `ADMIN_INVITATION` email. Audited |
+| `POST /api/v1/admin/team/invitations/{id}/resend` `{current_password}` | Replace the token, keep the level, restart the 5 minutes, resend. Audited |
 | `POST /api/v1/admin/team/invitations/{id}/revoke` | Link stops working. Audited |
 | `POST /api/v1/auth/admin/invitations/lookup` `{token}` (public) | Email the invitation is for, if still valid. IP rate-limited and jailed after repeated bad tokens |
 | `POST /api/v1/auth/admin/invitations/accept` `{token, phone_number, password}` (public) | Creates the Admin account (Argon2id) and consumes the invitation in one transaction |
+
+### Admin levels and switching accounts off (2026-12-28)
+Migration `20261228000001_additive_admin_levels`. The level is on the account and is read with every request, so a change counts at once whatever the access token says; an Admin without one counts as Content.
+
+- **Founding Admin** (`FOUNDING`): every Admin right. Only they invite Admins, choose the level, and switch accounts off.
+- **Content Admin** (`CONTENT`): `GET /admin/overview` and `/admin/programme-kpis` (without the Peer Navigators' names), articles, categories, quizzes, facilities, and their own profile. Every other route answers 403, including those open to any signed-in person. `abac.rs` has the rule; `admin_access_sweep.rs` checks it on every route.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/v1/admin/me` | Now also `level` |
+| `POST /api/v1/admin/accounts/{user_id}/deactivate` `{reason, current_password}` | Switch an Admin's or a Patient's account off: signed out everywhere at once, no sign-in, no push messages. Nothing is deleted. Answers `open_bookings_count`. 409 for your own account, for a Doctor (withdraw) or Peer Navigator (suspend), or if already off. Audited as `ACCOUNT_DEACTIVATED` |
+| `POST /api/v1/admin/accounts/{user_id}/reactivate` `{reason, current_password}` | Switch it on again; they sign in anew. Audited as `ACCOUNT_REACTIVATED` |
 
 **Password confirmation:** inviting and resending re-check the signed-in Admin's password (Argon2id), so a hijacked session alone cannot add Admins. A wrong password answers 403 (the session stays valid) and is audited as `ADMIN_REAUTH_FAILED`; after 5 wrong passwords in 15 minutes the check answers 429 (correct passwords never count). Revoking needs no password, since it only removes access.
 

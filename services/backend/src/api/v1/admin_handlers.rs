@@ -471,13 +471,17 @@ pub async fn get_programme_kpis(
         }
     };
     let k = programme_kpis(&mut tx, from, to).await?;
-    // Referrals per Peer Navigator: staff names and counts only.
-    let by_peer: Vec<(Uuid, String, i64, i64, i64)> =
+    // Referrals per Peer Navigator: staff names and counts only. A Content
+    // Admin sees the numbers, not the people.
+    let by_peer: Vec<(Uuid, String, i64, i64, i64)> = if ctx.is_founding_admin() {
         sqlx::query_as("SELECT * FROM fn_admin_peer_referrals($1, $2)")
             .bind(from)
             .bind(to)
             .fetch_all(&mut *tx)
-            .await?;
+            .await?
+    } else {
+        Vec::new()
+    };
     tx.commit().await?;
     let referrals_by_peer: Vec<serde_json::Value> = by_peer
         .into_iter()
@@ -538,7 +542,7 @@ pub async fn get_programme_history(
     State(state): State<AppState>,
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ViewAdminOverview)?;
+    abac::authorize(&ctx, Action::ExportProgrammeReport)?;
     let now = Utc::now();
     let today = kenya_today(now);
     let mut tx = state.begin_authed(&ctx).await?;

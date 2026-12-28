@@ -22,7 +22,7 @@
 //! already covers the audit write below — no new grant or migration is needed.
 use crate::crypto;
 use crate::domain::ids::UserId;
-use crate::domain::models::{User, UserRole};
+use crate::domain::models::{AdminLevel, User, UserRole};
 use crate::domain::validation::{
     normalize_kenya_phone_number, validate_email, validate_password_strength,
 };
@@ -125,6 +125,7 @@ pub async fn bootstrap_first_admin(
         deleted_at: None,
     };
     user_repo::insert_user(&mut *tx, &user).await?;
+    user_repo::set_admin_level(&mut *tx, user_id, AdminLevel::Founding).await?;
 
     // Deliberately `actor_id: None` — this action was never performed by an
     // authenticated session, least of all the account being created, so it

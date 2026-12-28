@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+pub mod account_access_handlers;
 pub mod activity_handlers;
 pub mod admin_handlers;
 pub mod admin_team_handlers;

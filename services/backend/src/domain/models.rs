@@ -61,6 +61,33 @@ impl UserRole {
     }
 }
 
+/// What an Admin may do (migrations/20261228000001). A Founding Admin has
+/// every Admin right; a Content Admin sees the number cards and manages the
+/// content. Anything unclear counts as Content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AdminLevel {
+    Founding,
+    #[default]
+    Content,
+}
+
+impl AdminLevel {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AdminLevel::Founding => "FOUNDING",
+            AdminLevel::Content => "CONTENT",
+        }
+    }
+
+    pub fn parse(stored: Option<&str>) -> Self {
+        match stored {
+            Some("FOUNDING") => AdminLevel::Founding,
+            _ => AdminLevel::Content,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct User {
     pub id: UserId,

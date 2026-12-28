@@ -352,7 +352,7 @@ pub async fn reconcile_after_restore(
 async fn data_rights_reapply(state: &AppState, user: UserId) -> Result<(), AppError> {
     super::data_rights_service::reapply_erasure_deactivation_for_resurrected_account(state, user)
         .await?;
-    super::data_rights_service::disable_device_tokens_for_resurrected_account(state, user).await?;
+    super::data_rights_service::disable_device_tokens(state, user).await?;
     Ok(())
 }
 

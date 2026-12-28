@@ -7,13 +7,14 @@
 //! password, and becomes an Admin; afterwards they sign in like any Admin
 //! (password + emailed verification code). The token is 32 random bytes, sent
 //! only in the email, stored only as a SHA-256 hash, single use, valid for
-//! `INVITATION_TTL_MINUTES` (5 minutes, product owner 2026-11-14), and revocable. Any Admin may invite (single-Admin
-//! rule, CLAUDE.md rule 7). Inviting an email that already has an account of
+//! `INVITATION_TTL_MINUTES` (5 minutes, product owner 2026-11-14), and revocable.
+//! Only a Founding Admin may invite, and chooses the new Admin's level
+//! (product owner, 2026-12-28); without a choice it is Content. Inviting an email that already has an account of
 //! any role is refused: promoting existing accounts is not supported.
 use crate::auth_context::AuthContext;
 use crate::crypto;
 use crate::domain::ids::UserId;
-use crate::domain::models::{User, UserRole};
+use crate::domain::models::{AdminLevel, User, UserRole};
 use crate::domain::validation::{
     normalize_kenya_phone_number, validate_email, validate_password_strength,
 };
@@ -88,8 +89,7 @@ fn unique_violation_as_conflict(error: sqlx::Error) -> AppError {
 
 pub struct AdminInvitationService;
 
-/// (id, email, phone_number, is_active, created_at)
-/// (id, email, phone_number, is_active, created_at, invited_by_email, invited_at)
+/// (id, email, phone_number, is_active, created_at, invited_by_email, invited_at, admin_level)
 type AdminRow = (
     Uuid,
     Option<String>,
@@ -98,8 +98,9 @@ type AdminRow = (
     DateTime<Utc>,
     Option<String>,
     Option<DateTime<Utc>>,
+    Option<String>,
 );
-/// (id, email, invited_by, created_at, expires_at, accepted_at, revoked_at)
+/// (id, email, invited_by, created_at, expires_at, accepted_at, revoked_at, admin_level)
 type InvitationRow = (
     Uuid,
     String,
@@ -108,6 +109,7 @@ type InvitationRow = (
     DateTime<Utc>,
     Option<DateTime<Utc>>,
     Option<DateTime<Utc>>,
+    String,
 );
 
 /// Result of creating an invitation. `dev_invite_url` is only ever `Some` in
@@ -187,14 +189,18 @@ impl AdminInvitationService {
     /// Admins and invitations for the Admin Team page.
     pub async fn team(state: &AppState, ctx: &AuthContext) -> Result<serde_json::Value, AppError> {
         let admins: Vec<AdminRow> = sqlx::query_as(
-            "SELECT u.id, u.email, u.phone_number, u.is_active, u.created_at, inviter.email, i.created_at              FROM users u              LEFT JOIN admin_invitations i ON i.accepted_user_id = u.id              LEFT JOIN users inviter ON inviter.id = i.invited_by              WHERE u.role='ADMIN' AND u.deleted_at IS NULL ORDER BY u.created_at",
+            "SELECT u.id, u.email, u.phone_number, u.is_active, u.created_at, inviter.email, i.created_at, u.admin_level \
+             FROM users u \
+             LEFT JOIN admin_invitations i ON i.accepted_user_id = u.id \
+             LEFT JOIN users inviter ON inviter.id = i.invited_by \
+             WHERE u.role='ADMIN' AND u.deleted_at IS NULL ORDER BY u.created_at",
         )
         .fetch_all(&state.auth_db)
         .await?;
         let email_of = |id: Uuid| admins.iter().find(|a| a.0 == id).and_then(|a| a.1.clone());
         let mut tx = state.begin_authed(ctx).await?;
         let rows: Vec<InvitationRow> = sqlx::query_as(
-            "SELECT id, email, invited_by, created_at, expires_at, accepted_at, revoked_at FROM admin_invitations ORDER BY created_at DESC LIMIT 200",
+            "SELECT id, email, invited_by, created_at, expires_at, accepted_at, revoked_at, admin_level FROM admin_invitations ORDER BY created_at DESC LIMIT 200",
         )
         .fetch_all(&mut *tx)
         .await?;
@@ -211,14 +217,14 @@ impl AdminInvitationService {
             format!("•••• {tail}")
         };
         Ok(serde_json::json!({
-            "admins": admins.iter().map(|(id, email, phone, active, created, invited_by, invited_at)| serde_json::json!({
-                "id": id, "email": email, "phone": mask(phone), "is_active": active, "created_at": created,
+            "admins": admins.iter().map(|(id, email, phone, active, created, invited_by, invited_at, level)| serde_json::json!({
+                "id": id, "level": AdminLevel::parse(level.as_deref()), "email": email, "phone": mask(phone), "is_active": active, "created_at": created,
                 "is_you": *id == ctx.user_id.into_inner(),
                 // None = not created through an invitation (the first Admin, set up by an operator).
                 "invited_by": invited_by, "invited_at": invited_at,
             })).collect::<Vec<_>>(),
-            "invitations": rows.iter().map(|(id, email, by, created, expires, accepted, revoked)| serde_json::json!({
-                "id": id, "email": email, "invited_by": email_of(*by), "created_at": created, "expires_at": expires,
+            "invitations": rows.iter().map(|(id, email, by, created, expires, accepted, revoked, level)| serde_json::json!({
+                "id": id, "level": level, "email": email, "invited_by": email_of(*by), "created_at": created, "expires_at": expires,
                 "accepted_at": accepted, "revoked_at": revoked, "status": status_of(*accepted, *revoked, *expires),
             })).collect::<Vec<_>>(),
         }))
@@ -230,6 +236,7 @@ impl AdminInvitationService {
         state: &AppState,
         ctx: &AuthContext,
         email: &str,
+        level: AdminLevel,
         replaces: Option<Uuid>,
     ) -> Result<CreatedInvitation, AppError> {
         let email = validate_invite_email(email)?;
@@ -278,7 +285,7 @@ impl AdminInvitationService {
         .execute(&mut *tx)
         .await?;
         let inserted = sqlx::query(
-            "INSERT INTO admin_invitations (id, email, token_hash, invited_by, expires_at) VALUES ($1,$2,$3,$4,$5) \
+            "INSERT INTO admin_invitations (id, email, token_hash, invited_by, expires_at, admin_level) VALUES ($1,$2,$3,$4,$5,$6) \
              ON CONFLICT (email) WHERE accepted_at IS NULL AND revoked_at IS NULL DO NOTHING",
         )
         .bind(id)
@@ -286,6 +293,7 @@ impl AdminInvitationService {
         .bind(crypto::hash_code(&token))
         .bind(ctx.user_id)
         .bind(expires_at)
+        .bind(level.as_str())
         .execute(&mut *tx)
         .await?;
         if inserted.rows_affected() != 1 {
@@ -307,7 +315,7 @@ impl AdminInvitationService {
                 Some(id),
                 "SUCCESS",
             )
-            .with_after(serde_json::json!({ "expires_at": expires_at })),
+            .with_after(serde_json::json!({ "expires_at": expires_at, "level": level })),
         )
         .await?;
         tx.commit().await?;
@@ -347,7 +355,7 @@ impl AdminInvitationService {
             format!("{}/invite?token={token}", base.trim_end_matches('/'))
         });
         Ok(CreatedInvitation {
-            invitation: serde_json::json!({ "id": id, "email": email, "expires_at": expires_at, "status": "PENDING" }),
+            invitation: serde_json::json!({ "id": id, "email": email, "level": level, "expires_at": expires_at, "status": "PENDING" }),
             email_sent,
             dev_invite_url,
         })
@@ -359,16 +367,17 @@ impl AdminInvitationService {
         id: Uuid,
     ) -> Result<CreatedInvitation, AppError> {
         let mut tx = state.begin_authed(ctx).await?;
-        let email: Option<String> = sqlx::query_scalar(
-            "SELECT email FROM admin_invitations WHERE id=$1 AND accepted_at IS NULL AND revoked_at IS NULL",
+        let open: Option<(String, String)> = sqlx::query_as(
+            "SELECT email, admin_level FROM admin_invitations WHERE id=$1 AND accepted_at IS NULL AND revoked_at IS NULL",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
-        let email = email
+        let (email, level) = open
             .ok_or_else(|| AppError::Conflict("This invitation can no longer be resent.".into()))?;
-        Self::invite(state, ctx, &email, Some(id)).await
+        let level = AdminLevel::parse(Some(&level));
+        Self::invite(state, ctx, &email, level, Some(id)).await
     }
 
     pub async fn revoke(state: &AppState, ctx: &AuthContext, id: Uuid) -> Result<(), AppError> {
@@ -487,13 +496,13 @@ impl AdminInvitationService {
         let password_hash = crypto::hash_password_async(password.to_owned()).await?;
 
         let mut tx = state.auth_db.begin().await?;
-        let row: Option<(Uuid, String)> = sqlx::query_as(
-            "SELECT id, email FROM admin_invitations WHERE token_hash=$1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now() FOR UPDATE",
+        let row: Option<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT id, email, admin_level FROM admin_invitations WHERE token_hash=$1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now() FOR UPDATE",
         )
         .bind(hash)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((invitation_id, email)) = row else {
+        let Some((invitation_id, email, level)) = row else {
             tx.rollback().await?;
             crate::ip_jail::record_failure(&state.redis, ip, PUBLIC_JAIL_KEY).await?;
             return Err(invalid_link());
@@ -535,6 +544,8 @@ impl AdminInvitationService {
         )
         .await
         .map_err(unique_violation_as_conflict)?;
+        let level = AdminLevel::parse(Some(&level));
+        user_repo::set_admin_level(&mut *tx, user_id, level).await?;
         sqlx::query(
             "UPDATE admin_invitations SET accepted_at=now(), accepted_user_id=$2 WHERE id=$1",
         )
@@ -555,7 +566,8 @@ impl AdminInvitationService {
             )
             .with_reason(Some(format!(
                 "Admin account created by accepting invitation {invitation_id}."
-            ))),
+            )))
+            .with_after(serde_json::json!({ "level": level })),
         )
         .await?;
         tx.commit().await?;

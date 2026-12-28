@@ -1110,14 +1110,15 @@ impl NotificationService {
             return Ok(());
         };
         const FALLBACK_TITLE: &str = "Consultation interrupted";
+        const DOCTOR_FALLBACK_BODY: &str = "The call was cut off. You can still write the prescription and finish the consultation.";
         const FALLBACK_BODY: &str = "This consultation was interrupted by a connection issue and could not continue. It has not been marked completed.";
         let (title, body) = Self::render(
             &mut *conn,
-            "consultation_interrupted",
+            "consultation_interrupted_doctor",
             &doctor.language,
             &[],
             FALLBACK_TITLE,
-            FALLBACK_BODY,
+            DOCTOR_FALLBACK_BODY,
         )
         .await?;
         notification_repo::insert_if_new(

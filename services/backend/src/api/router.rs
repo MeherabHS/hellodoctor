@@ -782,6 +782,9 @@ fn protected_routes() -> Router<AppState> {
         .route("/admin/team/invitations", axum::routing::post(admin_team_handlers::invite))
         .route("/admin/team/invitations/:id/resend", axum::routing::post(admin_team_handlers::resend))
         .route("/admin/team/invitations/:id/revoke", axum::routing::post(admin_team_handlers::revoke))
+        // Switching an Admin's or a Patient's account off, and on again.
+        .route("/admin/accounts/:id/deactivate", axum::routing::post(crate::api::v1::account_access_handlers::deactivate).layer(axum::extract::DefaultBodyLimit::max(8192)))
+        .route("/admin/accounts/:id/reactivate", axum::routing::post(crate::api::v1::account_access_handlers::reactivate).layer(axum::extract::DefaultBodyLimit::max(8192)))
         // Q&A answer audit.
         .route("/admin/qna/answers", get(qna_audit_handlers::list_answers))
         .route(

@@ -366,7 +366,7 @@ pub async fn record_view(
     ctx: AuthContext,
     Json(body): Json<RecordViewRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    if ctx.role != crate::domain::models::UserRole::Admin {
+    if !ctx.is_founding_admin() {
         return Err(AppError::Forbidden("Admins only.".into()));
     }
     let action = match body.resource_type.as_str() {

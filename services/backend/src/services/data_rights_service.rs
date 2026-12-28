@@ -99,12 +99,10 @@ pub(crate) async fn reapply_erasure_deactivation_for_resurrected_account(
     Ok(())
 }
 
-/// Companion to the above — disables any still-enabled device/push tokens
-/// for a resurrected account, mirroring `disable_devices_step` exactly.
-pub(crate) async fn disable_device_tokens_for_resurrected_account(
-    state: &AppState,
-    user: UserId,
-) -> Result<(), AppError> {
+/// Disables any still-enabled device/push tokens of an account that is
+/// switched off, or erased and brought back by a restore, mirroring
+/// `disable_devices_step` exactly.
+pub(crate) async fn disable_device_tokens(state: &AppState, user: UserId) -> Result<(), AppError> {
     let ctx = AuthContext::system();
     let mut tx = state.begin_authed_as(&ctx, DbRole::SystemWorker).await?;
     sqlx::query(

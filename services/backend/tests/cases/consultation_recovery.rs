@@ -730,7 +730,14 @@ async fn test_consultation_interrupted_on_grace_expiry_asks_no_admin(pool: PgPoo
     .await
     .unwrap();
     assert_eq!(interrupted.len(), 2, "both Doctor and Patient notified");
-    for (_, body) in &interrupted {
+    for (user, body) in &interrupted {
+        if *user == uid(DOCTOR1_USER_ID) {
+            assert_eq!(
+                body,
+                "The call was cut off. You can still write the prescription and finish the consultation."
+            );
+            continue;
+        }
         let lower = body.to_lowercase();
         assert!(lower.contains("interrupted"));
         assert!(

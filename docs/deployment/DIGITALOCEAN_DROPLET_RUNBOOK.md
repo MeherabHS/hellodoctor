@@ -201,6 +201,8 @@ For an update that went wrong on a running system. The previous image digests ar
    `SELECT version, description FROM _sqlx_migrations ORDER BY version DESC LIMIT 10;`
 3. **No new line, or every new line starts with "additive":** put the previous digests back into
    `compose.env`, run `$C up -d`, then V1 to V3 of section 8. Nothing entered since the update is lost.
+   **When going back past `additive admin levels`,** first switch every Content Admin off (Admin Team), because
+   the older version gives every Admin all rights. Switch them on again after the next update.
 4. **Any other new line:** the previous version refuses to start, on purpose. Fix the new version and
    release again. Restore the dump from before the update only when that cannot wait: everything
    entered since then is lost.

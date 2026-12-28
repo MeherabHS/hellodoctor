@@ -9,6 +9,7 @@
 
 use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
+use crate::domain::models::AdminLevel;
 use crate::error::AppError;
 use crate::rate_limit;
 use crate::repository::AppState;
@@ -69,6 +70,7 @@ pub async fn me(State(state): State<AppState>, ctx: AuthContext) -> Result<Json<
     tx.commit().await?;
     Ok(ok(json!({
         "email": email,
+        "level": if ctx.is_founding_admin() { AdminLevel::Founding } else { AdminLevel::Content },
         "phone": mask_phone(&phone),
         "created_at": created_at,
         "has_photo": photo_updated_at.is_some(),

@@ -8,12 +8,17 @@ use serde_json::json;
 
 const ROUTER_SOURCE: &str = include_str!("../../src/api/router.rs");
 
-/// Every distinct `/admin/...` path in the router, with path parameters filled
-/// in (random ids, so nothing real is targeted).
+/// Every distinct `/admin/...` path in the router.
 fn admin_paths() -> Vec<String> {
-    let mut paths: Vec<String> = ROUTER_SOURCE
+    paths_in(ROUTER_SOURCE, "/admin/")
+}
+
+/// Every distinct path in this part of the router that starts with `prefix`,
+/// with path parameters filled in (random ids, so nothing real is targeted).
+fn paths_in(source: &str, prefix: &str) -> Vec<String> {
+    let mut paths: Vec<String> = source
         .split('"')
-        .filter(|s| s.starts_with("/admin/"))
+        .filter(|s| s.starts_with(prefix))
         .map(|p| {
             p.split('/')
                 .map(|seg| match seg {
@@ -50,6 +55,81 @@ where
     send().await.status()
 }
 
+async fn clear_rate_limits(redis: &deadpool_redis::Pool) {
+    let mut conn = redis.get().await.unwrap();
+    let _: i64 = deadpool_redis::redis::cmd("EVAL")
+        .arg("local n=0 for _,k in ipairs(redis.call('KEYS','ratelimit:*')) do redis.call('DEL',k) n=n+1 end return n")
+        .arg(0)
+        .query_async(&mut conn)
+        .await
+        .unwrap();
+}
+
+/// A Content Admin (product owner, 2026-12-28) reads the number cards and the
+/// content, and nothing else on any route that needs a signed-in person.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_content_admin_reads_only_the_numbers_and_the_content(pool: PgPool) {
+    let mut config = test_config();
+    config.global_ip_rate_limit_per_min = 100_000;
+    let redis = deadpool_redis::Config::from_url(&config.redis_url)
+        .create_pool(Some(deadpool_redis::Runtime::Tokio1))
+        .unwrap();
+    let (app, pool) = test_app_with_config(pool, config).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let content = [
+        "articles",
+        "article-categories",
+        "facilities",
+        "facility-services",
+        "me/",
+    ];
+    let open = |path: &str| {
+        let path = path.trim_start_matches("/api/v1/admin/");
+        ["overview", "programme-kpis", "me"].contains(&path)
+            || content.iter().any(|start| path.starts_with(start))
+    };
+
+    let mut founding = Vec::new();
+    for path in admin_paths() {
+        clear_rate_limits(&redis).await;
+        if settled(|| get(&app, &path, Some(&admin))).await.is_success() {
+            founding.push(path);
+        }
+    }
+    assert!(founding.len() >= 20, "a Founding Admin reads {founding:?}");
+
+    // The same person and the same access token, from the next request.
+    sqlx::query("UPDATE users SET admin_level='CONTENT' WHERE id=$1")
+        .bind(uid(ADMIN_USER_ID))
+        .execute(&pool)
+        .await
+        .unwrap();
+    for path in &founding {
+        clear_rate_limits(&redis).await;
+        let status = settled(|| get(&app, path, Some(&admin))).await;
+        if open(path) {
+            assert!(status.is_success(), "{path} returned {status}");
+        } else {
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        }
+    }
+    let start = ROUTER_SOURCE.find("fn protected_routes()").unwrap();
+    let every_path = paths_in(&ROUTER_SOURCE[start..], "/");
+    assert!(every_path.len() >= 120, "found {}", every_path.len());
+    for path in every_path.iter().filter(|path| !open(path)) {
+        clear_rate_limits(&redis).await;
+        let empty = json!({});
+        for status in [
+            settled(|| get(&app, path, Some(&admin))).await,
+            settled(|| post(&app, path, Some(&admin), &empty)).await,
+        ] {
+            assert!(status.is_client_error(), "{path} returned {status}");
+        }
+    }
+    let me = settled(|| get(&app, "/api/v1/admin/me", Some(&admin))).await;
+    assert_eq!(me, StatusCode::OK, "still signed in at the end");
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn non_admins_are_refused_on_every_admin_route(pool: PgPool) {
     // Rate limits (per IP and per account) would start answering 429 long
@@ -71,14 +151,7 @@ async fn non_admins_are_refused_on_every_admin_route(pool: PgPool) {
     let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
     let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
     for path in &paths {
-        let mut conn = redis.get().await.unwrap();
-        let _: i64 = deadpool_redis::redis::cmd("EVAL")
-            .arg("local n=0 for _,k in ipairs(redis.call('KEYS','ratelimit:*')) do redis.call('DEL',k) n=n+1 end return n")
-            .arg(0)
-            .query_async(&mut conn)
-            .await
-            .unwrap();
-        drop(conn);
+        clear_rate_limits(&redis).await;
         for (who, token) in [
             ("patient", Some(patient.as_str())),
             ("doctor", Some(doctor.as_str())),

@@ -2,7 +2,7 @@
 
 use crate::auth_context::AuthContext;
 use crate::crypto;
-use crate::domain::models::UserRole;
+use crate::domain::models::{AdminLevel, UserRole};
 use crate::error::AppError;
 use crate::repository::AppState;
 use axum::{
@@ -153,8 +153,8 @@ async fn check_active_session(
     }
     // No positive cache: logout/reuse revocation is authoritative at the next
     // authentication check. Rotation preserves the family and its active leaf.
-    let active: Option<(Uuid, String, Option<String>)> = sqlx::query_as(
-        "SELECT s.id,u.role::text,k.key_thumbprint FROM auth_sessions s JOIN users u ON u.id=s.user_id \
+    let active: Option<(Uuid, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT s.id,u.role::text,k.key_thumbprint,u.admin_level FROM auth_sessions s JOIN users u ON u.id=s.user_id \
          LEFT JOIN auth_session_device_keys k ON k.token_family_id=s.token_family_id \
          WHERE s.token_family_id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL \
          AND s.rotated_at IS NULL AND s.expires_at>NOW() AND u.is_active \
@@ -167,7 +167,7 @@ async fn check_active_session(
     .map_err(|error| {
         AppError::service_unavailable(format!("Session validation unavailable: {error}"))
     })?;
-    let (session, actual_role, device_key) = active.ok_or_else(|| {
+    let (session, actual_role, device_key, admin_level) = active.ok_or_else(|| {
         AppError::Unauthorized("This session is no longer available. Please sign in again.".into())
     })?;
     if let Some(thumbprint) = device_key {
@@ -209,6 +209,11 @@ async fn check_active_session(
         return Err(AppError::Unauthorized(
             "This session is no longer available. Please sign in again.".into(),
         ));
+    }
+    if ctx.role == UserRole::Admin
+        && AdminLevel::parse(admin_level.as_deref()) != AdminLevel::Founding
+    {
+        ctx.permissions.clear();
     }
     ctx.request_id = Some(crate::api::middleware::request_context::request_id());
     Ok(ctx)
