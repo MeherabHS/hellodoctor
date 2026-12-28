@@ -48,6 +48,168 @@ async fn the_slot_page_reads_one_kenyan_day(pool: PgPool) {
     assert_eq!(slots(&app, "").await.len(), everything + 100);
 }
 
+/// Family profiles of the seeded Patient, so they need no accounts.
+async fn add_patient(pool: &PgPool, name: &str, gender: &str, born: &str) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO patient_profiles(id,user_id,guardian_patient_id,full_name,date_of_birth,gender,relationship) \
+         VALUES(gen_random_uuid(),NULL,$1,$2,$3::date,$4::gender_enum,'Child') RETURNING id",
+    )
+    .bind(uid(PATIENT_PROFILE_ID))
+    .bind(name)
+    .bind(born)
+    .bind(gender)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// A visit made that many days ago.
+async fn add_visit(pool: &PgPool, patient: Uuid, days_ago: i32, modality: &str) {
+    sqlx::query(
+        "INSERT INTO appointments(appointment_number,patient_id,doctor_id,slot_id,modality,status,created_at) \
+         SELECT gen_random_uuid()::text,$1,doctor_id,id,$3::modality_enum,'COMPLETED',now()-$2*interval '1 day' \
+           FROM doctor_schedule_slots ORDER BY start_time LIMIT 1",
+    )
+    .bind(patient)
+    .bind(days_ago)
+    .bind(modality)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn directory(app: &axum::Router, query: &str) -> Value {
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let page = format!("/api/v1/admin/patient-directory{query}");
+    let page = get(app, &page, Some(&admin)).await;
+    assert_eq!(page.status(), StatusCode::OK, "{query}");
+    json_body(page).await["data"].clone()
+}
+
+fn names(answer: &Value) -> Vec<&str> {
+    let people = answer["patients"].as_array().unwrap();
+    people
+        .iter()
+        .map(|p| p["full_name"].as_str().unwrap())
+        .collect()
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn the_patient_directory_is_searched_and_filtered_by_the_server(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let before = directory(&app, "").await["totals"].clone();
+    let neema = add_patient(&pool, "Neema Wanjik\u{fa} Zed", "FEMALE", "2004-05-06").await;
+    let juma = add_patient(&pool, "Juma O'Brien Zed", "MALE", "1990-05-06").await;
+    let asha = add_patient(&pool, "Asha Zed", "FEMALE", "1950-05-06").await;
+    add_visit(&pool, juma, 3, "VIDEO").await;
+    add_visit(&pool, juma, 90, "CHAT").await;
+    add_visit(&pool, asha, 60, "CHAT").await;
+
+    // The newest visit first, then those without one.
+    let zed = directory(&app, "?q=zed").await;
+    assert_eq!(
+        names(&zed),
+        ["Juma O'Brien Zed", "Asha Zed", "Neema Wanjik\u{fa} Zed"]
+    );
+    assert_eq!(zed["patients"][0]["consultations_count"], 2);
+    assert_eq!(zed["patients"][0]["video_count"], 1);
+
+    // Words in any order, without case, accents or punctuation; IDs as shown.
+    let shown = neema.simple().to_string();
+    let shown = format!("?q=%23PT-{}", shown[..12].to_uppercase());
+    for (query, found) in [
+        ("?q=ZED%20wanjiku", "Neema Wanjik\u{fa} Zed"),
+        ("?q=neemawanjiku", "Neema Wanjik\u{fa} Zed"),
+        (shown.as_str(), "Neema Wanjik\u{fa} Zed"),
+        ("?q=obrien", "Juma O'Brien Zed"),
+        ("?q=o'brien", "Juma O'Brien Zed"),
+        ("?q=zed&gender=MALE", "Juma O'Brien Zed"),
+        ("?q=zed&activity=active", "Juma O'Brien Zed"),
+        ("?q=zed&activity=inactive", "Asha Zed"),
+        ("?q=zed&activity=none", "Neema Wanjik\u{fa} Zed"),
+        ("?q=zed&age_from=50", "Asha Zed"),
+        ("?q=zed&age_from=18&age_to=24", "Neema Wanjik\u{fa} Zed"),
+    ] {
+        let answer = directory(&app, query).await;
+        assert_eq!(names(&answer), [found], "{query}");
+        assert_eq!(answer["totals"]["matching"], 1, "{query}");
+    }
+    // Signs that mean something to a database mean nothing here.
+    for query in ["?q=zed%20nobody", "?q=z_d", "?q=zed%25&gender=OTHER"] {
+        assert!(names(&directory(&app, query).await).is_empty(), "{query}");
+    }
+
+    // The numbers above the list count everybody, whatever is searched for.
+    let now = &zed["totals"];
+    for (number, more) in [("patients", 3), ("active", 1), ("video", 1), ("chat", 2)] {
+        let was = before[number].as_i64().unwrap();
+        assert_eq!(now[number], was + more, "{number}");
+    }
+    assert_eq!(now["matching"], 3);
+
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    for query in ["limit=0", "limit=501", "offset=-1", "activity=ill"] {
+        let page = format!("/api/v1/admin/patient-directory?{query}");
+        let status = get(&app, &page, Some(&admin)).await.status();
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{query}");
+    }
+}
+
+/// Tens of thousands of patients: still one small answer, and nobody is left
+/// out or shown twice from page to page.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_directory_of_many_patients_is_read_page_by_page(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    sqlx::query(
+        "INSERT INTO patient_profiles(id,user_id,guardian_patient_id,full_name,date_of_birth,gender,relationship) \
+         SELECT gen_random_uuid(),NULL,$1,'Many '||(n%7)||CASE WHEN n<=45 THEN ' Few' ELSE '' END,'2000-01-01','OTHER','Child' \
+           FROM generate_series(1,30000) n",
+    )
+    .bind(uid(PATIENT_PROFILE_ID))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO appointments(appointment_number,patient_id,doctor_id,slot_id,modality,status) \
+         SELECT gen_random_uuid()::text,p.id,s.doctor_id,s.id,'CHAT','COMPLETED' FROM patient_profiles p, \
+                (SELECT id,doctor_id FROM doctor_schedule_slots ORDER BY start_time LIMIT 1) s, generate_series(1,2)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("VACUUM ANALYZE appointments, patient_profiles")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let started = std::time::Instant::now();
+    let first = directory(&app, "?q=many").await;
+    let took = started.elapsed();
+    eprintln!("one page of 30,000 patients: {took:?}");
+    assert!(took.as_secs() < 4, "one page took {took:?}");
+    assert_eq!(first["totals"]["matching"], 30_000);
+    assert_eq!(names(&first).len(), 20);
+    assert!(first.to_string().len() < 10_000);
+
+    let mut seen = std::collections::HashSet::new();
+    for (offset, rows) in [(0, 20), (20, 20), (40, 5), (60, 0)] {
+        let page = directory(&app, &format!("?q=few&offset={offset}")).await;
+        assert_eq!(page["totals"]["matching"], 45);
+        let people = page["patients"].as_array().unwrap();
+        assert_eq!(people.len(), rows);
+        assert!(people.iter().all(|p| seen.insert(p["id"].to_string())));
+    }
+
+    let plan: Vec<String> = sqlx::query_scalar(
+        "EXPLAIN SELECT patient_id, COUNT(*) FILTER(WHERE modality='CHAT'), MAX(created_at) \
+           FROM appointments GROUP BY patient_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    eprintln!("{}", plan.join("\n"));
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn a_query_that_takes_too_long_is_ended_and_answered(pool: PgPool) {
     let limits = with_request_limits(pool.connect_options().as_ref().clone());

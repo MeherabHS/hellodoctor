@@ -825,6 +825,7 @@ fn protected_routes() -> Router<AppState> {
             get(admin_handlers::list_admin_slots).post(admin_handlers::create_or_toggle_slot),
         )
         .route("/admin/patients", get(admin_handlers::list_admin_patients))
+        .route("/admin/patient-directory", get(admin_handlers::get_patient_directory))
         .route(
             "/admin/patients/:id/dossier",
             get(admin_handlers::get_patient_dossier),

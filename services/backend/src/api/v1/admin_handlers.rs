@@ -1346,6 +1346,57 @@ pub async fn list_admin_patients(
     }))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PatientDirectoryQuery {
+    #[serde(default)]
+    pub q: String,
+    pub gender: Option<Gender>,
+    pub age_from: Option<i32>,
+    pub age_to: Option<i32>,
+    pub activity: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+/// GET /api/v1/admin/patient-directory
+///
+/// One page of the patient directory: the server searches, filters and sorts,
+/// so the browser never holds the whole list.
+pub async fn get_patient_directory(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Query(q): Query<PatientDirectoryQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::ViewPatientDirectory)?;
+    let (limit, offset) = (q.limit.unwrap_or(20), q.offset.unwrap_or(0));
+    let known = matches!(
+        q.activity.as_deref(),
+        None | Some("active" | "inactive" | "none")
+    );
+    if !known || !(1..=500).contains(&limit) || offset < 0 || q.q.chars().count() > 300 {
+        return Err(AppError::Validation(
+            "This page of the directory does not exist.".into(),
+        ));
+    }
+    let filter = patient_repo::PatientDirectoryFilter {
+        search: q.q,
+        gender: q.gender,
+        age_from: q.age_from,
+        age_to: q.age_to,
+        activity: q.activity,
+    };
+    let mut tx = state.begin_authed(&ctx).await?;
+    let totals = patient_repo::directory_totals(&mut *tx, &filter).await?;
+    let patients = patient_repo::directory_page(&mut *tx, &filter, limit, offset).await?;
+    tx.commit().await?;
+
+    Ok(Json(ApiResponse {
+        success: true,
+        data: serde_json::json!({ "totals": totals, "patients": patients }),
+    }))
+}
+
 /// GET /api/v1/admin/patients/:id/dossier
 pub async fn get_patient_dossier(
     State(state): State<AppState>,
