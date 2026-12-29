@@ -1,5 +1,6 @@
 //! Runtime security acceptance using the parent suite's disposable capability
 //! pools and real Redis. No provider calls or production authentication bypass.
+use super::without_redis::state_without_redis;
 use super::*;
 use axum::http::{HeaderMap, Method, Uri};
 use hellodoctor_backend::crypto;
@@ -522,6 +523,117 @@ async fn device_proof_http_enforces_original_path_replay_and_logout(pool: PgPool
         get(&app, path, Some(&legacy)).await.status(),
         StatusCode::OK
     );
+}
+
+/// While Redis does not answer, a signed-in phone reads, writes and joins its
+/// call; each proof still opens one request, and what needs Redis stays shut.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_signed_phone_goes_on_without_redis_and_each_proof_counts_once(pool: PgPool) {
+    let (_, pool, mut state) = test_app_and_state(pool).await;
+    // As on a server that has been running for a minute.
+    let started = Utc::now().timestamp() - 60;
+    state.used_proofs = Arc::new(device_proof::UsedProofs::since(started));
+    let app = create_router(state.clone());
+    let state = state_without_redis(state);
+    let away = create_router(state.clone());
+
+    let owner = uid(PATIENT_USER_ID);
+    let (appointment, _) = book_and_confirm(&app, &make_token(owner, "PATIENT")).await;
+    let conversation: Uuid =
+        sqlx::query_scalar("SELECT id FROM chat_conversations WHERE appointment_id=$1")
+            .bind(appointment)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let (family, raw) = bound_family(&pool, owner, &thumbprint()).await;
+    let key = &state.config.jwt_ed25519_private_key_b64;
+    let access = crypto::create_access_token(owner, "PATIENT", family, key).unwrap();
+    let token = Some(access.as_str());
+    let sign = |method: &str, path: &str| signed_proof(method, path, &access, Uuid::new_v4());
+
+    // Used just before the outage, and copied.
+    let list = "/api/v1/notifications";
+    let proof = sign("GET", list);
+    let read = send_security_request(&app, "GET", list, token, &proof, "").await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let copied = send_security_request(&away, "GET", list, token, &proof, "").await;
+    assert_eq!(copied.status(), StatusCode::UNAUTHORIZED);
+
+    let messages = format!("/api/v1/chat/{conversation}/messages");
+    let call = format!("/api/v1/consultations/{appointment}/rtc-token");
+    let hello = r#"{"content":"Hello"}"#;
+    for (method, path, body, expected) in [
+        ("GET", "/api/v1/doctors", "", StatusCode::OK),
+        ("POST", messages.as_str(), hello, StatusCode::CREATED),
+        ("GET", messages.as_str(), "", StatusCode::OK),
+        ("POST", call.as_str(), "{}", StatusCode::OK),
+    ] {
+        let proof = sign(method, path);
+        let first = send_security_request(&away, method, path, token, &proof, body).await;
+        assert_eq!(first.status(), expected, "{method} {path}");
+        let copied = send_security_request(&away, method, path, token, &proof, body).await;
+        assert_eq!(copied.status(), StatusCode::UNAUTHORIZED, "{method} {path}");
+    }
+    let written: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM chat_messages WHERE conversation_id=$1")
+            .bind(conversation)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(written, 1);
+
+    // A token without its phone, or with the proof of another token.
+    let other = signed_proof("GET", list, "another-access-token", Uuid::new_v4());
+    for proof in [HeaderMap::new(), other] {
+        let refused = send_security_request(&away, "GET", list, token, &proof, "").await;
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    // Many copies at once.
+    let (method, uri) = (Method::GET, list.parse::<Uri>().unwrap());
+    let (proof, phone) = (sign("GET", list), thumbprint());
+    let copy = || device_proof::verify_access(&state, &proof, &method, &uri, &access, &phone);
+    let results = futures_util::future::join_all((0..16).map(|_| copy())).await;
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+
+    // Used during the outage, and copied when Redis is back.
+    let back = send_security_request(&app, "GET", list, token, &proof, "").await;
+    assert_eq!(back.status(), StatusCode::UNAUTHORIZED);
+
+    // No booking and no new token.
+    let book = "/api/v1/appointments/book";
+    let booking = serde_json::json!({ "doctor_id": DOCTOR1_PROFILE_ID }).to_string();
+    let proof = sign("POST", book);
+    let refused = send_security_request(&away, "POST", book, token, &proof, &booking).await;
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let refresh = "/api/v1/auth/refresh";
+    let renewal = serde_json::json!({ "refresh_token": raw }).to_string();
+    let proof = signed_proof("POST", refresh, &raw, Uuid::new_v4());
+    let refused = send_security_request(&away, "POST", refresh, None, &proof, &renewal).await;
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(family_state(&pool, family).await, (1, 0, 1));
+}
+
+/// A server that has just started cannot know what was used before. It asks
+/// Redis about older proofs and opens nothing while Redis does not answer.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_restarted_server_accepts_an_older_proof_only_with_redis(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let owner = uid(PATIENT_USER_ID);
+    let (family, _) = bound_family(&pool, owner, &thumbprint()).await;
+    let key = &state.config.jwt_ed25519_private_key_b64;
+    let access = crypto::create_access_token(owner, "PATIENT", family, key).unwrap();
+    let away = create_router(state_without_redis(state.clone()));
+    let list = "/api/v1/notifications";
+    let signed_at = Utc::now().timestamp() - 30;
+    for (server, expected) in [
+        (&away, StatusCode::SERVICE_UNAVAILABLE),
+        (&app, StatusCode::OK),
+    ] {
+        let proof = signed_proof_at("GET", list, &access, Uuid::new_v4(), signed_at);
+        let read = send_security_request(server, "GET", list, Some(&access), &proof, "").await;
+        assert_eq!(read.status(), expected);
+    }
 }
 
 #[sqlx::test(migrations = "./migrations")]

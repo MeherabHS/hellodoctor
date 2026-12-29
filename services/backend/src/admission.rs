@@ -206,7 +206,7 @@ impl<'a> WithoutRedis<'a> {
         }
     }
 
-    fn goes_on(&self) -> bool {
+    pub fn goes_on(&self) -> bool {
         match self {
             Self::GoesOn => true,
             Self::Waits => false,
@@ -423,14 +423,24 @@ impl Admission {
             let Err(AppError::RateLimitServiceUnavailable(_)) = &answer else {
                 return answer;
             };
-            self.local.redis_failed();
-            self.report_limiter_outage();
+            self.redis_failed();
             if !without_redis.goes_on() {
                 return answer;
             }
         }
         metrics::counter!("requests_counted_without_redis_total").increment(1);
         self.local.take(key, limit, window_secs)
+    }
+
+    /// Whether a request that can go on without Redis should not wait for it.
+    pub fn redis_rests(&self) -> bool {
+        self.local.redis_rests()
+    }
+
+    /// Redis did not answer: a short rest from it, and one incident per 30 s.
+    pub fn redis_failed(&self) {
+        self.local.redis_failed();
+        self.report_limiter_outage();
     }
 
     pub fn report_limiter_outage(&self) {
