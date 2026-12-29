@@ -351,6 +351,8 @@ impl From<sqlx::Error> for AppError {
     }
 }
 
+const DATABASE_BUSY: &str = "Database operation is temporarily unavailable.";
+
 impl AppError {
     /// Whether the database may have kept the work although this error came
     /// back: the connection broke, so the answer to a COMMIT can be lost
@@ -397,6 +399,18 @@ impl AppError {
     pub fn service_unavailable(msg: String) -> Self {
         record_error_location(Location::caller());
         AppError::ServiceUnavailable(msg)
+    }
+
+    /// No database connection came free within the short limit of
+    /// `AppState::begin_authed_as`.
+    #[track_caller]
+    pub fn database_busy() -> Self {
+        Self::service_unavailable(DATABASE_BUSY.into())
+    }
+
+    /// `true` only for [`AppError::database_busy`].
+    pub fn is_database_busy(&self) -> bool {
+        matches!(self, AppError::ServiceUnavailable(msg) if msg == DATABASE_BUSY)
     }
 
     #[track_caller]

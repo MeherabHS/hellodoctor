@@ -1,5 +1,6 @@
 //! Runtime security acceptance using the parent suite's disposable capability
 //! pools and real Redis. No provider calls or production authentication bypass.
+use super::without_redis::state_without_redis;
 use super::*;
 use axum::http::{HeaderMap, Method, Uri};
 use hellodoctor_backend::crypto;
@@ -396,6 +397,8 @@ async fn bound_refresh_concurrent_valid_proofs_leave_one_live_token(pool: PgPool
     assert_eq!(theft_alerts(&pool).await, 0);
 }
 
+/// A server that has just started and has no Redis cannot know whether a
+/// proof was used before: it renews nothing.
 #[sqlx::test(migrations = "./migrations")]
 async fn device_proof_dependency_loss_denies_before_refresh_mutation(pool: PgPool) {
     use axum::response::IntoResponse;
@@ -411,6 +414,8 @@ async fn device_proof_dependency_loss_denies_before_refresh_mutation(pool: PgPoo
     state.redis = deadpool_redis::Config::from_url(denied_url)
         .create_pool(Some(deadpool_redis::Runtime::Tokio1))
         .unwrap();
+    let started = Utc::now().timestamp();
+    state.used_proofs = Arc::new(device_proof::UsedProofs::since(started));
     let uri: Uri = "/api/v1/auth/refresh".parse().unwrap();
     let proof = signed_proof("POST", uri.path(), &raw, Uuid::new_v4());
     let result = tokio::time::timeout(
@@ -421,7 +426,7 @@ async fn device_proof_dependency_loss_denies_before_refresh_mutation(pool: PgPoo
     .expect("proof store failure must be bounded");
     let error = match result {
         Err(error) => error,
-        Ok(_) => panic!("Redis failure must never establish refresh authority"),
+        Ok(_) => panic!("an unknown proof must never establish refresh authority"),
     };
     assert_eq!(
         error.into_response().status(),
@@ -522,6 +527,179 @@ async fn device_proof_http_enforces_original_path_replay_and_logout(pool: PgPool
         get(&app, path, Some(&legacy)).await.status(),
         StatusCode::OK
     );
+}
+
+/// While Redis does not answer, a signed-in phone reads, writes and joins its
+/// call; each proof still opens one request, and what needs Redis stays shut.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_signed_phone_goes_on_without_redis_and_each_proof_counts_once(pool: PgPool) {
+    let (_, pool, mut state) = test_app_and_state(pool).await;
+    // As on a server that has been running for a minute.
+    let started = Utc::now().timestamp() - 60;
+    state.used_proofs = Arc::new(device_proof::UsedProofs::since(started));
+    let app = create_router(state.clone());
+    let state = state_without_redis(state);
+    let away = create_router(state.clone());
+
+    let owner = uid(PATIENT_USER_ID);
+    let (appointment, _) = book_and_confirm(&app, &make_token(owner, "PATIENT")).await;
+    let conversation: Uuid =
+        sqlx::query_scalar("SELECT id FROM chat_conversations WHERE appointment_id=$1")
+            .bind(appointment)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let (family, raw) = bound_family(&pool, owner, &thumbprint()).await;
+    let key = &state.config.jwt_ed25519_private_key_b64;
+    let access = crypto::create_access_token(owner, "PATIENT", family, key).unwrap();
+    let token = Some(access.as_str());
+    let sign = |method: &str, path: &str| signed_proof(method, path, &access, Uuid::new_v4());
+
+    // Used just before the outage, and copied.
+    let list = "/api/v1/notifications";
+    let proof = sign("GET", list);
+    let read = send_security_request(&app, "GET", list, token, &proof, "").await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let copied = send_security_request(&away, "GET", list, token, &proof, "").await;
+    assert_eq!(copied.status(), StatusCode::UNAUTHORIZED);
+
+    let messages = format!("/api/v1/chat/{conversation}/messages");
+    let call = format!("/api/v1/consultations/{appointment}/rtc-token");
+    let hello = r#"{"content":"Hello"}"#;
+    for (method, path, body, expected) in [
+        ("GET", "/api/v1/doctors", "", StatusCode::OK),
+        ("POST", messages.as_str(), hello, StatusCode::CREATED),
+        ("GET", messages.as_str(), "", StatusCode::OK),
+        ("POST", call.as_str(), "{}", StatusCode::OK),
+    ] {
+        let proof = sign(method, path);
+        let first = send_security_request(&away, method, path, token, &proof, body).await;
+        assert_eq!(first.status(), expected, "{method} {path}");
+        let copied = send_security_request(&away, method, path, token, &proof, body).await;
+        assert_eq!(copied.status(), StatusCode::UNAUTHORIZED, "{method} {path}");
+    }
+    let written: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM chat_messages WHERE conversation_id=$1")
+            .bind(conversation)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(written, 1);
+
+    // A token without its phone, or with the proof of another token.
+    let other = signed_proof("GET", list, "another-access-token", Uuid::new_v4());
+    for proof in [HeaderMap::new(), other] {
+        let refused = send_security_request(&away, "GET", list, token, &proof, "").await;
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    // Many copies at once.
+    let (method, uri) = (Method::GET, list.parse::<Uri>().unwrap());
+    let (proof, phone) = (sign("GET", list), thumbprint());
+    let copy = || device_proof::verify_signed_in(&state, &proof, &method, &uri, &access, &phone);
+    let results = futures_util::future::join_all((0..16).map(|_| copy())).await;
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+
+    // Used during the outage, and copied when Redis is back.
+    let back = send_security_request(&app, "GET", list, token, &proof, "").await;
+    assert_eq!(back.status(), StatusCode::UNAUTHORIZED);
+
+    // No booking.
+    let book = "/api/v1/appointments/book";
+    let booking = serde_json::json!({ "doctor_id": DOCTOR1_PROFILE_ID }).to_string();
+    let proof = sign("POST", book);
+    let refused = send_security_request(&away, "POST", book, token, &proof, &booking).await;
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let refresh = "/api/v1/auth/refresh";
+    let renewal = serde_json::json!({ "refresh_token": raw }).to_string();
+    let proof = signed_proof("POST", refresh, &raw, Uuid::new_v4());
+    let renewed = send_security_request(&away, "POST", refresh, None, &proof, &renewal).await;
+    assert_eq!(renewed.status(), StatusCode::OK);
+    let copied = send_security_request(&away, "POST", refresh, None, &proof, &renewal).await;
+    assert_eq!(copied.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(family_state(&pool, family).await, (2, 0, 1));
+    let fresh = json_body(renewed).await["data"]["access_token"].clone();
+    let fresh = fresh.as_str().unwrap();
+    let proof = signed_proof("GET", list, fresh, Uuid::new_v4());
+    let read = send_security_request(&away, "GET", list, Some(fresh), &proof, "").await;
+    assert_eq!(read.status(), StatusCode::OK);
+}
+
+/// Without Redis a sign-in is renewed, a copied refresh token still ends it
+/// and alerts the Admins, and the limit for one address still counts.
+#[sqlx::test(migrations = "./migrations")]
+async fn renewing_without_redis_keeps_theft_detection_and_limits(pool: PgPool) {
+    let (_, pool, mut state) = test_app_and_state(pool).await;
+    let mut config = (*state.config).clone();
+    config.global_ip_rate_limit_per_min = 5;
+    state.config = Arc::new(config);
+    let away = create_router(state_without_redis(state));
+    // A website's session: no device key, so its token alone is the secret.
+    let (family, raw) = bound_family(&pool, uid(DOCTOR1_USER_ID), &thumbprint()).await;
+    sqlx::query("DELETE FROM auth_session_device_keys WHERE token_family_id=$1")
+        .bind(family)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let from = |peer: ConnectInfo<SocketAddr>, path: &str, token: &str| {
+        let body = serde_json::json!({ "refresh_token": token }).to_string();
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("Content-Type", "application/json")
+            .body(Body::from(body))
+            .unwrap();
+        request.extensions_mut().insert(peer);
+        away.clone().oneshot(request)
+    };
+    let refresh = "/api/v1/auth/refresh";
+    let renewed = from(random_peer(), refresh, &raw).await.unwrap();
+    assert_eq!(renewed.status(), StatusCode::OK);
+    assert_eq!(family_state(&pool, family).await, (2, 0, 1));
+
+    // Signing out and signing in wait for Redis.
+    let next = json_body(renewed).await["data"]["refresh_token"].clone();
+    let next = next.as_str().unwrap();
+    for path in ["/api/v1/auth/logout", "/api/v1/auth/doctor/login"] {
+        let waits = from(random_peer(), path, next).await.unwrap();
+        assert_eq!(waits.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
+    }
+    assert_eq!(family_state(&pool, family).await, (2, 0, 1));
+
+    let copied = from(random_peer(), refresh, &raw).await.unwrap();
+    assert_eq!(copied.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(family_state(&pool, family).await, (2, 2, 0));
+    assert_eq!(theft_alerts(&pool).await, 1);
+
+    let one_address = random_peer();
+    for n in 0..5 {
+        let unknown = from(one_address, refresh, "unknown").await.unwrap();
+        assert_eq!(unknown.status(), StatusCode::UNAUTHORIZED, "try {n}");
+    }
+    let over = from(one_address, refresh, "unknown").await.unwrap();
+    assert_eq!(over.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+/// A server that has just started cannot know what was used before. It asks
+/// Redis about older proofs and opens nothing while Redis does not answer.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_restarted_server_accepts_an_older_proof_only_with_redis(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let owner = uid(PATIENT_USER_ID);
+    let (family, _) = bound_family(&pool, owner, &thumbprint()).await;
+    let key = &state.config.jwt_ed25519_private_key_b64;
+    let access = crypto::create_access_token(owner, "PATIENT", family, key).unwrap();
+    let away = create_router(state_without_redis(state.clone()));
+    let list = "/api/v1/notifications";
+    let signed_at = Utc::now().timestamp() - 30;
+    for (server, expected) in [
+        (&away, StatusCode::SERVICE_UNAVAILABLE),
+        (&app, StatusCode::OK),
+    ] {
+        let proof = signed_proof_at("GET", list, &access, Uuid::new_v4(), signed_at);
+        let read = send_security_request(server, "GET", list, Some(&access), &proof, "").await;
+        assert_eq!(read.status(), expected);
+    }
 }
 
 #[sqlx::test(migrations = "./migrations")]

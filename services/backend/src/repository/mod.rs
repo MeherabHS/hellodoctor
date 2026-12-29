@@ -6,6 +6,7 @@ pub mod article_repo;
 use crate::auth_context::AuthContext;
 use crate::config::{AppConfig, StorageProvider};
 use crate::error::AppError;
+use crate::services::auth_service::device_proof::UsedProofs;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{PgPool, Postgres, Transaction};
 use std::sync::Arc;
@@ -113,6 +114,7 @@ pub struct AppState {
     /// private container so article media can never address clinical blobs.
     pub article_media_storage: Option<Arc<dyn object_store::ObjectStore>>,
     pub admission: Arc<crate::admission::Admission>,
+    pub used_proofs: Arc<UsedProofs>,
     pub web_auth: Arc<crate::api::middleware::web_auth::WebAuthGate>,
     /// Soft cache for published, non-personal content (`content_cache.rs`).
     pub content_cache: Arc<crate::content_cache::ContentCache>,
@@ -370,6 +372,7 @@ impl AppState {
             object_storage,
             article_media_storage,
             admission,
+            used_proofs: Arc::new(UsedProofs::since(chrono::Utc::now().timestamp())),
             web_auth,
             content_cache: Arc::new(crate::content_cache::ContentCache::default()),
             notification_transport,
@@ -416,7 +419,7 @@ impl AppState {
         .await
         .map_err(|_| {
             metrics::counter!("db_acquire_deadline_total").increment(1);
-            AppError::service_unavailable("Database operation is temporarily unavailable.".into())
+            AppError::database_busy()
         })??;
         metrics::histogram!("db_acquire_seconds").record(started.elapsed().as_secs_f64());
         sqlx::query("SELECT set_config('app.current_user_id', $1, true), set_config('app.current_role', $2, true)")

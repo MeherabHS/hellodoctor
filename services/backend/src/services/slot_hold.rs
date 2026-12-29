@@ -6,8 +6,9 @@
 //!
 //! A hold is a courtesy, not the booking guarantee: only the row lock and the
 //! constraints in PostgreSQL decide who gets a time. It lives in Redis with
-//! an expiry, so nothing can stay held after a crash. When Redis is
-//! unavailable or restarted nothing is held, and booking works as before.
+//! an expiry, so nothing can stay held after a crash. After a restart of
+//! Redis nothing is held. While Redis is away booking waits as well, because
+//! its limit is counted there.
 //!
 //! A patient holds one time at most. Tapping the held time again does not
 //! make the two minutes longer.

@@ -3,6 +3,9 @@
 //! alert; counts agree across statuses. Disposable test databases and
 //! synthetic accounts only.
 use super::*;
+use hellodoctor_backend::error::AppError;
+use hellodoctor_backend::services::background::{Jobs, JOB_LIMIT};
+use hellodoctor_backend::services::consultation_trace;
 use hellodoctor_backend::system_error::{log_class, report_sync, ErrorEvent};
 
 /// Lets the background incident writer drain.
@@ -754,6 +757,85 @@ async fn client_reports_alert_only_without_a_backend_record(pool: PgPool) {
     assert!(said.contains("Screen: Notifications, action: push_init."));
 }
 
+/// Reports that Google refused the app on this account's phone; returns the
+/// incident's id, severity and text.
+async fn push_refused(
+    app: &axum::Router,
+    pool: &PgPool,
+    client: &str,
+    token: &str,
+) -> (Uuid, String, String) {
+    let mut report = client_incident_fixture(client);
+    report["error_type"] = serde_json::json!("PUSH_REFUSED");
+    report["screen"] = serde_json::json!("Notifications");
+    report["operation"] = serde_json::json!("push_init");
+    let res = post(app, "/api/v1/client-errors", Some(token), &report).await;
+    assert_eq!(res.status(), StatusCode::ACCEPTED);
+    let body = json_body(res).await;
+    let id = uid(body["data"]["incident_id"].as_str().unwrap());
+    let (severity, said): (String, String) =
+        sqlx::query_as("SELECT severity, error_message FROM system_error_logs WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    (id, severity, said)
+}
+
+/// Google refusing the app on one phone is that phone's fault as a rule: a
+/// warning. Refused on a second account's phone within a day, the app's key
+/// may be wrong: that alerts.
+#[sqlx::test(migrations = "./migrations")]
+async fn google_refusing_a_second_phone_alerts(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let first = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let second = make_token(uid(DOCTOR2_USER_ID), "DOCTOR");
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let care = "DOCTOR_FLUTTER";
+
+    let (alone, severity, said) = push_refused(&app, &pool, care, &first).await;
+    assert_eq!(severity, "WARNING");
+    assert!(said.contains("on this phone"), "{said}");
+    let again = push_refused(&app, &pool, care, &first).await;
+    assert_eq!((again.0, again.1.as_str()), (alone, "WARNING"));
+    let other_app = push_refused(&app, &pool, "PATIENT_FLUTTER", &patient).await;
+    assert_eq!(other_app.1, "WARNING", "another app has another key");
+
+    // The first phone's report is more than a day old.
+    sqlx::query(
+        "UPDATE system_error_logs SET last_seen_at = now() - interval '25 hours' WHERE id = $1",
+    )
+    .bind(alone)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let later = push_refused(&app, &pool, care, &second).await;
+    assert_eq!(later.1, "WARNING");
+
+    // Both within a day: an incident of its own, and the Admin is alerted.
+    let (both, severity, said) = push_refused(&app, &pool, care, &first).await;
+    assert_eq!(severity, "ERROR");
+    assert!(said.contains("more than one phone"), "{said}");
+    assert!(said.ends_with("action: push_init."), "{said}");
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let feed = json_body(get(&app, "/api/v1/admin/notifications", Some(&admin)).await).await;
+    let alerted = |id: Uuid| {
+        let (items, id) = (feed["data"]["items"].as_array().unwrap(), id.to_string());
+        items.iter().any(|item| item["id"] == id)
+    };
+    assert!(alerted(both), "{feed}");
+    assert!(!alerted(later.0) && !alerted(other_app.0), "{feed}");
+
+    // Set aside by an Admin, earlier refusals no longer count.
+    sqlx::query("UPDATE system_error_logs SET status = 'IGNORED' WHERE subsystem = $1")
+        .bind(care)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let after = push_refused(&app, &pool, care, &second).await;
+    assert_eq!(after.1, "WARNING");
+}
+
 /// A missing profile picture is an ordinary answer (the apps fall back to
 /// initials): still 404 RESOURCE_NOT_FOUND with the same message, but no
 /// incident (production showed it in the Admin incident list, 2026-12-15).
@@ -805,4 +887,57 @@ async fn a_reused_request_id_does_not_hide_later_incidents(pool: PgPool) {
             .unwrap();
     assert_eq!(traces.len(), 2);
     assert!(traces.iter().all(|t| t.starts_with(&reused)), "{traces:?}");
+}
+
+/// Runs the clean-up of old chats once while every connection of the
+/// background jobs is taken, and returns whether it finished.
+async fn run_while_busy(jobs: &Jobs, state: &AppState) -> bool {
+    let mut taken = Vec::new();
+    for _ in 0..state.system_db.options().get_max_connections() {
+        taken.push(state.system_db.acquire().await.unwrap());
+    }
+    run_clean_up(jobs, state).await
+}
+
+async fn run_clean_up(jobs: &Jobs, state: &AppState) -> bool {
+    let work = consultation_trace::maintenance(state);
+    jobs.run("consultation_trace", JOB_LIMIT, work).await
+}
+
+async fn job_incidents(pool: &PgPool) -> Vec<(String, String, i32)> {
+    settle().await;
+    sqlx::query_as(
+        "SELECT severity, error_message, occurrence_count FROM system_error_logs \
+         WHERE component = 'hellodoctor_backend::services::background' ORDER BY logged_at",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// A background job that finds no free database connection runs again a minute
+/// later: one missed round is no incident, a second one in a row is. Every
+/// other failure is recorded the first time.
+#[sqlx::test(migrations = "./migrations")]
+async fn one_round_without_a_connection_is_not_an_incident(pool: PgPool) {
+    let (_app, pool, state) = test_app_and_state(pool).await;
+    let jobs = Jobs::new();
+
+    assert!(!run_while_busy(&jobs, &state).await);
+    assert!(job_incidents(&pool).await.is_empty());
+    assert!(run_clean_up(&jobs, &state).await, "the next round works");
+    assert!(!run_while_busy(&jobs, &state).await);
+    assert!(job_incidents(&pool).await.is_empty(), "again a single one");
+
+    assert!(!run_while_busy(&jobs, &state).await);
+    let rows = job_incidents(&pool).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!((rows[0].0.as_str(), rows[0].2), ("ERROR", 1));
+    assert!(rows[0].1.contains("consultation_trace"), "{rows:?}");
+
+    let broken = async { Err::<(), _>(AppError::internal("synthetic".into())) };
+    assert!(!jobs.run("another_job", JOB_LIMIT, broken).await);
+    let rows = job_incidents(&pool).await;
+    let recorded: i32 = rows.iter().map(|r| r.2).sum();
+    assert_eq!(recorded, 2, "{rows:?}");
 }

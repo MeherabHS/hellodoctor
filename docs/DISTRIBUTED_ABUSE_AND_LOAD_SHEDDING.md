@@ -34,7 +34,9 @@ remain necessary. No identity headers supplied by test clients are trusted.
 
 Service-wide Redis budgets supplement the local ceiling across replicas.
 Each replica retains its own fail-fast concurrency ceiling during a Redis
-outage. Redis failure closes ordinary request admission. Readiness is allowed
+outage. Redis failure closes request admission, except for signed-in people who
+read or are in a consultation (`admission::WithoutRedis`), within the same
+limits counted in the process. Readiness is allowed
 to report dependency trouble without first requiring Redis.
 
 Pool size/idle availability is an early pressure signal, not a reservation or

@@ -6,8 +6,10 @@ use crate::{error::AppError, repository::AppState};
 use axum::http::{HeaderMap, Method, Uri};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
+use parking_lot::Mutex;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -30,6 +32,70 @@ struct Proof {
 /// 75 s an upload may take to arrive.
 const REPLAY_KEPT_SECS: i64 = 180;
 
+/// How far a phone may sign ahead of the server's clock.
+const CLOCK_AHEAD_SECS: i64 = 5;
+
+/// Proofs kept in one of the two sets of [`UsedProofs`]: far more than one
+/// server answers in three minutes, in about 10 MB for both.
+const USED_PROOFS: usize = 100_000;
+
+/// The proofs used in the last minutes, also kept in this process: with them
+/// a signed-in phone goes on while Redis does not answer, and a copied proof
+/// still opens nothing. Written all the time, so that a proof used just
+/// before an outage is known during it. One backend process serves everyone;
+/// with more of them each would know only its own.
+pub struct UsedProofs(Mutex<Kept>);
+
+struct Kept {
+    /// Every proof signed after this moment is here once it was used.
+    complete_since: i64,
+    /// When `newer` was begun. After `REPLAY_KEPT_SECS` it becomes `older`.
+    turned_at: i64,
+    newer: HashSet<[u8; 32]>,
+    older: HashSet<[u8; 32]>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Use {
+    First,
+    Again,
+    /// Signed before this process began to remember, or no room for it.
+    CannotTell,
+}
+
+impl UsedProofs {
+    /// Remembers from `started` (Unix seconds) on.
+    pub fn since(started: i64) -> Self {
+        Self(Mutex::new(Kept {
+            complete_since: started,
+            turned_at: started,
+            newer: HashSet::new(),
+            older: HashSet::new(),
+        }))
+    }
+
+    fn take(&self, thumbprint: &str, proof: &Proof, now: i64) -> Use {
+        let id: [u8; 32] = Sha256::digest(format!("{thumbprint}:{}", proof.jti)).into();
+        let mut kept = self.0.lock();
+        if now - kept.turned_at >= REPLAY_KEPT_SECS {
+            kept.older = std::mem::take(&mut kept.newer);
+            kept.turned_at = now;
+        }
+        if kept.newer.contains(&id) || kept.older.contains(&id) {
+            return Use::Again;
+        }
+        if kept.newer.len() >= USED_PROOFS {
+            kept.complete_since = now;
+            return Use::CannotTell;
+        }
+        kept.newer.insert(id);
+        if proof.iat <= kept.complete_since + CLOCK_AHEAD_SECS {
+            return Use::CannotTell;
+        }
+        Use::First
+    }
+}
+
 /// The apps recognise this wording: they correct their time from the `Date`
 /// of this answer, sign again and send the request once more.
 fn denied() -> AppError {
@@ -39,6 +105,59 @@ fn denied() -> AppError {
 
 pub fn token_binding(token: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
+}
+
+fn replayed() -> AppError {
+    tracing::warn!(
+        incident = crate::system_error::log_class::SECURITY,
+        event = "DEVICE_PROOF_REPLAY",
+        "Session proof denied"
+    );
+    denied()
+}
+
+/// The proof of a phone that is signed in, for its access token or, to renew
+/// that, its refresh token. As [`verify`], but a request that goes on without
+/// Redis (`admission::WithoutRedis`) does so here too, with the proofs this
+/// process remembers.
+pub async fn verify_signed_in(
+    state: &AppState,
+    headers: &HeaderMap,
+    method: &Method,
+    uri: &Uri,
+    token: &str,
+    expected_thumbprint: &str,
+) -> Result<(), AppError> {
+    let (thumbprint, proof) = validate(
+        headers,
+        method,
+        uri,
+        token,
+        Some(expected_thumbprint),
+        crate::admission::head_arrived(),
+    )?;
+    // A proof counts for one method and path only, so the proofs of all other
+    // requests need no place here.
+    let goes_on = crate::admission::WithoutRedis::signed_in(method, uri.path()).goes_on();
+    let here = if goes_on {
+        let now = chrono::Utc::now().timestamp();
+        state.used_proofs.take(&thumbprint, &proof, now)
+    } else {
+        Use::CannotTell
+    };
+    if here == Use::Again {
+        return Err(replayed());
+    }
+    if here != Use::First || !state.admission.redis_rests() {
+        match first_use_in_redis(state, &thumbprint, &proof.jti).await {
+            Ok(true) => return Ok(()),
+            Ok(false) => return Err(replayed()),
+            Err(error) if here != Use::First => return Err(error),
+            Err(_) => state.admission.redis_failed(),
+        }
+    }
+    metrics::counter!("device_proofs_checked_without_redis_total").increment(1);
+    Ok(())
 }
 
 /// Verify all cryptographic/request claims before reserving a bounded replay key.
@@ -54,7 +173,7 @@ pub async fn verify(
     binding: &str,
     expected_thumbprint: Option<&str>,
 ) -> Result<String, AppError> {
-    let (thumbprint, jti) = validate(
+    let (thumbprint, proof) = validate(
         headers,
         method,
         uri,
@@ -62,6 +181,17 @@ pub async fn verify(
         expected_thumbprint,
         crate::admission::head_arrived(),
     )?;
+    if !first_use_in_redis(state, &thumbprint, &proof.jti).await? {
+        return Err(replayed());
+    }
+    Ok(thumbprint)
+}
+
+async fn first_use_in_redis(
+    state: &AppState,
+    thumbprint: &str,
+    jti: &str,
+) -> Result<bool, AppError> {
     let replay_claim = async {
         let mut conn = state.redis.get().await.map_err(|_| {
             AppError::service_unavailable("Session proof store unavailable.".into())
@@ -82,15 +212,7 @@ pub async fn verify(
     let accepted = tokio::time::timeout(std::time::Duration::from_millis(250), replay_claim)
         .await
         .map_err(|_| AppError::service_unavailable("Session proof store unavailable.".into()))??;
-    if accepted.is_none() {
-        tracing::warn!(
-            incident = crate::system_error::log_class::SECURITY,
-            event = "DEVICE_PROOF_REPLAY",
-            "Session proof denied"
-        );
-        return Err(denied());
-    }
-    Ok(thumbprint)
+    Ok(accepted.is_some())
 }
 
 fn validate(
@@ -100,7 +222,7 @@ fn validate(
     binding: &str,
     expected_thumbprint: Option<&str>,
     now: i64,
-) -> Result<(String, String), AppError> {
+) -> Result<(String, Proof), AppError> {
     let raw = headers
         .get("x-device-proof")
         .and_then(|v| v.to_str().ok())
@@ -137,13 +259,13 @@ fn validate(
     if proof.htm != method.as_str()
         || proof.htu != uri.path()
         || proof.iat < now - 60
-        || proof.iat > now + 5
+        || proof.iat > now + CLOCK_AHEAD_SECS
         || proof.binding != token_binding(binding)
         || Uuid::parse_str(&proof.jti).is_err()
     {
         return Err(denied());
     }
-    Ok((thumbprint, proof.jti))
+    Ok((thumbprint, proof))
 }
 
 pub async fn family_thumbprint(state: &AppState, family: Uuid) -> Result<Option<String>, AppError> {
@@ -208,6 +330,63 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("x-device-proof", token.parse().unwrap());
         headers
+    }
+
+    fn used(iat: i64, jti: impl ToString) -> Proof {
+        Proof {
+            htm: "GET".into(),
+            htu: "/api/v1/patient/me".into(),
+            iat,
+            jti: jti.to_string(),
+            binding: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_used_proof_is_known_here_for_as_long_as_it_could_be_accepted() {
+        let start = 1_800_000_000;
+        let proofs = UsedProofs::since(start - 60);
+        let take = |phone, after| proofs.take(phone, &used(start, "one"), start + after);
+        assert_eq!(take("phone", 0), Use::First);
+        assert_eq!(take("another phone", 0), Use::First);
+        for after in [0, 1, 60, 140, REPLAY_KEPT_SECS] {
+            assert_eq!(take("phone", after), Use::Again, "after {after} s");
+        }
+        // Forgotten once nobody could use it any more.
+        let end = start + 2 * REPLAY_KEPT_SECS;
+        proofs.take("phone", &used(end, "two"), end);
+        let kept = proofs.0.lock();
+        assert_eq!((kept.newer.len(), kept.older.len()), (1, 0));
+    }
+
+    #[test]
+    fn a_restarted_server_does_not_vouch_for_what_was_signed_before() {
+        let start = 1_800_000_000;
+        let proofs = UsedProofs::since(start);
+        for signed in [start - 30, start, start + CLOCK_AHEAD_SECS] {
+            let proof = used(signed, signed);
+            assert_eq!(proofs.take("phone", &proof, start), Use::CannotTell);
+            assert_eq!(proofs.take("phone", &proof, start), Use::Again);
+        }
+        let later = used(start + 6, "later");
+        assert_eq!(proofs.take("phone", &later, start + 6), Use::First);
+    }
+
+    #[test]
+    fn remembering_proofs_needs_a_fixed_amount_of_memory() {
+        let start = 1_800_000_000;
+        let proofs = UsedProofs::since(start - 60);
+        for n in 0..USED_PROOFS {
+            assert_eq!(proofs.take("phone", &used(start, n), start), Use::First);
+        }
+        let lost = used(start, "no room");
+        assert_eq!(proofs.take("phone", &lost, start), Use::CannotTell);
+        assert_eq!(proofs.0.lock().newer.len(), USED_PROOFS);
+        // There is room again, but this one may have been used meanwhile.
+        let later = start + REPLAY_KEPT_SECS;
+        assert_eq!(proofs.take("phone", &lost, later), Use::CannotTell);
+        let new = used(later, "new");
+        assert_eq!(proofs.take("phone", &new, later), Use::First);
     }
 
     #[test]

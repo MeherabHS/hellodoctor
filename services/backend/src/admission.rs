@@ -90,6 +90,9 @@ impl Cost {
     }
 }
 
+/// Where an app or website renews its sign-in.
+const REFRESH_PATH: &str = "/api/v1/auth/refresh";
+
 /// Classify from the method/path, never User-Agent, caller role, or IP.
 pub fn classify(method: &Method, path: &str) -> Cost {
     if matches!(path, "/healthz" | "/metrics" | "/api/v1/health/background") {
@@ -101,7 +104,7 @@ pub fn classify(method: &Method, path: &str) -> Cost {
     if *method == Method::POST && path.starts_with("/api/v1/webhooks/") {
         return Cost::Webhook;
     }
-    if matches!(path, "/api/v1/auth/refresh" | "/api/v1/auth/logout") {
+    if matches!(path, REFRESH_PATH | "/api/v1/auth/logout") {
         return Cost::Session;
     }
     if path.starts_with("/api/v1/auth/") {
@@ -177,8 +180,8 @@ pub struct Admission {
 pub enum WithoutRedis<'a> {
     GoesOn,
     Waits,
-    /// Goes on when it is on the short list and carries a valid access token.
-    /// Checked only when Redis fails.
+    /// Goes on when it is on the short list and carries a valid access token,
+    /// or renews one that has ended. Checked only when Redis fails.
     Ask {
         state: &'a AppState,
         method: &'a Method,
@@ -206,7 +209,7 @@ impl<'a> WithoutRedis<'a> {
         }
     }
 
-    fn goes_on(&self) -> bool {
+    pub fn goes_on(&self) -> bool {
         match self {
             Self::GoesOn => true,
             Self::Waits => false,
@@ -215,16 +218,23 @@ impl<'a> WithoutRedis<'a> {
                 method,
                 path,
                 headers,
-            } => goes_on_without_redis(method, path) && account(state, headers).is_some(),
+            } => {
+                goes_on_without_redis(method, path)
+                    && (*path == REFRESH_PATH || account(state, headers).is_some())
+            }
         }
     }
 }
 
 /// Reading, and everything a consultation or support session in progress
-/// needs: joining the call, writing messages, finishing.
+/// needs: joining the call, writing messages, finishing. Renewing a sign-in
+/// as well (product owner, 2026-12-29): an access token ends after 15 minutes,
+/// and everything else here with it. PostgreSQL alone decides whether a
+/// refresh token is good, used or copied; Redis only counts the requests.
 fn goes_on_without_redis(method: &Method, path: &str) -> bool {
     match classify(method, path) {
         Cost::Consultation => true,
+        Cost::Session => path == REFRESH_PATH,
         Cost::Normal | Cost::Expensive => {
             *method == Method::GET
                 || path.ends_with("/rtc-token")
@@ -423,14 +433,24 @@ impl Admission {
             let Err(AppError::RateLimitServiceUnavailable(_)) = &answer else {
                 return answer;
             };
-            self.local.redis_failed();
-            self.report_limiter_outage();
+            self.redis_failed();
             if !without_redis.goes_on() {
                 return answer;
             }
         }
         metrics::counter!("requests_counted_without_redis_total").increment(1);
         self.local.take(key, limit, window_secs)
+    }
+
+    /// Whether a request that can go on without Redis should not wait for it.
+    pub fn redis_rests(&self) -> bool {
+        self.local.redis_rests()
+    }
+
+    /// Redis did not answer: a short rest from it, and one incident per 30 s.
+    pub fn redis_failed(&self) {
+        self.local.redis_failed();
+        self.report_limiter_outage();
     }
 
     pub fn report_limiter_outage(&self) {
@@ -1274,7 +1294,7 @@ mod tests {
     }
     #[test]
     fn refresh_and_logout_do_not_spend_the_sign_in_budget() {
-        for path in ["/api/v1/auth/refresh", "/api/v1/auth/logout"] {
+        for path in [REFRESH_PATH, "/api/v1/auth/logout"] {
             assert_eq!(classify(&Method::POST, path), Cost::Session, "{path}");
         }
         for path in [

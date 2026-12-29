@@ -3,12 +3,16 @@
 //! limits protect from attack or double use stays closed.
 use super::*;
 
+fn redis_away(state: AppState) -> axum::Router {
+    create_router(state_without_redis(state))
+}
+
 /// The same server with a Redis that nobody can reach.
-fn redis_away(mut state: AppState) -> axum::Router {
+pub(crate) fn state_without_redis(mut state: AppState) -> AppState {
     state.redis = deadpool_redis::Config::from_url("redis://127.0.0.1:1/15")
         .create_pool(Some(deadpool_redis::Runtime::Tokio1))
         .unwrap();
-    create_router(state)
+    state
 }
 
 #[sqlx::test(migrations = "./migrations")]
