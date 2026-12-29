@@ -44,7 +44,7 @@ Both `/admin/logs/simulate` and `/admin/system-errors/simulate` retain SecurityA
 
 ## Abuse boundaries and remaining step-up work
 
-Redis-backed counters increment and set expiry atomically. Redis failure returns `503 RATE_LIMIT_SERVICE_UNAVAILABLE` and records a System Error, while real exhaustion remains `429 RATE_LIMIT_EXCEEDED`. There is no unlimited-traffic fallback. Revocation checks also fail closed on their authoritative DB dependency.
+Redis-backed counters increment and set expiry atomically. The process counts the same at the same time (`short_memory`) and goes on alone while Redis does not answer, which records a System Error. What it cannot count, such as sign-ins after a restart during the outage, gets `503 RATE_LIMIT_SERVICE_UNAVAILABLE`; real exhaustion remains `429 RATE_LIMIT_EXCEEDED`. There is no unlimited-traffic fallback. Revocation checks also fail closed on their authoritative DB dependency.
 
 Existing controls remain: global per-IP budget; OTP resend budget of 3 per phone/10 minutes; patient OTP single-use row locking and 3 attempts; Doctor/Admin login ceiling of 5/IP/15 minutes; account jail after 5 failures/15 minutes; distinct-account IP breadth jail after 20 accounts/15 minutes; atomic Doctor MFA challenge attempts and account jail; Doctor registration ceiling of 5/IP/15 minutes. Refresh/logout inherit the global limiter. No password-reset/MFA-reset public routes exist in the current router. Production SMS delivery is still an external dependency, so the API refuses to generate a development challenge there.
 

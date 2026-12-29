@@ -102,32 +102,19 @@ pub async fn middleware(
     else {
         return admission::reject(StatusCode::FORBIDDEN, Cost::Auth, "web_challenge");
     };
-    let claim = async {
-        let mut conn = state.redis.get().await.map_err(|_| ())?;
-        deadpool_redis::redis::cmd("SET")
-            .arg(format!("auth:web-proof:{nonce}"))
-            .arg("1")
-            .arg("NX")
-            .arg("EX")
-            .arg(90)
-            .query_async::<Option<String>>(&mut conn)
-            .await
-            .map_err(|_| ())
-    };
-    match tokio::time::timeout(Duration::from_millis(250), claim).await {
-        Ok(Ok(Some(_))) => {}
-        Ok(Ok(None)) => {
+    // Kept for longer than an assertion can count.
+    let key = format!("auth:web-proof:{nonce}");
+    match state.redis.first(&key, 90, Duration::from_secs(90)).await {
+        Ok(true) => {}
+        Ok(false) => {
             return admission::reject(StatusCode::FORBIDDEN, Cost::Auth, "web_challenge_replay")
         }
-        _ => {
-            // `reject` marks a limiter outage as already reported; this is
-            // the report (one incident per 30 s).
-            state.admission.report_limiter_outage();
+        Err(_) => {
             return admission::reject(
                 StatusCode::SERVICE_UNAVAILABLE,
                 Cost::Auth,
                 "limiter_unavailable",
-            );
+            )
         }
     }
     *request.body_mut() = Body::from(bytes);

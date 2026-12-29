@@ -40,8 +40,8 @@ const CLOCK_AHEAD_SECS: i64 = 5;
 const USED_PROOFS: usize = 100_000;
 
 /// The proofs used in the last minutes, also kept in this process: with them
-/// a signed-in phone goes on while Redis does not answer, and a copied proof
-/// still opens nothing. Written all the time, so that a proof used just
+/// a phone goes on while Redis does not answer, and a copied proof still
+/// opens nothing. Written all the time, so that a proof used just
 /// before an outage is known during it. One backend process serves everyone;
 /// with more of them each would know only its own.
 pub struct UsedProofs(Mutex<Kept>);
@@ -116,50 +116,6 @@ fn replayed() -> AppError {
     denied()
 }
 
-/// The proof of a phone that is signed in, for its access token or, to renew
-/// that, its refresh token. As [`verify`], but a request that goes on without
-/// Redis (`admission::WithoutRedis`) does so here too, with the proofs this
-/// process remembers.
-pub async fn verify_signed_in(
-    state: &AppState,
-    headers: &HeaderMap,
-    method: &Method,
-    uri: &Uri,
-    token: &str,
-    expected_thumbprint: &str,
-) -> Result<(), AppError> {
-    let (thumbprint, proof) = validate(
-        headers,
-        method,
-        uri,
-        token,
-        Some(expected_thumbprint),
-        crate::admission::head_arrived(),
-    )?;
-    // A proof counts for one method and path only, so the proofs of all other
-    // requests need no place here.
-    let goes_on = crate::admission::WithoutRedis::signed_in(method, uri.path()).goes_on();
-    let here = if goes_on {
-        let now = chrono::Utc::now().timestamp();
-        state.used_proofs.take(&thumbprint, &proof, now)
-    } else {
-        Use::CannotTell
-    };
-    if here == Use::Again {
-        return Err(replayed());
-    }
-    if here != Use::First || !state.admission.redis_rests() {
-        match first_use_in_redis(state, &thumbprint, &proof.jti).await {
-            Ok(true) => return Ok(()),
-            Ok(false) => return Err(replayed()),
-            Err(error) if here != Use::First => return Err(error),
-            Err(_) => state.admission.redis_failed(),
-        }
-    }
-    metrics::counter!("device_proofs_checked_without_redis_total").increment(1);
-    Ok(())
-}
-
 /// Verify all cryptographic/request claims before reserving a bounded replay key.
 /// `binding` is SHA-256 of access token, refresh token or OTP challenge, encoded
 /// base64url. The JWK thumbprint uses RFC 7638 canonical member ordering.
@@ -181,8 +137,19 @@ pub async fn verify(
         expected_thumbprint,
         crate::admission::head_arrived(),
     )?;
-    if !first_use_in_redis(state, &thumbprint, &proof.jti).await? {
+    let now = chrono::Utc::now().timestamp();
+    let here = state.used_proofs.take(&thumbprint, &proof, now);
+    if here == Use::Again {
         return Err(replayed());
+    }
+    if here != Use::First || !state.redis.redis_rests() {
+        match first_use_in_redis(state, &thumbprint, &proof.jti).await {
+            Ok(true) => {}
+            Ok(false) => return Err(replayed()),
+            Err(error) if here != Use::First => return Err(error),
+            // Known here to be new.
+            Err(_) => {}
+        }
     }
     Ok(thumbprint)
 }
@@ -192,26 +159,14 @@ async fn first_use_in_redis(
     thumbprint: &str,
     jti: &str,
 ) -> Result<bool, AppError> {
-    let replay_claim = async {
-        let mut conn = state.redis.get().await.map_err(|_| {
-            AppError::service_unavailable("Session proof store unavailable.".into())
-        })?;
-        let accepted: Option<String> = deadpool_redis::redis::cmd("SET")
-            .arg(format!("device-proof:{thumbprint}:{jti}"))
-            .arg("1")
-            .arg("NX")
-            .arg("EX")
-            .arg(REPLAY_KEPT_SECS)
-            .query_async(&mut conn)
-            .await
-            .map_err(|_| {
-                AppError::service_unavailable("Session proof store unavailable.".into())
-            })?;
-        Ok::<_, AppError>(accepted)
-    };
-    let accepted = tokio::time::timeout(std::time::Duration::from_millis(250), replay_claim)
-        .await
-        .map_err(|_| AppError::service_unavailable("Session proof store unavailable.".into()))??;
+    let mut command = deadpool_redis::redis::cmd("SET");
+    command
+        .arg(format!("device-proof:{thumbprint}:{jti}"))
+        .arg("1")
+        .arg("NX")
+        .arg("EX")
+        .arg(REPLAY_KEPT_SECS);
+    let accepted: Option<String> = state.redis.ask(&command).await?;
     Ok(accepted.is_some())
 }
 

@@ -142,7 +142,7 @@ sicken() {
 watch() { COMPOSE_PROJECT=watched WATCHDOG_STATE_DIR="$W/watchdog" bash ../watchdog/hellodoctor-watchdog.sh; }
 try_watchdog() {
   local web api
-  part backend; part doctor-web; part redis
+  part backend; part doctor-web; part postgres; part redis
   [ -z "$(watch)" ] || die "the watchdog acted on healthy parts"
   web="$(starts doctor-web)" api="$(starts backend)"
   sicken backend
@@ -155,7 +155,10 @@ try_watchdog() {
   rm -rf "$W/watchdog"; sicken redis
   watch | grep -q 'redis .* Nothing was restarted' || die "a sick store was not reported"
   [ "$(starts backend)" = "$api" ] || die "something was restarted although Redis was sick"
-  docker rm -f -v watched-backend watched-doctor-web watched-redis > /dev/null
+  rm -rf "$W/watchdog"; docker stop watched-redis > /dev/null
+  watch | grep -q 'redis .* Nothing was restarted' || die "a stopped store was not reported"
+  [ "$(starts backend)" = "$api" ] || die "something was restarted although Redis was stopped"
+  docker rm -f -v watched-backend watched-doctor-web watched-postgres watched-redis > /dev/null
 }
 
 say "A part that no longer answers"

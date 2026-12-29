@@ -498,9 +498,7 @@ pub async fn submit_client_error(
             )
         }
         Err(_) => {
-            // The rate-limit store is down: reported once per 30 s through
-            // the shared limiter-outage path, not once per refused report.
-            state.admission.report_limiter_outage();
+            // The check itself reports an outage, once per 30 s.
             return rejected(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Incident reporting unavailable.",

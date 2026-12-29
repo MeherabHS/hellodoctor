@@ -105,7 +105,7 @@ flowchart LR
 |---|---|---|
 | API | Rust 2021, Axum 0.7, Tokio, Tower | Admission control per traffic class, structured errors, Prometheus metrics |
 | Data | PostgreSQL 16 via SQLx | 130+ reversible migrations; RLS enabled **and forced**; separate API, auth, booking (`payment_worker`), system and finance roles |
-| Cache and limits | Redis 7 | Rate limits, abuse jails, OTP and session state; fails closed |
+| Cache and limits | Redis 7 | Rate limits, abuse jails, one-time tickets; the server goes on from its own memory while Redis is away |
 | Real-time | Agora RTC (video/audio), HTTP polling (chat) | No custom WebRTC signalling; Agora App Certificate stays on the server |
 | Mobile | Flutter 3.47, flutter_bloc | Feature-first modules; secure storage per purpose; offline-aware screens |
 | Web | Next.js, TypeScript | Backend-for-frontend proxies with route allow-lists |
@@ -241,7 +241,7 @@ Step-by-step procedures: [DigitalOcean droplet runbook](docs/deployment/DIGITALO
 |---|---|---|
 | 500 on a feature right after pulling new code | A new migration exists but the running backend started before it | Restart the backend; migrations apply only at start-up. Then run `verify_backend_schema.ps1` |
 | `429` with `Retry-After` | Rate limit or admission budget (by design) | Clients retry after the given seconds; see `src/admission.rs` and `src/rate_limit.rs` for the limits |
-| `503` with `Retry-After` | Load shedding: lane concurrency, database pool pressure or the limiter is unavailable | Check `admission_rejected_total` by `reason`; `limiter_unavailable` means Redis is down (limits fail closed) |
+| `503` with `Retry-After` | Load shedding: lane concurrency, database pool pressure or the limiter is unavailable | Check `admission_rejected_total` by `reason`; `limiter_unavailable` means Redis is down and the server restarted meanwhile: nobody signs in for 30 minutes |
 | `403` "Too many failed login attempts" | Account (5 failures / 15 min) or IP-breadth jail | Wait out the cool-down; see `src/ip_jail.rs` |
 | Video join refused | Outside the consultation's join window | Joining opens shortly before the start time; check server time, not device time |
 | No push notification | FCM not configured, permission denied, battery optimisation or app force-stopped | [FCM setup](docs/FCM_SETUP.md), "Delivery reliability"; the in-app inbox still has every notification |

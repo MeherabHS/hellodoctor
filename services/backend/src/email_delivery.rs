@@ -417,12 +417,10 @@ const TRANSACTIONAL_EMAIL_RECIPIENT_WINDOW_SECS: u64 = 86_400;
 /// about a business event that has *already succeeded* (doctor approved,
 /// payment confirmed, etc.). That event's own success must never depend on
 /// whether its informational email went out; every failure mode here is
-/// logged, not returned. For the same reason the abuse limiter fails
-/// *open* on a Redis outage (skip the check, still attempt the send) rather
-/// than fail-closed the way the security-critical OTP delivery limiter
-/// does — missing one transactional email during a Redis blip is a far
-/// smaller risk than silently discarding every transactional email the
-/// platform ever tries to send during that blip.
+/// logged, not returned. For the same reason an email that cannot be counted
+/// (`short_memory`) is still sent, while the security-critical OTP delivery
+/// limiter refuses then — one email too many is a far smaller risk than
+/// silently discarding every transactional email the platform tries to send.
 ///
 /// Call this **after** the triggering transaction has committed, never from
 /// inside it — same principle `send_otp_email_tracked` already follows: a

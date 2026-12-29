@@ -384,16 +384,13 @@ impl PasswordResetService {
     /// Notes that this authorization set a password, for a repeat whose first
     /// answer got lost. Without Redis the repeat is refused, as it used to be.
     async fn remember_completed(state: &AppState, authorization_hash: &str, user: UserId) {
-        let Ok(mut redis) = state.redis.get().await else {
-            return;
-        };
-        let noted: Result<(), _> = deadpool_redis::redis::cmd("SET")
+        let mut command = deadpool_redis::redis::cmd("SET");
+        command
             .arg(completed_key(authorization_hash))
             .arg(user.to_string())
             .arg("EX")
-            .arg(REPEAT_ANSWER_SECS)
-            .query_async(&mut redis)
-            .await;
+            .arg(REPEAT_ANSWER_SECS);
+        let noted: Result<(), _> = state.redis.ask(&command).await;
         if let Err(error) = noted {
             tracing::warn!(%error, "A completed password reset could not be noted");
         }
@@ -406,15 +403,9 @@ impl PasswordResetService {
         authorization_hash: &str,
         new_password: &str,
     ) -> Result<bool, AppError> {
-        let Ok(mut redis) = state.redis.get().await else {
-            return Ok(false);
-        };
-        let noted: Result<Option<String>, _> = deadpool_redis::redis::cmd("GET")
-            .arg(completed_key(authorization_hash))
-            .query_async(&mut redis)
-            .await;
-        drop(redis);
-        let noted = noted.unwrap_or(None);
+        let mut command = deadpool_redis::redis::cmd("GET");
+        command.arg(completed_key(authorization_hash));
+        let noted: Option<String> = state.redis.ask(&command).await.unwrap_or(None);
         let Some(user) = noted.and_then(|id| id.parse::<Uuid>().ok()) else {
             return Ok(false);
         };

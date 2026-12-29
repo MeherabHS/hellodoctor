@@ -27,6 +27,7 @@ use hellodoctor_backend::seed::{
     SEED_DOCTOR1_PASSWORD,
 };
 use hellodoctor_backend::services::upload_security_service::MAX_PRESCRIPTION_IMAGE_BYTES;
+use hellodoctor_backend::short_memory::ShortMemory;
 use http_body_util::BodyExt;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 use object_store::ObjectStoreExt;
@@ -3410,7 +3411,7 @@ async fn test_health_check_reports_current_migration_state(pool: PgPool) {
 async fn test_health_check_rejects_redis_loss_without_touching_shared_services(pool: PgPool) {
     let (_app, _pool, mut state) = test_app_and_state(pool).await;
     // An intentionally unusable fixture connection; never stop the Redis service.
-    state.redis = deadpool_redis::Config::from_url("redis://127.0.0.1:0/15")
+    state.redis.pool = deadpool_redis::Config::from_url("redis://127.0.0.1:0/15")
         .create_pool(Some(deadpool_redis::Runtime::Tokio1))
         .unwrap();
     let app = create_router(state);
@@ -5180,7 +5181,7 @@ async fn test_upload_concurrency_guard_bounds_in_flight_requests_per_account(poo
     );
 
     drop(guard1);
-    // The release decrement is fire-and-forget (see UploadConcurrencyGuard's
+    // The release decrement is fire-and-forget (see `Underway`'s
     // doc comment); give it a moment to land before asserting the slot freed.
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     let after_release =
@@ -6426,9 +6427,10 @@ async fn test_identity_concurrent_http_requests_no_cross_user_pool_bleed(pool: P
 async fn test_multi_dimensional_abuse_jailing(pool: PgPool) {
     let (_app, _pool) = test_app(pool).await;
     let redis_cfg = deadpool_redis::Config::from_url(&test_config().redis_url);
-    let redis = redis_cfg
+    let redis: ShortMemory = redis_cfg
         .create_pool(Some(deadpool_redis::Runtime::Tokio1))
-        .unwrap();
+        .unwrap()
+        .into();
 
     // Account-level: 5 failures for the same account from 5 *different* IPs
     // still locks the account out (stops a distributed attack on one target).
@@ -8497,9 +8499,10 @@ async fn test_twenty_document_quota_race_survives_per_user_concurrency_gate(pool
 #[sqlx::test(migrations = false)]
 async fn test_upload_concurrency_guard_limits_two_in_flight_per_user(_pool: PgPool) {
     let redis_cfg = deadpool_redis::Config::from_url(&test_config().redis_url);
-    let redis = redis_cfg
+    let redis: ShortMemory = redis_cfg
         .create_pool(Some(deadpool_redis::Runtime::Tokio1))
-        .unwrap();
+        .unwrap()
+        .into();
     let user = format!("concurrency-guard-test-{}", Uuid::new_v4());
 
     let guard1 = hellodoctor_backend::rate_limit::acquire_upload_concurrency(&redis, &user, 2)
@@ -13832,15 +13835,16 @@ async fn test_exposure_https_requires_trusted_peer_and_sanitized_proxy_metadata(
     }
 }
 
-/// Only renewing a sign-in goes on without Redis (product owner, 2026-12-29):
-/// PostgreSQL decides about its token. See `cases/security_acceptance.rs`.
+/// A server that has just started without Redis cannot know who is guessing.
+/// Renewing a sign-in and signing out go on: PostgreSQL decides about their
+/// token. See `cases/without_redis.rs` for a server that has been running.
 #[sqlx::test(migrations = "./migrations")]
 async fn test_exposure_redis_outage_fails_closed_for_public_auth_routes_and_records_incident(
     pool: PgPool,
 ) {
     let (_, pool, mut state) = test_app_and_state(pool).await;
     let config = deadpool_redis::Config::from_url("redis://127.0.0.1:1/15");
-    state.redis = config
+    state.redis.pool = config
         .create_pool(Some(deadpool_redis::Runtime::Tokio1))
         .unwrap();
     let app = create_router(state);
@@ -13852,7 +13856,6 @@ async fn test_exposure_redis_outage_fails_closed_for_public_auth_routes_and_reco
         "doctor/verify-otp",
         "doctor/register",
         "admin/login",
-        "logout",
     ] {
         let response = post(
             &app,
@@ -13871,6 +13874,8 @@ async fn test_exposure_redis_outage_fails_closed_for_public_auth_routes_and_reco
     let refused = post(&app, "/api/v1/auth/refresh", None, &body).await;
     assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(json_body(refused).await["error"]["code"], "UNAUTHORIZED");
+    let left = post(&app, "/api/v1/auth/logout", None, &body).await;
+    assert_eq!(left.status(), StatusCode::OK);
     for _ in 0..30 {
         let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM system_error_logs WHERE error_code='RATE_LIMIT_SERVICE_UNAVAILABLE'").fetch_one(&pool).await.unwrap();
         if count > 0 {

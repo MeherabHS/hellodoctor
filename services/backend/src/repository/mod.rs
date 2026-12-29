@@ -105,7 +105,7 @@ pub struct AppState {
     pub payment_db: PgPool,
     pub system_db: PgPool,
     pub finance_db: PgPool,
-    pub redis: deadpool_redis::Pool,
+    pub redis: crate::short_memory::ShortMemory,
     pub config: Arc<AppConfig>,
     /// Clinical/private storage handle. The selected container is fixed by
     /// server configuration and is never supplied by a client.
@@ -367,7 +367,7 @@ impl AppState {
             payment_db,
             system_db,
             finance_db,
-            redis,
+            redis: redis.into(),
             config,
             object_storage,
             article_media_storage,

@@ -167,81 +167,8 @@ pub struct Admission {
     other_work: Arc<Semaphore>,
     lanes: [Arc<Semaphore>; 9],
     lane_tokens: [Mutex<Bucket>; 9],
-    last_limiter_report: Mutex<Option<Instant>>,
     /// Uploads whose body is still on its way ([`receive_upload`]).
     pub arriving: Arc<ArrivingUploads>,
-    /// Used only while Redis does not answer.
-    local: crate::rate_limit::LocalLimits,
-}
-
-/// Whether a request goes on, within the same limits, while Redis does not
-/// answer. Sign-in, bookings and uploads never do: their limits also stop
-/// attacks, and must not start again from zero.
-pub enum WithoutRedis<'a> {
-    GoesOn,
-    Waits,
-    /// Goes on when it is on the short list and carries a valid access token,
-    /// or renews one that has ended. Checked only when Redis fails.
-    Ask {
-        state: &'a AppState,
-        method: &'a Method,
-        path: &'a str,
-        headers: &'a HeaderMap,
-    },
-}
-
-impl<'a> WithoutRedis<'a> {
-    pub fn of(state: &'a AppState, request: &'a Request) -> Self {
-        Self::Ask {
-            state,
-            method: request.method(),
-            path: request.uri().path(),
-            headers: request.headers(),
-        }
-    }
-
-    /// For a request whose access token was already verified.
-    pub fn signed_in(method: &Method, path: &str) -> Self {
-        if goes_on_without_redis(method, path) {
-            Self::GoesOn
-        } else {
-            Self::Waits
-        }
-    }
-
-    pub fn goes_on(&self) -> bool {
-        match self {
-            Self::GoesOn => true,
-            Self::Waits => false,
-            Self::Ask {
-                state,
-                method,
-                path,
-                headers,
-            } => {
-                goes_on_without_redis(method, path)
-                    && (*path == REFRESH_PATH || account(state, headers).is_some())
-            }
-        }
-    }
-}
-
-/// Reading, and everything a consultation or support session in progress
-/// needs: joining the call, writing messages, finishing. Renewing a sign-in
-/// as well (product owner, 2026-12-29): an access token ends after 15 minutes,
-/// and everything else here with it. PostgreSQL alone decides whether a
-/// refresh token is good, used or copied; Redis only counts the requests.
-fn goes_on_without_redis(method: &Method, path: &str) -> bool {
-    match classify(method, path) {
-        Cost::Consultation => true,
-        Cost::Session => path == REFRESH_PATH,
-        Cost::Normal | Cost::Expensive => {
-            *method == Method::GET
-                || path.ends_with("/rtc-token")
-                || path.starts_with("/api/v1/peer-chats/")
-        }
-        _ => false,
-    }
 }
 
 pub struct Lease {
@@ -410,74 +337,10 @@ impl Admission {
             )),
             lanes: limits.map(|n| Arc::new(Semaphore::new(n))),
             lane_tokens: rates.map(|n| Mutex::new(Bucket::new(n))),
-            last_limiter_report: Mutex::new(None),
             arriving: Arc::new(ArrivingUploads::new(ARRIVING_MAX_BYTES)),
-            local: Default::default(),
         }
     }
 
-    /// One use of a budget kept in Redis. While Redis does not answer, a
-    /// request that can go on without it is counted in this process with the
-    /// same limit; every other one is refused.
-    pub async fn check_budget(
-        &self,
-        redis: &deadpool_redis::Pool,
-        key: &str,
-        limit: u32,
-        window_secs: u64,
-        without_redis: &WithoutRedis<'_>,
-    ) -> Result<(), AppError> {
-        if !(self.local.redis_rests() && without_redis.goes_on()) {
-            let answer =
-                crate::rate_limit::check_and_increment(redis, key, limit, window_secs).await;
-            let Err(AppError::RateLimitServiceUnavailable(_)) = &answer else {
-                return answer;
-            };
-            self.redis_failed();
-            if !without_redis.goes_on() {
-                return answer;
-            }
-        }
-        metrics::counter!("requests_counted_without_redis_total").increment(1);
-        self.local.take(key, limit, window_secs)
-    }
-
-    /// Whether a request that can go on without Redis should not wait for it.
-    pub fn redis_rests(&self) -> bool {
-        self.local.redis_rests()
-    }
-
-    /// Redis did not answer: a short rest from it, and one incident per 30 s.
-    pub fn redis_failed(&self) {
-        self.local.redis_failed();
-        self.report_limiter_outage();
-    }
-
-    pub fn report_limiter_outage(&self) {
-        let now = Instant::now();
-        let mut last = self.last_limiter_report.lock();
-        if last.is_some_and(|previous| {
-            now.saturating_duration_since(previous) < Duration::from_secs(30)
-        }) {
-            return;
-        }
-        *last = Some(now);
-        drop(last);
-        // One dependency incident per 30 seconds, not one DB write per reject.
-        // ERROR: the rate-limit store is the abuse boundary and fails closed,
-        // so while it is down requests are refused; that needs an operator.
-        crate::system_error::report(
-            crate::system_error::ErrorEvent::new(
-                crate::domain::models::ErrorSeverity::Error,
-                "REDIS",
-                "Admission::RateLimitStore",
-                "RATE_LIMIT_SERVICE_UNAVAILABLE",
-                "Rate limiter temporarily unavailable.",
-                crate::api::middleware::request_context::request_id(),
-            )
-            .with_http_status(503),
-        );
-    }
     /// Milestone 8.0R: returns the exact reason a request was turned away
     /// (`(StatusCode, reason_label)`) instead of a bare status code, so
     /// `admission_rejected_total{reason=...}` can distinguish a global
@@ -560,8 +423,8 @@ pub fn reject(status: StatusCode, cost: Cost, reason: &'static str) -> Response 
         ),
         rejection_disposition(status, reason),
     );
-    // Every caller reports a limiter outage through `report_limiter_outage`
-    // (one incident per 30 s), so the per-request 503 adds no second row.
+    // `short_memory` reports an outage of Redis itself (one incident per
+    // 30 s), so the per-request 503 adds no second row.
     let info = if reason == "limiter_unavailable" {
         info.reported()
     } else {
@@ -1038,7 +901,6 @@ pub async fn middleware(
     // instead of it being able to consume the whole shared per-class budget
     // alongside legitimate accounts.
     if cost != Cost::Health {
-        let without_redis = WithoutRedis::of(&state, &request);
         if cost == Cost::Normal {
             let who = principal(&state, &request, addr);
             // Milestone 8 hold-duration investigation (2026-11-04): additive-
@@ -1048,10 +910,8 @@ pub async fn middleware(
             // permit was already held.
             let redis_check_start = Instant::now();
             let key = format!("ratelimit:principal:normal:{who}");
-            let outcome = state
-                .admission
-                .check_budget(&state.redis, &key, 1800, 60, &without_redis)
-                .await;
+            let outcome =
+                crate::rate_limit::check_and_increment(&state.redis, &key, 1800, 60).await;
             metrics::histogram!("admission_redis_check_seconds", "class" => cost.label(), "check" => "principal_budget")
                 .record(redis_check_start.elapsed().as_secs_f64());
             match outcome {
@@ -1105,10 +965,13 @@ pub async fn middleware(
         };
         let key = format!("ratelimit:service:{}", cost.label());
         let shared_check_start = Instant::now();
-        let outcome = state
-            .admission
-            .check_budget(&state.redis, &key, limit, 60, &without_redis)
-            .await;
+        // The one door to every sign-in, sign-up and code: closed when this
+        // server cannot know who is guessing (`short_memory`).
+        let outcome = if cost == Cost::Auth {
+            crate::rate_limit::check_sign_in_limit(&state.redis, &key, limit, 60).await
+        } else {
+            crate::rate_limit::check_and_increment(&state.redis, &key, limit, 60).await
+        };
         metrics::histogram!("admission_redis_check_seconds", "class" => cost.label(), "check" => "shared_class_budget")
             .record(shared_check_start.elapsed().as_secs_f64());
         match outcome {
@@ -1161,7 +1024,7 @@ mod tests {
     }
 
     /// Routine rate limiting is not an incident; a limiter outage is
-    /// actionable but recorded once by `report_limiter_outage`, not per
+    /// actionable but recorded once by `short_memory`, not per
     /// rejected request; load shedding stays visible as degradation.
     #[test]
     fn rejections_carry_their_incident_policy() {

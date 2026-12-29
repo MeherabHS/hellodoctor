@@ -44,18 +44,14 @@ pub async fn auth_middleware(
                 _ => 120,
             };
             let key = format!("ratelimit:authenticated:{}:{}", ctx.user_id, cost.label());
-            let without_redis =
-                crate::admission::WithoutRedis::signed_in(&proof_method, proof_uri.path());
-            if let Err(error) = state
-                .admission
-                .check_budget(&state.redis, &key, limit, 60, &without_redis)
-                .await
+            if let Err(error) =
+                crate::rate_limit::check_and_increment(&state.redis, &key, limit, 60).await
             {
                 let status = if matches!(error, AppError::RateLimitExceeded(_)) {
                     axum::http::StatusCode::TOO_MANY_REQUESTS
                 } else {
-                    // The store behind this budget is down, not busy; the
-                    // check has reported the outage.
+                    // It cannot be counted anywhere right now; the check has
+                    // reported why.
                     axum::http::StatusCode::SERVICE_UNAVAILABLE
                 };
                 return crate::admission::reject(status, cost, "account_budget");
@@ -179,13 +175,13 @@ async fn check_active_session(
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .ok_or_else(|| AppError::Unauthorized("Session proof is required.".into()))?;
-        crate::services::auth_service::device_proof::verify_signed_in(
+        crate::services::auth_service::device_proof::verify(
             state,
             headers,
             method,
             uri,
             token,
-            &thumbprint,
+            Some(&thumbprint),
         )
         .await?;
     }

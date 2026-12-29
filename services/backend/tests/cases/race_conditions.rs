@@ -326,9 +326,10 @@ async fn a_booking_behind_a_stuck_one_is_answered_in_time(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn a_failed_sign_in_counter_always_expires(pool: PgPool) {
     let (_app, _pool) = test_app(pool).await;
-    let redis = deadpool_redis::Config::from_url(&test_config().redis_url)
+    let redis: ShortMemory = deadpool_redis::Config::from_url(&test_config().redis_url)
         .create_pool(Some(deadpool_redis::Runtime::Tokio1))
-        .unwrap();
+        .unwrap()
+        .into();
     let mut conn = redis.get().await.unwrap();
     for (account, left_over) in [("new", false), ("left-over", true)] {
         let account = format!("patient:{account}-{}@example.test", Uuid::new_v4());
