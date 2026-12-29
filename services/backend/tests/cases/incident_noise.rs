@@ -3,6 +3,9 @@
 //! alert; counts agree across statuses. Disposable test databases and
 //! synthetic accounts only.
 use super::*;
+use hellodoctor_backend::error::AppError;
+use hellodoctor_backend::services::background::{Jobs, JOB_LIMIT};
+use hellodoctor_backend::services::consultation_trace;
 use hellodoctor_backend::system_error::{log_class, report_sync, ErrorEvent};
 
 /// Lets the background incident writer drain.
@@ -805,4 +808,57 @@ async fn a_reused_request_id_does_not_hide_later_incidents(pool: PgPool) {
             .unwrap();
     assert_eq!(traces.len(), 2);
     assert!(traces.iter().all(|t| t.starts_with(&reused)), "{traces:?}");
+}
+
+/// Runs the clean-up of old chats once while every connection of the
+/// background jobs is taken, and returns whether it finished.
+async fn run_while_busy(jobs: &Jobs, state: &AppState) -> bool {
+    let mut taken = Vec::new();
+    for _ in 0..state.system_db.options().get_max_connections() {
+        taken.push(state.system_db.acquire().await.unwrap());
+    }
+    run_clean_up(jobs, state).await
+}
+
+async fn run_clean_up(jobs: &Jobs, state: &AppState) -> bool {
+    let work = consultation_trace::maintenance(state);
+    jobs.run("consultation_trace", JOB_LIMIT, work).await
+}
+
+async fn job_incidents(pool: &PgPool) -> Vec<(String, String, i32)> {
+    settle().await;
+    sqlx::query_as(
+        "SELECT severity, error_message, occurrence_count FROM system_error_logs \
+         WHERE component = 'hellodoctor_backend::services::background' ORDER BY logged_at",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// A background job that finds no free database connection runs again a minute
+/// later: one missed round is no incident, a second one in a row is. Every
+/// other failure is recorded the first time.
+#[sqlx::test(migrations = "./migrations")]
+async fn one_round_without_a_connection_is_not_an_incident(pool: PgPool) {
+    let (_app, pool, state) = test_app_and_state(pool).await;
+    let jobs = Jobs::new();
+
+    assert!(!run_while_busy(&jobs, &state).await);
+    assert!(job_incidents(&pool).await.is_empty());
+    assert!(run_clean_up(&jobs, &state).await, "the next round works");
+    assert!(!run_while_busy(&jobs, &state).await);
+    assert!(job_incidents(&pool).await.is_empty(), "again a single one");
+
+    assert!(!run_while_busy(&jobs, &state).await);
+    let rows = job_incidents(&pool).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!((rows[0].0.as_str(), rows[0].2), ("ERROR", 1));
+    assert!(rows[0].1.contains("consultation_trace"), "{rows:?}");
+
+    let broken = async { Err::<(), _>(AppError::internal("synthetic".into())) };
+    assert!(!jobs.run("another_job", JOB_LIMIT, broken).await);
+    let rows = job_incidents(&pool).await;
+    let recorded: i32 = rows.iter().map(|r| r.2).sum();
+    assert_eq!(recorded, 2, "{rows:?}");
 }

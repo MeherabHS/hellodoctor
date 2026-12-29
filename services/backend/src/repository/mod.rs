@@ -416,7 +416,7 @@ impl AppState {
         .await
         .map_err(|_| {
             metrics::counter!("db_acquire_deadline_total").increment(1);
-            AppError::service_unavailable("Database operation is temporarily unavailable.".into())
+            AppError::database_busy()
         })??;
         metrics::histogram!("db_acquire_seconds").record(started.elapsed().as_secs_f64());
         sqlx::query("SELECT set_config('app.current_user_id', $1, true), set_config('app.current_role', $2, true)")
