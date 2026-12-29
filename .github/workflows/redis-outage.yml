@@ -1,0 +1,48 @@
+name: Redis outage rehearsal (invented data)
+
+# A real server whose Redis hangs, comes back, and stops while the server
+# restarts, with invented people only
+# (deploy/single-vm/restore-rehearsal/without-redis.sh). No secrets, read-only
+# token, and nothing here reaches the live server.
+#
+# It takes about 45 minutes, because the server has to run for half an hour
+# first, so it runs only when what it checks changes.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "deploy/single-vm/restore-rehearsal/without-redis.sh"
+      - "services/backend/src/short_memory.rs"
+      - "services/backend/src/ip_jail.rs"
+      - "services/backend/src/rate_limit.rs"
+      - "services/backend/src/admission.rs"
+      - ".github/workflows/redis-outage.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: redis-outage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  outage:
+    name: Take Redis away from a running server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Build the server image
+        run: docker build -t hellodoctor-backend:new services/backend
+
+      - name: Rehearse
+        env:
+          IMAGE: hellodoctor-backend:new
+        run: bash deploy/single-vm/restore-rehearsal/without-redis.sh
+
+      - name: Server log on failure
+        if: failure()
+        run: docker logs --tail 200 hellodoctor-vm-backend-1 || true
