@@ -87,7 +87,7 @@ jobs:
               assert cpus and mem and mem == swap, f"{n} has no hard cap: {caps[n]}"
           cpu = round(sum(float(c) for c, _, _ in caps.values()), 2)
           mem = sum(int(m) for _, m, _ in caps.values())
-          assert cpu <= 1.5, f"CPU envelope {cpu} above 1.5 vCPU"
+          assert cpu <= 1.65, f"CPU envelope {cpu} above 1.65 vCPU"
           assert mem <= 2144 * 2**20, f"memory envelope {mem} above 2144m"
           print(f"OK: {cpu} vCPU, {mem // 2**20} MiB")
           '

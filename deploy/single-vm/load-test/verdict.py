@@ -13,7 +13,7 @@ SLOW_MS, FAILED_PCT, REFUSED_PCT = 1000, 0.1, 1.0
 MUST_CARRY = 20
 # Somebody using an app asks the server for something every 5 to 20 seconds.
 SECONDS_PER_ACTION = 12
-LIMITS = {"postgres": (0.55, 768), "backend": (0.50, 640), "redis": (0.15, 160), "proxy": (0.10, 128)}
+LIMITS = {"postgres": (0.55, 768), "backend": (0.50, 640), "redis": (0.30, 160), "proxy": (0.10, 128)}
 
 
 def good(step):

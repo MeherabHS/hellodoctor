@@ -7,7 +7,7 @@
 # Changes from the base (Azure ARM64) file:
 #   * linux/amd64 everywhere (droplets are x86_64 only);
 #   * HARD caps on every container, so this stack can never take more than
-#     ~2.1 GiB RAM and 1.5 vCPU from the droplet (table below). mem_limit ==
+#     ~2.1 GiB RAM and 1.65 vCPU from the droplet (table below). mem_limit ==
 #     memswap_limit means no swap above the cap; `cpus` is a CFS quota, not a
 #     weight, so it holds even when the other workloads are idle;
 #   * Postgres tuned for low memory (connections, autovacuum, no parallel query);
@@ -24,11 +24,11 @@
 #   service     cpus  memory  measured peak
 #   postgres    0.55   768m   1374 MiB (mostly reclaimable page cache)
 #   backend     0.50   640m    313 MiB (+ up to 256 MiB for all pictures being opened)
-#   redis       0.15   160m     44 MiB (+ AOF-rewrite fork headroom)
+#   redis       0.30   160m     44 MiB (+ AOF-rewrite fork headroom)
 #   admin-web   0.10   224m    163 MiB
 #   doctor-web  0.10   224m    154 MiB
 #   proxy       0.10   128m     90 MiB
-#   total       1.50  2144m
+#   total       1.65  2144m
 #
 # CPU split rebalanced 2026-12-04 after the 90-minute 20/40/80 RPS run on this
 # envelope (docs/assurance/evidence/do_envelope_20_40_80): Postgres sat at
@@ -37,6 +37,11 @@
 # and made 40 RPS worse; this split (backend back to 0.50) measured best:
 # 40 RPS p95 242 ms, 1.25% shed, 0 5xx (docs/assurance/evidence/
 # do_envelope_split3_40rps_1500s).
+#
+# Redis 0.15 -> 0.30 on 2026-12-29, measured on the droplet: its health check
+# runs inside its own share and needs about 47 ms of CPU. At 15 ms per 100 ms
+# that held Redis up for 0.2 to 0.7 s every 10 s, longer than the 250 ms the
+# backend waits for it. The total grew with it; the CPU was idle.
 #
 # Runbook: docs/deployment/DIGITALOCEAN_DROPLET_RUNBOOK.md
 
@@ -91,9 +96,16 @@ services:
 
   redis:
     <<: *amd64
-    cpus: 0.15
+    cpus: 0.30
     mem_limit: 160m
     memswap_limit: 160m
+    # Once a minute is enough: the backend asks Redis itself every 30 s
+    # (/healthz). `start_interval` keeps a start fast, the others wait for it.
+    healthcheck:
+      interval: 60s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
     command: [redis-server, --appendonly, "yes", --maxmemory, 64mb, --maxmemory-policy, noeviction]
 
   backend:

@@ -31,18 +31,18 @@ above the cap), and `cpus` is a CFS quota, which holds even while the other work
 |---|---|---|---|
 | postgres | 0.55 | 768m | 1374 MiB, mostly reclaimable page cache |
 | backend | 0.50 | 640m | 313 MiB (+ up to 256 MiB while decoding an uploaded image) |
-| redis | 0.15 | 160m | 44 MiB (64 MB data cap + AOF-rewrite fork headroom) |
+| redis | 0.30 | 160m | 44 MiB (64 MB data cap + AOF-rewrite fork headroom) |
 | admin-web | 0.10 | 224m | 163 MiB (V8 heap capped at 128 MB) |
 | doctor-web | 0.10 | 224m | 154 MiB (V8 heap capped at 128 MB) |
 | proxy | 0.10 | 128m | 90 MiB at 80 RPS (`GOMEMLIMIT=110MiB`) |
-| **total** | **1.50** | **2144m** | leaves ≥ 0.5 vCPU and ~1.9 GiB for the OS, Docker and the other workloads |
+| **total** | **1.65** | **2144m** | leaves ≥ 0.35 vCPU and ~1.9 GiB for the OS, Docker and the other workloads |
 
 Why this is enough for 20–40 RPS: the 4 vCPU baseline (`docs/assurance/PERFORMANCE_REPORT.md`)
 sustained 250 RPS using about 1.3 backend cores and 1.1 Postgres cores, which is roughly 0.005
 core per RPS for each. At 40 RPS that is about 0.2 core each, well inside the 0.5 quotas. This is
 an extrapolation, so check V10 (§8) on the real droplet confirms it.
 
-**Measured on this exact envelope** (local x86 run, CPUs pinned to 2, 10k-user synthetic dataset,
+**Measured on this envelope, with Redis still at 0.15** (local x86 run, CPUs pinned to 2, 10k-user synthetic dataset,
 evidence in `docs/assurance/evidence/do_envelope_*`). The CPU split above is the third one tried;
 the other two are kept for the record:
 
@@ -151,7 +151,7 @@ contains these DigitalOcean changes and has green CI. The publish gate requires,
 the backend migration suite (`backend-migrations.yml`) and the three x86_64 checks from
 `amd64-compatibility.yml` (Rust tests and backend AMD64 image, Admin Web AMD64 image, Doctor Web
 AMD64 image). ARM64 results do not count. The backend job also checks that the DigitalOcean
-overlay merges and stays within 1.5 vCPU / 2144 MiB. Copy the three printed digests into
+overlay merges and stays within 1.65 vCPU / 2144 MiB. Copy the three printed digests into
 `compose.env` (`BACKEND_RUNTIME_IMAGE`, `ADMIN_WEB_IMAGE`, `DOCTOR_WEB_IMAGE`). An ARM64 digest
 will not run on the droplet. The workflow must be on the default branch before it can be dispatched.
 

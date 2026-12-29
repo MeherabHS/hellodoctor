@@ -116,22 +116,23 @@ fn replayed() -> AppError {
     denied()
 }
 
-/// The proof of a request that carries an access token. As [`verify`], but a
-/// request that goes on without Redis (`admission::WithoutRedis`) does so here
-/// too, with the proofs this process remembers.
-pub async fn verify_access(
+/// The proof of a phone that is signed in, for its access token or, to renew
+/// that, its refresh token. As [`verify`], but a request that goes on without
+/// Redis (`admission::WithoutRedis`) does so here too, with the proofs this
+/// process remembers.
+pub async fn verify_signed_in(
     state: &AppState,
     headers: &HeaderMap,
     method: &Method,
     uri: &Uri,
-    access_token: &str,
+    token: &str,
     expected_thumbprint: &str,
 ) -> Result<(), AppError> {
     let (thumbprint, proof) = validate(
         headers,
         method,
         uri,
-        access_token,
+        token,
         Some(expected_thumbprint),
         crate::admission::head_arrived(),
     )?;

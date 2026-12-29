@@ -91,7 +91,6 @@ services:
       TURNSTILE_SECRET_KEY: ""
       DEV_AUTH_OTP_ENABLED: "true"
       DEV_SIMULATION_ENABLED: "true"
-      REDIS_URL: redis://redis:6379
     healthcheck:
       test: [CMD-SHELL, "node -e \"require('net').connect(3000,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))\""]
       interval: 10s

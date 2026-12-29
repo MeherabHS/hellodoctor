@@ -179,7 +179,7 @@ async fn check_active_session(
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .ok_or_else(|| AppError::Unauthorized("Session proof is required.".into()))?;
-        crate::services::auth_service::device_proof::verify_access(
+        crate::services::auth_service::device_proof::verify_signed_in(
             state,
             headers,
             method,

@@ -118,11 +118,13 @@ services:
       <<: *web-env
       ADMIN_WEB_ORIGIN: https://${ADMIN_HOST}
       WEB_AUTH_ASSERTION_SECRET: ${WEB_AUTH_ASSERTION_SECRET:?set separate Admin assertion secret}
-      REDIS_URL: redis://redis:6379
+      # No REDIS_URL: the one copy of this website renews sign-ins one at a
+      # time by itself, and goes on while Redis is away. Set it (and the
+      # `data` network) before running a second copy: two of them could use
+      # one refresh token twice, which ends the session (lib/refresh.ts).
       ADMIN_WEB_BUILD_NUMBER: ${ADMIN_WEB_BUILD_NUMBER:-m8-ws4}
     networks:
       app: {ipv4_address: 172.30.84.11}
-      data: {}
     mem_limit: 448m
     memswap_limit: 448m
     cpu_shares: 750
