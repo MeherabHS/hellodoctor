@@ -13832,8 +13832,10 @@ async fn test_exposure_https_requires_trusted_peer_and_sanitized_proxy_metadata(
     }
 }
 
+/// Only renewing a sign-in goes on without Redis (product owner, 2026-12-29):
+/// PostgreSQL decides about its token. See `cases/security_acceptance.rs`.
 #[sqlx::test(migrations = "./migrations")]
-async fn test_exposure_redis_outage_fails_closed_for_every_public_auth_route_and_records_incident(
+async fn test_exposure_redis_outage_fails_closed_for_public_auth_routes_and_records_incident(
     pool: PgPool,
 ) {
     let (_, pool, mut state) = test_app_and_state(pool).await;
@@ -13850,7 +13852,6 @@ async fn test_exposure_redis_outage_fails_closed_for_every_public_auth_route_and
         "doctor/verify-otp",
         "doctor/register",
         "admin/login",
-        "refresh",
         "logout",
     ] {
         let response = post(
@@ -13866,6 +13867,10 @@ async fn test_exposure_redis_outage_fails_closed_for_every_public_auth_route_and
             "RATE_LIMIT_SERVICE_UNAVAILABLE"
         );
     }
+    let body = serde_json::json!({"refresh_token": "a-token-nobody-has"});
+    let refused = post(&app, "/api/v1/auth/refresh", None, &body).await;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(json_body(refused).await["error"]["code"], "UNAUTHORIZED");
     for _ in 0..30 {
         let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM system_error_logs WHERE error_code='RATE_LIMIT_SERVICE_UNAVAILABLE'").fetch_one(&pool).await.unwrap();
         if count > 0 {
