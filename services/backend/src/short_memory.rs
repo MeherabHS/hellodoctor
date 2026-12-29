@@ -542,9 +542,8 @@ mod tests {
     fn a_refused_reservation_spends_nothing() {
         let start = Instant::now();
         let mut kept = Kept::since(start);
-        let budgets = |who: &str| -> [Budget; 2] {
-            [("all".to_owned(), 2, 60), (who.to_owned(), 1, 900)]
-        };
+        let budgets =
+            |who: &str| -> [Budget; 2] { [("all".to_owned(), 2, 60), (who.to_owned(), 1, 900)] };
         assert_eq!(kept.reserve(start, &budgets("a")), Some(true));
         assert_eq!(kept.reserve(start, &budgets("a")), Some(false));
         assert_eq!(kept.counted(start, "all"), 1);
