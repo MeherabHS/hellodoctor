@@ -7,7 +7,7 @@ use crate::{
     auth_context::AuthContext,
     domain::models::{ErrorSeverity, UserRole},
     error::{ErrorResponseInfo, IncidentDisposition},
-    repository::AppState,
+    repository::{system_error_repo, AppState},
     system_error::{self, ErrorEvent},
 };
 use axum::{
@@ -255,8 +255,12 @@ pub fn safe_stack(raw: &str) -> String {
 
 const NO_PUSH_ADDRESS: &str = "Google's notification service gave this phone no address. The app \
      keeps trying; until then no notice appears while the app is closed";
-const PUSH_REFUSED: &str = "Google's notification service refused this app. Check its key and \
-     signing certificate: no phone with this build gets notices while the app is closed";
+const PUSH_REFUSED: &str = "Google's notification service refused the app on this phone. A single \
+     phone usually has a fault in its own Google services; until that is gone, no notice appears \
+     on it while the app is closed";
+const PUSH_REFUSED_AGAIN: &str = "Google's notification service refused this app on more than one \
+     phone. Check its key and signing certificate: such phones get no notice while the app is \
+     closed";
 const PUSH_UNSUPPORTED: &str = "This phone has no working Google Play services, so no notice can \
      appear while the app is closed";
 
@@ -279,14 +283,31 @@ fn no_push_address(kind: &str, operation: &str) -> bool {
 ///   unreadable responses and app exceptions: the backend has no record of
 ///   these, so they are real failures: ERROR.
 /// - One phone without an address for notifications: it keeps trying by
-///   itself, so WARNING. Google refusing the app concerns every phone: ERROR.
+///   itself, so WARNING. That includes a phone Google refuses; when a second
+///   one is refused too, the app itself is at fault: ERROR, see
+///   [`raise_if_refused_elsewhere`].
 fn client_severity(kind: &str, operation: &str, has_backend_reference: bool) -> ErrorSeverity {
     match kind {
         "CLIENT_TIMEOUT" => ErrorSeverity::Info,
         "API_FAILURE" if has_backend_reference => ErrorSeverity::Info,
-        "PUSH_UNSUPPORTED" => ErrorSeverity::Warning,
+        "PUSH_UNSUPPORTED" | "PUSH_REFUSED" => ErrorSeverity::Warning,
         _ if no_push_address(kind, operation) => ErrorSeverity::Warning,
         _ => ErrorSeverity::Error,
+    }
+}
+
+/// Makes a refusal by Google an ERROR when it also refused the same app on
+/// another account's phone within a day. A check that fails counts as refused
+/// elsewhere: a fault that concerns every phone must not stay a warning.
+async fn raise_if_refused_elsewhere(state: &AppState, user: Uuid, event: &mut ErrorEvent) {
+    let elsewhere =
+        system_error_repo::push_refused_elsewhere(&state.system_db, event.subsystem, user)
+            .await
+            .unwrap_or(true);
+    if elsewhere {
+        event.severity = ErrorSeverity::Error;
+        let said = &event.error_message;
+        event.error_message = said.replacen(PUSH_REFUSED, PUSH_REFUSED_AGAIN, 1);
     }
 }
 
@@ -445,7 +466,8 @@ pub async fn submit_client_error(
             false,
         );
     }
-    let event = match normalize(&payload, ctx.user_id.into()) {
+    let user: Uuid = ctx.user_id.into();
+    let mut event = match normalize(&payload, user) {
         Ok(event) => event,
         Err(message) => {
             return rejected(
@@ -487,12 +509,13 @@ pub async fn submit_client_error(
             );
         }
     }
-    match tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        system_error::report_sync(&state.system_db, event),
-    )
-    .await
-    {
+    let store = async {
+        if payload.error_type == "PUSH_REFUSED" {
+            raise_if_refused_elsewhere(&state, user, &mut event).await;
+        }
+        system_error::report_sync(&state.system_db, event).await
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(2), store).await {
         Ok(Ok(id)) => (
             StatusCode::ACCEPTED,
             Json(serde_json::json!({"success": true, "data": {"incident_id": id}})),
@@ -583,7 +606,7 @@ mod tests {
     }
 
     /// One phone that Google gives no address keeps trying by itself. A
-    /// refusal of the app, or a fault of our own in the same step, alerts.
+    /// fault of our own in the same step alerts.
     #[test]
     fn a_phone_without_a_notification_address_is_a_warning() {
         let level = |kind, operation| client_severity(kind, operation, false).as_str();
@@ -591,7 +614,7 @@ mod tests {
         assert_eq!(level("PUSH_FAILED", "push_init"), "WARNING");
         assert_eq!(level("PUSH_UNSUPPORTED", "push_init"), "WARNING");
         assert_eq!(level("Exception", "push_init"), "WARNING");
-        assert_eq!(level("PUSH_REFUSED", "push_init"), "ERROR");
+        assert_eq!(level("PUSH_REFUSED", "push_init"), "WARNING");
         assert_eq!(level("TypeError", "push_init"), "ERROR");
         assert_eq!(level("Exception", "register_device"), "ERROR");
         assert_eq!(level("Exception", "unhandled_async"), "ERROR");
@@ -600,7 +623,7 @@ mod tests {
         assert!(waiting.contains("gave this phone no address"), "{waiting}");
         assert!(waiting.ends_with("action: push_init."));
         let refused = describe("PUSH_REFUSED", "Notifications", "push_init", None);
-        assert!(refused.contains("refused this app"), "{refused}");
+        assert!(refused.contains("on this phone"), "{refused}");
     }
 
     /// The names in the clients' own lists all arrive.

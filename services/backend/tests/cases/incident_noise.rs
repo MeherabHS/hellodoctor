@@ -757,6 +757,85 @@ async fn client_reports_alert_only_without_a_backend_record(pool: PgPool) {
     assert!(said.contains("Screen: Notifications, action: push_init."));
 }
 
+/// Reports that Google refused the app on this account's phone; returns the
+/// incident's id, severity and text.
+async fn push_refused(
+    app: &axum::Router,
+    pool: &PgPool,
+    client: &str,
+    token: &str,
+) -> (Uuid, String, String) {
+    let mut report = client_incident_fixture(client);
+    report["error_type"] = serde_json::json!("PUSH_REFUSED");
+    report["screen"] = serde_json::json!("Notifications");
+    report["operation"] = serde_json::json!("push_init");
+    let res = post(app, "/api/v1/client-errors", Some(token), &report).await;
+    assert_eq!(res.status(), StatusCode::ACCEPTED);
+    let body = json_body(res).await;
+    let id = uid(body["data"]["incident_id"].as_str().unwrap());
+    let (severity, said): (String, String) =
+        sqlx::query_as("SELECT severity, error_message FROM system_error_logs WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    (id, severity, said)
+}
+
+/// Google refusing the app on one phone is that phone's fault as a rule: a
+/// warning. Refused on a second account's phone within a day, the app's key
+/// may be wrong: that alerts.
+#[sqlx::test(migrations = "./migrations")]
+async fn google_refusing_a_second_phone_alerts(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let first = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let second = make_token(uid(DOCTOR2_USER_ID), "DOCTOR");
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let care = "DOCTOR_FLUTTER";
+
+    let (alone, severity, said) = push_refused(&app, &pool, care, &first).await;
+    assert_eq!(severity, "WARNING");
+    assert!(said.contains("on this phone"), "{said}");
+    let again = push_refused(&app, &pool, care, &first).await;
+    assert_eq!((again.0, again.1.as_str()), (alone, "WARNING"));
+    let other_app = push_refused(&app, &pool, "PATIENT_FLUTTER", &patient).await;
+    assert_eq!(other_app.1, "WARNING", "another app has another key");
+
+    // The first phone's report is more than a day old.
+    sqlx::query(
+        "UPDATE system_error_logs SET last_seen_at = now() - interval '25 hours' WHERE id = $1",
+    )
+    .bind(alone)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let later = push_refused(&app, &pool, care, &second).await;
+    assert_eq!(later.1, "WARNING");
+
+    // Both within a day: an incident of its own, and the Admin is alerted.
+    let (both, severity, said) = push_refused(&app, &pool, care, &first).await;
+    assert_eq!(severity, "ERROR");
+    assert!(said.contains("more than one phone"), "{said}");
+    assert!(said.ends_with("action: push_init."), "{said}");
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let feed = json_body(get(&app, "/api/v1/admin/notifications", Some(&admin)).await).await;
+    let alerted = |id: Uuid| {
+        let (items, id) = (feed["data"]["items"].as_array().unwrap(), id.to_string());
+        items.iter().any(|item| item["id"] == id)
+    };
+    assert!(alerted(both), "{feed}");
+    assert!(!alerted(later.0) && !alerted(other_app.0), "{feed}");
+
+    // Set aside by an Admin, earlier refusals no longer count.
+    sqlx::query("UPDATE system_error_logs SET status = 'IGNORED' WHERE subsystem = $1")
+        .bind(care)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let after = push_refused(&app, &pool, care, &second).await;
+    assert_eq!(after.1, "WARNING");
+}
+
 /// A missing profile picture is an ordinary answer (the apps fall back to
 /// initials): still 404 RESOURCE_NOT_FOUND with the same message, but no
 /// incident (production showed it in the Admin incident list, 2026-12-15).

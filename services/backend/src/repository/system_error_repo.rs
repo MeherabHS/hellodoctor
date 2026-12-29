@@ -27,6 +27,25 @@ pub async fn find_open_by_fingerprint<'e, E: PgExecutor<'e>>(
     .await
 }
 
+/// Whether Google refused this app on another account's phone within the last
+/// day. What an Admin set aside as IGNORED does not count.
+pub async fn push_refused_elsewhere<'e, E: PgExecutor<'e>>(
+    executor: E,
+    subsystem: &str,
+    user: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM system_error_logs \
+         WHERE subsystem = $1 AND impacted_user_id <> $2 AND status <> 'IGNORED' \
+           AND last_seen_at > now() - interval '24 hours' \
+           AND client_context->>'error_type' = 'PUSH_REFUSED')",
+    )
+    .bind(subsystem)
+    .bind(user)
+    .fetch_one(executor)
+    .await
+}
+
 pub async fn bump_occurrence<'e, E: PgExecutor<'e>>(
     executor: E,
     id: Uuid,
