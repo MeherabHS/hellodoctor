@@ -140,6 +140,13 @@ sicken() {
   done
   die "watched-$1 never became unhealthy"
 }
+well_again() {
+  for _ in $(seq 30); do
+    if [ "$(docker inspect -f '{{.State.Health.Status}}' "watched-$1")" = healthy ]; then return; fi
+    sleep 1
+  done
+  die "watched-$1 never became healthy again"
+}
 # Until Redis is healthy with its last check failed ($1 = false) or passed.
 redis_check() {
   for _ in $(seq 30); do
@@ -156,27 +163,33 @@ try_watchdog() {
   [ -z "$(watch)" ] || die "the watchdog acted on healthy parts"
   web="$(starts doctor-web)" api="$(starts backend)"
   sicken backend
-  watch | tee "$W/said" | grep -q 'backend .* was restarted' || die "a hung part was not restarted: $(cat "$W/said")"
+  watch | tee "$W/said" | grep -q '(backend) .* was restarted' || die "a hung part was not restarted: $(cat "$W/said")"
   [ "$(starts backend)" != "$api" ] && [ "$(starts doctor-web)" = "$web" ] || die "the wrong part was restarted"
   # The file that makes it sick is still there.
   api="$(starts backend)"; sicken backend
-  watch | grep -q 'still not answering' || die "a restart that did not help was not reported"
+  watch | grep -q 'docker logs --tail 50 watched-backend' || die "a restart that did not help was not reported"
   [ -z "$(watch)" ] && [ "$(starts backend)" = "$api" ] || die "a part was restarted again and again"
   # Redis hangs. Docker still calls it healthy, the backend is sick already.
   rm -rf "$W/watchdog"; docker exec watched-redis touch /tmp/sick; redis_check false
-  watch | grep -q 'redis .* Nothing was restarted' || die "the first failed check of Redis was not enough"
+  watch | grep -q 'docker restart watched-redis-1' || die "the first failed check of Redis was not enough"
   # It is back, but the backend has not noticed yet.
   docker exec watched-redis rm /tmp/sick; redis_check true
   [ -z "$(watch)" ] && [ "$(starts backend)" = "$api" ] || die "something was restarted although Redis had only just come back"
   touch -d '3 minutes ago' "$W/watchdog/waiting"
-  watch | grep -q 'backend .* was restarted' || die "a hung part stayed hung after Redis had come back"
+  watch | grep -q '(backend) .* was restarted' || die "a hung part stayed hung after Redis had come back"
   docker rm -f -v watched-redis > /dev/null; part redis
   rm -rf "$W/watchdog"; api="$(starts backend)"; sicken backend; sicken redis
-  watch | grep -q 'redis .* Nothing was restarted' || die "a sick store was not reported"
+  watch | grep -q 'Redis .* Nothing was restarted' || die "a sick store was not reported"
   [ "$(starts backend)" = "$api" ] || die "something was restarted although Redis was sick"
   rm -rf "$W/watchdog"; docker stop watched-redis > /dev/null
-  watch | grep -q 'redis .* Nothing was restarted' || die "a stopped store was not reported"
+  watch | grep -q 'Redis .* Nothing was restarted' || die "a stopped store was not reported"
   [ "$(starts backend)" = "$api" ] || die "something was restarted although Redis was stopped"
+  # The end of it is told once, and not before the backend is well, too.
+  docker start watched-redis > /dev/null; docker exec watched-redis rm -f /tmp/sick; redis_check true
+  [ -z "$(watch)" ] || die "the all-clear came too early"
+  docker exec watched-backend rm /tmp/sick; well_again backend
+  watch | grep -q 'everything works again' || die "nobody was told that it is over"
+  [ -z "$(watch)" ] || die "the all-clear came twice"
   docker rm -f -v watched-backend watched-doctor-web watched-postgres watched-redis > /dev/null
 }
 
