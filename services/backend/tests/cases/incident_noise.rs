@@ -440,7 +440,7 @@ async fn refresh_token_reuse_is_an_actionable_security_alert(pool: PgPool) {
 async fn redis_rate_limit_outage_is_actionable(pool: PgPool) {
     let (_, pool, mut state) = test_app_and_state(pool).await;
     let config = deadpool_redis::Config::from_url("redis://127.0.0.1:1/15");
-    state.redis = config
+    state.redis.pool = config
         .create_pool(Some(deadpool_redis::Runtime::Tokio1))
         .unwrap();
     let app = create_router(state);

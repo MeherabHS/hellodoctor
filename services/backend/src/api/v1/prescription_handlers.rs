@@ -11,6 +11,7 @@ use crate::repository::{appointment_repo, prescription_repo, AppState};
 use crate::services::{
     document_storage_service::DocumentStorageService, prescription_service, PrescriptionService,
 };
+use crate::short_memory::ANY_MEMORY;
 use axum::{
     extract::{Path, Query, State},
     response::{IntoResponse, Response},
@@ -424,21 +425,9 @@ pub async fn get_document_download_url(
         "document-grant:{}",
         hex::encode(Sha256::digest(token.as_bytes()))
     );
-    let mut conn =
-        state.redis.get().await.map_err(|_| {
-            AppError::internal("Document access is temporarily unavailable.".into())
-        })?;
-    let _: () = deadpool_redis::redis::cmd("SET")
-        .arg(key)
-        .arg(
-            serde_json::to_string(&grant)
-                .map_err(|_| AppError::internal("Document grant failed.".into()))?,
-        )
-        .arg("EX")
-        .arg(300)
-        .query_async(&mut conn)
-        .await
-        .map_err(|_| AppError::internal("Document access is temporarily unavailable.".into()))?;
+    let grant = serde_json::to_string(&grant)
+        .map_err(|_| AppError::internal("Document grant failed.".into()))?;
+    state.redis.keep(&key, &grant, 300, ANY_MEMORY).await?;
     let pre_signed_url = format!("/api/v1/documents/download?token={token}");
 
     Ok(Json(ApiResponse {
@@ -466,20 +455,11 @@ pub async fn download_document(
         "document-grant:{}",
         hex::encode(Sha256::digest(query.token.as_bytes()))
     );
-    let mut conn = state
-        .redis
-        .get()
-        .await
-        .map_err(|_| AppError::internal("Document access unavailable.".into()))?;
     // Atomic get-and-delete: the grant is consumed on its first successful
     // redemption attempt, never left reusable for the rest of its TTL. A
     // plain GET here previously let the same token authorize repeated
     // downloads for up to 300s (h02-document-grant-reusable-not-onetime).
-    let raw: Option<String> = deadpool_redis::redis::cmd("GETDEL")
-        .arg(key)
-        .query_async(&mut conn)
-        .await
-        .map_err(|_| AppError::internal("Document access unavailable.".into()))?;
+    let raw = state.redis.take(&key).await?;
     let grant: DocumentGrant = serde_json::from_str(
         &raw.ok_or_else(|| AppError::NotFound("Document access expired or invalid.".into()))?,
     )

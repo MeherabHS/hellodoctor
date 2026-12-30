@@ -1,6 +1,5 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-use crate::admission::WithoutRedis;
 use crate::rate_limit;
 use crate::repository::AppState;
 use axum::{
@@ -19,9 +18,8 @@ use std::net::SocketAddr;
 /// off strangers in the middle of a consultation.
 /// `transport_guard` has already validated the physical proxy peer and, for a
 /// trusted ingress only, replaced ConnectInfo with its sanitized client address.
-/// Redis outage is a distinct 503; it cannot disable this security boundary.
-/// What a signed-in person needs in a consultation is then counted here, in
-/// this process, against the same ceiling (`WithoutRedis`).
+/// An outage of Redis cannot disable this security boundary: the requests are
+/// then counted in this process, against the same ceiling (`short_memory`).
 pub async fn global_guard_middleware(
     State(state): State<AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -51,13 +49,7 @@ pub async fn global_guard_middleware(
     if request.uri().path() == "/healthz" {
         return next.run(request).await;
     }
-    let within_limit = rate_limit::check_global_ip_limit(
-        &state,
-        &addr.ip().to_string(),
-        &WithoutRedis::of(&state, &request),
-    )
-    .await;
-    match within_limit {
+    match rate_limit::check_global_ip_limit(&state, &addr.ip().to_string()).await {
         Ok(()) => next.run(request).await,
         Err(crate::error::AppError::RateLimitExceeded(_)) => crate::admission::reject(
             axum::http::StatusCode::TOO_MANY_REQUESTS,

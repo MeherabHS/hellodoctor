@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""The invented people of rehearse.sh and release.sh, through the server's real API.
+"""The invented people of the rehearsals in this folder, through the server's real API.
 
   people.py STATE arrive                Ada and Ben sign up; Ada books and adds a document
   people.py STATE change                an Admin erases Ben; Carol signs up
   people.py STATE join NAME            NAME signs up, books and adds a document
   people.py STATE present NAME...       each signs in and gets back exactly their own pictures
+  people.py STATE signed-in NAME...     as present, with the sign-in they had
   people.py STATE refused CODE NAME...  the server answers each sign-in with CODE
+  people.py STATE guess COUNT NAME      COUNT wrong passwords for NAME
 
-STATE is a file with what each person had on the old server. Development
+STATE is a file with what each person had on the old server, and their sign-in. Development
 sign-in codes and standard library only."""
 import base64
 import hashlib
@@ -104,7 +106,7 @@ def arrive(people, name, phone, shade, books=False):
         path = f"appointments/{person['appointment']}/prescriptions"
         api("POST", path, token, {"files": [picture(shade + 1)]})
         person["document"] = api("GET", path, token)["documents"][0]["id"]
-    person["had"] = belongings(token, person)
+    person["had"], person["token"] = belongings(token, person), token
     people[name] = person
 
 
@@ -132,13 +134,22 @@ elif step == "join":
     people = json.load(open(state))
     arrive(people, names[0], f"+2547110003{len(people):02}", 120 + 10 * len(people), books=True)
     json.dump(people, open(state, "w"))
-elif step == "present":
+elif step in ("present", "signed-in"):
     people = json.load(open(state))
     for name in names:
-        found = belongings(sign_in(name), people[name])
+        if step == "present":
+            people[name]["token"] = sign_in(name)
+        found = belongings(people[name]["token"], people[name])
         if found != people[name]["had"]:
             sys.exit(f"{name} had {people[name]['had']} and now gets {found}")
         print(f"{name}: signed in; name, photo{' and document' if 'document' in found else ''} as before")
+    json.dump(people, open(state, "w"))
+elif step == "guess":
+    for n in range(int(names[0])):
+        status, raw = call("POST", "/api/v1/auth/patient/login", None, {"email": email(names[1]), "password": f"Wrong-{n}"})
+        if status != 401:
+            sys.exit(f"{names[1]}: a wrong password was answered {status}: {raw[:300]!r}")
+        print(f"{names[1]}: wrong password")
 elif step == "refused":
     for name in names[1:]:
         status, raw = call("POST", "/api/v1/auth/patient/login", None, {"email": email(name), "password": PASSWORD})

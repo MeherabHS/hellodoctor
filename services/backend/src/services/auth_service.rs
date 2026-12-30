@@ -1115,13 +1115,13 @@ impl AuthService {
         if let Some(key) = &device_key {
             let (headers, method, uri) = request
                 .ok_or_else(|| AppError::Unauthorized("Session proof is required.".into()))?;
-            device_proof::verify_signed_in(
+            device_proof::verify(
                 state,
                 headers,
                 method,
                 uri,
                 presented_refresh_token,
-                key,
+                Some(key),
             )
             .await?;
         }

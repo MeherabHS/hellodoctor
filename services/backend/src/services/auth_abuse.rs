@@ -8,7 +8,7 @@ use crate::{crypto, rate_limit, repository::AppState};
 /// password does not reset this budget. Hashing keeps email addresses out of keys.
 pub async fn target_attempt(state: &AppState, realm: &str, account: &str) -> Result<(), AppError> {
     let target = crypto::hash_code(&account.trim().to_lowercase());
-    rate_limit::check_and_increment(
+    rate_limit::check_sign_in_limit(
         &state.redis,
         &format!("ratelimit:auth-target:{realm}:{target}"),
         5,

@@ -411,7 +411,7 @@ async fn device_proof_dependency_loss_denies_before_refresh_mutation(pool: PgPoo
         "redis://:invalid-synthetic-proof-store-password@",
         1,
     );
-    state.redis = deadpool_redis::Config::from_url(denied_url)
+    state.redis.pool = deadpool_redis::Config::from_url(denied_url)
         .create_pool(Some(deadpool_redis::Runtime::Tokio1))
         .unwrap();
     let started = Utc::now().timestamp();
@@ -529,8 +529,8 @@ async fn device_proof_http_enforces_original_path_replay_and_logout(pool: PgPool
     );
 }
 
-/// While Redis does not answer, a signed-in phone reads, writes and joins its
-/// call; each proof still opens one request, and what needs Redis stays shut.
+/// While Redis does not answer, a signed-in phone reads, writes, joins its
+/// call, renews its sign-in and signs out; each proof still opens one request.
 #[sqlx::test(migrations = "./migrations")]
 async fn a_signed_phone_goes_on_without_redis_and_each_proof_counts_once(pool: PgPool) {
     let (_, pool, mut state) = test_app_and_state(pool).await;
@@ -596,7 +596,7 @@ async fn a_signed_phone_goes_on_without_redis_and_each_proof_counts_once(pool: P
     // Many copies at once.
     let (method, uri) = (Method::GET, list.parse::<Uri>().unwrap());
     let (proof, phone) = (sign("GET", list), thumbprint());
-    let copy = || device_proof::verify_signed_in(&state, &proof, &method, &uri, &access, &phone);
+    let copy = || device_proof::verify(&state, &proof, &method, &uri, &access, Some(&phone));
     let results = futures_util::future::join_all((0..16).map(|_| copy())).await;
     assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
 
@@ -604,12 +604,6 @@ async fn a_signed_phone_goes_on_without_redis_and_each_proof_counts_once(pool: P
     let back = send_security_request(&app, "GET", list, token, &proof, "").await;
     assert_eq!(back.status(), StatusCode::UNAUTHORIZED);
 
-    // No booking.
-    let book = "/api/v1/appointments/book";
-    let booking = serde_json::json!({ "doctor_id": DOCTOR1_PROFILE_ID }).to_string();
-    let proof = sign("POST", book);
-    let refused = send_security_request(&away, "POST", book, token, &proof, &booking).await;
-    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
     let refresh = "/api/v1/auth/refresh";
     let renewal = serde_json::json!({ "refresh_token": raw }).to_string();
     let proof = signed_proof("POST", refresh, &raw, Uuid::new_v4());
@@ -618,11 +612,30 @@ async fn a_signed_phone_goes_on_without_redis_and_each_proof_counts_once(pool: P
     let copied = send_security_request(&away, "POST", refresh, None, &proof, &renewal).await;
     assert_eq!(copied.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(family_state(&pool, family).await, (2, 0, 1));
-    let fresh = json_body(renewed).await["data"]["access_token"].clone();
-    let fresh = fresh.as_str().unwrap();
-    let proof = signed_proof("GET", list, fresh, Uuid::new_v4());
-    let read = send_security_request(&away, "GET", list, Some(fresh), &proof, "").await;
-    assert_eq!(read.status(), StatusCode::OK);
+    let renewed = json_body(renewed).await["data"].clone();
+    let fresh = renewed["access_token"].as_str().unwrap();
+    let read_again = || async {
+        let proof = signed_proof("GET", list, fresh, Uuid::new_v4());
+        let read = send_security_request(&away, "GET", list, Some(fresh), &proof, "").await;
+        read.status()
+    };
+    assert_eq!(read_again().await, StatusCode::OK);
+
+    let logout = "/api/v1/auth/logout";
+    let raw = renewed["refresh_token"].as_str().unwrap();
+    let own = serde_json::json!({ "refresh_token": raw }).to_string();
+    let unsigned = HeaderMap::new();
+    let proof = signed_proof("POST", logout, raw, Uuid::new_v4());
+    for (proof, expected, ended) in [
+        (&unsigned, StatusCode::UNAUTHORIZED, 0),
+        (&proof, StatusCode::OK, 2),
+        (&proof, StatusCode::UNAUTHORIZED, 2),
+    ] {
+        let left = send_security_request(&away, "POST", logout, None, proof, &own).await;
+        assert_eq!(left.status(), expected);
+        assert_eq!(family_state(&pool, family).await.1, ended);
+    }
+    assert_eq!(read_again().await, StatusCode::UNAUTHORIZED);
 }
 
 /// Without Redis a sign-in is renewed, a copied refresh token still ends it
@@ -657,14 +670,10 @@ async fn renewing_without_redis_keeps_theft_detection_and_limits(pool: PgPool) {
     assert_eq!(renewed.status(), StatusCode::OK);
     assert_eq!(family_state(&pool, family).await, (2, 0, 1));
 
-    // Signing out and signing in wait for Redis.
-    let next = json_body(renewed).await["data"]["refresh_token"].clone();
-    let next = next.as_str().unwrap();
-    for path in ["/api/v1/auth/logout", "/api/v1/auth/doctor/login"] {
-        let waits = from(random_peer(), path, next).await.unwrap();
-        assert_eq!(waits.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
-    }
-    assert_eq!(family_state(&pool, family).await, (2, 0, 1));
+    // This server has just started: nobody signs in anew.
+    let login = "/api/v1/auth/doctor/login";
+    let waits = from(random_peer(), login, "").await.unwrap();
+    assert_eq!(waits.status(), StatusCode::SERVICE_UNAVAILABLE);
 
     let copied = from(random_peer(), refresh, &raw).await.unwrap();
     assert_eq!(copied.status(), StatusCode::UNAUTHORIZED);

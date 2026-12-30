@@ -9,7 +9,9 @@
 # - A part is restarted at most once in WATCHDOG_PAUSE_MINUTES: if that does
 #   not help, a person has to look.
 # - PostgreSQL and Redis are never restarted here, only reported. While one of
-#   them is unhealthy nothing is restarted: the others cannot work without it.
+#   them is not healthy, or not there at all, nothing is restarted: that would
+#   not help, and without Redis the backend goes on from its own memory, which
+#   a restart would wipe.
 # - Each step rings the operator's phone on Telegram, if that is set up.
 set -euo pipefail
 
@@ -36,7 +38,10 @@ sick="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --filter 
   --format '{{.Label "com.docker.compose.service"}} {{.Names}}' | sort)"
 [ -n "$sick" ] || exit 0
 
-if stores="$(grep -E '^(postgres|redis) ' <<< "$sick" | cut -d' ' -f1 | paste -sd ' ')" && [ -n "$stores" ]; then
+healthy="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --filter health=healthy \
+  --format '{{.Label "com.docker.compose.service"}}')"
+stores="$(printf '%s\n' postgres redis | grep -vxF "$healthy" | paste -sd ' ')" || true
+if [ -n "$stores" ]; then
   ! first_time stores || tell "🚨 AfyaMkononi: $stores on $(hostname) is not healthy. Nothing was restarted; please look at the server."
   exit 0
 fi

@@ -1,6 +1,6 @@
 > Current canonical ownership / Doctor Q&A correction (2026-10-08): [identity enforcement, audited Compliance trace and Q&A rendering evidence](USER_ISOLATION_AND_QNA.md); [all-table ownership inventory](USER_OWNERSHIP_INVENTORY.md). Migration 20261026000001 adds the database guards. Q&A real-device inspection remains pending until a device is connected; widget/golden renders are separate evidence. Earlier verification counts below are historical.
 
-> Current implemented session boundary (2026-10-08): access tokens require `sid` and an authoritative active refresh-family/account check on every protected request. Logout immediately revokes that family; unrelated devices remain valid. Redis and session-store failure fail closed. Development OTP is explicit and prohibited in production. Sensitive Admin step-up remains **STILL_OPEN**, and external TLS is required. Broader enrollment, KMS and pinning descriptions below are design requirements, not acceptance evidence. [Current controls and evidence](PUBLIC_EXPOSURE_HARDENING.md).
+> Current implemented session boundary (2026-10-08): access tokens require `sid` and an authoritative active refresh-family/account check on every protected request. Logout immediately revokes that family; unrelated devices remain valid. Session-store (PostgreSQL) failure fails closed. While Redis does not answer, the server goes on from its own memory within the same limits (§9). Development OTP is explicit and prohibited in production. Sensitive Admin step-up remains **STILL_OPEN**, and external TLS is required. Broader enrollment, KMS and pinning descriptions below are design requirements, not acceptance evidence. [Current controls and evidence](PUBLIC_EXPOSURE_HARDENING.md).
 
 > Current professional-registration authorization: ClinicalAdmin/PlatformAdmin alone may consume PENDING into VERIFIED or REJECTED. New Doctors cannot assign review state/metadata. Professional state is independent of account activation, suspension, deletion, MFA, duty and payout readiness. The compatibility Doctor boolean never authorizes clinical work. See [Kenya correction](KENYA_PROFESSIONAL_VERIFICATION.md) and [session hardening](../services/backend/SECURITY_HARDENING.md).
 
@@ -282,6 +282,10 @@ To prevent brute force, denial of wallet attacks, and resource exhaustion, Hello
 └─────────────────────────┴──────────────────────────────┴────────────────────┘
 ```
 
+- **Without Redis** (`services/backend/src/short_memory.rs`, product owner, 2026-12-29): every limit, account lock, network flag, one-time ticket and nonce is kept in Redis and in the backend process at the same time. When Redis does not answer, the process decides, so nothing stops and no counter starts again from zero. After an outage the stricter of the two answers counts, because Redis knows nothing of what happened meanwhile.
+  - A backend that restarts while Redis is away has lost that memory. For 30 minutes, the longest a network stays flagged, it refuses sign-in, sign-up, emailed codes and password confirmations with `503 RATE_LIMIT_SERVICE_UNAVAILABLE`. People who are signed in go on. The watchdog therefore restarts nothing while Redis is missing or sick.
+  - The process keeps at most 100,000 entries (about 30 MB). When there is no room it refuses rather than forgets.
+  - One backend process serves everyone. A second one would see only its own part: do not run two without changing this.
 - **Idempotency Header Defense:**
   - All mutating financial, booking, and upload endpoints enforce `Idempotency-Key: <UUID>`.
   - Duplicate requests within the key window return the cached response without re-triggering business logic, preventing double-form submission or network retry storms.

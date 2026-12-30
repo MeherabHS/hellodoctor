@@ -4,10 +4,11 @@
 use super::*;
 use hellodoctor_backend::ip_jail;
 
-fn redis() -> deadpool_redis::Pool {
+fn redis() -> ShortMemory {
     deadpool_redis::Config::from_url(&test_config().redis_url)
         .create_pool(Some(deadpool_redis::Runtime::Tokio1))
         .unwrap()
+        .into()
 }
 
 /// A carrier address (100.64.0.0/10) no other test uses.
@@ -20,7 +21,7 @@ fn text(address: [u8; 4]) -> String {
     std::net::Ipv4Addr::from(address).to_string()
 }
 
-async fn fail_against(redis: &deadpool_redis::Pool, ip: &str, accounts: std::ops::Range<u32>) {
+async fn fail_against(redis: &ShortMemory, ip: &str, accounts: std::ops::Range<u32>) {
     for i in accounts {
         ip_jail::record_failure(redis, ip, &format!("patient:{ip}-{i}@example.test"))
             .await

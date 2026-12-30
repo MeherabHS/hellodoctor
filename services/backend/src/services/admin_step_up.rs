@@ -11,12 +11,13 @@
 //!
 //! The grant is keyed by the session family (`sid` in the access token), so
 //! it survives access-token refresh but not sign-out, and never carries over
-//! to another device. Redis outages fail closed.
+//! to another device. It is kept in `short_memory`: a server that has lost it
+//! asks for the password again.
 
 use crate::auth_context::AuthContext;
 use crate::error::{AppError, Refusal};
 use crate::repository::AppState;
-use std::time::Duration;
+use crate::short_memory::ANY_MEMORY;
 
 /// How long one password confirmation unlocks sensitive actions.
 /// Product owner, 2026-11-21: two minutes, shown as a countdown in Admin Web.
@@ -26,7 +27,6 @@ pub const STEP_UP_TTL_SECS: u64 = 120;
 /// ones never count).
 const REAUTH_MAX_FAILURES: u32 = 5;
 const REAUTH_WINDOW_SECS: u64 = 900;
-const REDIS_DEADLINE: Duration = Duration::from_millis(250);
 
 /// One grant per sign-in (token family): the silent access-token refresh
 /// replaces the session row but keeps its family, so a refresh does not
@@ -39,10 +39,6 @@ async fn grant_key(state: &AppState, session_id: uuid::Uuid) -> Result<String, A
             .await?;
     let family = family.ok_or(AppError::ReauthRequired)?;
     Ok(format!("admin-stepup:{family}"))
-}
-
-fn store_unavailable(detail: impl std::fmt::Display) -> AppError {
-    AppError::rate_limit_service_unavailable(format!("Step-up store unavailable: {detail}"))
 }
 
 /// Re-checks the signed-in Admin's password. Every wrong password is audited
@@ -110,20 +106,10 @@ pub async fn confirm_and_grant(
     let session_id = ctx.session_id.ok_or(AppError::ReauthRequired)?;
     confirm_password(state, ctx, password, "ADMIN_STEP_UP").await?;
     let key = grant_key(state, session_id).await?;
-    let write = async {
-        let mut conn = state.redis.get().await.map_err(store_unavailable)?;
-        let stored: Result<(), _> = deadpool_redis::redis::cmd("SET")
-            .arg(&key)
-            .arg(1)
-            .arg("EX")
-            .arg(STEP_UP_TTL_SECS)
-            .query_async(&mut conn)
-            .await;
-        stored.map_err(store_unavailable)
-    };
-    tokio::time::timeout(REDIS_DEADLINE, write)
-        .await
-        .map_err(|_| store_unavailable("deadline exceeded"))??;
+    state
+        .redis
+        .keep(&key, "1", STEP_UP_TTL_SECS, ANY_MEMORY)
+        .await?;
     crate::services::AuditService::log(
         state,
         ctx,
@@ -162,18 +148,7 @@ pub async fn require(state: &AppState, ctx: &AuthContext) -> Result<(), AppError
     }
     let session_id = ctx.session_id.ok_or(AppError::ReauthRequired)?;
     let key = grant_key(state, session_id).await?;
-    let read = async {
-        let mut conn = state.redis.get().await.map_err(store_unavailable)?;
-        let exists: Result<bool, _> = deadpool_redis::redis::cmd("EXISTS")
-            .arg(&key)
-            .query_async(&mut conn)
-            .await;
-        exists.map_err(store_unavailable)
-    };
-    let granted = tokio::time::timeout(REDIS_DEADLINE, read)
-        .await
-        .map_err(|_| store_unavailable("deadline exceeded"))??;
-    if granted {
+    if state.redis.has(&key, ANY_MEMORY).await? {
         Ok(())
     } else {
         Err(AppError::ReauthRequired)

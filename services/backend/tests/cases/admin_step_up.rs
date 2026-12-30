@@ -126,3 +126,29 @@ async fn only_admins_can_confirm_a_password_step_up(pool: PgPool) {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(error_code(&body), "FORBIDDEN");
 }
+
+/// The confirmation counts while Redis is away, for this sign-in only, and
+/// wrong passwords are still counted.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_password_can_be_confirmed_without_redis(pool: PgPool) {
+    use super::without_redis::{running_for_an_hour, state_without_redis};
+    let mut config = test_config();
+    config.admin_step_up_required = true;
+    let (_, _, state) = test_app_and_state_with_config(pool, config).await;
+    let app = create_router(state_without_redis(running_for_an_hour(state)));
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+
+    let (_, body) = trace(&app, &admin).await;
+    assert_eq!(error_code(&body), "REAUTH_REQUIRED", "{body}");
+    let (status, body) = reauth(&app, &admin, SEED_ADMIN_PASSWORD).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = trace(&app, &admin).await;
+    assert_ne!(error_code(&body), "REAUTH_REQUIRED", "{status} {body}");
+
+    for _ in 0..5 {
+        let (status, _) = reauth(&app, &admin, "not-the-password").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    let (status, _) = reauth(&app, &admin, SEED_ADMIN_PASSWORD).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
