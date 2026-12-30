@@ -126,9 +126,10 @@ restart_stores() {
 }
 
 # ../watchdog on real containers whose health check fails or passes on demand.
+# `part redis 1000` still counts as healthy after many failed checks.
 part() {
   docker run -d --name "watched-$1" --label com.docker.compose.project=watched --label "com.docker.compose.service=$1" \
-    --health-cmd "test ! -e /tmp/sick" --health-interval 1s --health-retries 2 "$REDIS_IMAGE" > /dev/null
+    --health-cmd "test ! -e /tmp/sick" --health-interval 1s --health-retries "${2:-2}" "$REDIS_IMAGE" > /dev/null
 }
 starts() { docker inspect -f '{{.State.StartedAt}}' "watched-$1"; }
 sicken() {
@@ -139,10 +140,19 @@ sicken() {
   done
   die "watched-$1 never became unhealthy"
 }
+# Until Redis is healthy with its last check failed ($1 = false) or passed.
+redis_check() {
+  for _ in $(seq 30); do
+    if [ "$(docker inspect -f '{{.State.Health.Status}} {{eq .State.Health.FailingStreak 0}}' watched-redis)" = "healthy $1" ]; then return; fi
+    sleep 1
+  done
+  die "watched-redis never was: healthy $1"
+}
 watch() { COMPOSE_PROJECT=watched WATCHDOG_STATE_DIR="$W/watchdog" bash ../watchdog/hellodoctor-watchdog.sh; }
 try_watchdog() {
   local web api
-  part backend; part doctor-web; part postgres; part redis
+  part backend; part doctor-web; part postgres; part redis 1000
+  redis_check true
   [ -z "$(watch)" ] || die "the watchdog acted on healthy parts"
   web="$(starts doctor-web)" api="$(starts backend)"
   sicken backend
@@ -152,7 +162,16 @@ try_watchdog() {
   api="$(starts backend)"; sicken backend
   watch | grep -q 'still not answering' || die "a restart that did not help was not reported"
   [ -z "$(watch)" ] && [ "$(starts backend)" = "$api" ] || die "a part was restarted again and again"
-  rm -rf "$W/watchdog"; sicken redis
+  # Redis hangs. Docker still calls it healthy, the backend is sick already.
+  rm -rf "$W/watchdog"; docker exec watched-redis touch /tmp/sick; redis_check false
+  watch | grep -q 'redis .* Nothing was restarted' || die "the first failed check of Redis was not enough"
+  # It is back, but the backend has not noticed yet.
+  docker exec watched-redis rm /tmp/sick; redis_check true
+  [ -z "$(watch)" ] && [ "$(starts backend)" = "$api" ] || die "something was restarted although Redis had only just come back"
+  touch -d '3 minutes ago' "$W/watchdog/waiting"
+  watch | grep -q 'backend .* was restarted' || die "a hung part stayed hung after Redis had come back"
+  docker rm -f -v watched-redis > /dev/null; part redis
+  rm -rf "$W/watchdog"; api="$(starts backend)"; sicken backend; sicken redis
   watch | grep -q 'redis .* Nothing was restarted' || die "a sick store was not reported"
   [ "$(starts backend)" = "$api" ] || die "something was restarted although Redis was sick"
   rm -rf "$W/watchdog"; docker stop watched-redis > /dev/null
