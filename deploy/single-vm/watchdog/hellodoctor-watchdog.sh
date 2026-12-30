@@ -11,7 +11,9 @@
 # - PostgreSQL and Redis are never restarted here, only reported. While one of
 #   them is not healthy, or not there at all, nothing is restarted: that would
 #   not help, and without Redis the backend goes on from its own memory, which
-#   a restart would wipe.
+#   a restart would wipe. One failed check is enough here: Docker calls a part
+#   unhealthy only after several, and Redis is asked less often than the
+#   backend, so the backend can be unhealthy first.
 # - Each step rings the operator's phone on Telegram, if that is set up.
 set -euo pipefail
 
@@ -38,13 +40,16 @@ sick="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --filter 
   --format '{{.Label "com.docker.compose.service"}} {{.Names}}' | sort)"
 [ -n "$sick" ] || exit 0
 
-healthy="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --filter health=healthy \
-  --format '{{.Label "com.docker.compose.service"}}')"
-stores="$(printf '%s\n' postgres redis | grep -vxF "$healthy" | paste -sd ' ')" || true
+well="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter health=healthy | xargs -r docker inspect \
+  -f '{{if eq .State.Health.FailingStreak 0}}{{index .Config.Labels "com.docker.compose.service"}}{{end}}')" || true
+stores="$(printf '%s\n' postgres redis | grep -vxF "$well" | paste -sd ' ')" || true
 if [ -n "$stores" ]; then
+  touch "$STATE_DIR/waiting"
   ! first_time stores || tell "🚨 AfyaMkononi: $stores on $(hostname) is not healthy. Nothing was restarted; please look at the server."
   exit 0
 fi
+# They answer again. The backend finds that out at its own next check.
+[ -z "$(find "$STATE_DIR/waiting" -mmin -2 2>/dev/null)" ] || exit 0
 while read -r part container; do
   if first_time "$part"; then
     docker restart "$container" > /dev/null
