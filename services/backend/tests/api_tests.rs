@@ -8071,11 +8071,8 @@ async fn an_old_password_hash_is_renewed_at_sign_in(pool: PgPool) {
         ("admin", uid(ADMIN_USER_ID), admin),
     ] {
         let params = argon2::Params::new(8_192, 1, 1, None).unwrap();
-        let weaker = argon2::Argon2::new(
-            argon2::Algorithm::Argon2id,
-            argon2::Version::V0x13,
-            params,
-        );
+        let weaker =
+            argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
         let salt = SaltString::generate(&mut OsRng);
         let old = weaker.hash_password(password.as_bytes(), &salt).unwrap();
         let (email,): (String,) =
@@ -8106,7 +8103,9 @@ async fn an_old_password_hash_is_renewed_at_sign_in(pool: PgPool) {
             renewed.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
             "{path}"
         );
-        assert!(hellodoctor_backend::crypto::verify_password(password, &renewed));
+        assert!(hellodoctor_backend::crypto::verify_password(
+            password, &renewed
+        ));
     }
 
     // A password changed in the meantime is not undone.
