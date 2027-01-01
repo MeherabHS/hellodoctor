@@ -17,6 +17,23 @@ use rand::RngCore;
 use serde::Serialize;
 use uuid::Uuid;
 
+/// Signing in is the only moment the password itself is here, so a hash made
+/// with older settings is replaced then. It never stands in the way of
+/// signing in: a busy server or a failed write leaves it for the next time.
+async fn renew_password_hash(state: &AppState, user_id: UserId, password: &str, hash: &str) {
+    if !crypto::hash_is_outdated(hash) {
+        return;
+    }
+    let Ok(new_hash) = crypto::hash_password_async(password.to_owned()).await else {
+        return;
+    };
+    if let Err(error) =
+        user_repo::renew_password_hash(&state.auth_db, user_id, hash, &new_hash).await
+    {
+        tracing::warn!(%user_id, %error, "Password hash not renewed");
+    }
+}
+
 const OTP_MAX_ATTEMPTS: i16 = 3;
 const REFRESH_TOKEN_TTL_DAYS: i64 = 7;
 /// A website session (every Admin, and doctors on Doctor Web) is over after
@@ -173,6 +190,7 @@ impl AuthService {
                                 "Invalid email or password.",
                             ));
                         }
+                        renew_password_hash(state, user.id, password, hash).await;
                     }
                     None => {
                         crypto::verify_password_dummy_async().await?;
@@ -643,6 +661,7 @@ impl AuthService {
         if !crypto::verify_password_async(password.to_owned(), hash.to_owned()).await? {
             return Err(invalid_credentials());
         }
+        renew_password_hash(state, user.id, password, hash).await;
 
         // Google Play review accounts (services::play_review).
         let review_code = crate::services::play_review::fixed_code(state, user.id, email).await?;
@@ -914,6 +933,7 @@ impl AuthService {
         if !crypto::verify_password_async(password.to_owned(), hash.to_owned()).await? {
             return Err(invalid_credentials());
         }
+        renew_password_hash(state, user.id, password, hash).await;
         let Some(recipient) = user.email.clone() else {
             return Err(AppError::internal(
                 "Admin account has no email on file to send a verification code to.".into(),

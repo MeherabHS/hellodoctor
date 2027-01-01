@@ -6,7 +6,7 @@ use aes_gcm::{Aes256Gcm, Key, Nonce};
 use argon2::password_hash::{
     rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
 };
-use argon2::Argon2;
+use argon2::{Algorithm as HashAlgorithm, Argon2, Params, Version};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
 
@@ -23,9 +23,18 @@ use tokio::sync::Semaphore;
 
 // ---------------- Password hashing (Argon2id) ----------------
 
+/// OWASP's recommended minimum, chosen for a small server that is shared.
+/// Raise them here: every password then gets a new hash at its next sign-in
+/// ([`hash_is_outdated`]).
+const HASH_MEMORY_KIB: u32 = 19_456;
+const HASH_PASSES: u32 = 2;
+const HASH_LANES: u32 = 1;
+
 pub fn hash_password(password: &str) -> Result<String, AppError> {
     let salt = SaltString::generate(&mut OsRng);
-    Argon2::default()
+    let params = Params::new(HASH_MEMORY_KIB, HASH_PASSES, HASH_LANES, None)
+        .map_err(|e| AppError::internal(format!("Password hash settings are invalid: {e}")))?;
+    Argon2::new(HashAlgorithm::Argon2id, Version::V0x13, params)
         .hash_password(password.as_bytes(), &salt)
         .map(|h| h.to_string())
         .map_err(|e| AppError::internal(format!("Password hashing failed: {e}")))
@@ -89,6 +98,21 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
         .is_ok()
 }
 
+/// Whether `hash` was made with other settings than today's. Checking a
+/// password works with any settings, because every hash names its own.
+pub fn hash_is_outdated(hash: &str) -> bool {
+    let Ok(parsed) = PasswordHash::new(hash) else {
+        return false;
+    };
+    let Ok(params) = Params::try_from(&parsed) else {
+        return false;
+    };
+    let used = (params.m_cost(), params.t_cost(), params.p_cost());
+    parsed.algorithm != HashAlgorithm::Argon2id.ident()
+        || parsed.version != Some(Version::V0x13.into())
+        || used != (HASH_MEMORY_KIB, HASH_PASSES, HASH_LANES)
+}
+
 static DUMMY_PASSWORD_HASH: OnceLock<String> = OnceLock::new();
 
 /// A real Argon2id hash of a fixed, non-secret placeholder password, computed
@@ -124,6 +148,39 @@ pub async fn verify_password_dummy_async() -> Result<(), AppError> {
     .await
     .map_err(|_| AppError::internal("Password verification worker failed.".into()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod password_settings_tests {
+    use super::*;
+
+    #[test]
+    fn a_hash_names_the_settings_written_here_and_counts_as_current() {
+        let hash = hash_password("Mango&Lantern7").unwrap();
+        assert!(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
+        assert!(!hash_is_outdated(&hash));
+    }
+
+    #[test]
+    fn a_hash_with_other_settings_still_opens_and_is_outdated() {
+        for (algorithm, memory, passes) in [
+            (HashAlgorithm::Argon2id, 8_192, 2),
+            (HashAlgorithm::Argon2id, 19_456, 1),
+            (HashAlgorithm::Argon2i, 19_456, 2),
+        ] {
+            let params = Params::new(memory, passes, 1, None).unwrap();
+            let salt = SaltString::generate(&mut OsRng);
+            let hash = Argon2::new(algorithm, Version::V0x13, params)
+                .hash_password(b"Mango&Lantern7", &salt)
+                .unwrap()
+                .to_string();
+            assert!(verify_password("Mango&Lantern7", &hash));
+            assert!(!verify_password("Mango&Lantern8", &hash));
+            assert!(hash_is_outdated(&hash));
+        }
+        // Nothing to renew: no password opens it.
+        assert!(!hash_is_outdated("not-a-hash"));
+    }
 }
 
 #[cfg(test)]

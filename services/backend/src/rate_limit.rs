@@ -140,7 +140,14 @@ pub async fn check_and_increment(
 ) -> Result<(), AppError> {
     let count = redis.count(key, window_secs, ANY_MEMORY).await?;
     if count > limit {
-        return Err(too_many(60));
+        // The limits of a minute are the ones a flood hits: no second question
+        // to Redis for those.
+        let wait = if window_secs > 60 {
+            redis.left(key).await
+        } else {
+            60
+        };
+        return Err(too_many(wait));
     }
     Ok(())
 }

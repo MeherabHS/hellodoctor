@@ -182,6 +182,24 @@ pub async fn update_password_hash<'e, E: PgExecutor<'e>>(
     Ok(())
 }
 
+/// The same password with a newer hash. Only while `old_hash` is still there,
+/// so a password changed in the meantime is never undone. `DbRole::AuthWorker`
+/// only, like [`update_password_hash`].
+pub async fn renew_password_hash<'e, E: PgExecutor<'e>>(
+    executor: E,
+    id: UserId,
+    old_hash: &str,
+    new_hash: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2")
+        .bind(id)
+        .bind(old_hash)
+        .bind(new_hash)
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
 /// Minimal, `hellodoctor_api`-safe counterpart to `find_by_id`: selects only
 /// `email`, never `password_hash` — `hellodoctor_api`'s column-scoped GRANT
 /// (migrations/20261026000001_canonical_user_isolation) does not include

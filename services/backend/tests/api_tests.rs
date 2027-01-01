@@ -8055,6 +8055,85 @@ async fn test_patient_login_account_lockout_after_repeated_failures(pool: PgPool
     );
 }
 
+/// A hash made with older settings is renewed when its owner signs in, in all
+/// three sign-ins, and a wrong password changes nothing.
+#[sqlx::test(migrations = "./migrations")]
+async fn an_old_password_hash_is_renewed_at_sign_in(pool: PgPool) {
+    use argon2::password_hash::{rand_core::OsRng, PasswordHasher, SaltString};
+    let (app, pool) = test_app(pool).await;
+    let password = "CorrectHorseBattery1!";
+    let patient = insert_patient_user_with_password(&pool, "old@example.test", password).await;
+    let admin = hellodoctor_backend::seed::SEED_ADMIN_PASSWORD;
+    let doctor = hellodoctor_backend::seed::SEED_DOCTOR1_PASSWORD;
+    for (path, id, password) in [
+        ("patient", patient, password),
+        ("doctor", uid(DOCTOR1_USER_ID), doctor),
+        ("admin", uid(ADMIN_USER_ID), admin),
+    ] {
+        let params = argon2::Params::new(8_192, 1, 1, None).unwrap();
+        let weaker = argon2::Argon2::new(
+            argon2::Algorithm::Argon2id,
+            argon2::Version::V0x13,
+            params,
+        );
+        let salt = SaltString::generate(&mut OsRng);
+        let old = weaker.hash_password(password.as_bytes(), &salt).unwrap();
+        let (email,): (String,) =
+            sqlx::query_as("UPDATE users SET password_hash = $2 WHERE id = $1 RETURNING email")
+                .bind(id)
+                .bind(old.to_string())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let stored = || async {
+            sqlx::query_scalar::<_, String>("SELECT password_hash FROM users WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        };
+        let login = format!("/api/v1/auth/{path}/login");
+        let wrong = serde_json::json!({ "email": email, "password": "wrong-password" });
+        let refused = post(&app, &login, None, &wrong).await;
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(stored().await, old.to_string(), "{path}");
+
+        let right = serde_json::json!({ "email": email, "password": password });
+        let signed_in = post(&app, &login, None, &right).await;
+        assert_eq!(signed_in.status(), StatusCode::OK, "{path}");
+        let renewed = stored().await;
+        assert!(
+            renewed.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
+            "{path}"
+        );
+        assert!(hellodoctor_backend::crypto::verify_password(password, &renewed));
+    }
+
+    // A password changed in the meantime is not undone.
+    let changed = "changed-in-the-meantime";
+    hellodoctor_backend::repository::user_repo::update_password_hash(
+        &pool,
+        UserId::from(patient),
+        changed,
+    )
+    .await
+    .unwrap();
+    hellodoctor_backend::repository::user_repo::renew_password_hash(
+        &pool,
+        UserId::from(patient),
+        "the-hash-before",
+        "renewed",
+    )
+    .await
+    .unwrap();
+    let kept: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
+        .bind(patient)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, changed);
+}
+
 /// A correct password guess alone must not grant a session: the mandatory
 /// emailed-OTP second factor still gates `patient_verify_otp`, independent of
 /// the account-lockout fix above.
