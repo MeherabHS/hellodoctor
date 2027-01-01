@@ -1,6 +1,8 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import 'dart:async';
+import 'dart:math' show max, min;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/theme/tokens.dart';
@@ -33,6 +35,15 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
   final focus = FocusNode();
   Timer? timer;
   int remaining = 0;
+
+  /// When the code ends: the phone stops the counting while another app is
+  /// open, such as the one with the email.
+  late DateTime ends;
+  void _count(int seconds) {
+    remaining = seconds;
+    ends = DateTime.now().add(Duration(seconds: seconds));
+  }
+
   OtpLook look = OtpLook.entering;
 
   /// The last code was wrong; said until the patient types again.
@@ -53,10 +64,11 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
   @override
   void initState() {
     super.initState();
-    remaining = challenge.expiresInSeconds;
+    _count(challenge.expiresInSeconds);
     timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
-      setState(() => remaining = remaining > 0 ? remaining - 1 : 0);
+      final left = (ends.difference(DateTime.now()).inMilliseconds / 1000);
+      setState(() => remaining = max(0, min(remaining - 1, left.ceil())));
     });
   }
 
@@ -64,7 +76,7 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
     code.clear();
     setState(() {
       challenge = sent;
-      remaining = sent.expiresInSeconds;
+      _count(sent.expiresInSeconds);
       wrongTries = sent.wrongTries;
       wrong = false;
       sentAgain = !sent.reopened;
@@ -265,8 +277,11 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
     );
   }
 
-  /// "Send a new code", counting down while the server would refuse it.
+  /// "Send a new code", once this one is over: one counter on the screen
+  /// (product owner, 2027-01-02). A code whose tries are gone is over at once;
+  /// then it counts down while the server would refuse another.
   Widget _newCode(AppLocalizations l, bool busy) {
+    if (remaining > 0 && !usedUp) return const SizedBox.shrink();
     final wait = widget.auth.newCodeWait;
     final ready = wait == Duration.zero;
     // After the app was closed a new code needs the password again.
@@ -350,7 +365,7 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
     }
     return (
       remaining > 0
-          ? l.otpExpiresIn(waitTime(Duration(seconds: remaining)))
+          ? l.otpExpiresThenNew(waitTime(Duration(seconds: remaining)))
           : l.otpExpired,
       AuthColors.body
     );

@@ -1,10 +1,12 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import '../../../core/cache/patient_cache_store.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/media/first_photo.dart';
 import '../../../core/network/client_error_reporter.dart';
 import '../../../core/network/connectivity_service.dart';
 import 'profile_models.dart';
@@ -124,6 +126,7 @@ class ProfileRepository {
         'base64_content': base64Encode(bytes),
         if (profileId != null) 'profile_id': profileId,
       });
+      if (profileId == null) unawaited(FirstPhoto.current?.remove());
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,
           screen: 'Profile', operation: 'upload_photo');
@@ -136,6 +139,7 @@ class ProfileRepository {
       requireOnline();
       await api.delete('/patients/me/photo',
           query: profileId != null ? {'profile_id': profileId} : null);
+      if (profileId == null) unawaited(FirstPhoto.current?.remove());
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,
           screen: 'Profile', operation: 'delete_photo');

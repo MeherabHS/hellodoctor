@@ -325,7 +325,7 @@ class FacilityCard extends StatelessWidget {
                               color: FacColors.green)),
                     ],
                     const SizedBox(height: 6),
-                    FacilityStatusLine(status: f.status),
+                    FacilityStatusLine(status: f.statusNow),
                     const SizedBox(height: 8),
                     Wrap(
                         spacing: 8,

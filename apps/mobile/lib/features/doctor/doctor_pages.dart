@@ -16,6 +16,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:permission_handler/permission_handler.dart'
+    show openAppSettings;
 import '../../core/media/camera_return.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/chat_live.dart';
@@ -25,6 +27,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/time/kenya_time.dart';
 import '../../core/time/server_clock.dart';
 import '../../core/widgets/afya_auth_widgets.dart' show AfyaSecurityNote;
+import '../../core/widgets/chat_scroll.dart';
 import '../../core/widgets/doctor_widgets.dart';
 import '../../core/widgets/glass.dart';
 import '../../core/widgets/hold_to_confirm.dart';
@@ -45,6 +48,7 @@ import 'articles_page.dart';
 import '../../core/video/call_screen_guard.dart';
 import '../peer/peer_ui.dart' show PeerAvatar, PeerHeader, peerListTime;
 import '../../core/widgets/photo_review.dart';
+import '../../core/validation/person_name.dart';
 
 part 'doctor_pages_queue.dart';
 part 'doctor_pages_schedule.dart';

@@ -6,6 +6,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
 import 'package:hellodoctor_mobile/core/time/kenya_time.dart';
+import 'package:hellodoctor_mobile/core/time/server_clock.dart';
 import 'package:hellodoctor_mobile/core/widgets/doctor_widgets.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_cubit.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_models.dart';
@@ -14,6 +15,7 @@ import 'package:hellodoctor_mobile/features/doctor/doctor_pages.dart';
 import 'package:hellodoctor_mobile/features/home/home_pages.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_cubit.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_repository.dart';
+import 'package:intl/intl.dart' show DateFormat;
 
 // QueuePage/SchedulePage/WalletPage/ChatListPage/ScannerPage all read a
 // NotificationCubit for the shared header bell (see
@@ -471,6 +473,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // Edge cases 2027-01-02, EC-45.
+  testWidgets('left open past midnight, the schedule goes on to the new day',
+      (tester) async {
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    addTearDown(() => ServerClock.set(Duration.zero));
+    await tester.binding.setSurfaceSize(const Size(412, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    void at(DateTime time) => ServerClock.set(time.difference(DateTime.now()));
+    final repo = _DayLoadRepository();
+    at(kenyaWallTime(2027, 1, 1, 23, 59));
+    await tester.pumpWidget(
+        repoHarness(const SchedulePage(), const DoctorState(), repo));
+    await tester.pumpAndSettle();
+    expect(repo.events.last, 'load ${_dayKey(DateTime(2027, 1, 1))}');
+
+    at(kenyaWallTime(2027, 1, 2, 0, 0));
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(repo.events.last, 'load ${_dayKey(DateTime(2027, 1, 2))}');
+
+    // Another day that was chosen stays.
+    await tester.tap(find.text('4').first);
+    await tester.pumpAndSettle();
+    at(kenyaWallTime(2027, 1, 3, 0, 0));
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(repo.events.last, 'load ${_dayKey(DateTime(2027, 1, 4))}');
+  });
+
   testWidgets('empty schedule matches the empty reference', (tester) async {
     addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
     await tester.binding.setSurfaceSize(const Size(412, 1400));
@@ -485,6 +516,59 @@ void main() {
     // Header link and the empty-card button both add a slot.
     expect(find.text('Add Slot'), findsNWidgets(2));
     expect(find.text('Today'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  // EC-23 (edge cases 2027-01-01): a time can be opened 90 days ahead, but only
+  // today and five days could be looked at afterwards.
+  testWidgets('every day a time can be opened on can be looked at',
+      (tester) async {
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    await tester.binding.setSurfaceSize(const Size(412, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final now = kenyaTime(DateTime.now());
+    final day = DateTime.utc(now.year, now.month, now.day + 62);
+    SlotDto slot(String id, DateTime day, int hour) => SlotDto(
+        id: id,
+        status: 'AVAILABLE',
+        start: kenyaWallTime(day.year, day.month, day.day, hour, 0),
+        end: kenyaWallTime(day.year, day.month, day.day, hour, 10));
+    await tester.pumpWidget(harness(
+        const SchedulePage(), DoctorState(slots: [slot('later', day, 9)])));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('9:00 AM'), findsNothing);
+    final tile = find.ancestor(
+        of: find.text('${day.day}'), matching: find.byType(AnimatedContainer));
+
+    // A swipe reaches it, and it says in which month it is.
+    await tester.scrollUntilVisible(tile.last, 300,
+        scrollable: find
+            .ancestor(of: find.text('Today'), matching: find.byType(Scrollable))
+            .first);
+    await tester.pumpAndSettle();
+    final month = DateFormat('MMM', 'en_US').format(day);
+    expect(find.descendant(of: tile.last, matching: find.text(month)),
+        findsOneWidget);
+    await tester.tap(tile.last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('9:00 AM'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey('schedule-date')),
+            matching: find.text('${day.day} $month')),
+        findsOneWidget);
+
+    // The calendar goes there too, and the row of days follows.
+    await tester.tap(find.byKey(const ValueKey('schedule-date')));
+    await tester.pumpAndSettle();
+    final picker =
+        tester.widget<DatePickerDialog>(find.byType(DatePickerDialog));
+    expect(picker.lastDate.difference(picker.firstDate).inDays, 90);
+    Navigator.of(tester.element(find.byType(DatePickerDialog)))
+        .pop(picker.firstDate);
+    await tester.pumpAndSettle();
+    expect(find.text('Today').hitTestable(), findsOneWidget);
+    expect(find.textContaining('9:00 AM'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

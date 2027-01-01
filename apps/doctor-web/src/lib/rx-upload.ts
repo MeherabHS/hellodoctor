@@ -2,6 +2,18 @@
 
 import type { RecordDto, RxPage } from './contracts';
 
+/**
+ * Which stored page a failed one is (edge cases 2027-01-01, EC-09): its id, '' when it never arrived,
+ * null when nobody can tell. `stored` is what the server has now.
+ */
+export function arrivedPage(page: RxPage, pages: RxPage[], stored: string[] | undefined): string | null {
+  if (!page.storedBefore || !stored) return null;
+  const known = new Set([...page.storedBefore, ...pages.map(p => p.documentId)]);
+  const extra = stored.filter(id => !known.has(id));
+  if (!extra.length) return '';
+  return extra.length >= pages.filter(p => p.unsure && p.state !== 'UPLOADED').length ? extra[0] : null;
+}
+
 // Upload orchestration only; persistence, page cap, ownership and completion stay server-side.
 export async function uploadPrescriptionPages(pages: RxPage[], notes: string, only: string | undefined,
   upload: (page: RxPage, progress: (fraction: number | null) => void) => Promise<RecordDto>, update: (pages: RxPage[]) => void,
@@ -23,7 +35,10 @@ export async function uploadPrescriptionPages(pages: RxPage[], notes: string, on
       current[index] = { ...current[index], state: 'UPLOADED', uploadProgress: 1, documentId: String(result.id) };
     } catch (error) {
       if (!isCurrent() || (error instanceof DOMException && error.name === 'AbortError')) throw error;
-      current[index] = { ...current[index], state: 'FAILED', error: failure(error) };
+      // Bytes have left, and it was not the server that refused the page.
+      const status = (error as { status?: number } | null)?.status ?? 0;
+      const unsure = current[index].unsure || status >= 500 || (status < 400 && current[index].uploadProgress != null);
+      current[index] = { ...current[index], state: 'FAILED', error: failure(error), unsure };
     }
     update([...current]);
   }

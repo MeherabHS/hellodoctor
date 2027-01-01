@@ -343,14 +343,24 @@ class EduVideoRow extends StatelessWidget {
       {super.key,
       required this.video,
       required this.repo,
-      required this.fallbackArt});
+      required this.fallbackArt,
+      this.offline = false});
   final BlogArticleDto video;
+
+  /// A video is not on the phone: without a connection it cannot play.
+  final bool offline;
   final BlogsRepository repo;
   final String fallbackArt;
 
   Future<void> _open(BuildContext context) async {
     final l = AppLocalizations.of(context);
     final messenger = ScaffoldMessenger.maybeOf(context);
+    if (offline) {
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(l.offlineNeedsInternet)));
+      return;
+    }
     var opened = false;
     try {
       opened = await launchUrl(video.videoUrl!,
@@ -499,6 +509,9 @@ class EduFeedController extends ChangeNotifier {
 
   /// [loaded] is true once there is an answer to show, also an empty one.
   bool loading = false, failed = false, loaded = false;
+
+  /// The server gave no answer: what is listed is kept on the phone.
+  bool saved = false;
   bool get hasMore => _next != null;
 
   /// A load can end after the tab is gone; it must not notify then (bug
@@ -558,6 +571,7 @@ class EduFeedController extends ChangeNotifier {
             topic: topic,
             videos: videos,
             standaloneQuizzes: standaloneQuizzes);
+        if (page.saved) return; // no answer: nothing changes
         fresh.addAll(page.items);
         next = page.next;
       } while (next != null && fresh.length < items.length);
@@ -567,7 +581,7 @@ class EduFeedController extends ChangeNotifier {
         ..clear()
         ..addAll(fresh);
       _next = next;
-      failed = false;
+      failed = saved = false;
       notifyListeners();
     } catch (_) {
       // The next time.
@@ -613,6 +627,7 @@ class EduFeedController extends ChangeNotifier {
       items.addAll(page.items);
       _next = page.next;
       loaded = true;
+      saved = page.saved;
     } catch (_) {
       if (round == _round) failed = true;
     } finally {

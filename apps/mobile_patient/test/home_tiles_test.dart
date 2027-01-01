@@ -10,6 +10,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/education/education_library.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/facilities/facility_library.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/modules/module_screens.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
 import 'package:hellodoctor_mobile_patient/core/network/connectivity_service.dart';
 import 'package:hellodoctor_mobile_patient/core/theme/tokens.dart';
@@ -178,6 +181,12 @@ void main() {
     }
   });
 
+  Set<String> usable(WidgetTester tester) => {
+        for (final t
+            in tester.widgetList<AfyaServiceTile>(find.byType(AfyaServiceTile)))
+          if (t.enabled) t.art
+      };
+
   testWidgets('the words read on every tile', (tester) async {
     await open(tester);
     for (final element in find.byType(AfyaServiceTile).evaluate()) {
@@ -198,16 +207,16 @@ void main() {
     }
   });
 
-  testWidgets('offline: what works is marked, the rest is grey and says why',
+  testWidgets(
+      'offline: what works keeps its colour, the rest is grey and says why',
       (tester) async {
     await open(tester, offline: true);
     expect(tester.takeException(), isNull);
     await picture(tester, 'home-offline');
-    for (final widget
-        in tester.widgetList<AfyaServiceTile>(find.byType(AfyaServiceTile))) {
-      expect(widget.enabled, widget.badge != null, reason: widget.art);
-    }
-    expect(find.text('Available offline'), findsNWidgets(2));
+    expect(usable(tester), {'reminders', 'records'});
+    // The card above says it; a mark on every tile is not needed (product
+    // owner, 2027-01-02).
+    expect(find.text('Available offline'), findsNothing);
     // No full colour on a tile that cannot be used now.
     expect(
         tester
@@ -219,6 +228,30 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(SnackBar), findsOneWidget);
     await tester.pumpAndSettle(const Duration(seconds: 1));
+  });
+
+  testWidgets(
+      'offline: education and facilities open once they are on the phone',
+      (tester) async {
+    await open(tester, offline: true);
+    final ready = [
+      EducationLibrary.library.ready,
+      FacilityLibrary.library.ready
+    ];
+    for (final r in ready) {
+      r.value = true;
+      addTearDown(() => r.value = false);
+    }
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await picture(tester, 'home-offline-articles');
+    expect(
+        usable(tester), {'reminders', 'records', 'prevention', 'facilities'});
+    expect(find.textContaining('find Facilities and read the HIV Prevention'),
+        findsOneWidget);
+    await tester.tap(tile('prevention'));
+    await tester.pumpAndSettle();
+    expect(find.byType(EducationHubPage), findsOneWidget);
   });
 
   testWidgets('Services shows the same pictures, all of one size',

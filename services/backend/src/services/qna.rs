@@ -35,7 +35,9 @@ impl QnaChannel {
     }
 }
 
-/// Questions of one channel for the people who answer it, newest first.
+/// Questions of one channel for the people who answer it: the waiting ones
+/// first, then newest first. Newer answered questions used to push a waiting
+/// one off the page (edge cases 2027-01-01, EC-10).
 /// `status` is ALL, OPEN (default) or ANSWERED. A Peer Navigator gets their
 /// own name on their own answers and no name on another's
 /// (`peer_profiles_read`).
@@ -66,7 +68,7 @@ pub async fn list_for_answering(
          LEFT JOIN peer_profiles p ON p.id = a.peer_id \
          WHERE (($3 = 'ALL' AND q.status IN ('OPEN','ANSWERED')) OR q.status = $3) \
            AND q.review_cohort = $4 AND q.channel = $5 \
-         ORDER BY q.created_at DESC LIMIT $1 OFFSET $2",
+         ORDER BY (q.status = 'OPEN') DESC, q.created_at DESC, q.id LIMIT $1 OFFSET $2",
     )
     .bind(limit)
     .bind(offset)

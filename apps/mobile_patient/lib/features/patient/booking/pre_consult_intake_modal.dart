@@ -198,24 +198,9 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
     }
   }
 
-  String? _mimeFromPath(String path) {
-    final lower = path.toLowerCase();
-    if (lower.endsWith('.png')) return 'image/png';
-    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
-    if (lower.endsWith('.pdf')) return 'application/pdf';
-    return null;
-  }
-
-  /// Adds one picked file. A photo is shown first so it can be turned upright
+  /// Adds one picked photo. It is shown first so it can be turned upright
   /// (product owner, 2026-12-23); [position] of [total] labels one of several.
   Future<void> _addXFile(XFile file, {int position = 1, int total = 1}) async {
-    final mime = file.mimeType ?? _mimeFromPath(file.path);
-    if (mime == null || !kAllowedIntakeMimeTypes.contains(mime)) {
-      setState(
-          () => _error = AppLocalizations.of(context).intakeInvalidFileType);
-      unawaited(deletePickedSourceFile(file.path));
-      return;
-    }
     final bytes = await file.readAsBytes();
     // Bytes are now safely in memory; the plugin's on-disk cache copy is no
     // longer needed regardless of whether this file is accepted or rejected
@@ -223,19 +208,14 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
     unawaited(deletePickedSourceFile(file.path));
     if (!mounted) return;
     if (_uploading) return;
-    var type = mime;
-    var data = bytes;
-    if (_hasRoom && mime.startsWith('image/')) {
-      final photo = await reviewPhoto(context, bytes, mime,
-          position: position, total: total);
-      if (photo == null || !mounted || _uploading) return;
-      type = photo.mimeType;
-      data = photo.bytes;
-    }
+    final photo = _hasRoom
+        ? await reviewPhoto(context, bytes, position: position, total: total)
+        : null;
+    if (!mounted || _uploading || (_hasRoom && photo == null)) return;
     setState(() {
       _error = null;
-      if (_hasRoom) {
-        _files.add(_PickedFile(file.name, type, data));
+      if (_hasRoom && photo != null) {
+        _files.add(_PickedFile(file.name, photo.mimeType, photo.bytes));
       } else {
         _error = AppLocalizations.of(context)
             .intakeMaxFilesReached(kPatientMaxImagesPerConsultation);
@@ -249,9 +229,11 @@ class _PreConsultIntakeModalState extends State<PreConsultIntakeModal> {
   Future<void> _pick(Future<void> Function() pick) async {
     try {
       await pick();
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
-      setState(() => _error = AppLocalizations.of(context).intakePickFailed);
+      setState(() => _error = e is ApiException
+          ? e.userMessage
+          : AppLocalizations.of(context).intakePickFailed);
     }
   }
 

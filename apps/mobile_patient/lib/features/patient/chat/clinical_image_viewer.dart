@@ -59,6 +59,7 @@ class _ClinicalImageViewerState extends State<ClinicalImageViewer> {
                   _provider = MemoryImage(snapshot.data!);
                 }
                 return InteractiveViewer(
+                    maxScale: 6,
                     child: Center(
                         child:
                             Image(image: _provider!, gaplessPlayback: false)));

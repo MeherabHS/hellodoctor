@@ -205,11 +205,7 @@ async fn upload_authorized(
     let mime = body.mime_type;
     let sanitized = UploadSecurityService::sanitize_async(raw, mime).await?;
     let hash = hex::encode(Sha256::digest(&sanitized));
-    let mime = if sanitized.starts_with(&[0x89, 0x50, 0x4e, 0x47]) {
-        "image/png"
-    } else {
-        "image/jpeg"
-    };
+    let mime = UploadSecurityService::stored_type(&sanitized);
     let key = headers
         .get("Idempotency-Key")
         .and_then(|v| v.to_str().ok())

@@ -2,7 +2,12 @@
 
 /// Facilities & Services: published facilities from `GET /facilities`.
 /// The server computes open/closed status from its own clock in the facility's
-/// time zone; the app only formats it.
+/// time zone; the app formats it, and works it out itself only once that answer
+/// has become old ([FacilityDto.statusNow]).
+library;
+
+import '../../../core/time/server_clock.dart';
+
 typedef Json = Map<String, dynamic>;
 
 const facilityWeekdays = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
@@ -85,6 +90,67 @@ class FacilityStatus {
   }
 }
 
+/// Facilities keep Kenya's time.
+const _kenya = Duration(hours: 3);
+
+/// Open or closed at [now]. Mirrors `compute_status` in
+/// services/backend/src/domain/facilities.rs; keep both in step.
+FacilityStatus facilityStatusAt(
+    Map<String, FacilityDayHours>? hours, DateTime now) {
+  final local = now.toUtc().add(_kenya);
+  final midnight = DateTime.utc(local.year, local.month, local.day);
+  final minute = local.hour * 60 + local.minute;
+  final today = facilityWeekdays[local.weekday - 1];
+  if (hours == null || hours.isEmpty) {
+    return FacilityStatus(
+        state: FacilityOpenState.hoursNotAvailable, today: today);
+  }
+  int at(String time) =>
+      int.parse(time.substring(0, 2)) * 60 + int.parse(time.substring(3));
+  // Minutes from today's midnight; day -1 holds last night's late opening.
+  final open = <(int, int)>[];
+  for (var d = -1; d <= 8; d++) {
+    final day = hours[facilityWeekdays[(local.weekday - 1 + d) % 7]];
+    if (day == null) continue;
+    if (day.allDay) open.add((d * 1440, d * 1440 + 1440));
+    for (final p in day.periods) {
+      open.add((
+        d * 1440 + at(p.open),
+        d * 1440 + at(p.close) + (p.overnight ? 1440 : 0)
+      ));
+    }
+  }
+  open.sort((a, b) => a.$1.compareTo(b.$1));
+  FacilityStatus say(FacilityOpenState state, int? change) {
+    final then =
+        change == null ? null : midnight.add(Duration(minutes: change));
+    String two(int n) => n.toString().padLeft(2, '0');
+    return FacilityStatus(
+        state: state,
+        today: today,
+        nextChangeAt: then?.subtract(_kenya),
+        nextChangeLocalTime:
+            then == null ? null : '${two(then.hour)}:${two(then.minute)}',
+        nextChangeDayOffset: change == null ? null : change ~/ 1440,
+        nextChangeWeekday:
+            then == null ? null : facilityWeekdays[then.weekday - 1]);
+  }
+
+  int? closes;
+  for (final (from, to) in open) {
+    if (closes == null ? from <= minute && minute < to : from <= closes) {
+      if (closes == null || to > closes) closes = to;
+    } else if (closes == null && from > minute) {
+      return say(FacilityOpenState.closed, from <= 7 * 1440 ? from : null);
+    }
+  }
+  if (closes == null) return say(FacilityOpenState.closed, null);
+  if (hours[today]?.allDay ?? false) {
+    return say(FacilityOpenState.open24Hours, null);
+  }
+  return say(FacilityOpenState.open, closes <= 8 * 1440 ? closes : null);
+}
+
 /// Only the official Google Maps hosts the backend accepts; anything else is
 /// dropped so the app can never open an unexpected site.
 Uri? safeMapsUri(dynamic raw) {
@@ -131,7 +197,22 @@ class FacilityDto {
 
   /// Null = opening hours not provided.
   final Map<String, FacilityDayHours>? hours;
+
+  /// As the server said it when this was loaded; show [statusNow].
   final FacilityStatus status;
+
+  /// Open or closed at this moment. The server's answer holds for its own day,
+  /// until its next change. A list kept on the phone can be older (edge cases
+  /// 2027-01-01, EC-31: yesterday's "Open" on a weak connection); then the
+  /// opening hours that came with it tell.
+  FacilityStatus get statusNow {
+    final now = ServerClock.now();
+    final change = status.nextChangeAt;
+    final today = facilityWeekdays[now.add(_kenya).weekday - 1];
+    return status.today == today && (change == null || now.isBefore(change))
+        ? status
+        : facilityStatusAt(hours, now);
+  }
 
   /// API path of the photo (`/facilities/<id>/image?v=<media>`), or null.
   final String? imagePath;
@@ -182,10 +263,14 @@ class FacilityDto {
 }
 
 class FacilityPage {
-  const FacilityPage(this.items, this.total, this.nextOffset);
+  const FacilityPage(this.items, this.total, this.nextOffset,
+      {this.saved = false});
   final List<FacilityDto> items;
   final int total;
   final int? nextOffset;
+
+  /// The copy kept on the phone: the server gave no answer.
+  final bool saved;
 }
 
 /// What the directory is filtered by: search text and the Testing,

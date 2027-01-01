@@ -4,10 +4,11 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/tokens.dart';
 
-/// "Step N of 2", a two-part bar, the step's title and a short polite line
+/// "Step N of 3", a three-part bar, the step's title and a short polite line
 /// under it (like the Patient sign-up), for the Doctor and Peer
-/// Navigator sign-up (two screens like the Patient sign-up; product owner,
-/// 2026-12-23: the account first, then the work details and the legal ticks).
+/// Navigator sign-up (as the Patient sign-up; product owner, 2026-12-23: the
+/// account first, then the work details and the legal ticks; 2027-01-02: the
+/// profile picture before both).
 class SignUpSteps extends StatelessWidget {
   const SignUpSteps(
       {super.key, required this.step, required this.title, this.body});
@@ -19,7 +20,7 @@ class SignUpSteps extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Step $step of 2',
+        Text('Step $step of 3',
             style: const TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w800,
@@ -27,7 +28,7 @@ class SignUpSteps extends StatelessWidget {
         const SizedBox(height: 8),
         ExcludeSemantics(
             child: Row(children: [
-          for (var i = 1; i <= 2; i++) ...[
+          for (var i = 1; i <= 3; i++) ...[
             if (i > 1) const SizedBox(width: 6),
             Expanded(
                 child: Container(

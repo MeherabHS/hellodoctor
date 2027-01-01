@@ -1,5 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../education/education_library.dart';
+import '../facilities/facility_library.dart';
 import '../../../core/widgets/appear.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -233,25 +235,42 @@ class _PatientHomePageState extends State<PatientHomePage> {
                         // never the scroll position, so it cannot change
                         // while scrolling.
                         SliverLayoutBuilder(
-                            builder: (context, sc) => box(_ServiceGrid(
-                                nav: widget.nav,
-                                offline: offline,
-                                available: offline
-                                    ? null
-                                    : sc.viewportMainAxisExtent -
-                                        sc.precedingScrollExtent -
-                                        MediaQuery.paddingOf(context).bottom))),
+                            builder: (context, sc) => box(ListenableBuilder(
+                                listenable: Listenable.merge([
+                                  EducationLibrary.library.ready,
+                                  FacilityLibrary.library.ready
+                                ]),
+                                builder: (_, __) => _ServiceGrid(
+                                    nav: widget.nav,
+                                    offline: offline,
+                                    available: offline
+                                        ? null
+                                        : sc.viewportMainAxisExtent -
+                                            sc.precedingScrollExtent -
+                                            MediaQuery.paddingOf(context)
+                                                .bottom)))),
                         if (offline)
                           box(Padding(
                             padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
-                            child: AfyaInfoCard(
-                                icon: Icons.info_outline_rounded,
-                                title: AppLocalizations.of(context)
-                                    .offlineLimitedTitle,
-                                body: AppLocalizations.of(context)
-                                    .offlineLimitedBody,
-                                background: PatientTokens.mintCard,
-                                accent: PatientTokens.primaryDark),
+                            child: ListenableBuilder(
+                                listenable: Listenable.merge([
+                                  EducationLibrary.library.ready,
+                                  FacilityLibrary.library.ready
+                                ]),
+                                builder: (context, _) {
+                                  final l = AppLocalizations.of(context);
+                                  return AfyaInfoCard(
+                                      icon: Icons.info_outline_rounded,
+                                      title: l.offlineLimitedTitle,
+                                      body: EducationLibrary
+                                                  .library.ready.value &&
+                                              FacilityLibrary
+                                                  .library.ready.value
+                                          ? l.offlineLimitedBodyLibrary
+                                          : l.offlineLimitedBody,
+                                      background: PatientTokens.mintCard,
+                                      accent: PatientTokens.primaryDark);
+                                }),
                           )),
                         box(SizedBox(
                             height: MediaQuery.paddingOf(context).bottom)),
@@ -455,7 +474,7 @@ class _ServiceGrid extends StatelessWidget {
   static const _rows = homeTileRows;
 
   /// Offline design: modules that need the network are greyed out and
-  /// explain themselves when tapped; the two that work offline are marked.
+  /// explain themselves when tapped; those that work offline are marked.
   final bool offline;
 
   static AfyaTileLook _look(String id) => homeTileLook(id);
@@ -503,19 +522,12 @@ class _ServiceGrid extends StatelessWidget {
                     width: width,
                     iconSize: icon,
                     enabled: !offline || m.availableOffline,
-                    badge: offline && m.availableOffline
-                        ? l.offlineAvailable
-                        : null,
                     onTap: () => open(m))));
         return Column(children: [
           for (final (i, row) in _rows.indexed) ...[
             if (i > 0) const SizedBox(height: _gap),
             SizedBox(
-                height: rest +
-                    icon +
-                    (offline && row.any((id) => modules[id]!.availableOffline)
-                        ? AfyaServiceTile.badgeHeight(context)
-                        : 0),
+                height: rest + icon,
                 child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [

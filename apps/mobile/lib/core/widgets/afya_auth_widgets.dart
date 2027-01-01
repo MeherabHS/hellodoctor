@@ -238,8 +238,12 @@ class AfyaSecurityNote extends StatelessWidget {
 
 /// Inline error under a form.
 class AfyaFormError extends StatefulWidget {
-  const AfyaFormError(this.message, {super.key, this.waitUntil});
+  const AfyaFormError(this.message,
+      {super.key, this.waitUntil, this.locked = false});
   final String message;
+
+  /// The wait is for too many wrong passwords.
+  final bool locked;
 
   /// The server asked to wait until then: the time left is counted down in
   /// place of [message], in the Patient app's words.
@@ -294,8 +298,13 @@ class _AfyaFormErrorState extends State<AfyaFormError> {
             widget.waitUntil == null
                 ? widget.message
                 : left == 0
-                    ? 'You can try again now.'
-                    : 'For your security, please wait ${waitTime(left)} before trying again.',
+                    ? 'Thank you for waiting. You can try again now.'
+                    : widget.locked
+                        ? 'We paused sign-in for a short while to keep your account safe. '
+                            'You can try again in ${waitTime(left)}. '
+                            'Can\'t remember your password? Tap "Forgot password?" to set a new one now.'
+                        : 'Let\'s take a short break to keep your account safe. '
+                            'You can try again in ${waitTime(left)}.',
             textAlign: TextAlign.center,
             style: TextStyle(
                 color: context.care.danger, fontWeight: FontWeight.w600)));

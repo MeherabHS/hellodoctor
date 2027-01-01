@@ -46,7 +46,9 @@ class FakeScheduler implements ReminderScheduler {
   Future<bool> exactAlarmsAllowed() async => exact;
   @override
   Future<void> schedule(Reminder reminder,
-      {required ReminderAlertText text, required DateTime now}) async {
+      {required ReminderAlertText text,
+      required DateTime now,
+      bool keepSnooze = false}) async {
     if (!reminder.enabled) return;
     if (failSchedule) throw StateError('Missing type parameter.');
     scheduled.add(reminder.id);
@@ -724,7 +726,9 @@ class _SlowScheduler extends FakeScheduler {
   final ops = <String>[];
   @override
   Future<void> schedule(Reminder reminder,
-      {required ReminderAlertText text, required DateTime now}) async {
+      {required ReminderAlertText text,
+      required DateTime now,
+      bool keepSnooze = false}) async {
     await Future<void>.delayed(const Duration(milliseconds: 1));
     if (reminder.enabled) ops.add('schedule ${reminder.id}');
   }

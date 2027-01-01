@@ -62,12 +62,15 @@ class _FacilityDetailsPageState extends State<FacilityDetailsPage> {
 
   void _schedule() {
     _statusTimer?.cancel();
-    final at = _f.status.nextChangeAt;
+    final at = _f.statusNow.nextChangeAt;
     final now = DateTime.now().toUtc();
     if (at == null || !at.isAfter(now)) return;
     var wait = at.difference(now) + const Duration(seconds: 5);
     if (wait > const Duration(hours: 1)) wait = const Duration(hours: 1);
-    _statusTimer = Timer(wait, _refresh);
+    _statusTimer = Timer(wait, () {
+      setState(() {}); // also when no answer comes
+      _refresh();
+    });
   }
 
   @override
@@ -154,7 +157,7 @@ class _FacilityDetailsPageState extends State<FacilityDetailsPage> {
                                         fontSize: 14, color: FacColors.body)),
                               ),
                             ]),
-                            FacilityStatusLine(status: f.status, size: 14),
+                            FacilityStatusLine(status: f.statusNow, size: 14),
                           ]),
                       const SizedBox(height: 16),
                       if (f.services.isNotEmpty)
@@ -242,7 +245,7 @@ class _FacilityDetailsPageState extends State<FacilityDetailsPage> {
                                   _HoursRow(
                                       day: day,
                                       hours: f.hours![day],
-                                      today: f.status.today == day),
+                                      today: f.statusNow.today == day),
                               ]),
                       ),
                       if (f.description.trim().isNotEmpty) ...[

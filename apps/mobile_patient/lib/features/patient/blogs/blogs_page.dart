@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../../../core/widgets/stale_note.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/widgets/patient_widgets.dart';
 import '../../../core/widgets/appear.dart';
@@ -151,8 +152,20 @@ class _BlogsPageState extends State<BlogsPage> {
                                                     repo: widget.repo))))));
                           });
                     }
-                    return RefreshIndicator(
-                        onRefresh: c.refresh, child: content);
+                    final list =
+                        RefreshIndicator(onRefresh: c.refresh, child: content);
+                    return c.saved && !c.loading
+                        ? Column(children: [
+                            Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(18, 8, 10, 0),
+                                child: StaleNote(
+                                    error: l10n.eduLoadError,
+                                    saved: true,
+                                    onRetry: c.refresh)),
+                            Expanded(child: list),
+                          ])
+                        : list;
                   })),
         ])));
   }

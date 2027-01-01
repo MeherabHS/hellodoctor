@@ -54,6 +54,25 @@ Future<bool> peerDecline(
 // Support Requests (references 02 and 02b)
 // ---------------------------------------------------------------------------
 
+/// What still needs the peer first: waiting requests and sessions to come,
+/// soonest first. Then the finished ones, latest first; oldest first put an
+/// accepted session below every one before it (edge cases 2027-01-01, EC-13).
+List<PeerInboxItem> peerRequestsInOrder(
+    List<PeerInboxItem> items, DateTime now) {
+  int rank(PeerInboxItem r) => r.isPending
+      ? 0
+      : r.status == 'ACCEPTED' && r.end.isAfter(now)
+          ? 1
+          : 2;
+  return [...items]..sort((a, b) {
+      final byRank = rank(a).compareTo(rank(b));
+      if (byRank != 0) return byRank;
+      return rank(a) == 2
+          ? b.start.compareTo(a.start)
+          : a.start.compareTo(b.start);
+    });
+}
+
 class PeerRequestsTab extends StatefulWidget {
   const PeerRequestsTab(
       {super.key, required this.repo, required this.onSetAvailability});
@@ -251,7 +270,8 @@ class _PeerRequestsTabState extends State<PeerRequestsTab> {
                   radius: 22,
                   gap: 14,
                   padding: EdgeInsets.fromLTRB(16, 126, 16, 0)),
-              builder: (items) {
+              builder: (loaded) {
+                final items = peerRequestsInOrder(loaded, ServerClock.now());
                 final pending = items.where((r) => r.isPending).toList();
                 final accepted = items
                     .where((r) =>

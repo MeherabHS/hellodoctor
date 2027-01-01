@@ -15,6 +15,7 @@ void main() {
       'NOT_YET_OPEN', 'WINDOW_CLOSED', 'INVALID_STATE', 'NOT_VIDEO', //
       'NEEDS_REVIEW', 'ALREADY_LIVE', 'UNAUTHENTICATED', 'FORBIDDEN',
       'NETWORK', 'SERVICE', 'VIDEO_SERVICE', 'DENIED', 'CONNECTION_LOST',
+      'SESSION_RENEWED',
     ];
     for (final code in codes) {
       final english = callFailureText(en, code);
@@ -24,6 +25,19 @@ void main() {
     }
     expect(callFailureText(sw, 'WINDOW_CLOSED'), sw.waitingRoomWindowClosed);
     expect(callFailureText(sw, null), sw.callConnectionLost);
+  });
+
+  // Edge cases 2027-01-01, EC-16: Care had this fix, the Patient app not.
+  test('a renewed session is no "already live", and can be tried again', () {
+    const renewed = ApiException(409, 'Retry', code: 'SESSION_RENEWED');
+    expect(renewed.isConflict, isFalse);
+    final failure = mapMintFailure(renewed);
+    expect(failure.reason, 'SESSION_RENEWED');
+    expect(failure.retryable, isTrue);
+    expect(callFailureText(en, failure.reason), en.apiSessionRenewed);
+    final live = mapMintFailure(const ApiException(409, 'Live elsewhere'));
+    expect(live.reason, 'ALREADY_LIVE');
+    expect(live.retryable, isFalse);
   });
 
   test('a room that is not open yet keeps its open time for the wording', () {

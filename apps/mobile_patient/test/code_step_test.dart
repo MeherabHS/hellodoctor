@@ -51,7 +51,7 @@ class _Phone {
   final store = _Store();
   final codes = <String>[];
   final asked = <String>[];
-  var tooSoon = false, wait = 60;
+  var tooSoon = false, locked = false, wait = 60;
 
   /// How the server answers a new password, and what it was sent.
   int? refuse;
@@ -73,7 +73,10 @@ class _Phone {
               }),
               data: {
                 'success': false,
-                'error': {'code': 'X', 'message': 'server words'}
+                'error': {
+                  'code': locked ? 'ACCOUNT_LOCKED' : 'X',
+                  'message': 'server words'
+                }
               })));
       void yes(Map<String, Object?> data) => h.resolve(Response(
           requestOptions: r,
@@ -105,7 +108,7 @@ class _Phone {
       if (r.path.endsWith('/login') ||
           r.path.endsWith('/register') ||
           r.path.endsWith('/request')) {
-        if (tooSoon) return no(429);
+        if (tooSoon || locked) return no(429);
         codes.add('token-${codes.length + 1}');
         return yes({
           'challenge_token': codes.last,
@@ -242,6 +245,22 @@ void main() {
     expect((auth.state as AuthFailure).problem, AuthProblem.wait);
   });
 
+  // Edge cases 2027-01-01, EC-08: after five wrong passwords both apps said
+  // "You do not have permission to perform this action."
+  test('a locked account waits; its last code is not offered', () async {
+    final phone = _Phone()..wait = 872;
+    final auth = await phone.open();
+    await auth.requestPatientLogin(_email, _password);
+    auth.leftCodeScreen();
+    phone.locked = true;
+    await auth.requestPatientLogin(_email, _password);
+    final failure = auth.state as AuthFailure;
+    expect(failure.problem, AuthProblem.wait);
+    expect(failure.locked, isTrue);
+    expect(failure.retryAt!.difference(DateTime.now()).inSeconds,
+        inInclusiveRange(870, 872));
+  });
+
   test('"Send a new code" that is refused still says how long', () async {
     final phone = _Phone()..wait = 540;
     final auth = await phone.open();
@@ -288,6 +307,18 @@ void main() {
           {'reset_authorization': 'reset-right', 'new_password': password});
       expect(phone.codes, hasLength(1), reason: 'no second code was needed');
       expect(phone.kept, isNull, reason: 'a used right is not kept');
+    });
+
+    test('signing in within the same minute does not point to the used code',
+        () async {
+      final phone = _Phone()..wait = 40;
+      final auth = await choosing(phone);
+      await auth.completePasswordReset(password);
+      phone.tooSoon = true;
+      await auth.requestPatientLogin(_email, password);
+      final failure = auth.state as AuthFailure;
+      expect(failure.problem, AuthProblem.wait);
+      expect(failure.codeJustSent, isFalse);
     });
 
     test('a refused password or no service keeps the step', () async {
@@ -365,7 +396,8 @@ void main() {
     expect(find.byType(EmailOtpVerifyPage), findsOneWidget);
     expect(find.text('We already sent you a code. It still works.'),
         findsOneWidget);
-    expect(find.textContaining('Send a new code in 0:'), findsOneWidget);
+    expect(find.byKey(const ValueKey('otp-new-code')), findsNothing,
+        reason: 'one counter: a new code comes after this one');
 
     await tester.pump(const Duration(seconds: 11));
     expect(find.textContaining('Code expires in 4:'), findsOneWidget);
@@ -377,8 +409,7 @@ void main() {
     expect(phone.kept, isNull);
   });
 
-  testWidgets('after a minute a new code starts at the form, which says so',
-      (tester) async {
+  testWidgets('a new code starts at the form, which says so', (tester) async {
     final phone = await closedOnCode(
         tester, (a) => a.requestPatientLogin(_email, _password));
     phone.age(const Duration(seconds: 90));
@@ -386,6 +417,14 @@ void main() {
     expect(find.text('Tumeshakutumia msimbo. Bado unafanya kazi.'),
         findsOneWidget);
     final again = find.text('Anza upya ili upate msimbo mpya');
+    expect(again, findsNothing);
+    await tester.pump(const Duration(seconds: 11));
+    expect(find.textContaining('Kisha unaweza kuomba mpya.'), findsOneWidget);
+    for (var i = 0; i < 200; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(
+        find.text('Msimbo umeisha muda. Tuma mwingine mpya.'), findsOneWidget);
     await tester.ensureVisible(again);
     await tester.tap(again);
     await tester.pumpAndSettle();

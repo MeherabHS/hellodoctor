@@ -8,6 +8,9 @@
 //!   Doctor Web Queue is labelled "Current and remaining today".
 //! * `view=schedule` — CONFIRMED/WAITING on a later Nairobi calendar day.
 //! * `view=history`  — terminal/elapsed encounters.
+//!   A video visit counts as elapsed once its room has closed, an hour after the slot
+//!   (edge cases 2027-01-01: it left the list at the slot's end, and a doctor who was
+//!   late could not start it although the room was open).
 //! * `view=all`      — everything (the master Schedule data source).
 //!
 //! These exist because two older tests failed in CI at 23:06–23:23 EAT: their
@@ -79,7 +82,7 @@ async fn fixture(pool: &PgPool, app: &axum::Router) -> Fixture {
 }
 
 /// The ids of OUR fixtures returned by the real query for `view` at `as_of`.
-async fn view(pool: &PgPool, f: &Fixture, view: &str, as_of: DateTime<Utc>) -> Vec<Uuid> {
+async fn in_order(pool: &PgPool, f: &Fixture, view: &str, as_of: DateTime<Utc>) -> Vec<Uuid> {
     let ours = [f.before_midnight, f.at_midnight, f.next_day];
     let rows = doctor_repo::list_appointments_as_of(
         pool,
@@ -90,16 +93,18 @@ async fn view(pool: &PgPool, f: &Fixture, view: &str, as_of: DateTime<Utc>) -> V
         100,
         0,
         as_of,
+        60,
     )
     .await
     .unwrap();
-    let mut ids: Vec<Uuid> = rows
-        .iter()
+    rows.iter()
         .map(|r| r.get::<Uuid, _>("id"))
         .filter(|id| ours.contains(id))
-        .collect();
-    ids.sort();
-    ids
+        .collect()
+}
+
+async fn view(pool: &PgPool, f: &Fixture, view: &str, as_of: DateTime<Utc>) -> Vec<Uuid> {
+    sorted(in_order(pool, f, view, as_of).await)
 }
 
 fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
@@ -160,26 +165,58 @@ async fn test_midnight_rolls_the_day_over_exactly_at_00_00_00_eat(pool: PgPool) 
         sorted(vec![f.at_midnight, f.next_day])
     );
 
-    // Exactly 00:00:00 EAT on the 11th: the day has rolled. The 23:40 slot is
-    // yesterday's (and over); the 00:00 and 00:30 slots are now today's work.
+    // Exactly 00:00:00 EAT on the 11th: the day has rolled, and the 00:00 and
+    // 00:30 slots are now today's work. The 23:40 slot is over but its room is
+    // open until 00:59:59, so it can still be started: listed after the others.
     let at = utc(21, 0, 0, 10);
     assert_eq!(
-        view(&pool, &f, "upcoming", at).await,
-        sorted(vec![f.at_midnight, f.next_day])
+        in_order(&pool, &f, "upcoming", at).await,
+        vec![f.at_midnight, f.next_day, f.before_midnight]
     );
     assert!(view(&pool, &f, "schedule", at).await.is_empty());
+    assert!(view(&pool, &f, "history", at).await.is_empty());
+
+    // 00:20 EAT: the 00:00 slot has ended too; 00:30 is the next one.
+    let later = utc(21, 20, 0, 10);
     assert_eq!(
-        view(&pool, &f, "history", at).await,
+        in_order(&pool, &f, "upcoming", later).await,
+        vec![f.next_day, f.before_midnight, f.at_midnight]
+    );
+    assert!(view(&pool, &f, "history", later).await.is_empty());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn test_a_late_doctor_keeps_the_visit_until_its_room_closes(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let f = fixture(&pool, &app).await;
+    // The 23:40-23:59:59 visit: its room closes at 00:59:59 EAT.
+    let open = utc(21, 59, 59, 10);
+    assert!(view(&pool, &f, "upcoming", open)
+        .await
+        .contains(&f.before_midnight));
+    assert!(view(&pool, &f, "history", open).await.is_empty());
+    // One second later the list and the room agree that it is over.
+    let closed = utc(22, 0, 0, 10);
+    assert!(!view(&pool, &f, "upcoming", closed)
+        .await
+        .contains(&f.before_midnight));
+    assert_eq!(
+        view(&pool, &f, "history", closed).await,
         vec![f.before_midnight]
     );
-
-    // 00:20 EAT: the 00:00 slot has ended and drops to history; 00:30 remains.
-    let later = utc(21, 20, 0, 10);
-    assert_eq!(view(&pool, &f, "upcoming", later).await, vec![f.next_day]);
-    assert_eq!(
-        view(&pool, &f, "history", later).await,
-        sorted(vec![f.before_midnight, f.at_midnight])
-    );
+    let join = |now| {
+        hellodoctor_backend::domain::join_window::evaluate(
+            "CONFIRMED",
+            "VIDEO",
+            utc(20, 40, 0, 10),
+            utc(20, 59, 59, 10),
+            now,
+            15,
+            60,
+        )
+        .eligible
+    };
+    assert!(join(open) && !join(closed));
 }
 
 #[sqlx::test(migrations = "./migrations")]

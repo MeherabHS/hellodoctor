@@ -14,7 +14,8 @@ class MemoryStore implements TokenStore {
   @override
   Future<void> delete(String key) async => values.remove(key);
   @override
-  Future<void> clear() async => values.clear();
+  Future<void> clear() async =>
+      values.removeWhere((key, _) => key != signOutsToTellKey);
 }
 
 void main() {
@@ -175,11 +176,142 @@ void main() {
     final auth = AuthCubit(api);
     await auth.logout();
     expect(auth.state, isA<SignedOut>());
-    expect((auth.state as SignedOut).notice,
-        contains('revocation could not be confirmed'));
+    // The server is told as soon as it can be reached (EC-21), and until then
+    // the sign-in screen says so.
+    await auth.confirmSignOuts();
+    expect((auth.state as SignedOut).notice, contains('does not know yet'));
+    expect(store.values[signOutsToTellKey], jsonEncode(['refresh']));
     expect(await api.read('access_token'), isNull);
     expect(await api.read('refresh_token'), isNull);
     await auth.close();
+  });
+
+  // EC-21 (edge cases 2027-01-01): "Log out" showed nothing for as long as the
+  // server took, and closing the app meanwhile left the person signed in.
+  group('signing out on a slow or broken network', () {
+    late MemoryStore store;
+    late List<String> told;
+    late Future<Response<dynamic>> Function(RequestOptions request) server;
+
+    ApiClient app() {
+      final refreshDio = Dio(BaseOptions(baseUrl: 'http://localhost/api/v1'));
+      refreshDio.interceptors
+          .add(InterceptorsWrapper(onRequest: (request, handler) async {
+        if (request.path == '/auth/logout') {
+          told.add((request.data as Map)['refresh_token'] as String);
+        }
+        try {
+          handler.resolve(await server(request));
+        } on DioException catch (e) {
+          handler.reject(e);
+        }
+      }));
+      return ApiClient(
+          dio: Dio(BaseOptions(baseUrl: 'http://127.0.0.1:1')),
+          refreshDio: refreshDio,
+          tokenStore: store);
+    }
+
+    Response<dynamic> yes(RequestOptions request) =>
+        Response(requestOptions: request, statusCode: 200, data: {
+          'success': true,
+          'data': {'logged_out': true}
+        });
+    Never no(RequestOptions request, [int? status, Object? data]) =>
+        throw DioException(
+            requestOptions: request,
+            response: status == null
+                ? null
+                : Response(
+                    requestOptions: request, statusCode: status, data: data));
+
+    setUp(() {
+      store = MemoryStore();
+      told = [];
+      server = (request) async => yes(request);
+    });
+
+    test('the person is signed out before the server has answered', () async {
+      final answer = Completer<void>();
+      server = (request) async {
+        await answer.future;
+        return yes(request);
+      };
+      final api = app();
+      await api.saveTokens('access', 'refresh');
+      final auth = AuthCubit(api);
+      await auth.logout();
+      expect(auth.state, isA<SignedOut>());
+      expect(store.values.keys, [signOutsToTellKey]);
+      answer.complete();
+      await auth.confirmSignOuts();
+      expect(told, ['refresh']);
+      expect(store.values, isEmpty);
+      expect((auth.state as SignedOut).notice, isNull);
+      await auth.close();
+      api.dispose();
+    });
+
+    test('a sign-out nobody heard is told at the next start, once', () async {
+      server = (request) async => no(request);
+      var api = app();
+      await api.saveTokens('access', 'refresh');
+      await api.endSession();
+      expect(await api.tellSignOuts(), isFalse);
+      api.dispose();
+      // The app was closed. Another account signs in later on the same phone.
+      server = (request) async => yes(request);
+      api = app();
+      await api.saveTokens('access-B', 'refresh-B');
+      await api.tellSignOuts();
+      await api.tellSignOuts();
+      expect(told, ['refresh', 'refresh']);
+      expect(store.values.containsKey(signOutsToTellKey), isFalse);
+      expect(await api.read('refresh_token'), 'refresh-B');
+      api.dispose();
+    });
+
+    for (final (name, status, data, kept) in [
+      ('a Wi-Fi sign-in page', 200, '<html>', true),
+      ('a busy server', 429, {'error': {}}, true),
+      ('a failing server', 503, {'error': {}}, true),
+      ('a session the server no longer knows', 401, {'error': {}}, false),
+    ]) {
+      test('$name ${kept ? 'is no answer' : 'is an answer'}', () async {
+        server = (request) async => status == 200
+            ? Response(requestOptions: request, statusCode: 200, data: data)
+            : no(request, status, data);
+        final api = app();
+        await api.saveTokens('access', 'refresh');
+        await api.endSession();
+        expect(await api.tellSignOuts(), !kept);
+        expect(store.values.containsKey(signOutsToTellKey), kept);
+        api.dispose();
+      });
+    }
+
+    test('a renewal under way ends the session it has just renewed', () async {
+      final answer = Completer<void>();
+      server = (request) async {
+        if (request.path != '/auth/refresh') return yes(request);
+        await answer.future;
+        return Response(requestOptions: request, statusCode: 200, data: {
+          'data': {'access_token': 'renewed', 'refresh_token': 'renewed-R'}
+        });
+      };
+      final api = app();
+      await api.saveTokens('access', 'refresh');
+      final renewal = api.refreshSession();
+      unawaited(renewal.catchError((_) {}));
+      await pumpEventQueue();
+      await api.endSession();
+      final telling = api.tellSignOuts();
+      answer.complete();
+      await telling;
+      expect(told, ['renewed-R']);
+      expect(store.values, isEmpty);
+      api.dispose();
+    });
   });
 
   test('offline startup keeps a secure session for cached read-only data',

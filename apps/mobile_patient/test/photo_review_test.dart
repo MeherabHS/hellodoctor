@@ -21,8 +21,7 @@ Future<List<ReviewedPhoto?>> _open(WidgetTester tester, Uint8List bytes) async {
     supportedLocales: AppLocalizations.supportedLocales,
     home: Builder(
       builder: (context) => TextButton(
-        onPressed: () async =>
-            result.add(await reviewPhoto(context, bytes, 'image/jpeg')),
+        onPressed: () async => result.add(await reviewPhoto(context, bytes)),
         child: const Text('open'),
       ),
     ),
@@ -52,7 +51,7 @@ void main() {
     }
     final heavy = img.encodeJpg(noise, quality: 95);
     expect(heavy.length, greaterThan(kPhotoSendBytes));
-    final sent = await photoToSend(ReviewedPhoto(heavy, 'image/jpeg'));
+    final sent = await photoToSend(heavy);
     final decoded = img.decodeJpg(sent.bytes)!;
     expect((decoded.width, decoded.height), (2000, 1000));
     expect(sent.bytes.length, lessThan(heavy.length ~/ 2));
@@ -65,18 +64,47 @@ void main() {
     }
     final shot = img.encodePng(page, level: 0);
     expect(shot.length, greaterThan(kPhotoSendBytes));
-    final paper = await photoToSend(ReviewedPhoto(shot, 'image/png'));
+    final paper = await photoToSend(shot);
     expect(paper.mimeType, 'image/jpeg');
     expect(paper.bytes.length, lessThanOrEqualTo(kPhotoSendBytes));
   });
 
   test('a small photo, or one this phone cannot read, is not touched',
       () async {
-    final small = ReviewedPhoto(_photo(4, 2), 'image/jpeg');
-    expect(await photoToSend(small), same(small));
-    final unreadable =
-        ReviewedPhoto(Uint8List(kPhotoSendBytes + 1), 'image/jpeg');
-    expect(await photoToSend(unreadable), same(unreadable));
+    final small = _photo(4, 2);
+    expect((await photoToSend(small)).bytes, same(small));
+    final unreadable = Uint8List(kPhotoSendBytes + 1)
+      ..setAll(0, const [0xFF, 0xD8, 0xFF]);
+    expect((await photoToSend(unreadable)).bytes, same(unreadable));
+  });
+
+  // EC-27 and EC-43 (edge cases 2027-01-01): a screenshot was sent as a PNG
+  // because of its name, although the picker had made it a JPEG, and the
+  // server refused it every time.
+  test('the type comes from the picture, never from its name', () async {
+    expect((await photoToSend(_photo(4, 2))).mimeType, 'image/jpeg');
+    final png = img.encodePng(img.Image(width: 4, height: 2));
+    expect((await photoToSend(png)).mimeType, 'image/png');
+    // Any other picture is made into a JPEG.
+    final gif = img.encodeGif(img.Image(width: 4, height: 2));
+    final sent = await photoToSend(gif);
+    expect(sent.mimeType, 'image/jpeg');
+    expect(photoType(sent.bytes), 'image/jpeg');
+    // What is no picture is said at once, not after the upload.
+    await expectLater(photoToSend(Uint8List.fromList(List.filled(64, 65))),
+        throwsA(anything));
+  });
+
+  testWidgets('a file that is no picture says so and sends nothing',
+      (tester) async {
+    final result = await _open(tester, Uint8List.fromList(List.filled(64, 65)));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Use photo'));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    });
+    await tester.pump();
+    expect(find.textContaining('could not be used'), findsOneWidget);
+    expect(result, isEmpty);
   });
 
   testWidgets('Rotate turns the preview a quarter at a time', (tester) async {
@@ -134,7 +162,7 @@ void main() {
         builder: (context) => Scaffold(
           appBar: AppBar(title: const Text('Ask a health question')),
           body: TextButton(
-            onPressed: () => reviewPhoto(context, _photo(4, 2), 'image/jpeg'),
+            onPressed: () => reviewPhoto(context, _photo(4, 2)),
             child: const Text('open'),
           ),
         ),

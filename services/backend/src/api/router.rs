@@ -695,6 +695,10 @@ fn protected_routes() -> Router<AppState> {
             "/appointments/:id/documents/:document_id",
             get(prescription_handlers::get_document_download_url),
         )
+        .route(
+            "/appointments/:id/documents/:document_id/viewed",
+            axum::routing::post(prescription_handlers::document_viewed),
+        )
         .route("/chat/:id/attachments", axum::routing::post(crate::api::v1::chat_attachment_handlers::upload).layer(axum::extract::DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)))
         .route("/chat/:id/messages/:message_id/attachment", get(crate::api::v1::chat_attachment_handlers::view))
         // Consultations & Agora

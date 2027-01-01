@@ -38,11 +38,14 @@ function BirthDateInput({ name }: { name: string }) {
 }
 
 /** Why it did not work. After too many tries the wait is counted down; a
- * screen reader says the rest once, not every second. */
-function Problem({ error, until }: { error: string; until: number }) {
+ * screen reader says the rest once, not every second. `locked`: too many wrong
+ * passwords, which a new password ends. */
+function Problem({ error, until, locked = false }: { error: string; until: number; locked?: boolean }) {
   const left = useSecondsLeft(until);
-  if (error && left > 0) return <p className="am-error-text" role="timer">For your security, please wait {waitTime(left)} before trying again.</p>;
-  return <State compact error={error && until ? 'You can try again now.' : error}/>;
+  if (error && left > 0) return <p className="am-error-text" role="timer">{locked
+    ? <>We paused sign-in for a short while to keep your account safe. You can try again in {waitTime(left)}. Can’t remember your password? Choose “Forgot password?” to set a new one now.</>
+    : <>Let’s take a short break to keep your account safe. You can try again in {waitTime(left)}.</>}</p>;
+  return <State compact error={error && until ? 'Thank you for waiting. You can try again now.' : error}/>;
 }
 
 /** The page was refreshed on the code step, and the code still works. */
@@ -57,7 +60,7 @@ const forgetWaiting = () => { void request('/api/auth/waiting', { method: 'POST'
 
 export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSignedIn: () => void; onBoundary: () => void; sessionError?: string; onRetry?: () => void }) {
   const [mode, setMode] = useState<'signin' | 'register' | 'mfa' | 'pending' | 'forgot'>('signin');
-  const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [waiting, setWaiting] = useState(0);
+  const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [waiting, setWaiting] = useState(0); const [locked, setLocked] = useState(false);
   const [developmentCode, setDevelopmentCode] = useState<string | null>(null);
   const [challengeToken, setChallengeToken] = useState<string | null>(null); const [challengeReset, setChallengeReset] = useState(0);
   // The page was refreshed or opened again on a code or a new password. The
@@ -113,7 +116,7 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
     } catch (e) {
       const said = mode === 'register' && e instanceof ApiError ? registrationFailure(e.status, e.code, navigator.onLine) : null;
       setError(said ?? errorText(e));
-      if (mode === 'mfa') setWaitingCode(null); else setWaiting(waitOf(e));
+      if (mode === 'mfa') setWaitingCode(null); else { setWaiting(waitOf(e)); setLocked(mode === 'signin' && e instanceof ApiError && e.code === 'ACCOUNT_LOCKED'); }
     }
     finally { setBusy(false); setChallengeToken(null); setChallengeReset(value => value + 1); }
   }
@@ -183,7 +186,7 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
             <button className="am-btn primary lg block" type="submit" disabled={busy || challengeToken === null}>{busy ? 'Submitting…' : 'Submit application'}<Icon name="arrowRight" size={17}/></button>
           </form>}
         </>}
-        <div style={{ marginTop: 14 }}><Problem key={waiting} error={error} until={waiting}/></div>
+        <div style={{ marginTop: 14 }}><Problem key={waiting} error={error} until={waiting} locked={locked}/></div>
         {sessionError && mode === 'signin' && <div className="am-callout amber" style={{ marginTop: 12 }}><Icon name="info"/><span className="am-grow">{sessionError}</span>{onRetry && <button className="am-btn ghost sm" onClick={onRetry}>Restore session</button>}</div>}
         <p className="am-faint" style={{ marginTop: 24, textAlign: 'center' }}>Protected access for licensed practitioners in Kenya.</p>
       </div>

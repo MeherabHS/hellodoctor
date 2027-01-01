@@ -444,6 +444,7 @@ pub async fn list_own_appointments(
         limit,
         offset,
         Utc::now(),
+        state.config.agora_token_window_after_mins,
     )
     .await?;
     tx.commit().await?;

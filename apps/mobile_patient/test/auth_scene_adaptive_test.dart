@@ -10,6 +10,8 @@ import 'package:hellodoctor_mobile_patient/features/auth/forgot_password_page.da
 
 import 'birth_date_picker_test.dart' show chooseBirthDate;
 
+import 'skip_photo.dart';
+
 /// The illustrated auth screens must work on any screen: small and large
 /// phones, a tablet, landscape, enlarged text and with the keyboard open.
 /// "Work" here means no layout overflow, and the primary action can be
@@ -56,7 +58,7 @@ void main() {
       of: find.byWidgetPredicate((w) => w is PatientField && w.label == label),
       matching: find.byType(TextField));
 
-  /// Sign-up step 1, then Continue to step 2.
+  /// Sign-up step 2, then Continue to step 3.
   Future<void> fillAboutYou(WidgetTester tester) async {
     await tester.enterText(field('Full name'), 'Patient Q');
     await tester.ensureVisible(field('Date of birth'));
@@ -105,9 +107,15 @@ void main() {
         await expectReachable(tester, 'Log in');
       });
 
-      testWidgets('create account, both steps fit: $where', (tester) async {
+      testWidgets('create account, all three steps fit: $where',
+          (tester) async {
         await pump(tester, entry.value, scale, (a) => AuthEntryPage(auth: a));
         await openSignUp(tester);
+        expect(tester.takeException(), isNull);
+        expect(
+            find.text("Let's start with your profile picture"), findsOneWidget);
+        await expectReachable(tester, 'Add photo');
+        await skipPhoto(tester);
         expect(tester.takeException(), isNull);
         expect(find.text('Tell us about you'), findsOneWidget);
         await expectReachable(tester, 'Continue');
@@ -145,7 +153,8 @@ void main() {
     await pump(
         tester, const Size(411, 923), 1.0, (a) => AuthEntryPage(auth: a));
     await openSignUp(tester);
-    expect(find.text('Tell us about you'), findsOneWidget);
+    final first = find.text("Let's start with your profile picture");
+    expect(first, findsOneWidget);
     final back = find.byKey(const ValueKey('register-back-to-login'));
     expect(back.hitTestable(), findsOneWidget);
     expect(tester.getSize(back).height, greaterThanOrEqualTo(40));
@@ -153,8 +162,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Welcome back'), findsOneWidget);
 
-    // On step 2, the phone's back returns to step 1 with what was typed.
+    // On step 3, the phone's back returns to step 2 with what was typed.
     await openSignUp(tester);
+    await skipPhoto(tester);
     await fillAboutYou(tester);
     expect(find.text('Almost there!'), findsOneWidget);
     expect(await tester.binding.handlePopRoute(), isTrue);
@@ -162,7 +172,11 @@ void main() {
     expect(find.text('Tell us about you'), findsOneWidget);
     expect(tester.widget<TextField>(field('Full name')).controller!.text,
         'Patient Q');
-    // On step 1, it returns to log in; handled, so the app stays open.
+    // Then to the picture, and from there to log in; handled, so the app
+    // stays open.
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pumpAndSettle();
+    expect(first, findsOneWidget);
     final handled = await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(handled, isTrue);

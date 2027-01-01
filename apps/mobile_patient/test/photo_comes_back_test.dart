@@ -7,7 +7,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:hellodoctor_mobile_patient/core/media/camera_return.dart';
+import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_repository.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/pre_consult_intake_modal.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/chat/chat_models.dart';
@@ -23,7 +25,8 @@ import 'fake_server.dart';
 Future<File> _taken(FakeServer server, String place) async {
   final folder = Directory.systemTemp.createTempSync('photo_comes_back');
   addTearDown(() => folder.deleteSync(recursive: true));
-  final photo = File('${folder.path}/page.jpg')..writeAsBytesSync([1, 2, 3]);
+  final photo = File('${folder.path}/page.jpg')
+    ..writeAsBytesSync([0xFF, 0xD8, 0xFF]);
   const picker = MethodChannel('plugins.flutter.io/image_picker');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -84,6 +87,29 @@ void main() {
           'documents': []
         },
     });
+
+  // Edge cases 2027-01-01, EC-24: after two refusals Android no longer asks.
+  testWidgets('a refused camera says what can be done', (tester) async {
+    start();
+    const picker = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(picker, (call) async {
+      if (call.method == 'pickImage') {
+        throw PlatformException(code: 'camera_access_denied');
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+    await expectLater(
+        CameraReturn(server.api).pick('chat:c1', ImageSource.camera),
+        throwsA(isA<ApiException>()
+            .having((e) => e.code, 'code', cameraOff)
+            .having((e) => e.userMessage, 'text',
+                startsWith('Camera access is off.'))));
+    // Nothing waits for that chat.
+    expect(await CameraReturn(server.api).collect('chat:c1'), isEmpty);
+  });
 
   testWidgets('in the consultation chat it was taken for', (tester) async {
     start();

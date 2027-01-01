@@ -66,8 +66,10 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
   const [scheduleDate, setScheduleDate] = useState(''); const [settingsSection, setSettingsSection] = useState<SettingsSection>('profile');
   // Stays on while offline or in a hidden tab: switching a hook off drops its data (bug audit D1/D2).
   const enabled = isProfessionallyVerified(profile);
-  const appointmentPage = ['dashboard', 'appointments', 'rx', 'patients', 'telehealth', 'schedule', 'chat'].includes(page);
-  const queue = useAppointments(enabled && appointmentPage, page === 'schedule' || page === 'patients' || page === 'rx' ? 'all' : 'upcoming', ['dashboard', 'appointments', 'telehealth', 'rx', 'chat'].includes(page) && dialog === null && document === null);
+  // On every page: "... is ready to be seen" comes from this list. My Articles, Health Q&A,
+  // Settings and Consultation History never said it, Schedule and My Patients only when
+  // opened (edge cases 2027-01-01, EC-42).
+  const queue = useAppointments(enabled, page === 'schedule' || page === 'patients' || page === 'rx' ? 'all' : 'upcoming', dialog === null && document === null);
   useEffect(() => { const held = heldConsultation(active, queue.data, page === 'telehealth', completedIds); if (held !== active) setActive(held); }, [active, queue.data, page, completedIds]);
   const unread = useResource<{ unread_count: number }>(enabled ? 'notifications/unread-count' : null);
   const openQuestions = useResource<Question[]>(enabled ? 'doctor/qna/questions?status=OPEN&limit=100&offset=0' : null);
@@ -99,6 +101,14 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
     // the Shell shows an offline notice and the session is re-checked on return.
     const onOffline = () => { setOffline(true); }, onOnline = () => { setOffline(false); if (profileRef.current) void restore('reconnected'); }; window.addEventListener('offline', onOffline); window.addEventListener('online', onOnline); const visibility = () => { if (!window.document.hidden && profileRef.current) void restore('visibility-regained'); }; window.document.addEventListener('visibilitychange', visibility); return () => { window.removeEventListener('doctor-session-expired', expired); window.removeEventListener('error', browserError); window.removeEventListener('unhandledrejection', rejection); window.removeEventListener('offline', onOffline); window.removeEventListener('online', onOnline); window.document.removeEventListener('visibilitychange', visibility); channel.current?.close(); }; }, [restore, wipe]);
   const close = useCallback(() => { setDialog(null); setDocument(null); }, []);
+  // An unfinished article stays while the doctor is on another page (edge case EC-34).
+  // Refreshing or closing the page cannot keep it, so the browser asks first.
+  const [unsavedArticle, setUnsavedArticle] = useState(false);
+  useEffect(() => {
+    if (!unsavedArticle) return;
+    const ask = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', ask); return () => window.removeEventListener('beforeunload', ask);
+  }, [unsavedArticle]);
   useEffect(() => { setIncidentScreen(screens[page]); }, [page]);
   function gap(message: string) { setGap(message); setDialog('gap'); }
   function go(target: Page) { if (target !== page) window.history.pushState({ doctorWebPage: target }, '', target === 'chat' ? '/doctor/chats' : '/'); setNavOpen(false); setPage(target); setDialog(null); setDocument(null); window.scrollTo({ top: 0 }); }
@@ -113,7 +123,7 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
     else go('appointments');
   }
   async function toggleDuty() { if (dutyLock.current || duty.value === undefined) return; dutyLock.current = true; setDuty(previous => ({ ...previous, busy: true, error: '' })); try { const data = await api<{ is_on_duty: boolean }>('doctor/duty', { method: 'PUT', body: JSON.stringify({ is_on_duty: !duty.value }) }); setDuty({ value: data.is_on_duty, busy: false, error: '' }); } catch (e) { setDuty(previous => ({ ...previous, busy: false, error: errorText(e) })); } finally { dutyLock.current = false; } }
-  async function logout() { channel.current?.postMessage({ event: 'logout' }); pendingSignOut.set(); await forgetSessionKey(); try { await signOutOnServer(); wipe(); setRestoring(false); } catch (e) { wipe(); setRestoring(false); setAuthError(errorText(e)); } }
+  async function logout() { if (unsavedArticle && !window.confirm('Sign out now? Your article is not saved yet, and what you typed will be lost.')) return; channel.current?.postMessage({ event: 'logout' }); pendingSignOut.set(); await forgetSessionKey(); try { await signOutOnServer(); wipe(); setRestoring(false); } catch (e) { wipe(); setRestoring(false); setAuthError(errorText(e)); } }
   function boundary() { clearRuntime(); channel.current?.postMessage({ event: 'account-boundary' }); }
 
   if (restoring) return <main style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center' }}><div className="am-stack" style={{ alignItems: 'center' }}><img src="/brand/afya_logo.png" alt="" width={56} height={56}/><State loading/></div></main>;
@@ -138,11 +148,11 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
   else if (page === 'appointments') view = <Appointments queue={shown} action={action} search={search} setSearch={setSearch} addSlot={() => setDialog('slot')} schedule={() => go('schedule')}/>;
   else if (page === 'dashboard') view = <Dashboard profile={profile} queue={shown} duty={duty} go={go} action={action} openQuestions={openQuestions} search={() => { go('appointments'); window.setTimeout(() => window.document.querySelector<HTMLInputElement>('.am-search input')?.focus(), 50); }}/>;
   else if (page === 'consultation-history') view = <ConsultationHistory search={search} onDocument={showDocument} action={action}/>;
-  else if (page === 'articles') view = <Articles specialty={profile.primary_specialty}/>;
+  else if (page === 'articles') view = null; // kept below, outside the page that changes
   else if (page === 'settings') view = <Settings profile={profile} photo={photo} onPhotoChanged={() => setPhotoVersion(v => v + 1)} section={settingsSection} onSection={setSettingsSection} onUpdated={setProfile} duty={duty} onDuty={() => void toggleDuty()} onLogout={() => void logout()}/>;
   else if (page === 'patients') view = <Patients queue={shown} action={action} search={search}/>;
   else view = <Telehealth appointment={chosen} appointments={liveQueue} select={setActive} profile={profile} photo={photo} action={action} onDocument={showDocument} complete={startCompletion} gap={gap}/>;
-  const pagedList = appointmentPage && page !== 'chat' && page !== 'telehealth' && queue.hasMore;
+  const pagedList = ['dashboard', 'appointments', 'rx', 'patients', 'schedule'].includes(page) && queue.hasMore;
   const ready = liveQueue.find(a => consultationAction(a) !== null);
 
   return <>
@@ -151,7 +161,8 @@ function Application({ initialPage }: { initialPage: 'dashboard' | 'chat' }) {
       liveCount={liveQueue.length} openQuestions={openQuestions.data?.length} offline={offline} endsAt={endsAt}>
       {/* The dashboard and the list already lead with their own Start button. */}
       {ready && !['telehealth', 'chat', 'dashboard', 'appointments'].includes(page) && <ReadyToast appointment={ready} onStart={() => action(consultationAction(ready)!, ready)} onDetails={() => action('summary', ready)}/>}
-      <div key={`${page}-${revision}`} className="am-stack am-arrive" style={{ gap: 22 }}>{view}</div>
+      {(page === 'articles' || unsavedArticle) && <div key="articles" className="am-stack am-arrive" style={page === 'articles' ? { gap: 22 } : { display: 'none' }}><Articles specialty={profile.primary_specialty} onUnsaved={setUnsavedArticle}/></div>}
+      {page !== 'articles' && <div key={`${page}-${revision}`} className="am-stack am-arrive" style={{ gap: 22 }}>{view}</div>}
       {pagedList && <div className="am-row" style={{ justifyContent: 'center' }}><button className="am-btn ghost" disabled={queue.moreBusy} onClick={() => void queue.loadMore()}>{queue.moreBusy ? 'Loading consultations…' : 'Load more consultations'}</button></div>}
     </Shell>
     {dialog === 'notifications' && <Drawer title="Notifications" subtitle="Updates about your consultations and account" onClose={close}><Notifications onChanged={() => void unread.refresh()} onOpen={openNotice}/></Drawer>}

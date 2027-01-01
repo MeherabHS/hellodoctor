@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../../core/widgets/stale_note.dart';
 import '../../../core/network/keep_fresh.dart';
 import '../../../core/widgets/appear.dart';
 import 'package:flutter/material.dart';
@@ -114,16 +115,12 @@ class _TopicArticlesPageState extends State<TopicArticlesPage> {
                         body: topic.emptyBody(l))
                   else ...[
                     // A refresh failed: the list is the last one that loaded.
-                    if (_feed.failed)
-                      Row(key: const ValueKey('edu-topic-stale'), children: [
-                        Expanded(
-                            child: Text(l.eduLoadError,
-                                style: const TextStyle(
-                                    fontSize: 12.5, color: EduColors.meta))),
-                        TextButton(
-                            onPressed: () => _feed.load(language: _language!),
-                            child: Text(l.eduRetry)),
-                      ]),
+                    if (_feed.failed || _feed.saved)
+                      StaleNote(
+                          key: const ValueKey('edu-topic-stale'),
+                          error: l.eduLoadError,
+                          saved: _feed.saved,
+                          onRetry: () => _feed.load(language: _language!)),
                     const Divider(height: 1, color: EduColors.divider),
                     for (final a in _feed.items)
                       EduArticleRow(

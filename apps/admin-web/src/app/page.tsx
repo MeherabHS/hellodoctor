@@ -144,7 +144,16 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
   const [verificationQueue, setVerificationQueue] = useState<PendingDoctorVerification[]>([]);
   const [modalitySplit, setModalitySplit] = useState<ModalitySplit>({ videoCount: 0, chatCount: 0 });
   const [adminSlots, setAdminSlots] = useState<AdminSlot[]>([]);
-  const [slotDate, setSlotDate] = useState(() => scheduleDay(new Date().toISOString()));
+  const slotToday = scheduleDay(new Date().toISOString());
+  const [slotDate, setSlotDate] = useState(slotToday);
+  // Left open past midnight, the page goes on to the new day (EC-45); another chosen day stays.
+  const slotDayBefore = useRef(slotToday);
+  useEffect(() => {
+    const before = slotDayBefore.current;
+    if (before === slotToday) return;
+    slotDayBefore.current = slotToday;
+    setSlotDate(day => day === before ? slotToday : day);
+  }, [slotToday]);
   const slotSync = useSlotSync(setAdminSlots,slotDate,activeAdminPage==='slots');
   const visibleSlots = adminSlots.filter(slot => !slotDate || scheduleDay(slot.start_time) === slotDate);
   const [complianceAlerts, setComplianceAlerts] = useState<ComplianceAlert[]>([]);

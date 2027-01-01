@@ -3,7 +3,6 @@
 import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../network/api_client.dart';
 import 'saved_content.dart';
@@ -27,7 +26,6 @@ class FirstPreparation {
 
   /// Between two steps. The server counts requests per internet address, and
   /// what the user opens meanwhile must always fit.
-  @visibleForTesting
   static Duration pause = const Duration(milliseconds: 700);
 
   /// [still] is asked before every step: false once the user signed out.

@@ -356,6 +356,24 @@ void main() {
       c.dispose();
     }
   });
+  // Edge cases 2027-01-01, EC-16: this read as "the quiz has changed" and
+  // threw the answers away.
+  test('a renewed session keeps the quiz and its answers', () async {
+    final repo = FakeQuizRepo();
+    final c = ArticleQuizController(repo, id(1), QuizPublication(id(2), 2));
+    await c.start();
+    c.select(id(20));
+    repo.checkError = const ApiException(409, '', code: 'SESSION_RENEWED');
+    await c.submit();
+    expect(c.phase, QuizPhase.question);
+    expect(c.failure, QuizFailure.answer);
+    expect(c.selected, id(20));
+    repo.checkError = null;
+    await c.submit();
+    expect(c.feedback?.correct, isTrue);
+    expect(c.attempted, 1);
+    c.dispose();
+  });
   test('mismatched read revision never appears below a stale article',
       () async {
     final repo = FakeQuizRepo();
@@ -468,9 +486,17 @@ void main() {
     await tester.pump();
     expect(find.text('Loading…'), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing);
-    repo.pendingRead!.completeError(const ApiException(null, ''));
+    repo.pendingRead!.completeError(const ApiException(503, ''));
     await tester.pumpAndSettle();
     expect(find.text('The quiz could not be loaded. Please retry.'),
+        findsOneWidget);
+    // Without internet it says so (2027-01-02).
+    repo.pendingRead = Completer<PublishedQuiz>();
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    repo.pendingRead!.completeError(const ApiException(null, ''));
+    await tester.pumpAndSettle();
+    expect(find.text('This service needs an internet connection.'),
         findsOneWidget);
     repo.pendingRead = null;
     await tap(tester, 'Retry');

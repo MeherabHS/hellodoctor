@@ -8,6 +8,8 @@ import 'package:hellodoctor_mobile_patient/features/auth/auth_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/auth_entry_page.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/email_otp_verify_page.dart';
 
+import 'skip_photo.dart';
+
 /// Answers the code check: [right] accepts it, otherwise 401.
 Dio _codeServer({required bool right}) {
   final dio = Dio(BaseOptions(baseUrl: 'http://localhost/api/v1'));
@@ -69,17 +71,26 @@ void main() {
           expiresInSeconds: 300,
           registration: true));
 
-  testWidgets('Continue checks step 1 first and says what is missing',
+  testWidgets('Continue checks step 2 first and says what is missing',
       (tester) async {
     await pumpPage(tester, (a) => AuthEntryPage(auth: a), right: true);
     await tester.tap(find.text('Create an account'));
     await tester.pumpAndSettle();
+    await skipPhoto(tester);
     final next = find.byKey(const ValueKey('register-continue'));
     await tester.ensureVisible(next);
     await tester.pumpAndSettle();
     await tester.tap(next);
     await tester.pumpAndSettle();
     expect(find.text('Full name is required.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'coolboy76');
+    await tester.ensureVisible(next);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(
+        find.text(
+            'Use letters for the name, without numbers or signs like @ or _.'),
+        findsOneWidget);
     expect(find.text('Tell us about you'), findsOneWidget);
     expect(find.text('Almost there!'), findsNothing);
   });
@@ -173,13 +184,17 @@ void main() {
   testWidgets('three wrong tries use the code up; a new one starts afresh',
       (tester) async {
     final (auth, sent) = await pumpAsked(tester);
-    expect(canAsk(tester), isFalse, reason: 'one code a minute');
-    expect(find.textContaining('Send a new code in'), findsOneWidget);
+    expect(newCode, findsNothing, reason: 'one counter at a time');
+    expect(
+        find.textContaining('Then you can ask for a new one.'), findsOneWidget);
     for (final code in ['111111', '222222', '333333']) {
       await enter(tester, code);
     }
     expect(find.text('No tries left for this code. Send a new one.'),
         findsOneWidget);
+    expect(canAsk(tester), isFalse, reason: 'one code a minute');
+    expect(find.textContaining('Send a new code in'), findsOneWidget);
+    expect(find.textContaining('expires'), findsNothing);
     final before = sent.length;
     await enter(tester, '444444');
     expect(sent.length, before, reason: 'a used-up code is not sent again');
@@ -192,7 +207,7 @@ void main() {
     expect(find.text('New code sent. The old one no longer works.'),
         findsOneWidget);
     expect(tester.widget<TextField>(input).controller!.text, isEmpty);
-    expect(canAsk(tester), isFalse);
+    expect(newCode, findsNothing);
     await enter(tester, '555555');
     expect(sent.last, contains('challenge-2'));
     expect(find.text("That code didn't match. Try again."), findsOneWidget);

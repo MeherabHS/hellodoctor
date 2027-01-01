@@ -448,7 +448,8 @@ impl AdminInvitationService {
         Ok(crypto::hash_code(&token.to_ascii_lowercase()))
     }
 
-    /// Public: which email an open, unexpired invitation is for.
+    /// Public: which email an open, unexpired invitation is for. One that was
+    /// accepted says so: whoever holds the link made the account with it.
     pub async fn lookup(
         state: &AppState,
         ip: &str,
@@ -456,17 +457,52 @@ impl AdminInvitationService {
     ) -> Result<serde_json::Value, AppError> {
         Self::public_limit(state, ip).await?;
         let hash = Self::checked_token_hash(state, ip, token).await?;
-        let row: Option<(String, DateTime<Utc>)> = sqlx::query_as(
-            "SELECT email, expires_at FROM admin_invitations WHERE token_hash=$1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()",
+        let row: Option<(String, DateTime<Utc>, bool)> = sqlx::query_as(
+            "SELECT email, expires_at, accepted_at IS NOT NULL FROM admin_invitations WHERE token_hash=$1 AND revoked_at IS NULL AND (accepted_at IS NOT NULL OR expires_at > now())",
         )
         .bind(hash)
         .fetch_optional(&state.auth_db)
         .await?;
-        let Some((email, expires_at)) = row else {
+        let Some((email, expires_at, accepted)) = row else {
             crate::ip_jail::record_failure(&state.redis, ip, PUBLIC_JAIL_KEY).await?;
             return Err(invalid_link());
         };
+        if accepted {
+            return Err(AppError::Conflict(
+                "This invitation was already used. Sign in with your email address and password."
+                    .into(),
+            ));
+        }
         Ok(serde_json::json!({ "email": email, "expires_at": expires_at }))
+    }
+
+    /// The answer to `accept` for an invitation that is no longer open. When the
+    /// first answer got lost (edge cases 2027-01-01, EC-40), the same phone
+    /// number and password soon afterwards get it again, and nothing is created
+    /// twice. Everything else stays an invalid link.
+    async fn answer_again(
+        state: &AppState,
+        ip: &str,
+        token_hash: &str,
+        phone_number: &str,
+        password: &str,
+    ) -> Result<serde_json::Value, AppError> {
+        let account: Option<(String, String)> = sqlx::query_as(
+            "SELECT i.email, u.password_hash FROM admin_invitations i JOIN users u ON u.id = i.accepted_user_id \
+             WHERE i.token_hash=$1 AND i.accepted_at > now() - interval '10 minutes' \
+             AND u.phone_number=$2 AND u.password_hash IS NOT NULL AND u.is_active AND u.deleted_at IS NULL",
+        )
+        .bind(token_hash)
+        .bind(phone_number)
+        .fetch_optional(&state.auth_db)
+        .await?;
+        if let Some((email, stored)) = account {
+            if crypto::verify_password_async(password.to_owned(), stored).await? {
+                return Ok(serde_json::json!({ "email": email }));
+            }
+        }
+        crate::ip_jail::record_failure(&state.redis, ip, PUBLIC_JAIL_KEY).await?;
+        Err(invalid_link())
     }
 
     /// Public: creates the Admin account and consumes the invitation, atomically.
@@ -490,8 +526,7 @@ impl AdminInvitationService {
         .fetch_one(&state.auth_db)
         .await?;
         if !live {
-            crate::ip_jail::record_failure(&state.redis, ip, PUBLIC_JAIL_KEY).await?;
-            return Err(invalid_link());
+            return Self::answer_again(state, ip, &hash, &phone_number, password).await;
         }
         let password_hash = crypto::hash_password_async(password.to_owned()).await?;
 
@@ -499,13 +534,12 @@ impl AdminInvitationService {
         let row: Option<(Uuid, String, String)> = sqlx::query_as(
             "SELECT id, email, admin_level FROM admin_invitations WHERE token_hash=$1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now() FOR UPDATE",
         )
-        .bind(hash)
+        .bind(&hash)
         .fetch_optional(&mut *tx)
         .await?;
         let Some((invitation_id, email, level)) = row else {
             tx.rollback().await?;
-            crate::ip_jail::record_failure(&state.redis, ip, PUBLIC_JAIL_KEY).await?;
-            return Err(invalid_link());
+            return Self::answer_again(state, ip, &hash, &phone_number, password).await;
         };
         let taken: (bool, bool) = sqlx::query_as(
             "SELECT EXISTS(SELECT 1 FROM users WHERE email=$1), EXISTS(SELECT 1 FROM users WHERE phone_number=$2)",

@@ -9,7 +9,7 @@ import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
 
 /// Answers the sign-in request from [answers] in order: a status code (with
 /// Retry-After: 60 on 429) or 200 with a challenge.
-Dio _server(List<int> answers) {
+Dio _server(List<int> answers, {String code = 'RATE_LIMITED'}) {
   final dio = Dio(BaseOptions(baseUrl: 'http://localhost/api/v1'));
   var i = 0;
   dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
@@ -33,7 +33,7 @@ Dio _server(List<int> answers) {
             data: {
               'success': false,
               'error': {
-                'code': 'RATE_LIMITED',
+                'code': code,
                 'message':
                     'Too many requests — please slow down and try again shortly.'
               }
@@ -80,11 +80,11 @@ void main() {
   });
 
   Future<AuthCubit> pumpLogIn(WidgetTester tester, List<int> answers,
-      {String language = 'en'}) async {
+      {String language = 'en', String code = 'RATE_LIMITED'}) async {
     tester.view.physicalSize = const Size(411, 923);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final auth = AuthCubit(ApiClient(dio: _server(answers)));
+    final auth = AuthCubit(ApiClient(dio: _server(answers, code: code)));
     addTearDown(auth.close);
     await tester.pumpWidget(MaterialApp(
         theme: PatientTokens.theme(),
@@ -108,19 +108,89 @@ void main() {
     }
 
     expect(
-        find.text('For your security, please wait 1:00 before trying again.'),
+        find.text("Let's take a short break to keep your account safe. "
+            'You can try again in 1:00.'),
         findsOneWidget);
     expect(tester.widget<FilledButton>(logIn).onPressed, isNull);
 
     await tester.pump(const Duration(seconds: 15));
     expect(
-        find.text('For your security, please wait 0:45 before trying again.'),
+        find.text("Let's take a short break to keep your account safe. "
+            'You can try again in 0:45.'),
         findsOneWidget);
     expect(tester.widget<FilledButton>(logIn).onPressed, isNull);
 
     await tester.pump(const Duration(seconds: 46));
-    expect(find.text('You can try again now.'), findsOneWidget);
+    expect(find.text('Thank you for waiting. You can try again now.'),
+        findsOneWidget);
     expect(tester.widget<FilledButton>(logIn).onPressed, isNotNull);
+  });
+
+  // Edge cases 2027-01-01, EC-08.
+  for (final (language, button, words) in [
+    ('en', 'Log in', ['We paused sign-in', '1:00', 'Forgot password?']),
+    ('sw', 'Ingia', ['Tumesitisha kuingia', '1:00', 'Umesahau nenosiri?']),
+  ]) {
+    testWidgets('five wrong passwords: friendly words and a way on ($language)',
+        (tester) async {
+      await pumpLogIn(tester, [429],
+          language: language, code: 'ACCOUNT_LOCKED');
+      final logIn = find.widgetWithText(FilledButton, button);
+      await tester.ensureVisible(logIn);
+      await tester.tap(logIn);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      final said = tester
+          .widgetList<Text>(find.byType(Text))
+          .map((t) => t.data ?? '')
+          .where((t) => t.startsWith(words.first));
+      expect(said, hasLength(1));
+      for (final word in words) {
+        expect(said.single, contains(word));
+      }
+      // Setting a new password ends the lock, so that link stays usable.
+      await tester.pump(const Duration(seconds: 61));
+    });
+  }
+
+  testWidgets('only the paused account waits, and a new password ends it',
+      (tester) async {
+    final auth = await pumpLogIn(tester, [429], code: 'ACCOUNT_LOCKED');
+    final logIn = find.widgetWithText(FilledButton, 'Log in');
+    final email = find.byType(TextField).first;
+    bool on() => tester.widget<FilledButton>(logIn).onPressed != null;
+    Future<void> paused() async {
+      await tester.enterText(email, 'amina@example.test');
+      await tester.ensureVisible(logIn);
+      await tester.tap(logIn);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(find.textContaining('We paused sign-in'), findsOneWidget);
+      expect(on(), isFalse);
+    }
+
+    await paused();
+    // Somebody else on the same phone, then the first person again.
+    await tester.enterText(email, 'peter@example.test');
+    await tester.pump();
+    expect(find.textContaining('We paused sign-in'), findsNothing);
+    expect(on(), isTrue);
+    await tester.enterText(email, ' Amina@example.test');
+    await tester.pump();
+    expect(find.textContaining('We paused sign-in'), findsOneWidget);
+    expect(on(), isFalse);
+
+    // The server ends the pause with a new password, and so does the page.
+    auth.emit(const SignedOut());
+    await tester.pump();
+    await tester.pump();
+    expect(on(), isTrue);
+    await paused();
+    await tester.pump(const Duration(seconds: 61));
+    expect(find.textContaining('Thank you for waiting'), findsOneWidget);
+    expect(on(), isTrue);
   });
 
   testWidgets('log in and sign-up read in Swahili', (tester) async {
@@ -133,9 +203,15 @@ void main() {
     await tester.ensureVisible(signUp);
     await tester.tap(signUp);
     await tester.pumpAndSettle();
-    expect(find.text('Tuambie kukuhusu'), findsOneWidget);
-    expect(find.text('Hatua ya 1 kati ya 2'), findsOneWidget);
+    expect(find.text('Tuanze na picha yako ya wasifu'), findsOneWidget);
+    expect(find.text('Hatua ya 1 kati ya 3'), findsOneWidget);
     expect(find.text('Rudi kuingia'), findsOneWidget);
+    final later = find.text('Ruka, nitafanya baadaye');
+    await tester.ensureVisible(later);
+    await tester.tap(later);
+    await tester.pumpAndSettle();
+    expect(find.text('Tuambie kukuhusu'), findsOneWidget);
+    expect(find.text('Hatua ya 2 kati ya 3'), findsOneWidget);
     expect(find.text('Mwanamke'), findsOneWidget);
     expect(find.text('Tell us about you'), findsNothing);
     expect(tester.takeException(), isNull);

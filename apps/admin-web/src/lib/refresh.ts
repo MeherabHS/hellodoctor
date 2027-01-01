@@ -7,7 +7,9 @@ type Tokens = { access_token: string; refresh_token: string };
 
 // What coordinatedRefresh() actually decided for this request:
 //   'rotated' — we (or our same-process leader) obtained fresh tokens; caller
-//               should set the new cookies and retry.
+//               should set the new cookies and retry. `late`: the request left
+//               the browser before a renewal that is long over, so the browser
+//               has the new cookies already; caller only uses the token.
 //   'failed'  — the backend authoritatively rejected the refresh (invalid,
 //               expired, or already-reused token); caller should clear the
 //               session, same as before this change.
@@ -17,10 +19,16 @@ type Tokens = { access_token: string; refresh_token: string };
 //               must NOT clear the session: the browser will carry the
 //               winner's freshly-rotated cookie on its next request.
 export type RefreshResult =
-  | { outcome: 'rotated'; tokens: Tokens }
+  | { outcome: 'rotated'; tokens: Tokens; late?: true }
   | { outcome: 'failed' }
   | { outcome: 'raced' };
 
+// A write carries the cookies of the moment it was signed, and a picture on a
+// slow connection may arrive minutes later (session-seal.ts WRITE_WINDOW_MS and
+// AHEAD_MS: 6 minutes, and here half a one to spare). Renewing with its old
+// cookie was taken for theft: the Admin was signed out and every Admin alarmed
+// (edge cases 2027-01-01, EC-36). Well within the 15 minutes of an access token.
+const LATE_MS = 6.5 * 60_000;
 const LOCK_TTL_MS = 20000; // Covers the bounded 15-second refresh request and cleanup.
 const LOCK_POLL_INTERVAL_MS = 150;
 const LOCK_WAIT_BUDGET_MS = 3000; // Bounded wait for a follower; always returns, never deadlocks.
@@ -38,12 +46,12 @@ function fingerprint(refreshToken: string): string {
 // `disconnect()` it themselves and let the test process exit cleanly) create
 // their own client and pass it in instead of relying on this module's
 // internal lazy singleton.
-export function refreshCoordinator(graceMs = 5000, redisClientOverride?: RedisClientType | null) {
+export function refreshCoordinator(graceMs = 5000, redisClientOverride?: RedisClientType | null, lateMs = LATE_MS) {
   // Same-process dedupe. Concurrent dashboard reads on ONE admin-web process
   // carry the same HttpOnly refresh cookie; rotate it once, rather than
   // treating normal parallel reads as token-reuse attempts. Unchanged from
   // before this fix — this fast path never touches Redis.
-  const rotations = new Map<string, Promise<RefreshResult>>();
+  const rotations = new Map<string, { answer: Promise<RefreshResult>; late: boolean }>();
   const instanceId = randomUUID();
 
   // Each coordinator instance (one per admin-web process, in production) owns
@@ -89,7 +97,10 @@ export function refreshCoordinator(graceMs = 5000, redisClientOverride?: RedisCl
 
   return async (refresh: string, rotate: () => Promise<Tokens | null>): Promise<RefreshResult> => {
     const existing = rotations.get(refresh);
-    if (existing) return existing;
+    if (existing) {
+      const answer = await existing.answer;
+      return existing.late && answer.outcome === 'rotated' ? { ...answer, late: true } : answer;
+    }
 
     // IMPORTANT: the promise below must be created, and `rotations.set()`
     // called, with NO `await` in between on this synchronous call path (the
@@ -130,7 +141,7 @@ export function refreshCoordinator(graceMs = 5000, redisClientOverride?: RedisCl
           await redis
             .eval(
               'if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("PSETEX", KEYS[1], ARGV[2], "completed") else return 0 end',
-              { keys: [lockKey], arguments: [instanceId,String(Math.max(1,graceMs))] },
+              { keys: [lockKey], arguments: [instanceId,String(Math.max(1,graceMs,lateMs))] },
             )
             .catch(() => {});
         }
@@ -152,11 +163,14 @@ export function refreshCoordinator(graceMs = 5000, redisClientOverride?: RedisCl
       return { outcome: 'raced' as const };
     })();
 
-    rotations.set(refresh, p);
-    const cleanup=() => {
-      setTimeout(() => rotations.delete(refresh), graceMs).unref();
-    };
-    void p.then(cleanup,cleanup);
+    const entry = { answer: p, late: false };
+    rotations.set(refresh, entry);
+    const forget = (ms: number) => { setTimeout(() => rotations.delete(refresh), ms).unref(); };
+    void p.then(result => {
+      if (result.outcome !== 'rotated') return forget(graceMs);
+      setTimeout(() => { entry.late = true; }, graceMs).unref();
+      forget(Math.max(graceMs, lateMs));
+    }, () => forget(graceMs));
     return p;
   };
 }

@@ -10,6 +10,7 @@ use crate::{
     services::{
         audit_service::{AuditLogEntry, AuditService},
         image_memory,
+        upload_security_service::UploadSecurityService,
     },
 };
 use axum::{
@@ -131,11 +132,15 @@ fn sanitize_with(bytes: &[u8], mime: &str, profile: &ImageProfile) -> Result<Vec
     limits.max_alloc = Some(profile.max_alloc);
     limits.max_image_width = Some(profile.max_side);
     limits.max_image_height = Some(profile.max_side);
-    reader.limits(limits);
-    let decoded = reader
-        .decode()
+    reader.limits(limits.clone());
+    let (decoded, orientation) = UploadSecurityService::decode(reader, limits)
         .map_err(|_| AppError::Validation("Malformed image.".into()))?;
     let mut decoded = decoded.thumbnail(profile.target_side, profile.target_side);
+    // Phone cameras store many photos sideways and say so in a tag that
+    // re-encoding drops: the preview was upright, the stored cover was not
+    // (edge cases 2027-01-01, EC-38). Turned after it was shrunk: turning
+    // needs a second copy.
+    decoded.apply_orientation(orientation);
     for _ in 0..6 {
         for &quality in profile.qualities {
             let mut output = Vec::new();
@@ -519,6 +524,15 @@ mod tests {
         }
         assert!(sanitize(&png(), "image/jpeg").is_err());
         assert!(sanitize(&vec![0; MAX_COVER_UPLOAD + 1], "image/png").is_err());
+    }
+    #[test]
+    fn camera_photos_become_upright_covers() {
+        let photo = crate::services::upload_security_service::tests::sideways_camera_jpeg();
+        for profile in [&DOCTOR_COVER, &ADMIN_IMAGE] {
+            let cover = sanitize_with(&photo, "image/jpeg", profile).unwrap();
+            let cover = image::load_from_memory(&cover).unwrap();
+            assert!(cover.height() > cover.width(), "stored sideways");
+        }
     }
     #[test]
     fn cover_keys_are_fixed_namespace() {

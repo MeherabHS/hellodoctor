@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/media/camera_return.dart' show cameraOffText;
 import '../../core/theme/care_colors.dart';
 import 'dart:io';
 import 'dart:typed_data';
@@ -63,19 +64,18 @@ class _PeerProfilePhotoPickerState extends State<PeerProfilePhotoPicker> {
   Future<(Uint8List, String)?> _pick(ImageSource source) async {
     final picked = await _read(source);
     if (picked == null || !mounted) return null;
-    final photo = await reviewPhoto(context, picked.$1, picked.$2);
+    final photo = await reviewPhoto(context, picked);
     return photo == null ? null : (photo.bytes, photo.mimeType);
   }
 
   /// Camera or gallery; the picker's own copy is deleted once read so the
   /// photo is not left in a generic disk cache.
-  Future<(Uint8List, String)?> _read(ImageSource source) async {
+  Future<Uint8List?> _read(ImageSource source) async {
     final file = await ImagePicker().pickImage(
         source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
     if (file == null) return null;
-    final png = file.name.toLowerCase().endsWith('.png');
     try {
-      return (await file.readAsBytes(), png ? 'image/png' : 'image/jpeg');
+      return await file.readAsBytes();
     } finally {
       try {
         final copy = File(file.path);
@@ -99,8 +99,7 @@ class _PeerProfilePhotoPickerState extends State<PeerProfilePhotoPicker> {
       PersonPhotoCache.put(ownPeerPhotoPath, saved);
     } on PlatformException {
       if (mounted) {
-        peerToast(context,
-            'Camera access was denied. You can still choose a photo from your gallery.');
+        peerToast(context, cameraOffText);
       }
     } catch (e) {
       if (mounted) peerToast(context, peerErrorText(e));

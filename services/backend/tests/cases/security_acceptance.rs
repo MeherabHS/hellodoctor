@@ -96,6 +96,64 @@ fn thumbprint() -> String {
     ))
 }
 
+/// EC-22 (edge cases 2027-01-01): the answer to a right code got lost, and the
+/// same phone sends the code again. It gets in, and only its second session
+/// counts. For anyone else the code stays used.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_right_code_whose_answer_got_lost_works_again_for_the_same_phone_only(pool: PgPool) {
+    let (_, pool, state) = test_app_and_state(pool).await;
+    let challenge = Uuid::new_v4().to_string();
+    session_repo::insert_pending_challenge(
+        &pool,
+        &challenge,
+        UserId::from(uid(DOCTOR1_USER_ID)),
+        &crypto::hash_code(SYNTHETIC_OTP),
+        Utc::now() + Duration::minutes(5),
+    )
+    .await
+    .unwrap();
+    let send = |code: &'static str, key: &Option<String>| {
+        let (state, challenge, key) = (state.clone(), challenge.clone(), key.clone());
+        let ip = "192.0.2.22";
+        async move {
+            AuthService::care_any_verify_otp_with_device(&state, ip, &challenge, code, key).await
+        }
+    };
+    let live = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(DISTINCT token_family_id) FROM auth_sessions \
+             WHERE user_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(uid(DOCTOR1_USER_ID))
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let before = live().await;
+    let mine = Some(device_proof::token_binding("this-phone"));
+    let other = Some(device_proof::token_binding("another-phone"));
+
+    let lost = send(SYNTHETIC_OTP, &mine).await.unwrap();
+    assert!(send(SYNTHETIC_OTP, &other).await.is_err());
+    assert!(send(SYNTHETIC_OTP, &None).await.is_err());
+    assert!(send("654321", &mine).await.is_err());
+    assert_eq!(live().await, before + 1);
+
+    let received = send(SYNTHETIC_OTP, &mine).await.unwrap();
+    assert_ne!(lost.refresh_token, received.refresh_token);
+    assert!(received.device_bound);
+    assert_eq!(live().await, before + 1, "one code, one session");
+
+    // Signed out since: the code does not bring the session back.
+    sqlx::query("UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1")
+        .bind(uid(DOCTOR1_USER_ID))
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(send(SYNTHETIC_OTP, &mine).await.is_err());
+    assert_eq!(live().await, 0);
+}
+
 fn signed_proof(method: &str, path: &str, binding: &str, jti: Uuid) -> HeaderMap {
     signed_proof_at(method, path, binding, jti, Utc::now().timestamp())
 }

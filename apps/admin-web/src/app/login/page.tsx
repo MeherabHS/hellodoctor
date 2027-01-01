@@ -31,6 +31,7 @@ export default function AdminLoginPage() {
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [challengeReset, setChallengeReset] = useState(0);
   const [waiting, setWaiting] = useState(0);
+  const [locked, setLocked] = useState(false);
   const [reopenedUntil, setReopenedUntil] = useState(0);
 
   // The page was refreshed or opened again while waiting for the code.
@@ -56,6 +57,7 @@ export default function AdminLoginPage() {
       if (!res.ok || !json.success) {
         setError(authErrorMessage(res.status, json.error, tr('ui2.invalidCredentials')));
         setWaiting(waitUntil(res));
+        setLocked(json.code === 'ACCOUNT_LOCKED');
         setSubmitting(false);
         return;
       }
@@ -143,7 +145,7 @@ export default function AdminLoginPage() {
 
           {step === 'credentials' ? (
             <form onSubmit={handleCredentialsSubmit} className="afya-login-form">
-              <AuthError key={waiting} error={error} until={waiting} />
+              <AuthError key={waiting} error={error} until={waiting} locked={locked} />
 
               <label htmlFor="email">{tr('ui.adminEmail')}</label>
               <input

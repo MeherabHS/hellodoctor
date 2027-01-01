@@ -68,6 +68,13 @@ const sessionSecureStorage = FlutterSecureStorage(
   aOptions: AndroidOptions(sharedPreferencesName: sessionSecureStorageFile),
 );
 
+/// Sign-outs the server has not confirmed yet: a list of refresh tokens, used
+/// for nothing but telling it (`/auth/logout`, which also stops this phone's
+/// notifications for that account). Kept when the session is cleared, or a
+/// sign-out on a weak network would never reach the server (edge cases
+/// 2027-01-01, EC-21).
+const signOutsToTellKey = 'sign_outs_to_tell_v1';
+
 class SecureTokenStore implements TokenStore {
   SecureTokenStore([FlutterSecureStorage? storage])
       : storage = storage ?? sessionSecureStorage;
@@ -103,8 +110,9 @@ class SecureTokenStore implements TokenStore {
 const keptOnSignOutPrefix = 'onboarding_seen_v1:';
 
 /// Device preferences that survive [SecureTokenStore.clear]: the Appearance
-/// (light/dark) choice. Nothing account-specific may be added here.
-const keptOnSignOutKeys = {'care_theme_v1'};
+/// (light/dark) choice. Nothing account-specific may be added here, except the
+/// sign-outs still to be told to the server.
+const keptOnSignOutKeys = {'care_theme_v1', signOutsToTellKey};
 
 bool keptOnSignOut(String key) =>
     key.startsWith(keptOnSignOutPrefix) || keptOnSignOutKeys.contains(key);
@@ -716,6 +724,15 @@ class ApiClient {
       }
       await _serializeSessionStorage(() async {
         if (_sessionGeneration != generation) {
+          // Signed out meanwhile: the server now knows the session by the new
+          // token, so that is the one to end it with.
+          final toTell = await _signOutsToTell();
+          if (toTell.contains(refresh)) {
+            await _writeSignOutsToTell([
+              for (final kept in toTell)
+                kept == refresh ? data['refresh_token'] as String : kept
+            ]);
+          }
           throw const ApiException(401, 'The account session changed.');
         }
         // The one the server will ask for next goes first: if the app is
@@ -885,17 +902,21 @@ class ApiClient {
         ? kNetworkErrorMessage
         : body is Map && body['error'] is Map
             ? (body['error']['message'] ?? 'Request failed').toString()
-            : switch (e.type) {
-                DioExceptionType.connectionTimeout ||
-                DioExceptionType.receiveTimeout ||
-                DioExceptionType.sendTimeout =>
-                  'The request timed out. Please retry.',
-                DioExceptionType.connectionError =>
-                  'You appear to be offline. Check your connection and retry.',
-                DioExceptionType.cancel => 'The request was cancelled.',
-                _ =>
-                  'Unable to reach AfyaMkononi. Check your connection and retry.',
-              };
+            // Refused, but not in our words: [ApiException.userMessage] has
+            // them. The connection is fine (EC-30).
+            : status == 422
+                ? ''
+                : switch (e.type) {
+                    DioExceptionType.connectionTimeout ||
+                    DioExceptionType.receiveTimeout ||
+                    DioExceptionType.sendTimeout =>
+                      'The request timed out. Please retry.',
+                    DioExceptionType.connectionError =>
+                      'You appear to be offline. Check your connection and retry.',
+                    DioExceptionType.cancel => 'The request was cancelled.',
+                    _ =>
+                      'Unable to reach AfyaMkononi. Check your connection and retry.',
+                  };
     final requestId = body is Map && body['meta'] is Map
         ? body['meta']['request_id']?.toString()
         : null;
@@ -946,6 +967,7 @@ class ApiClient {
           signedInAtKey, DateTime.now().toUtc().toIso8601String());
       if (_proofSigner.enabled) await _storage.write('device_bound', 'true');
     });
+    unawaited(tellSignOuts());
   }
 
   Future<String?> read(String key) async {
@@ -988,6 +1010,88 @@ class ApiClient {
 
   Future<void> deleteSessionValue(String key) =>
       _serializeSessionStorage(() => _storage.delete(key));
+
+  /// Signs out on this phone at once; [tellSignOuts] then tells the server. A
+  /// slow answer must not look as if nothing happened, nor leave the person
+  /// signed in when they close the app meanwhile (EC-21).
+  Future<void> endSession() async {
+    _renewalAtSignOut = _refresh;
+    // From here on a renewal answers for a session that has ended.
+    ++_sessionGeneration;
+    try {
+      await _serializeSessionStorage(() async {
+        final refresh = await read('refresh_token');
+        if (refresh == null) return;
+        await _writeSignOutsToTell([...await _signOutsToTell(), refresh]);
+      });
+    } catch (_) {/* signing out here comes first */}
+    await clearSession();
+  }
+
+  Future<void>? _renewalAtSignOut;
+
+  Future<List<String>> _signOutsToTell() async {
+    try {
+      final kept = await _storage.read(signOutsToTellKey);
+      return [
+        if (kept != null)
+          for (final token in jsonDecode(kept) as List) token as String
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _writeSignOutsToTell(List<String> tokens) => tokens.isEmpty
+      ? _storage.delete(signOutsToTellKey)
+      : _storage.write(signOutsToTellKey, jsonEncode(tokens));
+
+  Future<void>? _telling;
+
+  /// Tells the server about every sign-out it has not confirmed. Called at
+  /// sign-out, when the app starts or returns, and at the next sign-in, until
+  /// the server itself has answered. True when nothing is left to tell. Never
+  /// throws.
+  Future<bool> tellSignOuts() async {
+    try {
+      await _renewalAtSignOut;
+    } catch (_) {/* only its end matters */}
+    while (_telling != null) {
+      await _telling;
+    }
+    final telling = _tellSignOuts();
+    _telling = telling;
+    await telling;
+    _telling = null;
+    return (await _signOutsToTell()).isEmpty;
+  }
+
+  Future<void> _tellSignOuts() async {
+    for (final token in await _signOutsToTell()) {
+      try {
+        Object? answer;
+        int status;
+        try {
+          final response = await _refreshDio
+              .post<dynamic>('/auth/logout', data: {'refresh_token': token});
+          answer = response.data;
+          status = response.statusCode ?? 0;
+        } on DioException catch (e) {
+          answer = e.response?.data;
+          status = e.response?.statusCode ?? 0;
+        }
+        // Not told: no answer, a Wi-Fi sign-in page, or a server that is busy
+        // or failing. Any other refusal is final; asking again changes nothing.
+        if (answer is! Map || status == 408 || status == 429 || status >= 500) {
+          continue;
+        }
+        await _serializeSessionStorage(() async => _writeSignOutsToTell([
+              for (final kept in await _signOutsToTell())
+                if (kept != token) kept
+            ]));
+      } catch (_) {/* told at the next start */}
+    }
+  }
 
   Future<void> clearSession() async {
     ++_sessionGeneration;

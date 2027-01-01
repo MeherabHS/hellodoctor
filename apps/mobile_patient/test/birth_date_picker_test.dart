@@ -18,6 +18,8 @@ import 'package:hellodoctor_mobile_patient/features/patient/profile/profile_repo
 import 'package:hellodoctor_mobile_patient/l10n/app_localizations.dart';
 import 'package:intl/intl.dart';
 
+import 'skip_photo.dart';
+
 /// Taps through the open calendar: the year from the list, the 15th, OK.
 Future<void> chooseBirthDate(WidgetTester tester) async {
   await tester.scrollUntilVisible(find.text('2001'), -120,
@@ -119,6 +121,7 @@ void main() {
     await tester.ensureVisible(find.text('Create an account'));
     await tester.tap(find.text('Create an account'));
     await tester.pumpAndSettle();
+    await skipPhoto(tester);
     await check(
         tester,
         find.descendant(
@@ -134,6 +137,11 @@ void main() {
         tester,
         BlocProvider.value(
             value: cubit, child: ProfileCompletionPage(onComplete: () {})));
+    await tester.enterText(find.byType(TextField).first, 'coolboy76');
+    await tester.ensureVisible(find.byType(FilledButton));
+    await tester.tap(find.byType(FilledButton));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Use letters for the name'), findsOneWidget);
     await check(
         tester, find.byWidgetPredicate((w) => w is TextField && w.readOnly));
   });
@@ -240,6 +248,11 @@ void main() {
             value: cubit, child: opener((c) => showAddDependentSheet(c))));
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '7Junior');
+    await tester.ensureVisible(find.byType(FilledButton));
+    await tester.tap(find.byType(FilledButton));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Use letters for the name'), findsOneWidget);
     final field = find.byWidgetPredicate((w) => w is TextField && w.readOnly);
     await open(tester, field);
     expect(calendar(tester).initialDate, today);

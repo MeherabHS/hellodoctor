@@ -16,7 +16,11 @@ export interface Question { id: string; question_text: string; status: string; c
 /** `POST /consultations/:id/rtc-token` response (`consultation_handlers::mint_agora_token`) — identical shape for Doctor and Patient callers; role is derived server-side from the authenticated session, never sent here. */
 export interface RtcTokenData { app_id: string; channel_name: string; token: string; uid: number; expires_in: number }
 export interface DoctorNotification { metadata?:{appointment_id?:string}; id:string; notification_type:string; title:string; body:string; related_entity_type:string|null; related_entity_id:string|null; created_at:string; read_at:string|null }
-export interface RxPage { key: string; file: File; preview: string; state: 'LOCAL' | 'UPLOADING' | 'UPLOADED' | 'FAILED'; requestKey: string; documentId?: string; error?: string; uploadNotes?: string; originalBytes?: number; uploadProgress?: number | null }
+export interface RxPage { key: string; file: File; preview: string; state: 'LOCAL' | 'UPLOADING' | 'UPLOADED' | 'FAILED'; requestKey: string; documentId?: string; error?: string; uploadNotes?: string; originalBytes?: number; uploadProgress?: number | null;
+  /** What the server already had before this page was first sent; absent when it could not be asked. */
+  storedBefore?: string[];
+  /** It left this computer and no clear answer came back, so the server may have it. */
+  unsure?: boolean }
 
 export function messageSide(message: Pick<Message,'sender_id'>, authenticatedUserId: string): 'doctor'|'patient' {
   return message.sender_id === authenticatedUserId ? 'doctor' : 'patient';
@@ -149,6 +153,7 @@ export function safeBackendPath(path: string, method: string): boolean {
     ['POST', `doctor/qna/questions/${id}/answers`],
     ['POST', `chat/${id}/attachments`], ['GET', `chat/${id}/messages/${id}/attachment`],
     ['GET|POST', `chat/${id}/messages`], ['POST', `chat/${id}/read`], ['POST', `consultations/${id}/(?:complete|complete-no-rx|end-call|prescription|prescription/corrections)`],
+    ['GET', `consultations/${id}/prescription`],
     ['POST', `consultations/${id}/(?:rtc-token|telemetry|telemetry/events)`],
     ['GET', `consultations/${id}/join-eligibility`],
     ['GET', 'notifications(?:/unread-count)?'], ['POST', `notifications/(?:read-all|${id}/read)`],

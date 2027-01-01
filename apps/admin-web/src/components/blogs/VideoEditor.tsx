@@ -8,7 +8,7 @@ import type {AdminArticle,ArticleCategory,ArticleContent} from '../../lib/blogCo
 import {blankArticle,editableArticle,isYouTubeLink,nairobiSchedule} from '../../lib/blogContent';
 import {getArticle,listCategories,saveCategory,transitionArticle} from '../../lib/blogApi';
 import {named,VIDEO_CATEGORY,youTubeId} from '../../lib/contentTopics';
-import {CoverError,PlanLostError,persistEntry,publishEntry,publishSaved} from '../../lib/entryPublish';
+import {CoverError,KeptEntryError,PlanLostError,persistEntry,publishEntry,publishSaved} from '../../lib/entryPublish';
 import {blogErrorMessage} from '../../lib/blogErrors';
 import {useAdminNavigation,useUnsavedChanges} from '../navigation/NavigationGuard';
 import {signedFetch} from '../../lib/session-key';
@@ -54,7 +54,8 @@ export function VideoEditor({initial,categories,onSaved,onClose}:{initial:AdminA
     if(!videoId||coverSource==='upload'||videoId===fetchedFor)return;
     let active=true;setCoverState('loading');
     fetchYouTubeCover(videoId).then(file=>{if(active){setCover(file);setCoverSource('youtube');setCoverState('');setFetchedFor(videoId);}}).catch(()=>{if(active){setCoverState('failed');setFetchedFor(videoId);}});
-    return()=>{active=false;};
+    // No longer waited for: the buttons must not stay on "Working…".
+    return()=>{active=false;setCoverState(s=>s==='loading'?'':s);};
   },[videoId,coverSource,fetchedFor]);
 
   function change<K extends keyof ArticleContent>(key:K,value:ArticleContent[K]){setContent(c=>({...c,[key]:value}));setNotice('');}
@@ -72,13 +73,18 @@ export function VideoEditor({initial,categories,onSaved,onClose}:{initial:AdminA
   async function run(work:()=>Promise<void>,failure=''){
     setBusy(true);setError('');setNotice('');
     try{await work();}
-    catch(e){if(e instanceof CoverError){settle(e.saved);setError(tr('tpl.videoSavedCoverNot', { error: blogErrorMessage(e.cause) }));}else if(e instanceof PlanLostError)setError(`${e.message} ${blogErrorMessage(e.cause)}`);else setError(`${failure}${blogErrorMessage(e)}`);}
+    catch(e){if(e instanceof CoverError){settle(e.saved);setError(tr('tpl.videoSavedCoverNot', { error: blogErrorMessage(e.cause) }));}else if(e instanceof KeptEntryError){if(e.saved){setArticle(e.saved);setCover(null);}setError(e.message);}else if(e instanceof PlanLostError)setError(`${e.message} ${blogErrorMessage(e.cause)}`);else setError(`${failure}${blogErrorMessage(e)}`);}
     finally{setBusy(false);onSaved();}
   }
   const save=()=>run(async()=>{await persist();setNotice(tr('ui.draftSavedPatientsCannotSeeIt'));});
   const publish=()=>run(async()=>{const waiting=await publishSaved(await persist(),article);onClose(tr(waiting?'tpl.scheduled':'tpl.published', { title: content.title_en.trim() }));},tr('tpl.notPublished'));
   const schedule=(when:string)=>run(async()=>{const at=nairobiSchedule(when);const saved=await persist();await publishEntry(saved,'schedule',at);onClose(tr('tpl.scheduled', { title: saved.title_en }));});
-  const action=(name:'unpublish'|'archive')=>run(async()=>{if(!article)return;settle(await transitionArticle(article.id,article.version,name));setNotice(name==='unpublish'?tr('ui2.unpublishedItIsADraftAgain'):tr('ui2.archived'));});
+  const action=(name:'unpublish'|'archive')=>run(async()=>{
+    if(!article)return;const saved=await transitionArticle(article.id,article.version,name);
+    // Unpublishing changes only the status: what is not saved yet stays on the screen.
+    if(name==='unpublish'){setArticle(saved);setNotice(tr(dirty?'ui2.unpublishedChangesKept':'ui2.unpublishedItIsADraftAgain'));return;}
+    settle(saved);setCover(null);setNotice(tr('ui2.archived'));
+  });
   async function reload(){setBusy(true);try{settle(await getArticle(id));setCover(null);setError('');}catch(e){setError(blogErrorMessage(e));}finally{setBusy(false);}}
   const savedCover=article?.cover_image_id?`/api/article-media/${article.id}?v=${article.version}`:'';
 

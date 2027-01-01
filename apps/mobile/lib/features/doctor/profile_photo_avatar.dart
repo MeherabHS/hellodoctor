@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import '../../core/media/camera_return.dart' show cameraOffText;
 import '../../core/device/picture_memory.dart';
 import '../../core/theme/care_colors.dart';
 import 'dart:io';
@@ -28,12 +29,6 @@ Future<void> deletePickedPhotoSourceFile(String path) async {
   } catch (_) {
     // best-effort only
   }
-}
-
-String mimeTypeForPickedPhoto(String path) {
-  final lower = path.toLowerCase();
-  if (lower.endsWith('.png')) return 'image/png';
-  return 'image/jpeg';
 }
 
 /// Circular profile-photo display + tap-to-change affordance, backed by
@@ -73,10 +68,9 @@ class _ProfilePhotoAvatarState extends State<ProfilePhotoAvatar> {
           source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
       if (picked == null) return;
       final bytes = await picked.readAsBytes();
-      final mimeType = mimeTypeForPickedPhoto(picked.path);
       await deletePickedPhotoSourceFile(picked.path);
       if (!mounted) return;
-      final photo = await reviewPhoto(context, bytes, mimeType);
+      final photo = await reviewPhoto(context, bytes);
       if (photo == null) return;
       final ok = await cubit.uploadPhoto(photo.bytes, photo.mimeType);
       if (!ok) {
@@ -85,9 +79,7 @@ class _ProfilePhotoAvatarState extends State<ProfilePhotoAvatar> {
                 'Unable to upload your photo. Please try again.')));
       }
     } on PlatformException {
-      messenger.showSnackBar(const SnackBar(
-          content: Text(
-              'Camera access was denied. You can still choose a photo from your gallery.')));
+      messenger.showSnackBar(const SnackBar(content: Text(cameraOffText)));
     } catch (_) {
       messenger.showSnackBar(const SnackBar(
           content: Text('Unable to upload your photo. Please try again.')));

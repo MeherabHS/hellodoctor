@@ -29,6 +29,7 @@ class FakeChatRepository extends ChatRepository {
   List<ChatMessageDto>? messagesResult;
   Object? messagesError;
   Object? sendError;
+  ChatMessageDto? sendResult;
   int sendCallCount = 0;
   String? lastSentContent;
 
@@ -54,7 +55,7 @@ class FakeChatRepository extends ChatRepository {
     sendCallCount++;
     lastSentContent = content;
     if (sendError != null) throw sendError!;
-    return ChatMessageDto.fromJson(_secondMessageJson);
+    return sendResult ?? ChatMessageDto.fromJson(_secondMessageJson);
   }
 }
 
@@ -132,7 +133,8 @@ void main() {
       expect(repo.lastSentContent, 'Thank you doctor');
       expect(cubit.state.sending, isFalse);
       expect(cubit.state.notSent, isFalse);
-      expect(cubit.state.messages, hasLength(1));
+      // The doctor's message that was already there, and the own one.
+      expect([for (final m in cubit.state.messages) m.id], ['msg-1', 'msg-2']);
     });
 
     test('a send failure sets notSent without throwing', () async {
@@ -140,6 +142,31 @@ void main() {
       await cubit.send('Are you there?');
       expect(cubit.state.notSent, isTrue);
       expect(cubit.state.sending, isFalse);
+    });
+
+    test('a message that came in just before an own one is still shown',
+        () async {
+      ChatMessageDto at(String id, String from, int second) =>
+          ChatMessageDto.fromJson({
+            'id': id,
+            'conversation_id': 'conv-1',
+            'sender_id': from,
+            'content': id,
+            'sent_at': '2026-10-10T08:00:0${second}Z',
+          });
+      final first = at('first', 'doctor-user-1', 0);
+      repo.messagesResult = [first];
+      await cubit.load();
+      // The doctor's message is on the server, but not on this phone yet.
+      repo.sendResult = at('own', 'patient-user-1', 2);
+      repo.messagesResult = [
+        first,
+        at('missed', 'doctor-user-1', 1),
+        repo.sendResult!,
+      ];
+      await cubit.send('own');
+      expect([for (final m in cubit.state.messages) m.id],
+          ['first', 'missed', 'own']);
     });
 
     test('a second send while one is in flight is ignored', () async {

@@ -39,7 +39,7 @@ const { forgetSessionKey, keepSessionKey, newSessionKey, sessionProof } = await 
 const { openToken } = await import('../src/lib/session-seal.ts');
 
 /** The backend: issues tokens, and remembers what it was asked. */
-function backend() {
+function backend(family = 'refresh') {
   const calls: { path: string; bearer: string; body: Record<string, string> }[] = []; let issued = 1;
   g.fetch = async (url: string, init: RequestInit = {}) => {
     const path = new URL(url).pathname.replace('/api/v1/', '');
@@ -47,7 +47,7 @@ function backend() {
     if (path === 'auth/doctor/login') return Response.json({ success: true, data: { session_token: 'challenge-1' } });
     if (path === 'auth/password-reset/verify-otp') return Response.json({ success: true, data: { reset_authorization: 'reset-1', expires_in: 600 } });
     if (path === 'auth/refresh') issued++;
-    return Response.json({ success: true, data: { access_token: `access-${issued}`, refresh_token: `refresh-${issued}` } });
+    return Response.json({ success: true, data: { access_token: `access-${issued}`, refresh_token: `${family}-${issued}` } });
   };
   return calls;
 }
@@ -58,8 +58,9 @@ async function request(path: string, method = 'GET', body?: object, options: { p
 }
 const auth = async (action: string, body: object = {}, proof?: string | null) => handleAuth(await request(`/api/auth/${action}`, 'POST', body, { proof }), action);
 const profile = async (options = {}) => handleProxy(await request('/api/proxy/doctor/profile', 'GET', undefined, options), ['doctor', 'profile']);
-async function signIn() {
-  jar.clear(); const calls = backend();
+/** `family`: renewals are remembered per token, and real tokens are unique. */
+async function signIn(family = 'refresh') {
+  jar.clear(); const calls = backend(family);
   await keepSessionKey(await newSessionKey());
   assert.equal((await auth('login', { email: 'doctor@example.test', password: 'secret', turnstile_token: '' })).status, 200);
   assert.ok(!jar.get('hd_doctor_challenge')!.value.includes('challenge-1'));
@@ -171,6 +172,30 @@ test('renewing keeps the end; after 6 hours the session is over here and on the 
   assert.equal(end(), first, 'renewed, not extended');
   t.mock.timers.tick(6 * HOUR - 21 * 60_000); assert.equal((await profile()).status, 200, 'still in the last minute');
   t.mock.timers.tick(61_000); assert.equal((await profile()).status, 401); assert.equal(jar.size, 0);
+});
+
+// EC-36 (edge cases 2027-01-01): a photo that took a minute to arrive came with
+// the cookies from before a renewal. Renewing with them again counts as theft:
+// the doctor was signed out and every Admin got an alarm.
+test('an upload that outlives a renewal neither renews again nor touches the cookies', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const calls = await signIn('upload');
+  const renewals = () => calls.filter(c => c.path === 'auth/refresh').map(c => c.body.refresh_token);
+  t.mock.timers.tick(14 * 60_000);
+  const upload = await request('/api/proxy/doctor/profile/photo', 'POST', { photo: 'x' }); const before = new Map(jar);
+  t.mock.timers.tick(60_000);
+  assert.equal((await profile()).status, 200);
+  const after = new Map(jar); assert.deepEqual(renewals(), ['upload-1']);
+  t.mock.timers.tick(4 * 60_000 - 1000);
+  jar.clear(); for (const [name, cookie] of before) jar.set(name, cookie);
+  assert.equal((await handleProxy(upload, ['doctor', 'profile', 'photo'])).status, 200);
+  assert.equal(calls.at(-1)!.bearer, 'Bearer access-2', 'sent with the renewed token');
+  assert.deepEqual(renewals(), ['upload-1'], 'the used token is not presented again');
+  assert.deepEqual(new Map(jar), before, 'the answer sets no cookies: the browser has newer ones');
+  jar.clear(); for (const [name, cookie] of after) jar.set(name, cookie);
+  t.mock.timers.tick(12 * 60_000);
+  assert.equal((await profile()).status, 200);
+  assert.deepEqual(renewals(), ['upload-1', 'upload-2'], "the next one goes on from the browser's own cookies");
 });
 
 test('opening the website after the browser was closed signs the doctor out, on the server too', async t => {

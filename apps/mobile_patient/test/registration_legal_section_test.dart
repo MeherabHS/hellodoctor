@@ -11,6 +11,8 @@ import 'package:hellodoctor_mobile_patient/features/auth/email_otp_verify_page.d
 
 import 'birth_date_picker_test.dart' show chooseBirthDate;
 
+import 'skip_photo.dart';
+
 /// The Patient documents are ticked on the Create account form, one tick per
 /// document, each with a Read pop-up of the server's text. The
 /// afyamkononi.app link(s) appear only inside that pop-up, not in the row.
@@ -155,7 +157,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(link);
     await tester.pumpAndSettle();
-    // Step 1 (about you), then Continue: the documents are on step 2.
+    // Step 1 is the picture, step 2 about you: the documents are on step 3.
+    await skipPhoto(tester);
     await tester.enterText(field('Full name'), 'Patient Z');
     await tester.ensureVisible(field('Date of birth'));
     await tester.pumpAndSettle();
@@ -173,7 +176,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// Step 2's fields (step 1 was filled when the form opened).
+  /// Step 3's fields (step 2 was filled when the form opened).
   Future<void> fillValidFields(WidgetTester tester) async {
     await tester.enterText(field('Phone number'), '0712345678');
     await tester.enterText(field('Email address'), 'patient.z@example.com');
@@ -370,7 +373,7 @@ void main() {
 
   testWidgets('a failed load can be retried and blocks sign-up meanwhile',
       (tester) async {
-    legalFailures = 1;
+    legalFailures = 2; // when the form opens, and again on step 3
     await openForm(tester);
     expect(find.byType(Checkbox), findsNothing);
     final retry = find.widgetWithText(TextButton, 'Retry');
@@ -384,6 +387,15 @@ void main() {
     await tester.tap(retry);
     await tester.pumpAndSettle();
     expect(find.byType(Checkbox), findsNWidgets(3));
+  });
+
+  testWidgets('a load that failed is asked again when step 3 opens',
+      (tester) async {
+    legalFailures = 1;
+    await openForm(tester);
+    expect(find.widgetWithText(TextButton, 'Retry'), findsNothing);
+    expect(find.byType(Checkbox), findsNWidgets(3));
+    expect(requests.where((r) => r.path == '/legal/documents'), hasLength(2));
   });
 
   testWidgets('fits a small phone with enlarged text', (tester) async {

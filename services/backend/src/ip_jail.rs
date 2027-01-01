@@ -70,6 +70,28 @@ pub async fn is_account_jailed(redis: &ShortMemory, account_key: &str) -> Result
     redis.has(&lock, SIGN_IN_MEMORY).await
 }
 
+const ACCOUNT_LOCKED: &str =
+    "We paused this account for a short while to keep it safe. Please wait, then try again.";
+
+/// Refuses while this account is locked, and says how long that lasts.
+pub async fn check_account(redis: &ShortMemory, account_key: &str) -> Result<(), AppError> {
+    if !is_account_jailed(redis, account_key).await? {
+        return Ok(());
+    }
+    Err(AppError::AccountLocked(Limited {
+        message: ACCOUNT_LOCKED.into(),
+        wait: redis.left(&format!("jailed:acct:{account_key}")).await,
+    }))
+}
+
+/// Ends this account's lock and its count of failures. Only for somebody who
+/// has just proved to be its owner (a new password set with an emailed code).
+pub async fn lift_lock(redis: &ShortMemory, account_key: &str) -> Result<(), AppError> {
+    let lock = format!("jailed:acct:{account_key}");
+    redis.forget(&lock, SIGN_IN_MEMORY).await?;
+    record_success(redis, account_key).await
+}
+
 /// True if this IP has recently shown a credential-stuffing/scanning pattern
 /// (failed logins against many distinct accounts). Sign-in uses
 /// [`check_network`]; only Admin invitation links refuse a flagged IP

@@ -2,9 +2,9 @@
 
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, errorText, post, runtimeGeneration, uploadPrescription } from '../lib/client';
+import { api, ApiError, errorText, post, runtimeGeneration, uploadPrescription } from '../lib/client';
 import { compressRxPhoto, RX_PAGE_MAX_BYTES } from '../lib/rx-compression';
-import { uploadPrescriptionPages } from '../lib/rx-upload';
+import { arrivedPage, uploadPrescriptionPages } from '../lib/rx-upload';
 import { Appointment, Profile, RecordDto, RxPage, rxBlockedReason, rxClosesAt, rxClosingSoon, rxCorrectable, rxHoursLeft } from '../lib/contracts';
 import { Avatar, Badge, PageHeader, State, demographics } from './Common';
 import { Icon } from './Icons';
@@ -13,10 +13,10 @@ import { ClinicalAction, date, time } from './Queue';
 export function Rx({profile,appointments,appointment,pages,setPages,select,action,complete,back,history}:{profile:Profile;appointments:Appointment[];appointment:Appointment|null;pages:RxPage[];setPages:(pages:RxPage[])=>void;select:(a:Appointment)=>void;action:ClinicalAction;complete:()=>void;back:()=>void;history?:()=>void}) {
   // Deadlines tick without a reload.
   const [,setTick]=useState(0);useEffect(()=>{const id=window.setInterval(()=>setTick(t=>t+1),60000);return()=>window.clearInterval(id);},[]);
-  const picker=useRef<HTMLInputElement>(null);const [busy,setBusy]=useState(false);const [preparing,setPreparing]=useState('');const [error,setError]=useState('');const [notes,setNotes]=useState('');const [focused,setFocused]=useState(0);const lock=useRef(false);const preparingLock=useRef(false);const pageRef=useRef(pages);pageRef.current=pages;
+  const picker=useRef<HTMLInputElement>(null);const [busy,setBusy]=useState(false);const [preparing,setPreparing]=useState('');const [error,setError]=useState('');const [notes,setNotes]=useState('');const [arrived,setArrived]=useState('');const [checking,setChecking]=useState(false);const [focused,setFocused]=useState(0);const lock=useRef(false);const preparingLock=useRef(false);const pageRef=useRef(pages);pageRef.current=pages;
   const mounted=useRef(true);const contextRef=useRef(appointment?.id);contextRef.current=appointment?.id;
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
-  useEffect(()=>{setNotes('');setError('');setFocused(0);},[appointment?.id]);
+  useEffect(()=>{setNotes('');setError('');setArrived('');setFocused(0);},[appointment?.id]);
   async function add(files:File[]){
     if(preparingLock.current||lock.current||!files.length)return;
     if(!appointment){setError('Select a consultation first.');return;}
@@ -38,14 +38,39 @@ export function Rx({profile,appointments,appointment,pages,setPages,select,actio
     } finally {preparingLock.current=false;if(mounted.current)setPreparing('');}
   }
   async function base64(file:File):Promise<string>{return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('Unable to read image'));reader.readAsDataURL(file);});}
+  async function storedPages(id:string){try{return (await api<RecordDto[]>(`consultations/${id}/prescription`)).map(p=>String(p.id));}catch{return undefined;}}
   async function upload(only?:string){
-    if(!appointment||lock.current||preparingLock.current)return;lock.current=true;setBusy(true);setError('');
+    if(!appointment||lock.current||preparingLock.current)return;lock.current=true;setBusy(true);setError('');setArrived('');
     const version=runtimeGeneration();
     try {
+      // Noted once per page, before it leaves for the first time: see remove().
+      if(pageRef.current.some(p=>p.state==='LOCAL')){
+        const stored=await storedPages(appointment.id);if(version!==runtimeGeneration())return;
+        pageRef.current=pageRef.current.map(p=>p.state==='LOCAL'?{...p,storedBefore:stored}:p);setPages(pageRef.current);
+      }
       await uploadPrescriptionPages(pageRef.current,notes,only,async (page,progress)=>{if(page.file.size>RX_PAGE_MAX_BYTES)throw new ApiError(422,'PHOTO_TOO_LARGE','This photo exceeds 600 KB. Remove it and select it again to compress.');const image=await base64(page.file);if(version!==runtimeGeneration())throw new DOMException('Session changed','AbortError');return uploadPrescription<RecordDto>(appointment.id,{base64_photo:image,doctor_notes:page.uploadNotes,mime_type:page.file.type},page.requestKey,progress);},setPages,()=>version===runtimeGeneration(),errorText);
     } catch(e){if(!(e instanceof DOMException&&e.name==='AbortError'))setError(errorText(e));} finally {lock.current=false;setBusy(false);}
   }
-  function remove(page:RxPage){if(busy||preparingLock.current||page.state==='UPLOADED')return;URL.revokeObjectURL(page.preview);setPages(pages.filter(p=>p.key!==page.key));setFocused(0);}
+  // A page that says "Failed" may have reached the patient with only its answer lost. Taking it off this
+  // screen then sent the patient two pages, the wrong one included (EC-09), so the server is asked first.
+  async function remove(page:RxPage){
+    if(!appointment||busy||lock.current||preparingLock.current||page.state==='UPLOADED')return;setError('');setArrived('');
+    if(page.unsure){
+      const version=runtimeGeneration();const number=pages.indexOf(page)+1;
+      lock.current=true;setBusy(true);setChecking(true);
+      const stored=await storedPages(appointment.id);
+      lock.current=false;setBusy(false);setChecking(false);
+      if(version!==runtimeGeneration()||contextRef.current!==appointment.id)return;
+      const id=arrivedPage(page,pageRef.current,stored);
+      if(id===null){setError(`Page ${number} may have reached the patient. Press Retry: the same page is never sent twice.`);return;}
+      if(id){
+        pageRef.current=pageRef.current.map(p=>p.key===page.key?{...p,state:'UPLOADED' as const,error:undefined,documentId:id}:p);setPages(pageRef.current);
+        setArrived(`Page ${number} was already sent: it reached ${appointment.patient_display_name} before the connection was lost, so it cannot be removed. If it is the wrong page, add the right one and send it. Then complete the consultation and add a correction note.`);
+        return;
+      }
+    }
+    URL.revokeObjectURL(page.preview);setPages(pageRef.current.filter(p=>p.key!==page.key));setFocused(0);
+  }
   // Only a started consultation, or a completed one inside its 24-hour
   // window, takes a prescription (the server refuses the rest).
   const blocked=appointment?rxBlockedReason(appointment):'';
@@ -75,9 +100,10 @@ export function Rx({profile,appointments,appointment,pages,setPages,select,actio
               <span className="am-faint">{Math.ceil(p.file.size/1024)} KB of 600 KB{p.originalBytes!==undefined&&` · was ${Math.ceil(p.originalBytes/1024)} KB`}</span>
               {p.state==='UPLOADING'&&<><progress className="am-meter" max={100} value={p.uploadProgress==null?undefined:p.uploadProgress*100} aria-label={`Uploading prescription page ${index+1}`}/><span className="am-faint" role="status">{p.uploadProgress==null?'Preparing upload…':p.uploadProgress>=1?'Waiting for server confirmation…':`${Math.floor(p.uploadProgress*100)}% sent`}</span></>}
               {p.error&&<p role="alert" className="am-error-text">{p.error}</p>}
-              <div className="am-row" style={{gap:6}}>{p.state==='FAILED'&&<button className="am-btn soft sm" disabled={disabled} onClick={()=>void upload(p.key)}>Retry</button>}{p.state!=='UPLOADED'&&<button className="am-btn danger sm" disabled={disabled} onClick={()=>remove(p)}><Icon name="trash" size={14}/>Remove</button>}</div>
+              <div className="am-row" style={{gap:6}}>{p.state==='FAILED'&&<button className="am-btn soft sm" disabled={disabled} onClick={()=>void upload(p.key)}>Retry</button>}{p.state!=='UPLOADED'&&<button className="am-btn danger sm" disabled={disabled} onClick={()=>void remove(p)}><Icon name="trash" size={14}/>Remove</button>}</div>
             </figcaption>
           </figure>)}</div>}
+          {arrived&&<div className="am-callout" role="status"><Icon name="checkCircle"/><span>{arrived}</span></div>}
           <State error={error}/>
         </div>
       </section>
@@ -99,8 +125,10 @@ export function Rx({profile,appointments,appointment,pages,setPages,select,actio
         <section className="am-card">
           <div className="am-card-head"><h2><Icon name="send"/>Send to patient</h2></div>
           <div className="am-card-body am-stack">
-            <label className="am-field"><span>Advice for the patient (optional)</span><textarea className="am-textarea" id="docAdviceInput" rows={4} value={notes} maxLength={4000} disabled={disabled} placeholder="For example: take after meals, return if symptoms persist." onChange={e=>setNotes(e.target.value)}/></label>
-            <button id="btnSendCapturedRx" className="am-btn primary block lg" disabled={disabled||!appointment||!pages.length||allUploaded} onClick={()=>void upload()}><Icon name="send" size={17}/>{busy?'Sending prescription…':preparing?'Preparing photos…':allUploaded?'All pages sent':'Send prescription'}</button>
+            <label className="am-field"><span>Advice for the patient (optional)</span><textarea className="am-textarea" id="docAdviceInput" rows={4} value={notes} maxLength={4000} disabled={disabled||allUploaded} placeholder="For example: take after meals, return if symptoms persist." onChange={e=>setNotes(e.target.value)}/></label>
+            {/* Advice travels with a page: once all are sent, more words would go nowhere (edge cases 2027-01-01, EC-06). */}
+            {allUploaded&&<span className="am-faint">Advice goes with a page, and all pages are sent. To say more, complete the consultation and then add a correction note.</span>}
+            <button id="btnSendCapturedRx" className="am-btn primary block lg" disabled={disabled||!appointment||!pages.length||allUploaded} onClick={()=>void upload()}><Icon name="send" size={17}/>{checking?'Checking…':busy?'Sending prescription…':preparing?'Preparing photos…':allUploaded?'All pages sent':'Send prescription'}</button>
             {allUploaded&&<div className="am-callout" role="status"><Icon name="checkCircle"/><span><strong>Prescription sent.</strong> Complete the consultation to record its outcome.</span></div>}
             <button className="am-btn ghost block" disabled={disabled||!appointment} onClick={complete}><Icon name="checkCircle" size={16}/>{allUploaded?'Complete consultation':'Complete without prescription / other outcome'}</button>
           </div>

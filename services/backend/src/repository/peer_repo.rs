@@ -769,15 +769,19 @@ const PEER_REQUEST_SELECT: &str = concat!(
      LEFT JOIN peer_conversations cv ON cv.request_id = r.id"
 );
 
+/// The waiting requests first, then the others by their time. Of a peer's many
+/// requests the latest 300 count: the oldest 300 hid every session accepted
+/// after them (edge cases 2027-01-01, EC-13).
 pub async fn peer_inbox<'e, E: PgExecutor<'e>>(
     executor: E,
     peer_user_id: UserId,
     status: Option<&str>,
 ) -> Result<Vec<PeerInboxRequest>, sqlx::Error> {
     sqlx::query_as::<_, PeerInboxRequest>(&format!(
-        "SELECT * FROM ({PEER_REQUEST_SELECT} WHERE r.peer_user_id = $1) q \
-         WHERE $2::text IS NULL OR q.status = $2 \
-         ORDER BY (q.status = 'PENDING') DESC, q.start_time LIMIT 300"
+        "SELECT * FROM (SELECT * FROM ({PEER_REQUEST_SELECT} WHERE r.peer_user_id = $1) q \
+           WHERE $2::text IS NULL OR q.status = $2 \
+           ORDER BY (q.status = 'PENDING') DESC, q.start_time DESC LIMIT 300) latest \
+         ORDER BY (status = 'PENDING') DESC, start_time"
     ))
     .bind(peer_user_id)
     .bind(status)

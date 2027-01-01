@@ -130,7 +130,7 @@ class AppointmentDto {
       historyFrom: DateTime.tryParse(textOf(j['history_access_from'])),
       historyUntil: DateTime.tryParse(textOf(j['history_access_until'])),
       historyActive: j['history_access_active'] as bool?,
-      complaint: optionalText(j['chief_complaint'] ?? j['clinical_outcome']),
+      complaint: optionalText(j['chief_complaint']),
       completedAt: optionalText(j['completed_at']),
       conversationId: optionalText(j['conversation_id']),
       chatExpiresAt: DateTime.tryParse(textOf(j['chat_expires_at'])),

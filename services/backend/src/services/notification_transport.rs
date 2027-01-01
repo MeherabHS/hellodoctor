@@ -332,7 +332,9 @@ fn build_fcm_message(
         "notification": {
             "channel_id": channel_id,
             "sound": sound,
-            "notification_priority": "PRIORITY_MAX"
+            "notification_priority": "PRIORITY_MAX",
+            // Sent again after a lost answer, it replaces the first one.
+            "tag": options.notification_id
         }
     });
     if let Some(key) = options.collapse_key.as_ref() {
@@ -617,6 +619,10 @@ mod m8_g13_channel_routing_tests {
         // No clinical content should ever appear in `data` beyond ids/types.
         let data = message["message"]["data"].as_object().unwrap();
         assert!(data.contains_key("notification_id"));
+        assert_eq!(
+            message["message"]["android"]["notification"]["tag"], data["notification_id"],
+            "a push that is sent twice is shown once"
+        );
         assert!(data.contains_key("notification_type"));
         assert!(!data.contains_key("title"));
         assert!(!data.contains_key("body"));

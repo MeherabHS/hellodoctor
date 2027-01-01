@@ -29,7 +29,7 @@ test('the open consultation follows what the server says about it', () => {
   assert.equal(heldConsultation(now, [], false, []), now);
   const app = source('components/DoctorApplication.tsx');
   assert.ok(app.includes("heldConsultation(active, queue.data, page === 'telehealth', completedIds); if (held !== active) setActive(held);"));
-  assert.match(app, /\['dashboard', 'appointments', 'telehealth', 'rx', 'chat'\]\.includes\(page\) && dialog === null/, 'the chat page asks again too');
+  assert.match(app, /const queue = useAppointments\(enabled, [^;]*\? 'all' : 'upcoming', dialog === null && document === null\);/, 'every page asks again, the chat page too (EC-42)');
 });
 
 test('a room opened without choosing keeps the first live consultation', () => {

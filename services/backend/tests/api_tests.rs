@@ -5706,6 +5706,14 @@ async fn test_admin_create_doctor_issues_temporary_password(pool: PgPool) {
     .await;
     assert_eq!(res_denied.status(), StatusCode::FORBIDDEN);
 
+    // A name has letters only (product owner, 2027-01-02).
+    let mut other = payload.clone();
+    other["full_name"] = "Dr. Coolboy76".into();
+    let refused = post(&app, "/api/v1/admin/doctors", Some(&admin_token), &other).await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let refused = json_body(refused).await.to_string();
+    assert!(refused.contains("INVALID_NAME"));
+
     let res = post(&app, "/api/v1/admin/doctors", Some(&admin_token), &payload).await;
     assert_eq!(res.status(), StatusCode::CREATED);
 
@@ -7899,7 +7907,7 @@ async fn test_doctor_mfa_brute_force_is_blocked(pool: PgPool) {
 
     // The 6th attempt is rejected even with the genuinely correct code —
     // proving the block is a real lockout, not "still guessing wrong". It
-    // surfaces as 403 (account-jailed) here because the account-level
+    // surfaces as the account lock here because the account-level
     // threshold (5) and the per-challenge `max_attempts` (5) happen to
     // coincide and the account check runs first — both layers independently
     // close the gap; which one fires first is an implementation detail.
@@ -7928,10 +7936,21 @@ async fn test_doctor_mfa_brute_force_is_blocked(pool: PgPool) {
     )
     .await;
     assert_eq!(
-        res_fresh_login.status(),
-        StatusCode::FORBIDDEN,
+        locked_for(res_fresh_login).await,
+        "ACCOUNT_LOCKED",
         "an account jailed by repeated MFA failures must also block a fresh login attempt, not just further guesses on the old challenge"
     );
+}
+
+/// The code of a refusal that also says how long to wait: at most the
+/// 15 minutes of an account lock.
+async fn locked_for(response: axum::http::Response<Body>) -> String {
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let wait = response.headers()["retry-after"].to_str().unwrap();
+    let wait: u64 = wait.parse().unwrap();
+    assert!((2..=900).contains(&wait), "{wait}");
+    let body = json_body(response).await;
+    body["error"]["code"].as_str().unwrap().to_string()
 }
 
 /// Inserts a Patient user with a real password hash directly (bypassing the
@@ -8034,8 +8053,8 @@ async fn test_patient_login_account_lockout_after_repeated_failures(pool: PgPool
     )
     .await;
     assert_eq!(
-        res_blocked.status(),
-        StatusCode::FORBIDDEN,
+        locked_for(res_blocked).await,
+        "ACCOUNT_LOCKED",
         "patient login must lock the account after repeated password failures, like doctor/admin login do"
     );
 
@@ -8275,6 +8294,92 @@ async fn test_document_download_url_enforces_ownership(pool: PgPool) {
     )
     .await;
     assert_eq!(res_wrong_appointment.status(), StatusCode::NOT_FOUND);
+}
+
+/// Edge cases 2027-01-01, EC-28: the patient's app saves every document on the
+/// phone as soon as the list opens. In a complaint that read as if the patient
+/// had seen them all, and a real opening later was never recorded.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_copy_for_offline_use_is_not_a_document_the_patient_saw(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let (appointment, _) = book_and_confirm(&app, &patient).await;
+    let upload = post(
+        &app,
+        &format!("/api/v1/appointments/{appointment}/prescriptions"),
+        Some(&patient),
+        &serde_json::json!({
+            "files": [{ "mime_type": "image/jpeg", "base64_content": minimal_jpeg_base64() }]
+        }),
+    )
+    .await;
+    assert_eq!(upload.status(), StatusCode::CREATED);
+    let upload = json_body(upload).await;
+    let document = uid(upload["data"]["documents"][0]["id"].as_str().unwrap());
+    let path = format!("/api/v1/appointments/{appointment}/documents/{document}");
+    let events = || async {
+        sqlx::query_as::<_, (String, serde_json::Value)>(
+            "SELECT event_type, safe_metadata FROM consultation_trace_events \
+              WHERE resource_id=$1 AND event_type LIKE 'ATTACHMENT%' \
+                AND event_type NOT LIKE '%UPLOAD%' ORDER BY event_time_server",
+        )
+        .bind(document)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    let download = |token: String, query: &'static str| {
+        let (app, path) = (app.clone(), path.clone());
+        async move {
+            let grant = get(&app, &format!("{path}{query}"), Some(&token)).await;
+            assert_eq!(grant.status(), StatusCode::OK);
+            let grant = json_body(grant).await;
+            let url = grant["data"]["download_url"].as_str().unwrap().to_owned();
+            assert_eq!(get(&app, &url, None).await.status(), StatusCode::OK);
+        }
+    };
+
+    download(patient.clone(), "?offline_copy=true").await;
+    let seen: Vec<_> = events().await.into_iter().map(|e| e.0).collect();
+    assert_eq!(seen, ["ATTACHMENT_SAVED_ON_PHONE"]);
+
+    // The copy is opened, perhaps hours before the phone is online again.
+    let opened = serde_json::json!({ "opened_at": "2027-01-01T08:00:00Z" });
+    let viewed = format!("{path}/viewed");
+    assert_eq!(
+        post(&app, &viewed, Some(&patient), &opened).await.status(),
+        StatusCode::OK
+    );
+    let (event, metadata) = events().await.pop().unwrap();
+    assert_eq!(event, "ATTACHMENT_VIEWED");
+    assert_eq!(metadata["client_reported"], true);
+    assert_eq!(metadata["client_occurred_at"], "2027-01-01T08:00:00Z");
+
+    // Only the patient whose document it is can say so.
+    assert_eq!(
+        post(&app, &viewed, Some(&doctor), &opened).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(events().await.len(), 2);
+
+    // For a doctor the same words change nothing: the download is a viewing.
+    open_clinical_window(&pool, appointment).await;
+    download(doctor, "?offline_copy=true").await;
+    let seen: Vec<_> = events().await.into_iter().map(|e| e.0).collect();
+    assert_eq!(
+        seen[2..],
+        ["ATTACHMENT_VIEW_AUTHORIZED", "ATTACHMENT_VIEWED"]
+    );
+
+    // Nor can it be said of another consultation.
+    let (other, _) = book_and_confirm(&app, &patient).await;
+    let wrong = format!("/api/v1/appointments/{other}/documents/{document}/viewed");
+    assert_eq!(
+        post(&app, &wrong, Some(&patient), &opened).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(events().await.len(), 4);
 }
 
 /// Business-logic ordering abuse: completing a CANCELLED consultation must be
@@ -9846,6 +9951,17 @@ async fn test_t15_reminder_scheduler_fires_once_and_cancellation_suppresses_it(p
     .await
     .unwrap();
     assert_eq!(doctor_count, 1, "the Doctor must get exactly one reminder");
+    // Edge cases 2027-01-01, EC-19: the Doctor's was kept for a week, so an
+    // offline phone said "starts in 15 minutes" days later.
+    let kept_longer: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notifications WHERE related_entity_id = $1 \
+           AND type = 'CONSULTATION_REMINDER_15M' AND ttl_seconds > 900",
+    )
+    .bind(apt_a)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(kept_longer, 0, "of no use once the visit has started");
     let (patient_count,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM notifications WHERE related_entity_id = $1 AND type = 'CONSULTATION_REMINDER_15M' AND user_id = $2",
     )
@@ -15343,9 +15459,57 @@ async fn test_patient_health_vault_lists_prescriptions_and_intake_documents(pool
         .unwrap()
         .is_empty());
 
+    // The advice typed with the prescription reaches the patient (edge cases
+    // 2027-01-01, EC-06: it was stored and never sent).
+    assert_eq!(
+        prescription_entry["advice"],
+        "Health Vault fixture prescription"
+    );
+
     let intake_entry = documents.iter().find(|d| d["kind"] == "INTAKE").unwrap();
     assert_eq!(intake_entry["appointment_id"], apt_id.to_string());
     assert_eq!(intake_entry["mime_type"], "image/jpeg");
+
+    // A second page with the same advice, and a third with more: each text
+    // once, in page order, the same on every page.
+    for (shade, notes) in [
+        (10u8, " Health Vault fixture prescription "),
+        (90, "Drink water."),
+        (170, " "),
+    ] {
+        // Another picture each time: the same one counts as the same page.
+        let img = image::RgbImage::from_pixel(8, 8, image::Rgb([shade, shade, shade]));
+        let mut photo = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut photo, image::ImageFormat::Jpeg)
+            .unwrap();
+        let res = post_idem(
+            &app,
+            &format!("/api/v1/consultations/{apt_id}/prescription"),
+            Some(&doctor1_token),
+            &serde_json::json!({
+                "base64_photo": STANDARD.encode(photo.into_inner()),
+                "doctor_notes": notes
+            }),
+            &Uuid::new_v4().to_string(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::CREATED);
+    }
+    let vault = json_body(get(&app, "/api/v1/patients/me/documents", Some(&patient)).await).await;
+    let pages: Vec<_> = vault["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["kind"] == "PRESCRIPTION")
+        .collect();
+    assert_eq!(pages.len(), 4);
+    for page in pages {
+        assert_eq!(
+            page["advice"],
+            "Health Vault fixture prescription\n\nDrink water."
+        );
+    }
 }
 
 /// A no-Rx clinical decision creates a `prescriptions` row with no image
@@ -15751,7 +15915,7 @@ async fn test_security_patient_dependent_creation_rate_limit(pool: PgPool) {
             "/api/v1/patients/me/profiles",
             Some(&patient),
             &serde_json::json!({
-                "full_name": format!("Rate Limit Dependent {index}"),
+                "full_name": format!("Rate Limit Dependent {}", "I".repeat(index + 1)),
                 "date_of_birth": "2015-01-01",
                 "gender": "OTHER",
                 "relationship": "Child"

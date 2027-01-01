@@ -11,11 +11,14 @@
 //! their own appointments (`/doctor/appointments` is doctor-scoped only).
 
 use crate::abac::{self, Action};
+use crate::api::json::Json;
 use crate::api::middleware::idempotency::Idempotency;
 use crate::auth_context::AuthContext;
 use crate::domain::ids::PatientProfileId;
 use crate::domain::models::{Gender, PatientProfile};
-use crate::domain::validation::{normalize_kenya_phone_number, validate_published_text};
+use crate::domain::validation::{
+    normalize_kenya_phone_number, validate_person_name, validate_published_text,
+};
 use crate::error::AppError;
 use crate::rate_limit;
 use crate::repository::{idempotency_repo, patient_repo, AppState};
@@ -23,7 +26,6 @@ use crate::services::qna::QnaChannel;
 use axum::{
     extract::{Path, Query, State},
     response::IntoResponse,
-    Json,
 };
 use bigdecimal::BigDecimal;
 use chrono::{NaiveDate, Utc};
@@ -186,6 +188,15 @@ fn validate_profile_fields(
         .transpose()
 }
 
+/// The forms send the name with every change, and one from before the rule
+/// stays until it is changed.
+fn validate_changed_name(name: Option<&str>, current: &str) -> Result<(), AppError> {
+    match name {
+        Some(name) if name.trim() != current.trim() => validate_person_name(name),
+        _ => Ok(()),
+    }
+}
+
 pub async fn update_own_profile(
     State(state): State<AppState>,
     ctx: AuthContext,
@@ -222,6 +233,9 @@ pub async fn update_own_profile(
     // dependent's row was never a login placeholder to begin with) or for
     // an already-completed profile being edited again.
     let before = patient_repo::find_by_id(&mut *tx, id).await?;
+    if let Some(profile) = &before {
+        validate_changed_name(body.full_name.as_deref(), &profile.full_name)?;
+    }
     let was_placeholder = before.as_ref().is_some_and(|p| {
         p.full_name == "Patient User"
             && p.date_of_birth == NaiveDate::from_ymd_opt(1995, 1, 1).unwrap()
@@ -320,6 +334,7 @@ pub async fn create_dependent_profile(
         body.weight_kg.as_ref(),
         Some(&body.relationship),
     )?;
+    validate_person_name(&body.full_name)?;
 
     let self_id = ctx.patient_profile_id(&state).await?;
     let now = Utc::now();
@@ -431,6 +446,7 @@ pub async fn update_dependent_profile(
     if dependent.guardian_patient_id != Some(self_id) {
         return Err(AppError::NotFound("Patient profile not found.".into()));
     }
+    validate_changed_name(body.full_name.as_deref(), &dependent.full_name)?;
     let rows = patient_repo::update(
         &mut *tx,
         id,
@@ -654,7 +670,12 @@ pub async fn list_own_documents(
                 d.full_name AS doctor_display_name, d.primary_specialty, \
                 a.appointment_number, a.modality::text AS modality, s.start_time AS consultation_start, \
                 COALESCE((SELECT jsonb_agg(jsonb_build_object('note', c.note, 'created_at', c.created_at) ORDER BY c.created_at) \
-                            FROM prescription_corrections c WHERE c.appointment_id = p.appointment_id), '[]'::jsonb) AS corrections \
+                            FROM prescription_corrections c WHERE c.appointment_id = p.appointment_id), '[]'::jsonb) AS corrections, \
+                (SELECT string_agg(w.words, E'\\n\\n' ORDER BY w.page) \
+                   FROM (SELECT btrim(q.doctor_notes) AS words, MIN(q.page_number) AS page FROM prescriptions q \
+                          WHERE q.appointment_id = p.appointment_id AND q.patient_id = p.patient_id \
+                            AND q.security_status = 'CLEAN' AND q.rx_image_object_key IS NOT NULL \
+                            AND btrim(q.doctor_notes) <> '' GROUP BY 1) w) AS advice \
          FROM prescriptions p \
          JOIN doctor_public_directory d ON d.id = p.doctor_id \
          JOIN appointments a ON a.id = p.appointment_id \
@@ -693,6 +714,10 @@ pub async fn list_own_documents(
                 "kind": "PRESCRIPTION",
                 // The doctor's correction notes on this prescription.
                 "corrections": r.get::<serde_json::Value, _>("corrections"),
+                // What the doctor typed under "Advice for the patient", once
+                // although it is stored with every page. It was never sent
+                // to the patient (2027-01-01).
+                "advice": r.get::<Option<String>, _>("advice"),
                 "id": r.get::<uuid::Uuid, _>("id"),
                 "appointment_id": r.get::<uuid::Uuid, _>("appointment_id"),
                 "rx_number": r.get::<String, _>("rx_number"),
@@ -754,7 +779,8 @@ pub struct QnaListQuery {
 }
 
 /// Public answered feed, optionally including only the caller's own/guardian
-/// OPEN submissions. Anonymous author linkage remains inaccessible to the API
+/// OPEN submissions, which come first: 30 newer answers used to push them off
+/// the page (edge cases 2027-01-01, EC-10). Anonymous author linkage remains inaccessible to the API
 /// role; a context-bound ID-only function implements the optional owner read.
 pub async fn list_answered_questions(
     State(state): State<AppState>,
@@ -780,7 +806,7 @@ pub async fn list_answered_questions(
          WHERE ((q.status = 'ANSWERED' AND COALESCE(a.audit_status, 'UNREVIEWED') <> 'FLAGGED') \
             OR ($3 AND q.id IN (SELECT id FROM patient_owned_open_question_ids()))) \
            AND (NOT q.review_cohort OR $4) AND q.channel = $5 \
-         ORDER BY COALESCE(a.created_at,q.created_at) DESC, q.id LIMIT $1 OFFSET $2",
+         ORDER BY (q.status = 'OPEN') DESC, COALESCE(a.created_at,q.created_at) DESC, q.id LIMIT $1 OFFSET $2",
     )
     .bind(limit)
     .bind(offset)

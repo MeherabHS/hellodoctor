@@ -47,6 +47,8 @@ String callFailureText(AppLocalizations t, String? reason,
       return t.callSessionExpired;
     case 'FORBIDDEN':
       return t.callForbidden;
+    case 'SESSION_RENEWED':
+      return t.apiSessionRenewed;
     case 'NETWORK':
       return t.callNetworkUnavailable;
     case 'SERVICE':
@@ -156,10 +158,17 @@ class _AgoraCallPageState extends State<AgoraCallPage>
   /// actionable failure using the backend's stable error `code` (not its
   /// text). The Agora engine is never touched on a refusal.
   Future<RtcSessionDto> _mintToken() async {
+    Future<RtcSessionDto> mint() =>
+        widget.loadToken?.call() ??
+        widget.repo.mintRtcToken(widget.appointmentId);
     try {
-      final peer = widget.loadToken;
-      if (peer != null) return await peer();
-      return await widget.repo.mintRtcToken(widget.appointmentId);
+      try {
+        return await mint();
+      } on ApiException catch (e) {
+        // The server let nobody in yet: asked again, it opens the call.
+        if (!e.sessionRenewed) rethrow;
+        return await mint();
+      }
     } on ApiException catch (e) {
       throw await _authorizationFailure(e);
     }

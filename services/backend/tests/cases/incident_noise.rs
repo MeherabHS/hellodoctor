@@ -211,7 +211,7 @@ async fn tampered_tokens_stay_visible_but_one_lock_is_not_an_incident(pool: PgPo
     }
     // Locked now: refused before the password is checked, as before.
     let res = post(&app, "/api/v1/auth/patient/login", None, &wrong).await;
-    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(locked_for(res).await, "ACCOUNT_LOCKED");
 
     settle().await;
     let rows = request_incidents(&pool).await;

@@ -83,16 +83,17 @@ pub async fn family_signed_in<'e, E: PgExecutor<'e>>(
     .await
 }
 
+/// Signs a login lineage out. True when it was still going on.
 pub async fn revoke_family<'e, E: PgExecutor<'e>>(
     executor: E,
     token_family_id: Uuid,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE auth_sessions SET revoked_at = $2 WHERE token_family_id = $1 AND revoked_at IS NULL")
+) -> Result<bool, sqlx::Error> {
+    let ended = sqlx::query("UPDATE auth_sessions SET revoked_at = $2 WHERE token_family_id = $1 AND revoked_at IS NULL")
         .bind(token_family_id)
         .bind(Utc::now())
         .execute(executor)
         .await?;
-    Ok(())
+    Ok(ended.rows_affected() > 0)
 }
 
 /// Account-wide "sign out everywhere except here" — previously the one

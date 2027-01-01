@@ -698,4 +698,7 @@ pub struct Notification {
     pub delivery_status: String,
     pub dedup_key: String,
     pub metadata: Option<serde_json::Value>,
+    /// Seconds from `scheduled_for`, else from `created_at`, that the message
+    /// is of use. Afterwards the apps list it without announcing it.
+    pub ttl_seconds: Option<i32>,
 }

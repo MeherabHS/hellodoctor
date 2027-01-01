@@ -250,6 +250,44 @@ async fn patient_legal_v2_1_rolls_back_keeping_acceptances_and_reapplies(pool: P
     assert_eq!(status, StatusCode::OK);
 }
 
+/// New accounts are for people in Kenya (product owner, 2027-01-02): other
+/// numbers are refused before a code is sent. Accounts that exist go on.
+#[sqlx::test(migrations = "./migrations")]
+async fn only_a_kenyan_mobile_number_signs_a_patient_up(pool: PgPool) {
+    let (app, pool, state) = test_app_and_state(pool).await;
+    let email = "number.outside@example.test";
+    for phone in ["+8801712345678", "0999999999", "020 341 3710"] {
+        let refused = patient_email_registration(&app, email, phone).await;
+        let status = refused.status();
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{phone}");
+        let body = json_body(refused).await.to_string();
+        assert!(body.contains("INVALID_KENYAN_PHONE"), "{phone}: {body}");
+    }
+    assert_eq!(count(&pool, USERS_WITH_EMAIL, email).await, 0);
+
+    let docs = current_patient_acceptances(&pool).await;
+    let email = "number.kenyan@example.test";
+    let status = register(&app, email, "0112 009 966", docs).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // A number from before the rule stays, and the account signs in with it.
+    sqlx::query("UPDATE users SET phone_number=$2 WHERE email=$1")
+        .bind(email)
+        .bind("+254999000111")
+        .execute(&pool)
+        .await
+        .unwrap();
+    expire_otp_delivery_cooldown(&state, email).await;
+    let again = post(
+        &app,
+        "/api/v1/auth/patient/login",
+        None,
+        &serde_json::json!({"email": email, "password": "Synthetic-Pass-2026!"}),
+    )
+    .await;
+    assert_eq!(again.status(), StatusCode::OK);
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn patient_legal_v2_1_rollback_removes_versions_nobody_accepted(pool: PgPool) {
     let migrator = &hellodoctor_backend::migration_status::MIGRATOR;

@@ -22,7 +22,8 @@ import 'fake_server.dart';
 Future<File> _taken(FakeServer server, String place) async {
   final folder = Directory.systemTemp.createTempSync('photo_comes_back');
   addTearDown(() => folder.deleteSync(recursive: true));
-  final photo = File('${folder.path}/page.jpg')..writeAsBytesSync([1, 2, 3]);
+  final photo = File('${folder.path}/page.jpg')
+    ..writeAsBytesSync([0xFF, 0xD8, 0xFF]);
   const picker = MethodChannel('plugins.flutter.io/image_picker');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;

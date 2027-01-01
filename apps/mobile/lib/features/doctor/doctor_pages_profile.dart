@@ -82,10 +82,14 @@ class _ProfileState extends State<ProfilePage> {
   }
 
   Future<void> save() async {
-    if (name.text.trim().isEmpty || saving) return;
+    final typed = name.text.trim();
+    if (typed.isEmpty || saving) return;
+    if (typed != profile?.name.trim() && !isPersonName(typed)) {
+      showMessage(context, personNameProblem);
+      return;
+    }
     setState(() => saving = true);
     try {
-      final typed = name.text.trim();
       final saved = await context.read<DoctorCubit>().repo.updateProfile(typed);
       // A verified doctor's new name waits for an Admin; the old one again
       // asks for nothing.

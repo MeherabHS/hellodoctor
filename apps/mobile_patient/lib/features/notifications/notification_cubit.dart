@@ -3,11 +3,13 @@
 import '../../core/l10n/app_words.dart';
 import 'dart:async';
 
-import 'package:flutter/widgets.dart' show WidgetsBinding, AppLifecycleState;
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/network/api_client.dart';
 import '../../core/notifications/local_notification_service.dart';
 import '../../core/notifications/notification_ids.dart';
+import '../../core/time/server_clock.dart';
 import 'notification_models.dart';
 import 'notification_repository.dart';
 
@@ -106,6 +108,16 @@ class NotificationCubit extends Cubit<NotificationState> {
   }
 
   Timer? _pollTimer;
+  AppLifecycleListener? _appShown;
+
+  /// Since when the app is in front again. What was pushed before that, Android
+  /// has shown itself, under a number of its own; showing it here as well gave
+  /// two notices and two sounds (edge cases 2027-01-01, EC-25).
+  DateTime? _cameBack;
+
+  bool _shownByAndroid(NotificationDto dto) =>
+      dto.deliveryStatus == 'SENT_TO_PROVIDER' &&
+      (_cameBack?.isAfter(dto.createdAt) ?? false);
   bool _pollingStarted = false;
 
   /// The newest backend `createdAt` this cubit has already either notified
@@ -120,9 +132,13 @@ class NotificationCubit extends Cubit<NotificationState> {
   /// identical method for the full rationale (a pending `Timer.periodic`
   /// surviving past a short-lived test's teardown trips `flutter_test`'s
   /// "no pending timer" check).
+  ///
+  /// Also notes when the app comes back from the background, see [_cameBack].
   void startPolling({Duration interval = const Duration(seconds: 20)}) {
     if (_pollingStarted || isClosed) return;
     _pollingStarted = true;
+    _appShown =
+        AppLifecycleListener(onShow: () => _cameBack = ServerClock.now());
     _pollTimer = Timer.periodic(interval, (_) {
       if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
         unawaited(_poll());
@@ -287,7 +303,10 @@ class NotificationCubit extends Cubit<NotificationState> {
       return;
     }
     final baseline = _lastNotifiedCreatedAt;
+    final now = ServerClock.now();
     for (final dto in items) {
+      if (dto.usefulUntil?.isBefore(now) ?? false) continue;
+      if (_shownByAndroid(dto)) continue;
       if (baseline == null || dto.createdAt.isAfter(baseline)) {
         unawaited(_showLocalNotification(dto));
       }
@@ -393,6 +412,7 @@ class NotificationCubit extends Cubit<NotificationState> {
   @override
   Future<void> close() {
     _pollTimer?.cancel();
+    _appShown?.dispose();
     return super.close();
   }
 }

@@ -39,6 +39,7 @@ class PatientCacheStore {
     'appointments',
     'appointment_detail',
     'documents',
+    'documents_opened',
     'chat_messages',
     'profile',
     'family_profiles',

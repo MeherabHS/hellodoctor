@@ -82,6 +82,106 @@ async fn a_name_longer_than_the_column_is_refused_with_a_message(pool: PgPool) {
     }
 }
 
+async fn is_bad_name(answer: axum::http::Response<Body>) -> bool {
+    let status = answer.status();
+    let body = json_body(answer).await.to_string();
+    status == StatusCode::UNPROCESSABLE_ENTITY && body.contains("INVALID_NAME")
+}
+
+async fn cannot_become(app: &axum::Router, token: &str, uri: &str, name: &str) -> bool {
+    let body = json!({ "full_name": name });
+    let answer = send(app, "PATCH", uri, Some(token), Some(&body), None).await;
+    is_bad_name(answer).await
+}
+
+/// Product owner, 2027-01-02: no numbers in names, wherever one is typed. A
+/// name from before stays, also when something else is saved with it.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_new_name_has_letters_only_and_an_old_one_stays(pool: PgPool) {
+    const PATIENT: &str = "/api/v1/patients/me";
+    const FAMILY: &str = "/api/v1/patients/me/profiles";
+    let (app, pool) = test_app(pool).await;
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+
+    sqlx::query("UPDATE patient_profiles SET full_name='coolboy76' WHERE user_id=$1")
+        .bind(uid(PATIENT_USER_ID))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let same = json!({ "full_name": "coolboy76", "blood_group": "O+" });
+    let saved = send(&app, "PATCH", PATIENT, Some(&patient), Some(&same), None).await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    assert!(cannot_become(&app, &patient, PATIENT, "coolboy77").await);
+    let kept = own(&app, &patient, PATIENT).await;
+    assert_eq!(kept["full_name"], "coolboy76");
+    let (status, _) = rename(&app, &patient, PATIENT, "Amina Ng'ang'a").await;
+    assert_eq!(status, StatusCode::OK);
+
+    // A family member.
+    let mut child = json!({
+        "full_name": "7Junior",
+        "date_of_birth": "2018-01-01",
+        "gender": "MALE",
+        "relationship": "Child"
+    });
+    let refused = post(&app, FAMILY, Some(&patient), &child).await;
+    assert!(is_bad_name(refused).await);
+    child["full_name"] = "Junior".into();
+    let added = post(&app, FAMILY, Some(&patient), &child).await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let added = json_body(added).await;
+    let uri = format!("{FAMILY}/{}", added["data"]["id"].as_str().unwrap());
+    assert!(cannot_become(&app, &patient, &uri, "Junior2").await);
+
+    // A doctor's wish for such a name does not reach an Admin.
+    assert!(cannot_become(&app, &doctor, DOCTOR, "Dr. Otieno 2").await);
+    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM name_change_requests")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(open, 0);
+
+    // The three sign-ups.
+    let users = "SELECT count(*) FROM users";
+    let before: i64 = sqlx::query_scalar(users).fetch_one(&pool).await.unwrap();
+    let person = json!({
+        "full_name": "coolboy76",
+        "email": "coolboy@example.test",
+        "phone_number": "+254711239076",
+        "password": "Synthetic-Pass-2026!"
+    });
+    let patient = json!({
+        "date_of_birth": "1990-05-01",
+        "gender": "MALE",
+        "residential_address": "Kilimani, Nairobi"
+    });
+    let peer = json!({
+        "county": "Kisumu",
+        "organization": "Kenyatta Youth Centre",
+        "accepted_documents": []
+    });
+    let doctor = json!({
+        "license_number": "KMPDC-NAME-7601",
+        "primary_specialty": "Internal Medicine",
+        "experience_years": 3,
+        "current_hospital": "Nairobi Hospital",
+        "qualifications": ["MBBS"],
+        "residential_address": "Nairobi",
+        "accepted_documents": []
+    });
+    for (who, more) in [("patient", patient), ("peer", peer), ("doctor", doctor)] {
+        let mut form = person.clone();
+        let more = more.as_object().unwrap().clone();
+        form.as_object_mut().unwrap().extend(more);
+        let uri = format!("/api/v1/auth/{who}/register");
+        let answer = post(&app, &uri, None, &form).await;
+        assert!(is_bad_name(answer).await, "{who}");
+    }
+    let after: i64 = sqlx::query_scalar(users).fetch_one(&pool).await.unwrap();
+    assert_eq!(after, before);
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn a_verified_doctors_new_name_waits_for_an_admin(pool: PgPool) {
     let (app, pool) = test_app(pool).await;
@@ -169,11 +269,11 @@ async fn a_refused_name_never_shows_and_another_can_be_asked_for(pool: PgPool) {
         .await
         .unwrap();
     // The other details are saved at once; only the name waits.
-    let body = json!({"full_name": "Dr. Neema Kamau", "bio": "I listen."});
+    let body = json!({"full_name": "Dr. Neema Kamau", "bio": "I listen.\nIn Dholuo too."});
     let res = send(&app, "PATCH", PEER, Some(&peer), Some(&body), None).await;
     assert_eq!(res.status(), StatusCode::OK);
     let saved = json_body(res).await["data"].clone();
-    assert_eq!(saved["bio"], "I listen.");
+    assert_eq!(saved["bio"], "I listen.\nIn Dholuo too.");
     assert_eq!(saved["full_name"], "Neema Kamau");
     assert_eq!(saved["pending_name"], "Dr. Neema Kamau");
 

@@ -179,6 +179,10 @@ class SavedContent {
         Future<void>.value());
   }
 
+  /// Forgets every answer in memory that [which] names.
+  static void forget(bool Function(String key) which) =>
+      _seen.keys.where(which).toList().forEach(remove);
+
   static void _remember(String key, _Answer answer) {
     _seen.remove(key);
     _seen[key] = answer;

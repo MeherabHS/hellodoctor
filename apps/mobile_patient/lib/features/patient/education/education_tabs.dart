@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../../../core/widgets/stale_note.dart';
 import '../../../core/network/keep_fresh.dart';
 
 import '../../../l10n/app_localizations.dart';
@@ -133,20 +134,21 @@ class _EduTabFeedState extends State<EduTabFeed> {
               // Also when the list shown is the last one that loaded.
               if (standaloneFailed ||
                   _feed.failed ||
-                  (standalone?.failed ?? false))
-                Row(key: const ValueKey('edu-quizzes-partial'), children: [
-                  Expanded(
-                      child: Text(l.eduLoadError,
-                          style: const TextStyle(
-                              fontSize: 12.5, color: EduColors.meta))),
-                  TextButton(onPressed: _retryFailed, child: Text(l.eduRetry)),
-                ]),
+                  (standalone?.failed ?? false) ||
+                  _feed.saved ||
+                  (standalone?.saved ?? false))
+                StaleNote(
+                    key: const ValueKey('edu-quizzes-partial'),
+                    error: l.eduLoadError,
+                    saved: !_feed.failed && !(standalone?.failed ?? false),
+                    onRetry: _retryFailed),
               const Divider(height: 1, color: EduColors.divider),
               for (final a in items)
                 if (videos)
                   EduVideoRow(
                       video: a,
                       repo: widget.repo,
+                      offline: _feed.saved,
                       fallbackArt: _art(a.topicKey))
                 else
                   EduArticleRow(
@@ -183,11 +185,13 @@ class _EduTabFeedState extends State<EduTabFeed> {
         ));
   }
 
-  /// Reloads whichever request failed.
+  /// Reloads whichever request failed or was answered from the phone.
   void _retryFailed() {
-    final language = _language!;
-    if (_feed.failed) _feed.load(language: language);
-    if (_standalone?.failed ?? false) _standalone!.load(language: language);
+    for (final feed in [_feed, _standalone]) {
+      if (feed != null && (feed.failed || feed.saved)) {
+        feed.load(language: _language!);
+      }
+    }
   }
 
   String _art(String? topicKey) =>

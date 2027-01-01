@@ -22,6 +22,7 @@ String authProblemText(AppLocalizations l, AuthProblem problem) =>
       AuthProblem.invalidPhone => l.authErrInvalidPhone,
       AuthProblem.invalidEmail => l.authErrInvalidEmail,
       AuthProblem.fullNameRequired => l.authErrFullNameRequired,
+      AuthProblem.notAName => l.nameLettersOnly,
       AuthProblem.phoneRequired => l.authErrPhoneRequired,
       AuthProblem.emailRequired => l.authErrEmailRequired,
       AuthProblem.dateOfBirthRequired => l.authErrDateOfBirthRequired,
@@ -49,9 +50,11 @@ String authFailureText(AppLocalizations l, AuthFailure failure,
   if (problem == null) return failure.message;
   if (problem == AuthProblem.wait && remaining > Duration.zero) {
     final time = waitTime(remaining);
-    return failure.codeJustSent
-        ? l.authWaitCodeSent(time)
-        : l.authWaitGeneric(time);
+    return failure.locked
+        ? l.authWaitLocked(time)
+        : failure.codeJustSent
+            ? l.authWaitCodeSent(time)
+            : l.authWaitGeneric(time);
   }
   return authProblemText(l, problem);
 }
@@ -77,13 +80,39 @@ mixin AuthWaitCountdown<T extends StatefulWidget> on State<T> {
   /// Time left to wait; zero when there is nothing to wait for.
   Duration get waitRemaining => Duration(seconds: _secondsLeft);
 
-  bool get waiting => _secondsLeft > 0;
+  bool get waiting => _secondsLeft > 0 && !otherAccount;
+
+  TextEditingController? _email;
+  String _refused = '';
+
+  /// The wait belongs to the account in [email] that was refused: somebody
+  /// else on this phone, or a corrected address, may try at once.
+  void waitPerAccount(TextEditingController email) {
+    _email = email
+      ..addListener(() {
+        if (mounted && _secondsLeft > 0) setState(() {});
+      });
+  }
+
+  /// Another address is typed now than the one that has to wait.
+  bool get otherAccount =>
+      _secondsLeft > 0 && _email != null && _address != _refused;
+
+  String get _address => (_email?.text ?? '').trim().toLowerCase();
 
   /// Call with every new auth state.
   void watchWait(AuthState state) {
-    if (state is! AuthFailure || state.retryAt == null) return;
+    if (state is! AuthFailure || state.retryAt == null) {
+      // A later answer without a wait, or a new password: nothing to wait for.
+      if (_email != null && state is! AuthBusy && _secondsLeft > 0) {
+        _waitTimer?.cancel();
+        setState(() => _secondsLeft = 0);
+      }
+      return;
+    }
     if (state.retryAt == _waitUntil) return;
     _waitUntil = state.retryAt;
+    _refused = _address;
     final left = state.retryAt!.difference(DateTime.now());
     _secondsLeft = left.isNegative ? 0 : (left.inMilliseconds / 1000).ceil();
     _waitTimer?.cancel();

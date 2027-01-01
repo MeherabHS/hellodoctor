@@ -15,6 +15,6 @@ export const saveCategory=(category:Omit<ArticleCategory,'id'>,id?:string)=>requ
 export const deleteCategory=(id:string)=>request(`/admin/article-categories/${encodeURIComponent(id)}`,{method:'DELETE'});
 export async function uploadCover(id:string,version:number,file:File):Promise<AdminArticle>{
   if(!['image/jpeg','image/png'].includes(file.type)||file.size>MAX_ADMIN_IMAGE_UPLOAD)throw new Error(tr('lib.chooseJpegPng'));
-  const res=await adminFetch(`/api/article-media/${encodeURIComponent(id)}?version=${version}`,{method:'POST',credentials:'include',headers:{'Content-Type':file.type},body:file});clearSoftReads();
+  const res=await adminFetch(`/api/article-media/${encodeURIComponent(id)}?version=${version}`,{method:'POST',credentials:'include',headers:{'Content-Type':file.type},body:file}).finally(clearSoftReads);
   const data=await res.json();if(!res.ok||!data.success)throw new Error(data.error?.message||data.error||tr('lib.coverUploadFailed'));return data.data;
 }

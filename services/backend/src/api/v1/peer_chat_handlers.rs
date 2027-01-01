@@ -587,7 +587,8 @@ pub async fn upload_image(
                 .unwrap_or(&body.base64_content),
         )
         .map_err(|_| AppError::UnprocessableEntity("Image content is not valid base64.".into()))?;
-    let sanitized = UploadSecurityService::sanitize_async(raw, body.mime_type.clone()).await?;
+    let sanitized = UploadSecurityService::sanitize_async(raw, body.mime_type).await?;
+    let mime = UploadSecurityService::stored_type(&sanitized);
     let hash = hex::encode(Sha256::digest(&sanitized));
     let message_id = Uuid::new_v4();
     let object_key = format!("peer-chat/{id}/{message_id}");
@@ -597,7 +598,7 @@ pub async fn upload_image(
         &ctx,
         id,
         "",
-        Some((&object_key, &body.mime_type, sanitized.len() as i64, &hash)),
+        Some((&object_key, mime, sanitized.len() as i64, &hash)),
         key.as_deref(),
         message_id,
     )

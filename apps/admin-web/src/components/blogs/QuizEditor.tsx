@@ -10,7 +10,7 @@ import {getArticle,listCategories,saveCategory,transitionArticle} from '../../li
 import {getQuiz,saveQuiz,transitionQuiz} from '../../lib/quizApi';
 import {maxQuestions,newQuestion,quizErrors,quizRevision,type QuizDocument,type QuizQuestion,type QuizRevision} from '../../lib/quizContent';
 import {named,QUIZ_CATEGORY} from '../../lib/contentTopics';
-import {CoverError,persistEntry,publishEntry} from '../../lib/entryPublish';
+import {CoverError,KeptEntryError,hiddenNow,persistEntry,publishEntry} from '../../lib/entryPublish';
 import {blogErrorMessage} from '../../lib/blogErrors';
 import {isUnpublished,stepsBeforePublish} from '../../lib/publishFlow';
 import {useAdminNavigation,useUnsavedChanges} from '../navigation/NavigationGuard';
@@ -81,21 +81,21 @@ export function QuizEditor({initial,categories,onSaved,onClose}:{initial:AdminAr
     const include=questions.length>0&&quizErrors({include_quiz:true,questions},true).length===0;
     let current=revision;
     if(quizChanged||!current||current.article_content_version!==saved.content_version||current.include_quiz!==include){
-      const doc=await saveQuiz(saved.id,current,{include_quiz:include,questions});applyQuiz(doc);current=quizRevision(doc);
+      const doc=await saveQuiz(saved.id,current,{include_quiz:include,questions}).catch(e=>{throw hiddenNow(article,saved,e);});applyQuiz(doc);current=quizRevision(doc);
     }
     return {saved,current};
   }
   async function run(work:()=>Promise<void>,failure=''){
     setBusy(true);setError('');setNotice('');
     try{await work();}
-    catch(e){if(e instanceof CoverError){settle(e.saved);setError(tr('tpl.quizSavedImageNot', { error: blogErrorMessage(e.cause) }));}else setError(`${failure}${blogErrorMessage(e)}`);}
+    catch(e){if(e instanceof CoverError){settle(e.saved);setError(tr('tpl.quizSavedImageNot', { error: blogErrorMessage(e.cause) }));}else if(e instanceof KeptEntryError){if(e.saved){setArticle(e.saved);setCover(null);}setError(e.message);}else setError(`${failure}${blogErrorMessage(e)}`);}
     finally{setBusy(false);onSaved();}
   }
   const save=()=>run(async()=>{await persist();setNotice(tr('ui.draftSavedPatientsCannotSeeIt'));});
   const publish=()=>run(async()=>{
     const {saved,current}=await persist();
     // The entry goes live first; its questions can only be published on a live entry.
-    if(saved.status!=='PUBLISHED')settle(await publishEntry(saved));
+    if(saved.status!=='PUBLISHED')settle(await publishEntry(saved).catch(e=>{throw hiddenNow(article,saved,e);}));
     let rev=current;
     if(rev&&isUnpublished(rev.status)){
       for(const step of stepsBeforePublish(rev.status)){const doc=await transitionQuiz(saved.id,rev,step);rev=doc.draft??rev;}
@@ -103,7 +103,12 @@ export function QuizEditor({initial,categories,onSaved,onClose}:{initial:AdminAr
     }
     onClose(tr('tpl.published', { title: saved.title_en }));
   },tr('tpl.notPublished'));
-  const action=(name:'unpublish'|'archive')=>run(async()=>{if(!article)return;settle(await transitionArticle(article.id,article.version,name));setNotice(name==='unpublish'?tr('ui2.unpublishedItIsADraftAgain'):tr('ui2.archived'));});
+  const action=(name:'unpublish'|'archive')=>run(async()=>{
+    if(!article)return;const saved=await transitionArticle(article.id,article.version,name);
+    // Unpublishing changes only the status: what is not saved yet stays on the screen.
+    if(name==='unpublish'){setArticle(saved);setNotice(tr(dirty?'ui2.unpublishedChangesKept':'ui2.unpublishedItIsADraftAgain'));return;}
+    settle(saved);setQuestions(JSON.parse(quizBaseline.current));setCover(null);setNotice(tr('ui2.archived'));
+  });
   async function reload(){setBusy(true);try{settle(await getArticle(id));applyQuiz(await getQuiz(id));setCover(null);setError('');}catch(e){setError(blogErrorMessage(e));}finally{setBusy(false);}}
   const savedCover=article?.cover_image_id?`/api/article-media/${article.id}?v=${article.version}`:'';
   const live=article?.status==='PUBLISHED';

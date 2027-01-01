@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -7,6 +8,7 @@ import '../../core/time/server_clock.dart';
 import '../../core/cache/saved_content.dart';
 import '../../core/cache/saved_photos.dart';
 import '../../core/network/api_client.dart';
+import '../../core/media/first_photo.dart';
 import '../../core/network/retry_key.dart';
 import '../../core/notifications/unread_chats.dart';
 import '../../core/video/join_eligibility.dart';
@@ -289,12 +291,27 @@ class PeerRepository {
 
   /// Saves the peer's own profile photo (JPEG or PNG); the server
   /// compresses it and stores it encrypted.
-  Future<void> uploadPhoto(Uint8List bytes, String mime) async =>
-      api.post('/peer/profile/photo',
-          upload: true,
-          data: {'mime_type': mime, 'base64_content': base64Encode(bytes)});
+  Future<void> uploadPhoto(Uint8List bytes, String mime) async {
+    await api.post('/peer/profile/photo',
+        upload: true,
+        data: {'mime_type': mime, 'base64_content': base64Encode(bytes)});
+    unawaited(FirstPhoto.current?.remove());
+  }
 
-  Future<void> removePhoto() async => api.delete('/peer/profile/photo');
+  Future<void> removePhoto() async {
+    await api.delete('/peer/profile/photo');
+    unawaited(FirstPhoto.current?.remove());
+  }
+
+  /// The own photo; null when none is set.
+  Future<Uint8List?> photo() async {
+    try {
+      return Uint8List.fromList(await api.getBytes('/peer/profile/photo'));
+    } on ApiException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
 
   Future<List<PeerInboxItem>> requests({String? status}) async {
     final raw = _data(await api
@@ -380,6 +397,16 @@ class PeerRepository {
         .map(PeerChatMessage.fromJson)
         .toList();
   }
+
+  /// The 50 messages before [before], the oldest one shown.
+  Future<List<PeerChatMessage>> olderMessages(
+          String chatId, PeerChatMessage before) async =>
+      _list(_data(await api.get('/peer-chats/$chatId/messages', query: {
+        'before_time': before.sentAt.toUtc().toIso8601String(),
+        'before_id': before.id
+      })))
+          .map(PeerChatMessage.fromJson)
+          .toList();
 
   /// The messages of a chat as last seen on this phone.
   List<PeerChatMessage>? savedMessages(String chatId) => SavedContent.list(

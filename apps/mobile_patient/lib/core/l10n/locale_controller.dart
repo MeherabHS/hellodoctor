@@ -59,28 +59,32 @@ class LocaleController extends ChangeNotifier {
     _locale = Locale(languageCode);
     notifyListeners();
     await _store.write(_storageKey, languageCode);
-    _sync(languageCode);
+    unawaited(tellAccount());
   }
 
-  /// A choice the server has not taken yet (made before sign-in, e.g. on
-  /// onboarding, or while offline); [flushPendingSync] retries it.
-  String? _pendingSync;
+  /// The language the signed-in account was last told. Signing out removes
+  /// it, so the next account on this phone is told too.
+  static const _toldKey = 'patient_locale_told';
 
-  void _sync(String languageCode) {
+  /// Tells the account the language chosen on this phone, unless it knows.
+  /// Called after every sign-in and start of the app: a choice made before
+  /// sign-in was kept in memory only, so closing the app in between left the
+  /// notifications in English (edge cases 2027-01-01, EC-20). Without a
+  /// choice on this phone the account keeps its own language.
+  Future<void> tellAccount() async {
     final sync = _backendSync;
-    if (sync == null) {
-      _pendingSync = languageCode;
-      return;
-    }
-    _pendingSync = languageCode;
-    unawaited(sync(languageCode).then((_) {
-      if (_pendingSync == languageCode) _pendingSync = null;
-    }).catchError((_) {}));
-  }
-
-  /// Called after sign-in: saves a language chosen while signed out.
-  void flushPendingSync() {
-    final pending = _pendingSync;
-    if (pending != null && pending == _locale.languageCode) _sync(pending);
+    if (sync == null) return;
+    try {
+      final chosen = await _store.read(_storageKey);
+      if (!supportedLanguageCodes.contains(chosen) ||
+          await _store.read(_toldKey) == chosen) {
+        return;
+      }
+      await sync(chosen!);
+      // Changed again meanwhile: that choice tells for itself.
+      if (await _store.read(_storageKey) == chosen) {
+        await _store.write(_toldKey, chosen);
+      }
+    } catch (_) {/* told at the next start or sign-in */}
   }
 }

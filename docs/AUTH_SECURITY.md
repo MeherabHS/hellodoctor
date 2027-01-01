@@ -81,6 +81,7 @@ sequenceDiagram
   - **Security Rule:** If a previously used (rotated) refresh token is presented, this triggers reuse detection. The system will immediately revoke the entire token family, terminating all active sessions for that device and forcing a re-authentication.
   - **A lost answer is not reuse (2026-12-28):** on a weak network the phone may never get the new tokens and asks again with the old one. When the request is signed with that phone's own key and the tokens it missed were never used, those are withdrawn and new ones are given; the session's end does not move. If they were used, or the session has no device key (websites), it is reuse as above and Admins are alerted. The phones renew only when the access token ends within two minutes.
 - **Many wrong passwords from one network (2026-12-28):** 20 in 15 minutes flag the address for 30 minutes and alert Admins once. A flagged address gets 10 sign-in tries a minute; people already signed in are not affected. Before, everyone on that network was shut out. An attack is slowed, not stopped, by this: what protects an account is its own lock after 5 wrong passwords and the emailed code. Admin invitation links still refuse a flagged address.
+- **Many wrong passwords for one account (2027-01-01):** 5 in 15 minutes pause sign-in for that account for 15 minutes. The answer is `429 ACCOUNT_LOCKED` with `Retry-After`, so the apps and websites count the real time down; before, it was a `403` that read as "no permission". A new password set with an emailed code ends the pause at once, because only the owner can do that. The answer is the same whether or not the account exists.
 
 #### How the mobile apps open (2026-12-26)
 
@@ -274,7 +275,7 @@ To prevent brute force, denial of wallet attacks, and resource exhaustion, Hello
 ├─────────────────────────┼──────────────────────────────┼────────────────────┤
 │ Sign-up Email Codes     │ 15 / min of the 30 / min     │ 429; sign-in kept  │
 ├─────────────────────────┼──────────────────────────────┼────────────────────┤
-│ Doctor Password Auth    │ 5 attempts / 15 min / IP     │ Temporary Lockout  │
+│ Password Sign-in        │ 5 wrong / 15 min / account   │ 429 ACCOUNT_LOCKED │
 ├─────────────────────────┼──────────────────────────────┼────────────────────┤
 │ Appointment Booking     │ 10 bookings / hour / user    │ 429 Slot Throttled │
 ├─────────────────────────┼──────────────────────────────┼────────────────────┤

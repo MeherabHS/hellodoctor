@@ -53,7 +53,8 @@ class _MemoryStore implements TokenStore {
   @override
   Future<void> delete(String key) async => values.remove(key);
   @override
-  Future<void> clear() async => values.clear();
+  Future<void> clear() async =>
+      values.removeWhere((key, _) => key != signOutsToTellKey);
 }
 
 // B11 (bug audit 2026-12-22): a failed sign-in's error also showed on the
@@ -78,7 +79,7 @@ void main() {
     for (var i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 10));
     }
-    final wait = find.textContaining('please wait');
+    final wait = find.textContaining('You can try again in');
     expect(wait, findsOneWidget, reason: 'shown on sign-in');
 
     final forgot = find.text('Forgot password?');
@@ -111,7 +112,8 @@ void main() {
     addTearDown(auth.close);
     await tester.runAsync(() async {
       await api.saveTokens('access', 'refresh');
-      await auth.logout(); // the server cannot be reached
+      await auth.logout();
+      await auth.confirmSignOuts(); // the server cannot be reached
     });
     expect((auth.state as SignedOut).notice, isNotNull);
     await tester.pumpWidget(MaterialApp(

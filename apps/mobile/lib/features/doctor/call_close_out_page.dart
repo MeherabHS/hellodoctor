@@ -14,7 +14,8 @@ import 'doctor_pages.dart';
 /// Required close-out after the Doctor ends a video call (product-owner
 /// rule, 2026-11-13). It cannot be dismissed: the Doctor sends the Rx right
 /// here (2026-12-24; before, it opened Smart Rx), records why no Rx is
-/// needed, or rejoins the call. Every decision is recorded by the server,
+/// needed, or rejoins the call. Only a visit the patient never joined can be
+/// left without one: the server takes no decision for it. Every decision is recorded by the server,
 /// never by this screen alone. The prescription itself is [ScannerPage]'s, so
 /// photographing, retrying and sending follow the same rules everywhere.
 class CallCloseOutPage extends StatefulWidget {
@@ -42,6 +43,9 @@ class CallCloseOutPage extends StatefulWidget {
 
 class _CallCloseOutPageState extends State<CallCloseOutPage> {
   bool busy = false;
+
+  /// The server refused the decision: nothing took place to decide on.
+  bool _nothingToClose = false;
 
   AppointmentDto get a => widget.appointment;
 
@@ -100,10 +104,11 @@ class _CallCloseOutPageState extends State<CallCloseOutPage> {
         }
         return;
       }
-      if (mounted) {
-        showError(context, e,
-            conflict: 'A decision is already recorded for this consultation.');
+      if (!mounted) return;
+      if (e is ApiException && e.isConflict) {
+        setState(() => _nothingToClose = true);
       }
+      showError(context, e);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -148,6 +153,10 @@ class _CallCloseOutPageState extends State<CallCloseOutPage> {
           busy: busy,
           onNoRx: _noRx,
           onRejoin: _rejoin,
+          nothingToClose: _nothingToClose,
+          onLeave: () => _closed(
+              'This visit stays open. If the patient does not come, it is '
+              'marked as missed by itself.'),
           onAlreadyDecided: () => _closed(
               'A decision is already recorded for this consultation.')));
 }

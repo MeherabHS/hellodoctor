@@ -36,9 +36,10 @@ pub const MAX_PRESCRIPTION_IMAGE_BYTES: usize = 600 * 1024;
 /// 40 KiB ceiling (product owner, 2026-11-18).
 pub const MAX_PROFILE_PICTURE_BYTES: usize = 40 * 1024;
 
-/// JPEG quality the encoder starts at. High enough that an ordinary document
-/// photo at `MAX_IMAGE_DIMENSION` fits the clinical budget on the first pass.
-const START_JPEG_QUALITY: u8 = 85;
+/// JPEG quality the encoder starts at. So high that a page uses its budget
+/// instead of stopping early: what the patient opens is as clear as 600 KB
+/// allows (product owner, 2027-01-02; it was 85).
+const START_JPEG_QUALITY: u8 = 95;
 
 /// Final design decision: the per-image budget is a GUARANTEE, not a
 /// best-effort target — "the idea is system will auto compress whatever is
@@ -165,10 +166,22 @@ impl UploadSecurityService {
         .await
         .map_err(|_| AppError::internal("Upload validation failed.".into()))?
     }
+    /// The type of what is stored: a PNG that is too big becomes a JPEG, so the
+    /// type a file came with is no longer certain to be right.
+    pub fn stored_type(sanitized: &[u8]) -> &'static str {
+        if sanitized.starts_with(b"%PDF") {
+            "application/pdf"
+        } else if sanitized.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+            "image/png"
+        } else {
+            "image/jpeg"
+        }
+    }
+
     /// Validates size + magic bytes, and for image types, fully decodes and
     /// re-encodes the image (stripping EXIF/other metadata) so what gets stored
     /// is guaranteed to be a genuine, sanitized image rather than a spoofed payload.
-    /// Returns the sanitized bytes to persist.
+    /// Returns the sanitized bytes to persist; their type is [`Self::stored_type`].
     ///
     /// A file that fails validation is rejected outright (never stored) — the
     /// `security_status` column every call site persists alongside this is
@@ -219,7 +232,7 @@ impl UploadSecurityService {
 
     /// Decodes under `limits` (the same checks as `ImageReader::decode`), and
     /// says how the camera was held.
-    fn decode(
+    pub(crate) fn decode(
         reader: image::ImageReader<Cursor<&[u8]>>,
         mut limits: image::Limits,
     ) -> image::ImageResult<(DynamicImage, Orientation)> {
@@ -300,8 +313,8 @@ impl UploadSecurityService {
 
     /// Compresses `img` toward `target_bytes`, combining two levers in order:
     /// (1) for JPEG, lowering encoder quality down to
-    /// `ABSOLUTE_MIN_JPEG_QUALITY`; (2) once quality (or PNG's lack of a
-    /// quality knob) is exhausted, progressively downscaling the image
+    /// `ABSOLUTE_MIN_JPEG_QUALITY`; (2) once quality is exhausted,
+    /// progressively downscaling the image
     /// further and retrying, down to `ABSOLUTE_MIN_IMAGE_DIMENSION`. This is
     /// a hard guarantee, not a best-effort target — the upload must never be
     /// rejected for being hard to compress, and the result must never exceed
@@ -316,7 +329,7 @@ impl UploadSecurityService {
     /// never come out over budget.
     fn compress_to_target(
         mut img: DynamicImage,
-        format: ImageFormat,
+        mut format: ImageFormat,
         target_bytes: usize,
     ) -> Result<Vec<u8>, AppError> {
         loop {
@@ -331,6 +344,14 @@ impl UploadSecurityService {
             let long_edge = img.width().max(img.height());
             if encoded.len() <= target_bytes || long_edge <= ABSOLUTE_MIN_IMAGE_DIMENSION {
                 return Ok(encoded);
+            }
+            // A PNG can only get smaller by losing its size: a photo of a page
+            // ended at 375x500, too small to read. The same photo fits as a
+            // JPEG in its full size (edge cases 2027-01-01, EC-26).
+            if format == ImageFormat::Png {
+                img = Self::on_white(img);
+                format = ImageFormat::Jpeg;
+                continue;
             }
 
             // Step the long edge down by half per round (a geometric, not
@@ -351,13 +372,26 @@ impl UploadSecurityService {
         }
     }
 
+    /// A JPEG has no transparency; without this, clear parts became black.
+    fn on_white(img: DynamicImage) -> DynamicImage {
+        if !img.color().has_alpha() {
+            return img;
+        }
+        let mut rgba = img.into_rgba8();
+        for pixel in rgba.pixels_mut() {
+            let [r, g, b, alpha] = pixel.0.map(u16::from);
+            let over = |colour: u16| ((colour * alpha + 255 * (255 - alpha)) / 255) as u8;
+            pixel.0 = [over(r), over(g), over(b), 255];
+        }
+        DynamicImage::ImageRgba8(rgba)
+    }
+
     /// Encodes as JPEG at a single resolution, iteratively lowering quality
     /// until the result fits `target_bytes` or `min_quality` (the absolute
     /// technical floor) is reached — whichever comes first. Starts at
-    /// `START_JPEG_QUALITY` so an ordinary document photo succeeds on the
-    /// first pass. Steps down by 5 while quality is still high (so the result
-    /// lands just under the budget at the best quality that fits), then by
-    /// 15 below 50 so a pathological input still reaches the floor quickly.
+    /// `START_JPEG_QUALITY` and steps down by 5 while quality is still high (so
+    /// the result lands just under the budget at the best quality that fits),
+    /// then by 15 below 50 so a pathological input still reaches the floor quickly.
     fn encode_jpeg_within_target(
         img: &DynamicImage,
         target_bytes: usize,
@@ -382,13 +416,7 @@ impl UploadSecurityService {
 
     /// Encodes as PNG at maximum compression, at whatever resolution `img`
     /// currently is. PNG is lossless, so there is no quality knob to trade
-    /// against size the way JPEG has — resolution (driven by the caller,
-    /// `compress_to_target`) is the only size lever for PNG. Deliberately
-    /// does not convert format (PNG stays PNG) — the mime/content-type
-    /// recorded alongside the stored bytes elsewhere in the pipeline
-    /// (`prescription_service.rs`) is set from the original upload's
-    /// declared type, so silently changing the encoded format here would
-    /// desynchronize the two.
+    /// against size; `compress_to_target` turns to JPEG when this is too big.
     fn encode_png_compressed(img: &DynamicImage) -> Result<Vec<u8>, AppError> {
         let mut buf = Vec::new();
         let encoder = image::codecs::png::PngEncoder::new_with_quality(
@@ -664,7 +692,7 @@ mod async_capacity_tests {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn minimal_pdf(body_extra: &[u8]) -> Vec<u8> {
@@ -991,7 +1019,7 @@ mod tests {
 
     /// A JPEG as phone cameras write it: stored 4 wide and 2 tall, with EXIF
     /// orientation 6 ("rotate 90 degrees clockwise to display").
-    fn sideways_camera_jpeg() -> Vec<u8> {
+    pub(crate) fn sideways_camera_jpeg() -> Vec<u8> {
         let mut jpeg = Vec::new();
         image::DynamicImage::ImageRgb8(image::RgbImage::new(4, 2))
             .write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg)
@@ -1039,8 +1067,8 @@ mod tests {
         // JPEG; a smaller side keeps the *original* fixture itself under the
         // 10 MB input gate while still comfortably exceeding
         // `MAX_IMAGE_DIMENSION` so the downscale path is genuinely exercised.
-        // PNG has no quality knob, so hitting the ceiling requires the
-        // iterative downscale-and-retry loop (not just one fixed resize).
+        // PNG has no quality knob; halving it until it fitted made a page too
+        // small to read (EC-26), so it becomes a JPEG in its full size.
         let original = synthetic_large_photo(ImageFormat::Png, 2200);
         let sanitized =
             UploadSecurityService::validate_and_sanitize(&original, "image/png").unwrap();
@@ -1051,22 +1079,43 @@ mod tests {
             original.len(),
             sanitized.len()
         );
-        // The guarantee: the fixed per-image budget must never be
-        // exceeded, even though PNG has no quality knob to trade — only the
-        // downscale-and-retry loop, which must be willing to go all the way
-        // to `ABSOLUTE_MIN_IMAGE_DIMENSION` if truly necessary.
+        // The guarantee: the fixed per-image budget must never be exceeded.
         assert!(
             sanitized.len() <= MAX_PRESCRIPTION_IMAGE_BYTES,
             "must fit the per-image ceiling, got {} bytes",
             sanitized.len()
         );
 
-        let decoded = image::load_from_memory_with_format(&sanitized, ImageFormat::Png)
-            .expect("sanitized output must still decode as a valid PNG");
-        assert!(decoded.width() <= MAX_IMAGE_DIMENSION);
-        assert!(decoded.height() <= MAX_IMAGE_DIMENSION);
-        assert!(decoded.width() >= ABSOLUTE_MIN_IMAGE_DIMENSION);
-        assert!(decoded.height() >= ABSOLUTE_MIN_IMAGE_DIMENSION);
+        assert_eq!(UploadSecurityService::stored_type(&sanitized), "image/jpeg");
+        let decoded = image::load_from_memory_with_format(&sanitized, ImageFormat::Jpeg)
+            .expect("sanitized output must still decode as a valid JPEG");
+        assert_eq!(decoded.width(), MAX_IMAGE_DIMENSION);
+        assert_eq!(decoded.height(), MAX_IMAGE_DIMENSION);
+    }
+
+    #[test]
+    fn a_png_that_fits_stays_a_png_and_clear_parts_never_turn_black() {
+        let small = UploadSecurityService::validate_and_sanitize(&tiny_png(), "image/png").unwrap();
+        assert_eq!(UploadSecurityService::stored_type(&small), "image/png");
+
+        // Too big for a PNG; its left half is transparent black.
+        let noise = synthetic_worst_case_noise(ImageFormat::Png, 1000);
+        let mut picture = image::load_from_memory(&noise).unwrap().into_rgba8();
+        for (x, _, pixel) in picture.enumerate_pixels_mut() {
+            if x < 500 {
+                *pixel = image::Rgba([0, 0, 0, 0]);
+            }
+        }
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(picture)
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        let stored =
+            UploadSecurityService::validate_and_sanitize(png.get_ref(), "image/png").unwrap();
+        assert_eq!(UploadSecurityService::stored_type(&stored), "image/jpeg");
+        let stored = image::load_from_memory(&stored).unwrap().into_rgb8();
+        assert_eq!(stored.dimensions(), (1000, 1000));
+        assert!(stored.get_pixel(200, 500).0.iter().all(|c| *c > 240));
     }
 
     #[test]
@@ -1127,10 +1176,8 @@ mod tests {
 
     #[test]
     fn worst_case_noise_png_never_exceeds_its_budget() {
-        // PNG has no quality knob at all, so worst-case noise (which DEFLATE
-        // essentially cannot compress) forces the downscale-and-retry loop
-        // to go further than any realistic photo would ever need — this
-        // proves it actually gets there rather than stopping early.
+        // DEFLATE essentially cannot compress noise, so this PNG becomes a JPEG
+        // and still has to fit.
         //
         // 1400px rather than something closer to MAX_IMAGE_DIMENSION
         // (2000px): true uncompressed random-noise RGB PNG is ~3 bytes/pixel
@@ -1149,7 +1196,7 @@ mod tests {
             "must never exceed the per-image ceiling even for worst-case noise, got {} bytes",
             sanitized.len()
         );
-        image::load_from_memory_with_format(&sanitized, ImageFormat::Png)
-            .expect("sanitized output must still decode as a valid PNG");
+        image::load_from_memory_with_format(&sanitized, ImageFormat::Jpeg)
+            .expect("sanitized output must still decode as a valid JPEG");
     }
 }

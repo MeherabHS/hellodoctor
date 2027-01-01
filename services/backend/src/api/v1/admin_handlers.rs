@@ -863,6 +863,7 @@ pub async fn create_doctor(
             "Full name must contain 1-120 characters.".into(),
         ));
     }
+    crate::domain::validation::validate_person_name(&payload.full_name)?;
     if payload.primary_specialty.trim().is_empty() || payload.primary_specialty.chars().count() > 80
     {
         return Err(AppError::Validation(

@@ -7,7 +7,7 @@ use crate::domain::ids::{DoctorProfileId, UserId};
 use crate::domain::models::{
     DoctorProfile, LegalAcceptance, ProfessionalVerificationStatus, User, UserRole,
 };
-use crate::error::{AppError, Refusal};
+use crate::error::AppError;
 use crate::ip_jail;
 use crate::rate_limit;
 use crate::repository::{doctor_repo, legal_repo, AppState, DbRole};
@@ -291,8 +291,9 @@ pub async fn patient_register(
         &state,
         &payload.email,
         &payload.password,
-        Some(&crate::domain::validation::normalize_kenya_phone_number(
+        Some(&crate::domain::validation::normalize_new_account_phone(
             &payload.phone_number,
+            false,
         )?),
         true,
         Some(&payload.profile),
@@ -321,12 +322,7 @@ pub async fn patient_login(
     let normalized_email = crate::domain::validation::normalize_email(&payload.email);
     let account_key = format!("patient:{normalized_email}");
 
-    if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-        return Err(AppError::refused(
-            Refusal::AttemptsLocked,
-            "Too many failed login attempts for this account. Try again later.",
-        ));
-    }
+    ip_jail::check_account(&state.redis, &account_key).await?;
     ip_jail::check_network(&state.redis, &ip).await?;
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
 
@@ -401,13 +397,15 @@ pub async fn doctor_register(
     )
     .await?;
 
-    let phone = crate::domain::validation::normalize_kenya_phone_number(&payload.phone_number)?;
+    let phone =
+        crate::domain::validation::normalize_new_account_phone(&payload.phone_number, true)?;
     crate::domain::validation::validate_license_number(&payload.license_number)?;
     if payload.full_name.trim().is_empty() || payload.full_name.chars().count() > 120 {
         return Err(AppError::Validation(
             "Full name must contain 1-120 characters.".into(),
         ));
     }
+    crate::domain::validation::validate_person_name(&payload.full_name)?;
     // Previously a separate hardcoded 12-128 character check ran here before
     // `validate_password_strength`, meaning a 12-char minimum silently won
     // over the 8-char-plus-complexity policy below (12 > 8, so the stricter
@@ -701,12 +699,7 @@ pub async fn doctor_login(
     let normalized_email = crate::domain::validation::normalize_email(&payload.email);
     let account_key = format!("doctor:{normalized_email}");
 
-    if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-        return Err(AppError::refused(
-            Refusal::AttemptsLocked,
-            "Too many failed login attempts for this account. Try again later.",
-        ));
-    }
+    ip_jail::check_account(&state.redis, &account_key).await?;
     ip_jail::check_network(&state.redis, &ip).await?;
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
 
@@ -772,12 +765,7 @@ pub async fn admin_login(
     let normalized_email = crate::domain::validation::normalize_email(&payload.email);
     let account_key = format!("admin:{normalized_email}");
 
-    if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-        return Err(AppError::refused(
-            Refusal::AttemptsLocked,
-            "Too many failed login attempts for this account. Try again later.",
-        ));
-    }
+    ip_jail::check_account(&state.redis, &account_key).await?;
     ip_jail::check_network(&state.redis, &ip).await?;
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
 
@@ -1016,18 +1004,25 @@ pub async fn request_password_reset(
 /// and, on success, returns a fresh `reset_authorization` value — the only
 /// credential `complete_password_reset` accepts. The OTP code itself can
 /// never be presented again after this call succeeds (or after it is
-/// consumed by too many wrong attempts).
+/// consumed by too many wrong attempts), except by the very same request
+/// (`Idempotency-Key`) whose answer got lost.
 pub async fn verify_password_reset_otp(
     State(state): State<AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(payload): Json<PasswordResetVerifyRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     let ip = addr.ip().to_string();
+    let attempt = headers
+        .get("idempotency-key")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| (16..=128).contains(&value.len()));
     let (reset_authorization, expires_in) = crate::services::PasswordResetService::verify_otp(
         &state,
         &ip,
         &payload.email,
         &payload.otp_code,
+        attempt,
     )
     .await?;
     Ok(Json(ApiResponse {

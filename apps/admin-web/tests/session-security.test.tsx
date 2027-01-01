@@ -21,12 +21,12 @@ const ORIGIN='https://admin.example.test';g.window={location:{origin:ORIGIN}};
 const HOUR=3_600_000;
 
 /** The backend: issues tokens, and remembers what it was asked. */
-function backend(){
+function backend(family='refresh'){
   const calls:{path:string;bearer:string;body:Record<string,string>}[]=[];let issued=1;
   g.fetch=async(url:string,init:RequestInit={})=>{
     const path=new URL(url).pathname.replace('/api/v1/','');
     calls.push({path,bearer:new Headers(init.headers).get('Authorization')??'',body:init.body?JSON.parse(String(init.body)):{}});
-    if(path==='auth/refresh'){issued++;return Response.json({success:true,data:{access_token:`access-${issued}`,refresh_token:`refresh-${issued}`}});}
+    if(path==='auth/refresh'){issued++;return Response.json({success:true,data:{access_token:`access-${issued}`,refresh_token:`${family}-${issued}`}});}
     return Response.json({success:true,data:{}});
   };
   return calls;
@@ -35,12 +35,13 @@ async function request(path:string,method='GET',proof?:string|null){
   const signed=proof===undefined?await sessionProof(method,path):proof;
   return new Request(ORIGIN+path,{method,headers:signed?{'X-Session-Proof':signed}:{}});
 }
-async function signIn(){
-  jar.clear();const calls=backend();
+/** `family`: renewals are remembered per token, and real tokens are unique. */
+async function signIn(family='refresh'){
+  jar.clear();const calls=backend(family);
   const {browserKeyOf,startSession}=await import('../src/lib/session');
   await keepSessionKey(await newSessionKey());
   const key=browserKeyOf(await request('/api/login/verify','POST'));assert.equal(typeof key,'string');
-  await startSession(key as string,'access-1','refresh-1');
+  await startSession(key as string,'access-1',`${family}-1`);
   return calls;
 }
 /** What an Admin page does: one read through the session. */
@@ -136,6 +137,41 @@ test('a refresh on the new password: the step is kept for this browser only, and
   await start();t.mock.timers.enable({apis:['Date'],now:Date.now()+600_001});assert.equal(await waiting(),null,'ten minutes later');t.mock.timers.reset();
 });
 
+// EC-40 (edge cases 2027-01-01): a refresh said "not valid" although the emailed link still worked.
+test('a refresh on the invitation: the link is kept for this browser only, as long as it works',async t=>{
+  const {NextRequest}=await import('next/server');
+  const lookup=await import('../src/app/api/invite/lookup/route');const accept=await import('../src/app/api/invite/accept/route');
+  const post=async(step:string,body:unknown,using?:CryptoKeyPair|null)=>{const path=`/api/invite/${step}`;const proof=using===null?null:await sessionProof('POST',path,using);
+    return (step==='lookup'?lookup:accept).POST(new NextRequest(ORIGIN+path,{method:'POST',body:JSON.stringify(body),headers:{'content-type':'application/json',origin:ORIGIN,...(proof?{'x-session-proof':proof}:{})}}));};
+  const link='a1'.repeat(32),asked:Record<string,string>[]=[];let answer:()=>Response;
+  const ok=()=>Response.json({success:true,data:{email:'new.admin@example.test',expires_at:new Date(Date.now()+240_000).toISOString()}});
+  const no=(status:number)=>()=>Response.json({success:false,error:{message:'No.'}},{status});
+  g.fetch=async(_url:string,init:RequestInit={})=>{asked.push(JSON.parse(String(init.body)));return answer();};
+  const account={phone_number:'0712 345 678',password:'Mango7&x',turnstile_token:''};
+  const open=async()=>{jar.clear();answer=ok;await keepSessionKey(await newSessionKey());assert.equal((await post('lookup',{token:link.toUpperCase()})).status,200);};
+
+  await open();
+  const {value,options}=jar.get('hd_admin_waiting')!;
+  assert.equal(options.maxAge,undefined,'goes with the browser');assert.equal(options.httpOnly,true);assert.ok(!value.includes(link));
+  const again=await post('lookup',{token:''});
+  assert.equal(again.status,200,'refreshed');assert.equal((await again.json()).data.email,'new.admin@example.test');assert.deepEqual(asked.at(-1),{token:link});
+  // A copied cookie opens nothing and creates nothing.
+  const before=asked.length,thief=await newSessionKey();
+  assert.equal((await post('lookup',{token:''},null)).status,428);assert.equal((await post('lookup',{token:''},thief)).status,404);
+  assert.equal((await post('accept',account,null)).status,428);assert.equal((await post('accept',account,thief)).status,428);
+  assert.equal(asked.length,before,'nothing reached the backend');
+  // An answer that got lost: the same step again, and a refresh hears that it was used.
+  answer=no(503);assert.equal((await post('accept',account)).status,503);
+  answer=ok;assert.equal((await post('accept',{...account,token:'b'.repeat(64)})).status,200);
+  assert.deepEqual(asked.at(-1),{token:link,phone_number:'0712 345 678',password:'Mango7&x'});
+  answer=no(409);assert.equal((await post('lookup',{token:''})).status,409);
+
+  await open();answer=no(401);assert.equal((await post('lookup',{token:''})).status,401);assert.equal((await post('lookup',{token:''})).status,404,'no longer valid: not kept');
+  jar.clear();assert.equal((await post('lookup',{token:''})).status,404,'opened without a link');assert.equal((await post('accept',account)).status,401);
+  assert.equal((await post('lookup',{token:'x'})).status,401);
+  await open();t.mock.timers.enable({apis:['Date'],now:Date.now()+240_001});assert.equal((await post('lookup',{token:''})).status,404,'no longer than the link works');t.mock.timers.reset();
+});
+
 test('the browser that signed in works; the same cookies anywhere else do not',async()=>{
   const calls=await signIn();
   assert.equal((await read(await request('/api/proxy/admin/overview'))).status,200);
@@ -207,6 +243,36 @@ test('renewing keeps the end; after 6 hours the session is over here and on the 
   t.mock.timers.tick(61_000);
   assert.equal((await read(await request(path))).status,401);
   assert.equal(jar.size,0);
+});
+
+// EC-36 (edge cases 2027-01-01): a cover that took a minute to arrive came with
+// the cookies from before a renewal. Renewing with them again counts as theft:
+// the Admin was signed out and every Admin got an alarm.
+test('an upload that outlives a renewal neither renews again nor touches the cookies',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
+  const calls=await signIn('upload');const path='/api/article-media/1';
+  const renewals=()=>calls.filter(c=>c.path==='auth/refresh').map(c=>c.body.refresh_token);
+  t.mock.timers.tick(14*60_000);
+  const upload=await request(path,'POST');const before=new Map(jar);
+  t.mock.timers.tick(60_000);
+  assert.equal((await read(await request('/api/proxy/admin/overview'))).status,200);
+  const after=new Map(jar);assert.deepEqual(renewals(),['upload-1']);
+  // Four minutes later the picture has arrived, with the cookies it left with.
+  t.mock.timers.tick(4*60_000-1000);
+  jar.clear();for(const [name,cookie] of before)jar.set(name,cookie);
+  assert.equal((await read(upload)).status,200);
+  assert.equal(calls.at(-1)!.bearer,'Bearer access-2','sent with the renewed token');
+  assert.deepEqual(renewals(),['upload-1'],'the used token is not presented again');
+  assert.deepEqual(new Map(jar),before,'the answer sets no cookies: the browser has newer ones');
+  // The next renewal goes on from the browser's own cookies.
+  jar.clear();for(const [name,cookie] of after)jar.set(name,cookie);
+  t.mock.timers.tick(12*60_000);
+  assert.equal((await read(await request('/api/proxy/admin/overview'))).status,200);
+  assert.deepEqual(renewals(),['upload-1','upload-2']);
+  // Much later the old cookie is not excused any more: the service decides.
+  jar.clear();for(const [name,cookie] of before)jar.set(name,cookie);
+  assert.equal((await read(await request('/api/proxy/admin/overview'))).status,200);
+  assert.deepEqual(renewals(),['upload-1','upload-2','upload-1']);
 });
 
 test('an open page keeps the session, and hears when it ends',async()=>{

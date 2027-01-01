@@ -187,7 +187,7 @@ void main() {
 
   // F22 (bug audit 2026-12-22): a picker error (camera permission denied)
   // was unhandled and the tap seemed to do nothing.
-  testWidgets('a camera that cannot open shows a message', (tester) async {
+  testWidgets('a camera that is refused says what can be done', (tester) async {
     const channel = MethodChannel('plugins.flutter.io/image_picker');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -202,7 +202,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
         find.text(
-            "Couldn't open the camera or your files. Check the app's permissions and try again."),
+            "Camera access is off. Allow it in the phone's settings, or choose a photo from your gallery."),
         findsOneWidget);
   });
 
@@ -242,7 +242,12 @@ void main() {
     final paths = [
       for (var i = 0; i < 3; i++)
         (File('${dir.path}/page$i.jpg')
-              ..writeAsBytesSync(List<int>.filled(3 * 1024 * 1024, i)))
+              ..writeAsBytesSync([
+                0xFF,
+                0xD8,
+                0xFF,
+                ...List<int>.filled(3 * 1024 * 1024 - 3, i)
+              ]))
             .path,
     ];
     const channel = MethodChannel('plugins.flutter.io/image_picker');
@@ -291,7 +296,7 @@ void main() {
       if (dir.existsSync()) dir.deleteSync(recursive: true);
     });
     final path = (File('${dir.path}/page.jpg')
-          ..writeAsBytesSync(List<int>.filled(1024, 1)))
+          ..writeAsBytesSync([0xFF, 0xD8, 0xFF, ...List<int>.filled(1024, 1)]))
         .path;
     const channel = MethodChannel('plugins.flutter.io/image_picker');
     final messenger =
@@ -322,7 +327,7 @@ void main() {
       if (dir.existsSync()) dir.deleteSync(recursive: true);
     });
     final path = (File('${dir.path}/page.jpg')
-          ..writeAsBytesSync(List<int>.filled(1024, 1)))
+          ..writeAsBytesSync([0xFF, 0xD8, 0xFF, ...List<int>.filled(1024, 1)]))
         .path;
     var picks = 0;
     const channel = MethodChannel('plugins.flutter.io/image_picker');

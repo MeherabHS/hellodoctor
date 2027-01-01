@@ -1,6 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import '../../../core/time/server_clock.dart';
+import '../../../core/widgets/chat_scroll.dart';
 import '../../../core/widgets/appear.dart';
 import 'dart:async';
 import 'dart:typed_data';
@@ -1059,6 +1060,23 @@ class _CircleOutlineButton extends StatelessWidget {
       );
 }
 
+/// The chat after the server's newest messages came: they replace what is shown
+/// from there on, and older pages stay. The server lists 50 at a time, so
+/// without this nothing before them could ever be read (edge cases
+/// 2027-01-01, EC-11). When the two have nothing in common, messages may be
+/// missing in between: then only the newest count.
+List<PeerChatMessageDto> withNewestPeerMessages(
+    List<PeerChatMessageDto>? shown, List<PeerChatMessageDto> newest) {
+  if (shown == null || newest.isEmpty) return newest;
+  final ids = {for (final m in newest) m.id};
+  if (!shown.any((m) => ids.contains(m.id))) return newest;
+  return [
+    ...shown.where(
+        (m) => !ids.contains(m.id) && !m.sentAt.isAfter(newest.first.sentAt)),
+    ...newest
+  ];
+}
+
 class PatientPeerChatPage extends StatefulWidget {
   const PatientPeerChatPage(
       {super.key,
@@ -1111,6 +1129,14 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
   List<PeerChatMessageDto>? _messages;
   Object? _error;
   bool _sending = false;
+
+  /// Nothing older is left on the server.
+  bool _wholeChat = false;
+  bool _loadingOlder = false;
+
+  /// A long chat is laid out from its end, so that older messages are added
+  /// above without moving what is being read; a short one starts at the top.
+  bool get _fromEnd => (_messages?.length ?? 0) >= 50;
 
   /// The send button shows the success check for a moment (premium A4).
   bool _justSent = false;
@@ -1177,25 +1203,50 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
         }
       });
 
+  Future<void> _loadOlder() async {
+    final l = AppLocalizations.of(context);
+    final oldest = _messages!.first;
+    setState(() => _loadingOlder = true);
+    try {
+      final older = await widget.repo.olderMessages(widget.chatId, oldest);
+      if (!mounted || _messages!.first.id != oldest.id) return;
+      setState(() {
+        _messages = [...older, ..._messages!];
+        _wholeChat = older.length < 50;
+      });
+    } catch (e) {
+      if (mounted) {
+        _snack(e is ApiException ? e.userMessage : l.errChatLoadOlder);
+      }
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
+    }
+  }
+
   Future<void> _load({bool quiet = false}) async {
     try {
       final added = _added;
       final list = await widget.repo.messages(widget.chatId);
       _pollFailed = false;
       if (!mounted || added != _added) return;
-      final grew = list.length != (_messages?.length ?? -1);
+      // By message, not by number: a long chat always lists 50 (edge cases
+      // 2027-01-01, EC-12).
+      final known = {...?_messages?.map((m) => m.id)};
+      final grew = list.any((m) => !known.contains(m.id));
       setState(() {
-        _messages = list;
+        final first = _messages?.firstOrNull?.id;
+        _messages = withNewestPeerMessages(_messages, list);
+        if (first != _messages!.firstOrNull?.id) _wholeChat = false;
         _error = null;
       });
+      // Someone reading further up a long chat is left where they are.
       if (grew) _toBottom();
-      if (grew || _readPending) {
-        if (_refresh.visible) {
-          _readPending = false;
-          try {
-            await widget.repo.markRead(widget.chatId);
-          } catch (_) {}
-        } else {
+      _readPending |= grew;
+      if (_readPending && _refresh.visible) {
+        _readPending = false;
+        try {
+          await widget.repo.markRead(widget.chatId);
+        } catch (_) {
           _readPending = true;
         }
       }
@@ -1257,16 +1308,6 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
       return null;
     }
     final l = AppLocalizations.of(context);
-    final name = file.name.toLowerCase();
-    final mime = name.endsWith('.png')
-        ? 'image/png'
-        : name.endsWith('.jpg') || name.endsWith('.jpeg')
-            ? 'image/jpeg'
-            : null;
-    if (mime == null) {
-      unawaited(deletePickedSourceFile(file.path));
-      throw ApiException(422, l.chatAttachInvalid);
-    }
     if (await file.length() > 10 * 1024 * 1024) {
       unawaited(deletePickedSourceFile(file.path));
       throw ApiException(413, l.chatAttachTooLarge);
@@ -1274,7 +1315,7 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
     final bytes = await file.readAsBytes();
     unawaited(deletePickedSourceFile(file.path));
     if (!mounted) return null;
-    final photo = await reviewPhoto(context, bytes, mime);
+    final photo = await reviewPhoto(context, bytes);
     return photo == null ? null : (photo.bytes, photo.mimeType);
   }
 
@@ -1493,50 +1534,68 @@ class _PatientPeerChatPageState extends State<PatientPeerChatPage> {
                                 child: Text(l.peerChatEmpty,
                                     style: const TextStyle(
                                         color: PatientTokens.textSub)))
-                            : ListView.builder(
-                                controller: _scroll,
-                                padding:
-                                    const EdgeInsets.fromLTRB(14, 6, 14, 8),
-                                itemCount: messages.length,
-                                itemBuilder: (_, i) {
-                                  final m = messages[i];
-                                  final day = _chatDayLabel(l, m.sentAt);
-                                  final newDay = i == 0 ||
-                                      _chatDayLabel(
-                                              l, messages[i - 1].sentAt) !=
-                                          day;
-                                  return Column(children: [
-                                    if (newDay) _DateChip(day),
-                                    if (m.referral != null)
-                                      PatientReferralCard(
-                                          referral: m.referral!,
-                                          peerName: widget.peerName,
-                                          sentAt: m.sentAt,
-                                          api: widget.repo.api,
-                                          onBook: widget.familyProfilesCubit ==
-                                                  null
-                                              ? null
-                                              : () =>
-                                                  _bookReferral(m.referral!))
-                                    else
-                                      _PeerBubble(
-                                          message: m,
-                                          mine: m.senderId == widget.myUserId,
-                                          peerName: widget.peerName,
-                                          api: widget.repo.api,
-                                          photoPath:
-                                              peerRequestCounterpartPhotoPath(
-                                                  widget.requestId),
-                                          onView: m.hasImage
-                                              ? () => _viewPhoto(m)
-                                              : null),
-                                  ]);
-                                })),
+                            : _fromEnd
+                                ? ChatScroll(
+                                    ids: [for (final m in messages) m.id],
+                                    newestLabel: l.chatToNewest,
+                                    ownNewest: messages.last.senderId ==
+                                        widget.myUserId,
+                                    padding:
+                                        const EdgeInsets.fromLTRB(14, 6, 14, 8),
+                                    onEarlier:
+                                        _loadingOlder ? null : _loadOlder,
+                                    earlier: _wholeChat
+                                        ? null
+                                        : TextButton(
+                                            key: const ValueKey(
+                                                'peer-chat-older'),
+                                            onPressed: _loadingOlder
+                                                ? null
+                                                : _loadOlder,
+                                            child: Text(_loadingOlder
+                                                ? l.chatLoadingHistory
+                                                : l.chatLoadEarlier)),
+                                    itemBuilder: (_, i) =>
+                                        _message(l, messages, i))
+                                : ListView.builder(
+                                    controller: _scroll,
+                                    padding:
+                                        const EdgeInsets.fromLTRB(14, 6, 14, 8),
+                                    itemCount: messages.length,
+                                    itemBuilder: (_, i) =>
+                                        _message(l, messages, i))),
           ),
           _composer(l),
         ]),
       ),
     );
+  }
+
+  Widget _message(
+      AppLocalizations l, List<PeerChatMessageDto> messages, int i) {
+    final m = messages[i];
+    final day = _chatDayLabel(l, m.sentAt);
+    final newDay = i == 0 || _chatDayLabel(l, messages[i - 1].sentAt) != day;
+    return Column(children: [
+      if (newDay) _DateChip(day),
+      if (m.referral != null)
+        PatientReferralCard(
+            referral: m.referral!,
+            peerName: widget.peerName,
+            sentAt: m.sentAt,
+            api: widget.repo.api,
+            onBook: widget.familyProfilesCubit == null
+                ? null
+                : () => _bookReferral(m.referral!))
+      else
+        _PeerBubble(
+            message: m,
+            mine: m.senderId == widget.myUserId,
+            peerName: widget.peerName,
+            api: widget.repo.api,
+            photoPath: peerRequestCounterpartPhotoPath(widget.requestId),
+            onView: m.hasImage ? () => _viewPhoto(m) : null),
+    ]);
   }
 
   Widget _header(AppLocalizations l) => Padding(

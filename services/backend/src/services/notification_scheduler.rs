@@ -1407,7 +1407,10 @@ pub async fn run_t15_reminder_pass(
             fallback_body,
         )
         .await?;
-        notification_repo::insert_if_new_with_ttl(
+        // As for the patient, of no use once the visit has started: kept for a
+        // week, it told a doctor "starts in 15 minutes" days later (edge cases
+        // 2027-01-01, EC-19).
+        notification_repo::insert_if_new(
             &state.system_db,
             Uuid::new_v4(),
             c.doctor_user_id,
@@ -1419,7 +1422,6 @@ pub async fn run_t15_reminder_pass(
             scheduled_for,
             &doctor_key,
             None,
-            Some(604_800),
         )
         .await?;
 

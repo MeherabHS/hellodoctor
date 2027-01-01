@@ -215,7 +215,12 @@ class ProfileCubit extends Cubit<ProfileState> {
     emit(state.copyWith(photoSaving: true, photoError: null));
     try {
       await repo.uploadPhoto(bytes: bytes, mimeType: mimeType);
-      final refreshed = await repo.fetchPhotoBytes();
+      // It is saved. What the server made of it is shown when it can be read
+      // back; if not, the chosen photo: that is no failed upload (EC-32).
+      Uint8List? refreshed = bytes;
+      try {
+        refreshed = await repo.fetchPhotoBytes();
+      } catch (_) {/* the next visit */}
       SavedPhotos.put(ownPhotoKey, refreshed);
       if (isClosed) return true;
       emit(state.copyWith(photoSaving: false, photoBytes: refreshed));

@@ -19,12 +19,14 @@ export interface AgoraCallState {
   notice: string;
 }
 
+const NO_CALL: AgoraCallState = { phase: 'idle', micEnabled: true, cameraEnabled: true, screenSharing: false, remotePresent: false, error: '', diagnostic: '', notice: '' };
+
 /** One call session per `appointmentId`: switching to a different
  * appointment (or to none) tears down the previous session before anything
  * else happens, so a Doctor can never end up publishing into, or still
  * listening on, the wrong appointment's channel. */
 export function useAgoraCall(appointmentId: string | null, opensAt?: string) {
-  const [state, setState] = useState<AgoraCallState>({ phase: 'idle', micEnabled: true, cameraEnabled: true, screenSharing: false, remotePresent: false, error: '', diagnostic: '', notice: '' });
+  const [state, setState] = useState<AgoraCallState>(NO_CALL);
   const opensAtRef = useRef<string | undefined>(opensAt);
   opensAtRef.current = opensAt;
   const sessionRef = useRef<AgoraCallSession | null>(null);
@@ -37,7 +39,7 @@ export function useAgoraCall(appointmentId: string | null, opensAt?: string) {
   const remoteVideoRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setState({ phase: 'idle', micEnabled: true, cameraEnabled: true, screenSharing: false, remotePresent: false, error: '', diagnostic: '', notice: '' });
+    setState(NO_CALL);
     setInUse({});
     return () => { void sessionRef.current?.leave(); sessionRef.current = null; };
   }, [appointmentId]);
@@ -67,7 +69,8 @@ export function useAgoraCall(appointmentId: string | null, opensAt?: string) {
     if (!session) return;
     session.opensAt = opensAtRef.current;
     session.setDevicePrefs(rememberedDevices());
-    setState(previous => ({ ...previous, phase: 'connecting', error: '', diagnostic: '', notice: '' }));
+    // Nothing of the call before counts, such as its shared screen.
+    setState({ ...NO_CALL, phase: 'connecting' });
     void session.join();
   }, [ensureSession]);
 

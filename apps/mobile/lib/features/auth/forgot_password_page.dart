@@ -24,6 +24,15 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
   late final email = TextEditingController(text: widget.email);
   bool navigated = false;
 
+  /// Failures show only after this page asked for a code, as in the Patient
+  /// app: the pause after wrong passwords is no reason not to ask.
+  bool asked = false;
+
+  void _ask() {
+    setState(() => asked = true);
+    widget.auth.requestPasswordReset(email.text);
+  }
+
   @override
   void dispose() {
     widget.auth.leftResetCode();
@@ -61,15 +70,12 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                   autofillHints: const [AutofillHints.email]),
               const SizedBox(height: 20),
               AfyaPrimaryButton(
-                  label: 'Send verification code',
-                  busy: busy,
-                  onPressed: () =>
-                      widget.auth.requestPasswordReset(email.text)),
+                  label: 'Send verification code', busy: busy, onPressed: _ask),
               const SizedBox(height: 6),
               TextButton(
                   onPressed: busy ? null : () => Navigator.of(context).pop(),
                   child: const Text('Back to sign in')),
-              if (s is AuthFailure)
+              if (s is AuthFailure && asked)
                 AfyaFormError(s.message, waitUntil: s.waitUntil),
             ]);
       });

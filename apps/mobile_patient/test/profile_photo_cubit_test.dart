@@ -127,6 +127,17 @@ void main() {
           reason: 'must re-fetch after a successful upload');
     });
 
+    // EC-32 (edge cases 2027-01-01): the photo was saved, but the app said it
+    // could not be uploaded when reading it back failed.
+    test('a saved photo that cannot be read back is no failure', () async {
+      repo.fetchError = const ApiException(null, 'Network down');
+      final chosen = Uint8List.fromList([1, 2]);
+      expect(await cubit.uploadPhoto(chosen, 'image/jpeg'), isTrue);
+      expect(cubit.state.photoBytes, chosen);
+      expect(cubit.state.photoSaving, isFalse);
+      expect(cubit.state.photoError, isNull);
+    });
+
     test(
         'failure sets photoError (not error) and returns false, leaving any '
         'pre-existing photoBytes untouched', () async {

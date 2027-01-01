@@ -66,18 +66,25 @@ final _queue = [
       completed: _now.subtract(const Duration(days: 5))),
 ];
 
+/// Pages of this consultation that are already on the server.
+class _PagesSent extends StubDoctorRepository {
+  @override
+  Future<Set<String>> uploadedRxPages(String id) async => {'s1', 's2'};
+}
+
 /// [pending] leaves the first load under way until the test completes it.
 Future<void> _pump(WidgetTester tester, Widget home,
     {Size size = const Size(412, 1800),
     double textScale = 1,
     bool dark = false,
     List<AppointmentDto>? queue,
+    StubDoctorRepository? repository,
     Completer<List<AppointmentDto>>? pending}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final repo = StubDoctorRepository()
+  final repo = (repository ?? StubDoctorRepository())
     ..queueResponse = pending ??
         (Completer<List<AppointmentDto>>()..complete(queue ?? _queue));
   final cubit = DoctorCubit(repo);
@@ -451,6 +458,19 @@ void main() {
       ServerClock.observe('not a date');
       expect(ServerClock.now().difference(now).inSeconds.abs(), lessThan(5));
     });
+  });
+
+  // Edge cases 2027-01-01, EC-06: advice travels with a page, so words typed
+  // when only "Finish Dispatch" was left went nowhere.
+  testWidgets('advice cannot be typed when no page is left to carry it',
+      (tester) async {
+    await _pump(tester, const ScannerPage(), repository: _PagesSent());
+    await _continueWithSarah(tester);
+    expect(find.text('Finish Dispatch'), findsOneWidget);
+    final advice =
+        tester.widget<TextField>(find.byKey(const ValueKey('rx-advice')));
+    expect(advice.enabled, isFalse);
+    expect(find.textContaining('correction note'), findsOneWidget);
   });
 
   testWidgets('opened for a consultation that has not started, it explains why',

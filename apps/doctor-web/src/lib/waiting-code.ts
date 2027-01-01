@@ -7,10 +7,11 @@
 // browser, for as long as the code works. Never the password and never the
 // code: without the emailed code it opens nothing.
 // Once a reset code was right, the next step is kept the same way. That one can
-// set a password, so it is sealed for the browser key that entered the code.
+// set a password, so it is sealed for the browser key that entered the code. An
+// Admin invitation that was opened is kept in that same way.
 import { openToken, sealToken } from './session-seal';
 
-export type WaitingCode = { kind: 'sign-in' | 'reset' | 'new-password'; email: string; token?: string; wrong?: number };
+export type WaitingCode = { kind: 'sign-in' | 'reset' | 'new-password' | 'invite'; email: string; token?: string; wrong?: number };
 
 /** As long as the server accepts an emailed code. */
 const CODE_WORKS_MS = 300_000;

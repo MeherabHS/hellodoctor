@@ -37,6 +37,7 @@ class SlotPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final locale = Localizations.localeOf(context).toString();
     final times = [
       for (final s in slots)
         if (slotDay(s.start) == selectedDay) s
@@ -51,9 +52,8 @@ class SlotPicker extends StatelessWidget {
               child: _DateCard(
                 key: ValueKey(
                     'slot-day-${DateFormat('yyyy-MM-dd', 'en').format(day)}'),
-                label: DateFormat.E(Localizations.localeOf(context).toString())
-                    .format(day),
-                day: day.day,
+                day: day,
+                locale: locale,
                 selected: selectedDay == day,
                 onTap: () => onDay(day),
               ),
@@ -85,21 +85,32 @@ class SlotPicker extends StatelessWidget {
   }
 }
 
+/// Weekday, day and month: without the month, Monday 1 February and Monday
+/// 1 March looked the same (edge cases 2027-01-01, EC-18).
 class _DateCard extends StatelessWidget {
   const _DateCard(
       {super.key,
-      required this.label,
       required this.day,
+      required this.locale,
       required this.selected,
       required this.onTap});
-  final String label;
-  final int day;
+  final DateTime day;
+  final String locale;
   final bool selected;
   final VoidCallback onTap;
+
+  Widget _small(String text) => Text(text,
+      style: TextStyle(
+          fontSize: 10,
+          color: selected ? const Color(0xE6FFFFFF) : PatientTokens.textSub));
+
   @override
   Widget build(BuildContext context) => Semantics(
         button: true,
         selected: selected,
+        label: DateFormat('EEEE d MMMM', locale).format(day),
+        excludeSemantics: true,
+        onTap: onTap,
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(12),
@@ -116,17 +127,13 @@ class _DateCard extends StatelessWidget {
             ),
             child:
                 Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Text(label,
-                  style: TextStyle(
-                      fontSize: 10,
-                      color: selected
-                          ? const Color(0xE6FFFFFF)
-                          : PatientTokens.textSub)),
-              Text('$day',
+              _small(DateFormat.E(locale).format(day)),
+              Text('${day.day}',
                   style: TextStyle(
                       fontWeight: FontWeight.w800,
                       fontSize: 15,
                       color: selected ? Colors.white : PatientTokens.text)),
+              _small(DateFormat.MMM(locale).format(day)),
             ]),
           ),
         ),

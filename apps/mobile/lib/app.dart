@@ -19,6 +19,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'core/network/api_client.dart';
+import 'core/media/first_photo.dart';
 import 'core/network/app_update_gate.dart';
 import 'core/network/chat_live.dart';
 import 'core/network/screen_refresh.dart';
@@ -98,7 +99,9 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
   /// any) is what actually surfaces to the UI.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && auth?.state is SignedIn) {
+    if (state != AppLifecycleState.resumed) return;
+    unawaited(auth?.confirmSignOuts());
+    if (auth?.state is SignedIn) {
       api
           ?.renewIfDue()
           .then((_) => ClientErrorReporter.current?.flushStartup())
@@ -137,8 +140,9 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
       // Photos and pages opened before: encrypted, small, wiped at sign-out.
       SavedPhotos.configure(secureStore!);
       SavedContent.configure(secureStore!);
+      FirstPhoto.current = FirstPhoto(secureStore!);
       SavedDocuments.configure(secureStore!);
-      connectivity = ConnectivityService();
+      connectivity = ConnectivityService.current = ConnectivityService();
       api = ApiClient(tokenStore: secureStore);
       ClientErrorReporter.current = ClientErrorReporter(api!,
           authenticated: () => auth?.state is SignedIn);
@@ -174,7 +178,7 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
           unawaited(ClientErrorReporter.current?.flushStartup());
         }
       });
-      unawaited(auth!.restore());
+      unawaited(auth!.restore().then((_) => auth?.confirmSignOuts()));
       _startupError = null;
     } catch (error, stack) {
       unawaited(ClientErrorReporter.captureStartup(error, stack));
@@ -277,7 +281,9 @@ class _AppState extends State<HelloDoctorApp> with WidgetsBindingObserver {
 
 /// Panel 1 of the Doctor reference board. Layout only: every action still
 /// goes through the same [AuthCubit] calls as before.
-/// "Send a new code", counting down while the server would refuse it.
+/// How long the code works, then "Send a new code": one counter on the screen
+/// (product owner, 2027-01-02). A code whose tries are gone is over at once;
+/// then it counts down while the server would refuse another.
 class NewCodeButton extends StatefulWidget {
   const NewCodeButton({super.key, required this.auth, required this.busy});
   final AuthCubit auth;
@@ -303,6 +309,20 @@ class _NewCodeButtonState extends State<NewCodeButton> {
 
   @override
   Widget build(BuildContext context) {
+    final lasts =
+        ((widget.auth.codeEnds?.difference(DateTime.now()).inMilliseconds ??
+                    0) /
+                1000)
+            .ceil();
+    if (lasts > 0) {
+      return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
+          child: Text(
+              'Code expires in ${waitTime(lasts)}.\nThen you can ask for a new one.',
+              key: const ValueKey('code-expires'),
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, color: context.care.slate)));
+    }
     final left = (widget.auth.newCodeWait.inMilliseconds / 1000).ceil();
     // After the app was closed a new code needs the password again.
     final again = widget.auth.canSendNewCode;
@@ -316,7 +336,7 @@ class _NewCodeButtonState extends State<NewCodeButton> {
         style:
             TextButton.styleFrom(disabledForegroundColor: context.care.slate),
         child: Text(left > 0
-            ? 'Send a new code in ${left ~/ 60}:${'${left % 60}'.padLeft(2, '0')}'
+            ? 'Send a new code in ${waitTime(left)}'
             : again
                 ? 'Send a new code'
                 : 'Start again to get a new code'));
@@ -372,9 +392,15 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginState extends State<LoginPage> {
-  late final email = TextEditingController(text: widget.auth.codeEmail);
+  late final TextEditingController email;
   final password = TextEditingController(), otp = TextEditingController();
   bool _hidePassword = true;
+  @override
+  void initState() {
+    super.initState();
+    email = TextEditingController(text: widget.auth.codeEmail);
+  }
+
   @override
   void dispose() {
     email.dispose();
@@ -497,7 +523,8 @@ class _LoginState extends State<LoginPage> {
                                     AfyaFormError(s.notice!),
                                   if (s is AuthFailure)
                                     AfyaFormError(s.message,
-                                        waitUntil: s.waitUntil),
+                                        waitUntil: s.waitUntil,
+                                        locked: s.locked),
                                   if (s is MfaRequired && s.error != null)
                                     AfyaFormError(s.error!,
                                         waitUntil: s.waitUntil),
@@ -768,6 +795,7 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(_makeReady(context.read<DoctorCubit>().loadAll()));
+      unawaited(_sendFirstPhoto());
       unawaited(offerCallAgain(context));
       unawaited(
           checkDoctorAppUpdate(context, context.read<DoctorCubit>().repo.api));
@@ -781,6 +809,16 @@ class _ShellState extends State<DoctorShell> with WidgetsBindingObserver {
       unawaited(_initLocalNotificationDelivery()
           .then((_) => _registerDeviceBestEffort()));
     });
+  }
+
+  /// The picture chosen while signing up, also while the account is reviewed.
+  Future<void> _sendFirstPhoto() async {
+    final cubit = context.read<DoctorCubit>();
+    final sent = await FirstPhoto.current?.send(DoctorCubit.ownPhotoKey,
+        existing: cubit.repo.fetchPhotoBytes,
+        upload: (bytes, mimeType) =>
+            cubit.repo.uploadPhoto(bytes: bytes, mimeType: mimeType));
+    if (sent == true && !cubit.isClosed) await cubit.loadPhoto();
   }
 
   /// Gets the other pages ready once Home itself is on screen and loaded.

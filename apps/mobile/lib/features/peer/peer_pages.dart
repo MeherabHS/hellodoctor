@@ -24,6 +24,8 @@ import '../home/first_pages.dart';
 import '../auth/auth_cubit.dart';
 import '../home/home_pages.dart' show BoardActionRow;
 import '../../core/network/api_client.dart';
+import '../../core/media/first_photo.dart';
+import '../../core/widgets/person_photo.dart';
 import '../../core/network/keep_fresh.dart';
 import '../../core/notifications/battery_optimization.dart';
 import '../../core/notifications/local_notification_service.dart';
@@ -108,6 +110,7 @@ class _PeerAppState extends State<PeerApp> {
       final profile = await widget.repo.profile();
       answered = true;
       if (mounted) setState(() => _profile = profile);
+      unawaited(_sendFirstPhoto());
     } catch (e) {
       answered = true;
       if (!mounted) return;
@@ -122,6 +125,12 @@ class _PeerAppState extends State<PeerApp> {
         });
       }
     }
+  }
+
+  /// The picture chosen while signing up, also while the account is reviewed.
+  Future<void> _sendFirstPhoto() async {
+    await FirstPhoto.current?.send(ownPeerPhotoPath,
+        existing: widget.repo.photo, upload: widget.repo.uploadPhoto);
   }
 
   @override

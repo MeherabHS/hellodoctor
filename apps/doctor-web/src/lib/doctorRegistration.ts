@@ -6,6 +6,7 @@
 // residential address, and the required Doctor documents accepted with one
 // tick, each readable in a pop-up with its afyamkononi.app page under it.
 // Framework-free so tests/doctor-registration.test.ts can load it directly.
+import { PERSON_NAME_PROBLEM, isPersonName } from './person-name.ts';
 import { serverNow } from './server-clock.ts';
 
 /** Kenya's 47 counties, as in the Care app's picker. */
@@ -100,6 +101,7 @@ export function dateOfBirthProblem(value: string, now = serverNow()): string | n
 /** The first problem the form can see before sending, or null. The server
  *  validates everything again. */
 export function registrationProblem(values: Record<string, string>, agreed: boolean): string | null {
+  if (!isPersonName(values.full_name ?? '')) return PERSON_NAME_PROBLEM;
   const birthProblem = dateOfBirthProblem(values.date_of_birth ?? '');
   if (birthProblem) return birthProblem;
   if ((values.password ?? '') !== (values.confirm_password ?? '')) return 'Passwords do not match.';

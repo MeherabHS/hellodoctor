@@ -6,6 +6,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/cache/saved_photos.dart';
 import '../../core/network/api_client.dart';
 import '../../core/time/kenya_time.dart';
+import '../../core/time/server_clock.dart';
 import '../../core/network/connectivity_service.dart';
 import 'doctor_repository.dart';
 import 'doctor_models.dart';
@@ -198,7 +199,7 @@ class DoctorCubit extends Cubit<DoctorState> {
     }
     Future<List<Object>> clinical() => Future.wait<Object>([
           repo.allQueue(),
-          repo.allSlots(day: kenyaTime(DateTime.now())),
+          repo.allSlots(day: kenyaTime(ServerClock.now())),
           repo.chats(limit: 100),
           repo.questions(),
           repo.duty(),
@@ -329,7 +330,7 @@ class DoctorCubit extends Cubit<DoctorState> {
 
   Future<void> refreshSlots({DateTime? day}) {
     if (isClosed || isOffline) return Future.value();
-    final selected = day ?? kenyaTime(DateTime.now());
+    final selected = day ?? kenyaTime(ServerClock.now());
     final key = '${selected.year}-${selected.month}-${selected.day}';
     return _scheduleReads.putIfAbsent(
         key,
@@ -427,7 +428,12 @@ class DoctorCubit extends Cubit<DoctorState> {
     emit(state.copyWith(photoSaving: true, photoError: null));
     try {
       await repo.uploadPhoto(bytes: bytes, mimeType: mimeType);
-      final refreshed = await repo.fetchPhotoBytes();
+      // It is saved. What the server made of it is shown when it can be read
+      // back; if not, the chosen photo: that is no failed upload (EC-32).
+      Uint8List? refreshed = bytes;
+      try {
+        refreshed = await repo.fetchPhotoBytes();
+      } catch (_) {/* the next visit */}
       SavedPhotos.put(ownPhotoKey, refreshed);
       if (isClosed) return true;
       emit(state.copyWith(photoSaving: false, photoBytes: refreshed));

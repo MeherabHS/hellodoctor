@@ -117,7 +117,10 @@ export function CampaignManager() {
   const show = useCallback((id: string | 'new' | null) => { showing.current = id; setSelectedId(id); }, []);
   const countedFor = useRef<CampaignAudience | null>(null);
 
+  // A slow answer for an earlier filter never replaces a newer one.
+  const listAsked = useRef(0);
   const loadList = useCallback(async () => {
+    const asked = ++listAsked.current;
     setListLoading(true);
     setListError('');
     try {
@@ -125,11 +128,12 @@ export function CampaignManager() {
       // (bug audit AW-13: the filter listed three identical "Draft" options).
       const drafts = statusFilter === 'DRAFT';
       const rows = await listCampaigns(statusFilter === 'ALL' || drafts ? undefined : statusFilter);
+      if (asked !== listAsked.current) return;
       setCampaigns(drafts ? rows.filter((c) => isUnpublished(c.status)) : rows);
     } catch (e) {
-      setListError(errorMessage(e));
+      if (asked === listAsked.current) setListError(errorMessage(e));
     } finally {
-      setListLoading(false);
+      if (asked === listAsked.current) setListLoading(false);
     }
   }, [statusFilter]);
 

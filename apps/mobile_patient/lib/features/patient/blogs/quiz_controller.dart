@@ -14,7 +14,7 @@ enum QuizPhase {
   changed
 }
 
-enum QuizFailure { load, answer, session, rateLimited }
+enum QuizFailure { load, answer, session, rateLimited, offline }
 
 /// One screen's memory only; asynchronous work cannot update a disposed session.
 class ArticleQuizController extends ChangeNotifier {
@@ -50,15 +50,17 @@ class ArticleQuizController extends ChangeNotifier {
   void _error(Object error, QuizFailure fallback) {
     failure = fallback;
     if (error is ApiException) {
-      if (error.status == 404 || error.status == 409) {
+      // A renewed session is no new version of the quiz: the answers stay.
+      if (error.status == 404 || error.isConflict) {
         _clear();
-        phase = error.status == 409 ? QuizPhase.changed : QuizPhase.unavailable;
+        phase = error.isConflict ? QuizPhase.changed : QuizPhase.unavailable;
         failure = null;
       }
       if (error.status == 401 || error.status == 403) {
         failure = QuizFailure.session;
       }
       if (error.status == 429) failure = QuizFailure.rateLimited;
+      if (error.status == null) failure = QuizFailure.offline;
     }
   }
 

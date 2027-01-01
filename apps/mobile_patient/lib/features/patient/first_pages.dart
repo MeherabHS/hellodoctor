@@ -3,12 +3,9 @@
 import '../../core/cache/first_preparation.dart';
 import '../../core/widgets/person_photo.dart';
 import '../notifications/notification_repository.dart';
-import 'blogs/blogs_models.dart';
-import 'blogs/blogs_repository.dart';
 import 'booking/booking_repository.dart';
 import 'directory/directory_repository.dart';
 import 'directory/doctor_photo_avatar.dart';
-import 'education/education_topics.dart';
 import 'facilities/facility_models.dart';
 import 'facilities/facility_repository.dart';
 import 'home/home_repository.dart';
@@ -21,12 +18,11 @@ import 'vault/vault_repository.dart';
 /// signing in ([FirstPreparation]). The requests are the pages' own, so each
 /// page finds exactly what it asks for.
 ///
+/// The education and the facilities are kept whole (OfflineLibrary).
 /// Consultation chats are left out: loading one tells the other side that its
 /// messages have arrived.
 Future<void> prepareFirstPages(HomeRepository home,
-    {required String language,
-    required String? profileId,
-    required bool Function() still}) {
+    {required String? profileId, required bool Function() still}) {
   final api = home.api;
   final doctors = DirectoryRepository(api,
       cache: home.cache, connectivity: home.connectivity);
@@ -35,19 +31,11 @@ Future<void> prepareFirstPages(HomeRepository home,
   final records =
       VaultRepository(api, cache: home.cache, connectivity: home.connectivity);
   final questions = QnaRepository(api);
-  final articles = BlogsRepository(api);
   final facilities = FacilityRepository(api);
   final notices = NotificationRepository(api);
 
-  // Only the photos and covers at the top of a page.
+  // Only the photos at the top of a page.
   const top = 12;
-  Future<void> covers(BlogPage? page) async {
-    final listed = page?.items ?? const <BlogArticleDto>[];
-    for (final a in listed.where((a) => a.hasCover).take(4)) {
-      if (!still()) return;
-      await articles.coverOnce(a.id, a.coverImageId!);
-    }
-  }
 
   return FirstPreparation.run(still: still, [
     () => booking.myAppointments('upcoming', profileId: profileId),
@@ -62,13 +50,6 @@ Future<void> prepareFirstPages(HomeRepository home,
     peers.chats,
     for (final channel in QnaChannel.values)
       () => questions.feed(channel: channel),
-    () => facilities.list(const FacilityFilter()),
-    for (final topic in EducationTopic.values)
-      () =>
-          articles.discover(language: language, limit: 50, topic: topic.apiKey),
-    () => articles.discover(language: language, limit: 50, videos: true),
-    () => articles.discover(
-        language: language, limit: 50, standaloneQuizzes: true),
     notices.list,
     notices.getPreferences,
     // Small photos of people.
@@ -87,7 +68,7 @@ Future<void> prepareFirstPages(HomeRepository home,
             api, peerRequestCounterpartPhotoPath(c.requestId));
       }
     },
-    // Article covers and facility photos are larger.
+    // Facility photos are larger.
     () async {
       if (!await FirstPreparation.onWifi()) return;
       final listed = facilities.saved(const FacilityFilter())?.items;
@@ -95,12 +76,6 @@ Future<void> prepareFirstPages(HomeRepository home,
         if (!still()) return;
         if (f.imagePath case final path?) await facilities.photo(path);
       }
-      for (final topic in EducationTopic.values) {
-        await covers(articles.savedPage(
-            language: language, limit: 50, topic: topic.apiKey));
-      }
-      await covers(
-          articles.savedPage(language: language, limit: 50, videos: true));
     },
   ]);
 }

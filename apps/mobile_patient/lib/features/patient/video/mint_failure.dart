@@ -25,7 +25,12 @@ CallAuthorizationException mapMintFailure(ApiException e,
     case 'NEEDS_REVIEW':
       return CallAuthorizationException(e.code!, joinDenialText(e.code!));
   }
-  if (e.status == 409) {
+  // Said "already live", without Retry (edge cases 2027-01-01, EC-16).
+  if (e.sessionRenewed) {
+    return CallAuthorizationException('SESSION_RENEWED', e.userMessage,
+        retryable: true);
+  }
+  if (e.isConflict) {
     return const CallAuthorizationException(
         'ALREADY_LIVE', 'You are already live in another consultation.');
   }

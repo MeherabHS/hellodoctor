@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'package:clock/clock.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -105,8 +106,13 @@ abstract class ReminderScheduler {
 
   /// Whether exact alarms are allowed right now, without asking.
   Future<bool> exactAlarmsAllowed();
+
+  /// Sets the reminder's alarms anew. A ring the patient snoozed ends with
+  /// it, as the reminder was changed, unless [keepSnooze].
   Future<void> schedule(Reminder reminder,
-      {required ReminderAlertText text, required DateTime now});
+      {required ReminderAlertText text,
+      required DateTime now,
+      bool keepSnooze = false});
   Future<void> cancel(String reminderId);
 }
 
@@ -140,9 +146,12 @@ class LocalReminderScheduler implements ReminderScheduler {
 
   @override
   Future<void> schedule(Reminder reminder,
-      {required ReminderAlertText text, required DateTime now}) async {
+      {required ReminderAlertText text,
+      required DateTime now,
+      bool keepSnooze = false}) async {
     await LocalNotificationService.init();
-    await cancel(reminder.id);
+    await _cancelRings(reminder.id);
+    if (!keepSnooze) await _cancelSnooze(reminder.id);
     if (!reminder.enabled) return;
     final exact = await ReminderAlarm.exactAlarmsAllowed(_plugin);
     final payload = ReminderAlarm.payload(
@@ -162,26 +171,68 @@ class LocalReminderScheduler implements ReminderScheduler {
     // an hourly one has one per daily ring time. Each repeats on its own
     // (Android re-arms it when it fires), so the loop keeps going with the
     // app closed. Nothing is left for the app to top up later.
-    final rings = reminder.firstRings(now);
+    var rings = reminder.firstRings(now);
+    // A repeat that matches the clock or the calendar counts from today,
+    // whatever its first date says: a daily reminder set to start next week
+    // rang tomorrow (edge cases 2027-01-01, EC-03). One that starts later
+    // than its first match gets another kind of alarm, until the app is next
+    // opened after the start and sets the usual one.
+    final period = switch (reminder.repeat) {
+      ReminderRepeat.once => null,
+      ReminderRepeat.daily || ReminderRepeat.hourly => const Duration(days: 1),
+      ReminderRepeat.weekly => const Duration(days: 7),
+      ReminderRepeat.monthly => const Duration(days: 28),
+    };
+    bool waits(DateTime ring) =>
+        period != null && ring.difference(now) > period;
+    final monthly = reminder.repeat == ReminderRepeat.monthly;
+    if (monthly && rings.isNotEmpty && waits(rings.first)) {
+      // Months differ in length: one alarm for each coming month.
+      while (rings.length < ReminderAlarm.maxSlots) {
+        final next = reminder.nextAlert(rings.last);
+        if (next == null) break;
+        rings = [...rings, next];
+      }
+    }
+    final details = ReminderAlarm.details(
+        channelName: text.channelName,
+        doneLabel: text.doneLabel,
+        snoozeLabel: text.snoozeLabel);
     for (var slot = 0;
         slot < rings.length && slot < ReminderAlarm.maxSlots;
         slot++) {
+      if (!monthly && waits(rings[slot])) {
+        // Repeats at a fixed interval, counted from the moment the plugin
+        // takes for "now": here the first ring. Kenya has no daylight
+        // saving, so the hour stays. Not in alarm-clock mode, which the
+        // plugin would turn into Android's inexact repeat.
+        await withClock(
+            Clock.fixed(rings[slot]),
+            () => _plugin.periodicallyShowWithDuration(
+                ReminderAlarm.slotIdFor(reminder.id, slot),
+                reminder.title,
+                reminder.note.isEmpty ? null : reminder.note,
+                period!,
+                details,
+                androidScheduleMode: exact
+                    ? AndroidScheduleMode.exactAllowWhileIdle
+                    : AndroidScheduleMode.inexactAllowWhileIdle,
+                payload: payload));
+        continue;
+      }
       await _plugin.zonedSchedule(
         ReminderAlarm.slotIdFor(reminder.id, slot),
         reminder.title,
         reminder.note.isEmpty ? null : reminder.note,
         reminderAlarmTime(rings[slot]),
-        ReminderAlarm.details(
-            channelName: text.channelName,
-            doneLabel: text.doneLabel,
-            snoozeLabel: text.snoozeLabel),
+        details,
         androidScheduleMode: exact
             ? AndroidScheduleMode.alarmClock
             : AndroidScheduleMode.inexactAllowWhileIdle,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
         payload: payload,
-        matchDateTimeComponents: match,
+        matchDateTimeComponents: rings.length > 1 && monthly ? null : match,
       );
     }
     // The countdown notices are extra: a failure here (for example the
@@ -241,10 +292,17 @@ class LocalReminderScheduler implements ReminderScheduler {
 
   @override
   Future<void> cancel(String reminderId) async {
+    await _cancelRings(reminderId);
+    await _cancelSnooze(reminderId);
+  }
+
+  Future<void> _cancelSnooze(String reminderId) =>
+      _plugin.cancel(ReminderAlarm.snoozeIdFor(reminderId));
+
+  Future<void> _cancelRings(String reminderId) async {
     for (var slot = 0; slot < ReminderAlarm.maxSlots; slot++) {
       await _plugin.cancel(ReminderAlarm.slotIdFor(reminderId, slot));
     }
-    await _plugin.cancel(ReminderAlarm.snoozeIdFor(reminderId));
     for (var n = 0; n < ReminderAlarm.maxUpcoming; n++) {
       await _plugin.cancel(ReminderAlarm.upcomingIdFor(reminderId, n));
     }

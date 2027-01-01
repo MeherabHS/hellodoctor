@@ -12,6 +12,7 @@ use crate::repository::{
 };
 use crate::services::email_templates::{render_sign_up_not_finished, AlreadyTaken};
 use crate::services::unconfirmed_sign_up;
+use crate::short_memory::ANY_MEMORY;
 use chrono::{Duration, Utc};
 use rand::RngCore;
 use serde::Serialize;
@@ -133,6 +134,7 @@ impl AuthService {
                     "Enter your full name (2 to 120 characters).".into(),
                 ));
             }
+            validation::validate_person_name(&profile.full_name)?;
             if !(18..=120).contains(&age) || profile.date_of_birth > today {
                 return Err(AppError::Validation("Self-registration requires age 18 to 120. Use an adult guardian's family profile for a child.".into()));
             }
@@ -343,14 +345,10 @@ impl AuthService {
         device_key: Option<String>,
     ) -> Result<LoginResponseDto, AppError> {
         let mut tx = state.auth_db.begin().await?;
-        let challenge = patient_auth_repo::find_for_update(&mut tx, token)
-            .await?
-            .ok_or_else(|| {
-                AppError::refused(
-                    Refusal::InvalidVerificationCode,
-                    "Invalid or expired verification session.",
-                )
-            })?;
+        let Some(challenge) = patient_auth_repo::find_for_update(&mut tx, token).await? else {
+            drop(tx);
+            return Self::repeat_sign_in(state, token, otp_code, device_key).await;
+        };
         let documents = if challenge.flow == "REGISTER" {
             let documents = legal_repo::list_current(&mut *tx).await?;
             // PATIENT_DATA_RIGHTS stopped being offered in migration
@@ -535,7 +533,7 @@ impl AuthService {
             });
         }
 
-        Self::issue_login_response_with_device(state, &user, device_key).await
+        Self::finish_sign_in(state, &user, token, otp_code, device_key).await
     }
 
     /// Doctor step 1: real Argon2id password verification, issues a second-factor challenge.
@@ -815,14 +813,12 @@ impl AuthService {
 
         let mut tx = state.auth_db.begin().await?;
 
-        let challenge = session_repo::find_pending_challenge_for_update(&mut tx, session_token)
-            .await?
-            .ok_or_else(|| {
-                AppError::refused(
-                    Refusal::InvalidVerificationCode,
-                    "Invalid or expired verification session.",
-                )
-            })?;
+        let Some(challenge) =
+            session_repo::find_pending_challenge_for_update(&mut tx, session_token).await?
+        else {
+            drop(tx);
+            return Self::repeat_sign_in(state, session_token, otp_code, device_key).await;
+        };
 
         // Fetched once and reused below for the final login response too —
         // must be the *same* key `doctor_login`'s password step jails
@@ -849,12 +845,7 @@ impl AuthService {
                 .unwrap_or(&challenge.user_id.to_string())
         );
 
-        if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-            return Err(AppError::refused(
-                Refusal::AttemptsLocked,
-                "Too many failed login attempts for this account. Try again later.",
-            ));
-        }
+        ip_jail::check_account(&state.redis, &account_key).await?;
 
         if Utc::now() > challenge.expires_at {
             session_repo::delete_pending_challenge(&mut *tx, session_token).await?;
@@ -889,7 +880,7 @@ impl AuthService {
         tx.commit().await?;
         ip_jail::record_success(&state.redis, &account_key).await?;
 
-        Self::issue_login_response_with_device(state, &user, device_key).await
+        Self::finish_sign_in(state, &user, session_token, otp_code, device_key).await
     }
 
     /// Admin password verification issues an emailed OTP challenge, exactly
@@ -1032,12 +1023,7 @@ impl AuthService {
                 .unwrap_or(&challenge.user_id.to_string())
         );
 
-        if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-            return Err(AppError::refused(
-                Refusal::AttemptsLocked,
-                "Too many failed login attempts for this account. Try again later.",
-            ));
-        }
+        ip_jail::check_account(&state.redis, &account_key).await?;
 
         if Utc::now() > challenge.expires_at {
             session_repo::delete_pending_challenge(&mut *tx, session_token).await?;
@@ -1316,14 +1302,85 @@ impl AuthService {
         state: &AppState,
         user: &User,
     ) -> Result<LoginResponseDto, AppError> {
-        Self::issue_login_response_with_device(state, user, None).await
+        Ok(Self::open_session(state, user, None).await?.0)
     }
 
-    async fn issue_login_response_with_device(
+    /// Opens the session a right code was sent for, and notes it for
+    /// [`Self::repeat_sign_in`].
+    async fn finish_sign_in(
+        state: &AppState,
+        user: &User,
+        challenge: &str,
+        otp_code: &str,
+        device_key: Option<String>,
+    ) -> Result<LoginResponseDto, AppError> {
+        let answered = device_key
+            .as_deref()
+            .map(|key| answered_key(challenge, otp_code, key));
+        let (response, family) = Self::open_session(state, user, device_key).await?;
+        if let Some(answered) = answered {
+            let session = format!("{} {family}", user.id);
+            if let Err(error) = state
+                .redis
+                .keep(&answered, &session, REPEAT_SIGN_IN_SECS, ANY_MEMORY)
+                .await
+            {
+                tracing::warn!(%error, "A sign-in could not be noted for a repeat");
+            }
+        }
+        Ok(response)
+    }
+
+    /// The right code once more, because the answer to it got lost on the way:
+    /// the phone was told "wrong code" although it was right (edge cases
+    /// 2027-01-01, EC-22). A code stays good for one session only: this needs
+    /// the same challenge, code and device key as the first time, and the
+    /// session opened then, which nobody received, ends here. Without a device
+    /// key (the websites) a used code is simply refused.
+    async fn repeat_sign_in(
+        state: &AppState,
+        challenge: &str,
+        otp_code: &str,
+        device_key: Option<String>,
+    ) -> Result<LoginResponseDto, AppError> {
+        let used = || {
+            AppError::refused(
+                Refusal::InvalidVerificationCode,
+                "Invalid or expired verification session.",
+            )
+        };
+        let key = device_key.ok_or_else(used)?;
+        let noted = state
+            .redis
+            .take(&answered_key(challenge, otp_code, &key))
+            .await?
+            .ok_or_else(used)?;
+        let (user, family) = noted
+            .split_once(' ')
+            .and_then(|(user, family)| {
+                Some((user.parse::<Uuid>().ok()?, family.parse::<Uuid>().ok()?))
+            })
+            .ok_or_else(used)?;
+
+        let mut tx = state.auth_db.begin().await?;
+        session_repo::lock_family(&mut tx, family).await?;
+        // Ended meanwhile, by a new password for instance: so is this code.
+        if !session_repo::revoke_family(&mut *tx, family).await? {
+            return Err(used());
+        }
+        let user = user_repo::find_by_id(&mut *tx, UserId::from(user))
+            .await?
+            .ok_or_else(used)?;
+        tx.commit().await?;
+        Self::finish_sign_in(state, &user, challenge, otp_code, Some(key)).await
+    }
+
+    /// The new session's tokens, and its family.
+    async fn open_session(
         state: &AppState,
         user: &User,
         device_key: Option<String>,
-    ) -> Result<LoginResponseDto, AppError> {
+    ) -> Result<(LoginResponseDto, Uuid), AppError> {
         if !state.config.is_development_or_test()
             && crate::seed::is_fixture_user(user.id.into_inner())
         {
@@ -1369,7 +1426,7 @@ impl AuthService {
         tx.commit().await?;
         tracing::info!(event = "SESSION_CREATED", session_id = %session.id, user_id = %user.id, device_bound = device_key.is_some(), "Session created");
 
-        Ok(LoginResponseDto {
+        let response = LoginResponseDto {
             device_bound: device_key.is_some(),
             access_token,
             refresh_token: refresh_raw,
@@ -1378,8 +1435,18 @@ impl AuthService {
                 role: user.role,
                 phone_number: user.phone_number.clone(),
             },
-        })
+        };
+        Ok((response, session.token_family_id))
     }
+}
+
+/// How long the same phone may send the same right code again.
+const REPEAT_SIGN_IN_SECS: u64 = 120;
+
+/// The challenge is a random secret, so this cannot be guessed from a code.
+fn answered_key(challenge: &str, otp_code: &str, device_key: &str) -> String {
+    let all = format!("{challenge}:{otp_code}:{device_key}");
+    format!("sign-in-answered:{}", crypto::hash_code(&all))
 }
 
 /// How long a new session may last. Renewing it keeps the end that was set at

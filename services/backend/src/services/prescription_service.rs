@@ -373,7 +373,8 @@ impl PrescriptionService {
         // this request. See UploadSecurityService's own doc comments for the
         // full reasoning. No DB transaction is open during this loop.
         for (mime, bytes) in files {
-            let sanitized = UploadSecurityService::sanitize_async(bytes, mime.clone()).await?;
+            let sanitized = UploadSecurityService::sanitize_async(bytes, mime).await?;
+            let mime = UploadSecurityService::stored_type(&sanitized).to_owned();
             sanitized_files.push((mime, sanitized));
         }
 
@@ -634,7 +635,8 @@ impl PrescriptionService {
         // Same fixed per-image ceiling as the patient side — not a
         // divided batch budget. The doctor's own 5-page-per-appointment cap
         // below is unrelated and unchanged.
-        let sanitized = UploadSecurityService::sanitize_async(photo_bytes, mime.clone()).await?;
+        let sanitized = UploadSecurityService::sanitize_async(photo_bytes, mime).await?;
+        let mime = UploadSecurityService::stored_type(&sanitized).to_owned();
         let hash = format!("{:x}", Sha256::digest(&sanitized));
 
         // PHASE B — short authoritative transaction: ownership, lock,

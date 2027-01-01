@@ -72,6 +72,37 @@ async fn as_caller(
     tx
 }
 
+/// Edge cases 2027-01-01, EC-10: newer answered questions pushed a waiting one
+/// off the first page, for doctors and for the patient who asked.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_waiting_question_stays_first(pool: PgPool) {
+    let (app, _pool) = test_app(pool).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let waiting = ask(&app, &patient, json!({"question_text": "Is PrEP safe?"})).await;
+    for n in 0..3 {
+        let text = format!("Newer question {n}?");
+        let newer = ask(&app, &patient, json!({"question_text": text})).await;
+        assert_eq!(
+            reply(&app, &doctor, DOCTOR_LIST, &newer).await,
+            StatusCode::CREATED
+        );
+    }
+    let all = format!("{DOCTOR_LIST}?status=ALL&limit=2");
+    let own = format!("{ASK}?include_own_open=true&limit=2");
+    assert!(listed(&app, &doctor, &all, &waiting).await.is_some());
+    assert!(listed(&app, &patient, &own, &waiting).await.is_some());
+    // The next page goes on where the first one ended.
+    for uri in [format!("{all}&offset=2"), format!("{own}&offset=2")] {
+        let token = if uri.contains("doctor") {
+            &doctor
+        } else {
+            &patient
+        };
+        assert!(listed(&app, token, &uri, &waiting).await.is_none());
+    }
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn each_channel_gets_its_own_answers(pool: PgPool) {
     let (app, pool) = test_app(pool).await;

@@ -178,3 +178,28 @@ async fn patient_can_clear_optional_profile_fields(pool: PgPool) {
     assert_eq!(me["data"]["blood_group"], "B-");
     assert_eq!(me["data"]["emergency_contact_relation"], "Brother");
 }
+
+/// EC-30 (edge cases 2027-01-01): a weight typed as "62,5" was refused in
+/// axum's plain text, which the apps showed as a lost internet connection.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_weight_that_is_no_number_is_refused_in_our_own_words(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let login = seed_patient_email_login(&app, &pool).await;
+    let token = login["access_token"].as_str().unwrap();
+    let before = json_body(get(&app, "/api/v1/patients/me", Some(token)).await).await;
+    let refused = send(
+        &app,
+        "PATCH",
+        "/api/v1/patients/me",
+        Some(token),
+        Some(&serde_json::json!({"blood_group": "AB-", "weight_kg": "62,5"})),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json_body(refused).await;
+    assert_eq!(body["success"], false);
+    assert!(!body["error"]["message"].as_str().unwrap().is_empty());
+    let after = json_body(get(&app, "/api/v1/patients/me", Some(token)).await).await;
+    assert_eq!(before["data"], after["data"], "nothing is half saved");
+}

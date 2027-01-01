@@ -61,4 +61,28 @@ void main() {
       expect(normalizeKenyaPhone('254712345678'), '+254712345678');
     });
   });
+
+  test('a new account needs a Kenyan number', () {
+    for (final mobile in ['0712 345 678', '0112345678', '+254140123456']) {
+      expect(newAccountPhone(mobile, staff: false), isNotNull, reason: mobile);
+      expect(newAccountPhone(mobile, staff: true), isNotNull, reason: mobile);
+    }
+    for (final landline in ['020 341 3710', '+254412345678', '0572345678']) {
+      expect(newAccountPhone(landline, staff: false), isNull, reason: landline);
+      expect(newAccountPhone(landline, staff: true), isNotNull,
+          reason: landline);
+    }
+    for (final other in [
+      '0999999999',
+      '0312345678',
+      '0812345678',
+      '+8801712345678',
+      '01712345678',
+      '+256772123456',
+      '',
+    ]) {
+      expect(newAccountPhone(other, staff: false), isNull, reason: other);
+      expect(newAccountPhone(other, staff: true), isNull, reason: other);
+    }
+  });
 }

@@ -7,12 +7,15 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/network/api_client.dart';
+import '../../core/media/first_photo.dart';
 import '../../core/cache/offline_documents.dart';
 import '../../core/cache/patient_cache_store.dart';
 import '../../core/cache/saved_content.dart';
 import '../../core/cache/saved_photos.dart';
 import '../../core/validation/kenya_phone.dart';
-import '../notifications/notification_repository.dart';
+import '../../core/validation/person_name.dart';
+import '../patient/education/education_library.dart';
+import '../patient/facilities/facility_library.dart';
 import 'auth_repository.dart';
 import 'code_step.dart';
 
@@ -69,6 +72,7 @@ class AuthFailure extends AuthState {
       {this.problem,
       this.retryAt,
       this.codeJustSent = false,
+      this.locked = false,
       this.unanswered = false});
 
   /// A failure the app itself describes; screens show it in the patient's
@@ -77,6 +81,7 @@ class AuthFailure extends AuthState {
       : message = authProblemEnglish[problem]!,
         retryAt = null,
         codeJustSent = false,
+        locked = false,
         unanswered = false;
 
   /// It was sent and may have worked: no answer came, or a server error.
@@ -92,6 +97,9 @@ class AuthFailure extends AuthState {
   /// [AuthProblem.wait]: a code was sent less than a minute ago, so the
   /// wait is the one-code-per-minute limit.
   final bool codeJustSent;
+
+  /// [AuthProblem.wait]: too many wrong passwords; a new password ends it.
+  final bool locked;
 }
 
 /// What went wrong, so each screen can say it in the patient's language.
@@ -102,6 +110,7 @@ enum AuthProblem {
   invalidPhone,
   invalidEmail,
   fullNameRequired,
+  notAName,
   phoneRequired,
   emailRequired,
   dateOfBirthRequired,
@@ -128,9 +137,11 @@ const authProblemEnglish = <AuthProblem, String>{
   AuthProblem.wrongCredentials: 'Email or password is incorrect.',
   AuthProblem.wrongCode: 'The verification code is invalid or expired.',
   AuthProblem.sixDigits: 'Enter the 6-digit verification code.',
-  AuthProblem.invalidPhone: 'Enter a valid Kenyan phone number.',
+  AuthProblem.invalidPhone: 'Enter a Kenyan mobile number, e.g. 0712 345 678.',
   AuthProblem.invalidEmail: 'Enter a valid email address.',
   AuthProblem.fullNameRequired: 'Full name is required.',
+  AuthProblem.notAName:
+      'Use letters for the name, without numbers or signs like @ or _.',
   AuthProblem.phoneRequired: 'Phone number is required.',
   AuthProblem.emailRequired: 'Email address is required.',
   AuthProblem.dateOfBirthRequired: 'Date of birth is required.',
@@ -194,6 +205,7 @@ AuthProblem? registrationFieldProblem({
   required String password,
 }) {
   if (fullName.trim().isEmpty) return AuthProblem.fullNameRequired;
+  if (!isPersonName(fullName)) return AuthProblem.notAName;
   if (phone.trim().isEmpty) return AuthProblem.phoneRequired;
   if (email.trim().isEmpty) return AuthProblem.emailRequired;
   if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email.trim())) {
@@ -384,6 +396,7 @@ class AuthCubit extends Cubit<AuthState> {
       // screen instead of a wait.
       final step = _step;
       if (e.status == 429 &&
+          e.code != 'ACCOUNT_LOCKED' &&
           !fromCodeScreen &&
           step != null &&
           step.kind == CodeStepKind.signIn &&
@@ -426,7 +439,7 @@ class AuthCubit extends Cubit<AuthState> {
     _busy = true;
     emit(const AuthBusy());
     try {
-      final normalized = normalizeKenyaPhone(phone);
+      final normalized = newAccountPhone(phone, staff: false);
       if (normalized == null) {
         emit(AuthFailure.of(AuthProblem.invalidPhone));
         return;
@@ -490,6 +503,8 @@ class AuthCubit extends Cubit<AuthState> {
           challengeToken: challengeToken,
           otpCode: otp.trim(),
           acceptedDocuments: acceptedDocuments);
+      final email = _step?.email;
+      if (email != null) unawaited(FirstPhoto.current?.signedIn(email));
       _stepDone();
       await cache?.clear();
       unawaited(OfflineDocuments.clear());
@@ -524,11 +539,11 @@ class AuthCubit extends Cubit<AuthState> {
           : say(
               (t) => t.apiCheckInput, 'Please check the entered information.'));
     }
-    return _commonFailure(e);
+    return _commonFailure(e, locked: !otp && e.code == 'ACCOUNT_LOCKED');
   }
 
   /// Failures every auth step shares: waiting, offline, server trouble.
-  AuthFailure _commonFailure(ApiException e) {
+  AuthFailure _commonFailure(ApiException e, {bool locked = false}) {
     final status = e.status;
     if (status == 429) {
       final now = DateTime.now();
@@ -536,6 +551,7 @@ class AuthCubit extends Cubit<AuthState> {
       return AuthFailure(e.userMessage,
           problem: AuthProblem.wait,
           retryAt: now.add(e.retryAfter ?? const Duration(seconds: 60)),
+          locked: locked,
           codeJustSent: sent != null && now.difference(sent).inSeconds < 60);
     }
     if (status == null) {
@@ -744,6 +760,7 @@ class AuthCubit extends Cubit<AuthState> {
           resetAuthorization: _resetAuthorization!, newPassword: newPassword);
       _resetAuthorization = null;
       _resetEmail = null;
+      _codeSentAt = null; // That code is used: nothing to look for any more.
       _stepDone();
       emit(const PasswordResetCompleted());
     } on ApiException catch (e) {
@@ -775,32 +792,34 @@ class AuthCubit extends Cubit<AuthState> {
     emit(const SignedOut());
   }
 
+  /// Ends the session on this phone at once. The server, which then also stops
+  /// this phone's notifications for the account, is told in the background.
   Future<void> logout() async {
     if (_busy) return;
     _busy = true;
-    String? notice;
     try {
-      // Best-effort: a signed-out device must stop receiving push for this
-      // account. Already reported through ClientErrorReporter inside
-      // NotificationRepository.revokeDevice on failure, so swallowed here
-      // rather than surfaced as the (unrelated) server-logout notice below.
-      try {
-        final notificationRepo = NotificationRepository(api);
-        await notificationRepo.revokeDevice(
-            deviceId: await notificationRepo.deviceId());
-      } catch (_) {}
-      await repository.logout();
-    } catch (_) {
-      notice = 'Signed out on this device. Server revocation could not be '
-          'confirmed. Connect to the service and sign in again.';
-    } finally {
-      await api.clearSession();
+      await api.endSession();
       await cache?.clear();
       unawaited(OfflineDocuments.clear());
       unawaited(LocalNotificationService.clearShownServerNotifications());
-      emit(SignedOut(notice: notice));
+    } finally {
+      emit(const SignedOut());
       _busy = false;
     }
+    unawaited(confirmSignOuts());
+  }
+
+  /// The sign-in screen says so for as long as the server has not confirmed a
+  /// sign-out from this phone.
+  Future<void> confirmSignOuts() async {
+    final told = await api.tellSignOuts();
+    final now = state;
+    if (isClosed || now is! SignedOut || told == (now.notice == null)) return;
+    emit(SignedOut(
+        notice: told
+            ? null
+            : 'You are signed out on this phone. Our server does not know yet; '
+                'the app will tell it when the internet is back.'));
   }
 
   /// However a session ends (sign-out, expiry, a failed restore), nothing of
@@ -812,6 +831,8 @@ class AuthCubit extends Cubit<AuthState> {
     if (change.nextState is SignedOut) {
       unawaited(SavedPhotos.clear());
       unawaited(SavedContent.clear());
+      unawaited(EducationLibrary.library.clear());
+      unawaited(FacilityLibrary.library.clear());
     }
   }
 

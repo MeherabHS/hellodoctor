@@ -28,6 +28,12 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage>
   late final email = TextEditingController(text: widget.email);
   bool navigated = false;
 
+  @override
+  void initState() {
+    super.initState();
+    waitPerAccount(email);
+  }
+
   /// Failures show only after this page asked for a code (bug audit B11: a
   /// failed sign-in's error showed here on arrival).
   bool asked = false;
@@ -113,7 +119,9 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage>
                           fillColor: Colors.white,
                           borderColor: Colors.white,
                           borderRadius: 16),
-                      if ((state is AuthFailure && asked) ||
+                      if ((state is AuthFailure &&
+                              asked &&
+                              !(state.retryAt != null && otherAccount)) ||
                           state is PasswordResetUnavailable) ...[
                         const SizedBox(height: 10),
                         Text(

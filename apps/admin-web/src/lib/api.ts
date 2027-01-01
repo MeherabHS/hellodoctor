@@ -751,9 +751,20 @@ export interface CampaignStats {
   cancelled_at: string | null;
 }
 
-export function listCampaigns(status?: CampaignStatus) {
-  const query = status ? `?status=${encodeURIComponent(status)}` : "";
-  return request<Campaign[]>(`/admin/campaigns${query}`);
+/** The most the service gives at once. */
+const CAMPAIGN_PAGE = 50;
+/** All of them: the page searches and filters what it has here. It used to have
+ * only the newest 20, and an older draft was nowhere (EC-37). */
+export async function listCampaigns(status?: CampaignStatus): Promise<Campaign[]> {
+  // By id: one made meanwhile moves the others down.
+  const found = new Map<string, Campaign>();
+  for (let offset = 0; offset < 1000; offset += CAMPAIGN_PAGE) {
+    const query = new URLSearchParams({ ...(status ? { status } : {}), limit: String(CAMPAIGN_PAGE), offset: String(offset) });
+    const page = await request<Campaign[]>(`/admin/campaigns?${query}`);
+    for (const campaign of page) found.set(campaign.id, campaign);
+    if (page.length < CAMPAIGN_PAGE) break;
+  }
+  return [...found.values()];
 }
 export function getCampaign(id: string) {
   return request<Campaign>(`/admin/campaigns/${encodeURIComponent(id)}`);
