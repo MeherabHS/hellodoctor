@@ -3,7 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readAuthBody, AuthBodyError } from '@/lib/turnstile';
 import { NO_STORE, fail, forward } from '../../_public/forward';
-import { browserKeyOf, dropWaitingCode, keepWaitingCode } from '@/lib/session';
+import { browserKeyOf, codeRefused, keepWaitingCode } from '@/lib/session';
 
 // Step 2 (public): exchange the emailed 6-digit code for a short-lived,
 // single-use reset authorization. It stays in a sealed cookie for this browser
@@ -20,9 +20,7 @@ export async function POST(req: NextRequest) {
   const browserKey = browserKeyOf(req);
   if (typeof browserKey !== 'string') return browserKey;
   const res = await forward('password-reset/verify-otp', { email, otp_code: code });
-  // Too many wrong codes: this one is over.
-  if (res.status === 429) await dropWaitingCode();
-  if (!res.ok) return res;
+  if (!res.ok) { await codeRefused(res.status); return res; }
   const { data } = await res.json();
   if (typeof data?.reset_authorization !== 'string') return fail('This request could not be completed.', 502);
   await keepWaitingCode({ kind: 'new-password', email, token: data.reset_authorization }, browserKey, Math.min(900, Math.max(60, Number(data.expires_in) || 600)) * 1000);

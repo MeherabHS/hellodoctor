@@ -10,7 +10,7 @@ import { cookies, headers } from 'next/headers';
 import { exposureHeaders } from './exposure';
 import { openPageUntil } from './open-page';
 import { coordinatedRefresh } from './refresh';
-import { openWaitingCode, sealWaitingCode, type WaitingCode } from './waiting-code';
+import { openWaitingCode, sealAfterRefusal, sealWaitingCode, type WaitingCode } from './waiting-code';
 import { PROOF_REFUSED, SESSION_LIMIT_MS, openToken, readProof, sealToken } from './session-seal';
 
 const ACCESS_COOKIE = 'hd_admin_access';
@@ -38,6 +38,12 @@ export async function keepWaitingCode(waiting: WaitingCode, browserKey?: string,
 }
 export async function waitingCode() {
   return openWaitingCode(WAITING_COOKIE, (await cookies()).get(WAITING_COOKIE)?.value);
+}
+/** The server refused a code: the step stays only while that code still works. */
+export async function codeRefused(status: number) {
+  const left = sealAfterRefusal(WAITING_COOKIE, (await cookies()).get(WAITING_COOKIE)?.value, status);
+  if (left) (await cookies()).set(WAITING_COOKIE, left, cookieOptions);
+  else await dropWaitingCode();
 }
 export async function dropWaitingCode() {
   (await cookies()).set(WAITING_COOKIE, '', { ...cookieOptions, expires: new Date(0), maxAge: 0 });

@@ -80,11 +80,17 @@ test('a refresh while waiting for the code: the step is kept in a sealed cookie,
   answer=ok;assert.equal((await verify.POST(await post('/api/login/verify',{session_token:'',otp_code:'123456'}))).status,200);
   assert.equal(asked.at(-1)!.session_token,'challenge-1','the kept sign-in is the one that was used');
   assert.equal(jar.has(KEPT),false,'used');
-  assert.equal((await verify.POST(await post('/api/login/verify',{session_token:'',otp_code:'123456'}))).status,400,'nothing kept: nothing opens');
+  assert.equal((await verify.POST(await post('/api/login/verify',{session_token:'',otp_code:'123456'}))).status,401,'nothing kept: nothing opens');
   assert.equal((await verify.POST(await post('/api/login/verify','text'))).status,400);
 
   await start();await waitingRoute.DELETE();assert.equal(await waiting(),null,'a different account');
-  await start();answer=no(429);await verify.POST(await post('/api/login/verify',{session_token:'',otp_code:'000000'}));assert.equal(await waiting(),null,'too many wrong codes');
+  // The server ends a code at the fifth wrong try and answers 401 to all of them; a lock is 403.
+  const wrong=async()=>{await verify.POST(await post('/api/login/verify',{session_token:'',otp_code:'000000'}));return waiting();};
+  await start();const {ends}=await waiting();answer=no(401);
+  for(let n=1;n<5;n++)assert.equal((await wrong())?.ends,ends,`wrong code ${n}: it still works, and no longer than before`);
+  assert.equal(await wrong(),null,'five wrong codes');
+  for(const status of [403,429]){await start();answer=no(status);assert.equal(await wrong(),null,String(status));}
+  await start();answer=no(503);assert.equal((await wrong()).kind,'sign-in','a service that is down is not the end');
   await start();t.mock.timers.enable({apis:['Date'],now:Date.now()+300_001});assert.equal(await waiting(),null,'five minutes later');t.mock.timers.reset();
   // A new password, and a request that is refused says how long to wait.
   answer=ok;await ask.POST(await post('/api/password-reset/request',{email:'admin@example.test',turnstile_token:''}));

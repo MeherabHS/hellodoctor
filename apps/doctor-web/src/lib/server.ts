@@ -3,7 +3,7 @@
 import { refreshOutcome } from './refresh-outcome';
 import { openPageUntil, pageIsOpen } from './open-page';
 import { PROOF_REFUSED, SESSION_LIMIT_MS, openToken, readProof, sealToken } from './session-seal';
-import { openWaitingCode, sealWaitingCode, type WaitingCode } from './waiting-code';
+import { openWaitingCode, sealAfterRefusal, sealWaitingCode, type WaitingCode } from './waiting-code';
 import { cookies, headers } from 'next/headers';
 import { exposureHeaders, developmentOtpAllowed } from './exposure';
 import { NextRequest, NextResponse } from 'next/server';
@@ -62,6 +62,11 @@ async function setSealed(name: string, key: string, token: string, until: number
 }
 // Only one of the two steps can be open: waiting for a code, or the new password after it.
 async function keepWaiting(waiting: WaitingCode) { await dropWaiting(); (await cookies()).set(WAITING, sealWaitingCode(WAITING, waiting), cookieOptions); }
+/** The server refused a code: the step stays only while that code still works. */
+async function codeRefused(status: number) {
+  const left = sealAfterRefusal(WAITING, (await cookies()).get(WAITING)?.value, status);
+  if (left) (await cookies()).set(WAITING, left, cookieOptions); else await dropWaiting();
+}
 async function dropWaiting() { for (const name of [WAITING, RESET]) (await cookies()).delete({ name, path: '/api' }); }
 async function sealed(name: string) { return openToken(name, (await cookies()).get(name)?.value); }
 async function setTokens(key: string, data: { access_token: string; refresh_token: string }, ends: number) {
@@ -316,9 +321,8 @@ export async function handleAuth(req: NextRequest, action: string) {
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
       if (!email || typeof body.otp_code !== 'string' || !/^[0-9]{6}$/.test(body.otp_code)) return failure(422, 'VALIDATION_FAILED', 'Enter the 6-digit code.');
       const res = await upstream('auth/password-reset/verify-otp', 'POST', JSON.stringify({ email, otp_code: body.otp_code }));
-      // Used, or too many wrong codes: either way this one is over.
-      if (res.ok || res.status === 429) await dropWaiting();
-      if (!res.ok) return responseFor(res);
+      if (!res.ok) { await codeRefused(res.status); return responseFor(res); }
+      await dropWaiting();
       const data = (await res.json()).data;
       if (typeof data?.reset_authorization !== 'string') return failure(502, 'RESPONSE_INVALID', 'The service returned an unexpected response.');
       const maxAge = Math.min(900, Math.max(60, Number(data.expires_in) || 600));
@@ -360,8 +364,8 @@ export async function handleAuth(req: NextRequest, action: string) {
       if (!challenge) return failure(401, 'MFA_EXPIRED', 'Sign in again to request a verification code.');
       if (key !== challenge.key) return failure(PROOF_REFUSED, 'SESSION_PROOF_REQUIRED', 'This browser has to confirm the request.');
       const res = await upstream('auth/doctor/verify-otp', 'POST', JSON.stringify({ session_token: challenge.token, otp_code: body.otp_code }));
-      if (res.ok || res.status === 429) await dropWaiting();
-      if (!res.ok) return responseFor(res);
+      if (!res.ok) { await codeRefused(res.status); return responseFor(res); }
+      await dropWaiting();
       const data = (await res.json()).data;
       await setTokens(key, data, Date.now() + SESSION_LIMIT_MS);
       await markPageOpen(true);

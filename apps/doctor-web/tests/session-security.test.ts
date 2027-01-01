@@ -89,7 +89,11 @@ test('a refresh while waiting for the code: the step is kept in a sealed cookie,
   await start(); assert.equal((await auth('waiting', { forget: true })).status, 200); assert.equal(await waiting(), null);
   await start(); const answer = g.fetch;
   g.fetch = async () => Response.json({ success: false, error: { code: 'X', message: 'Wrong.' } }, { status: 401 });
-  await auth('verify', { otp_code: '000000' }); assert.equal((await waiting()).kind, 'sign-in', 'one wrong code is not the end');
+  // The server ends a code at the fifth wrong try and answers 401 to all of them.
+  const { ends } = await waiting();
+  for (let n = 1; n < 5; n++) { await auth('verify', { otp_code: '000000' }); assert.equal((await waiting())?.ends, ends, `wrong code ${n}: it still works, and no longer than before`); }
+  await auth('verify', { otp_code: '000000' }); assert.equal(await waiting(), null, 'five wrong codes');
+  g.fetch = answer; await start();
   g.fetch = async () => Response.json({ success: false, error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many.' } }, { status: 429, headers: { 'Retry-After': '669' } });
   const refused = await auth('verify', { otp_code: '000000' });
   assert.equal(refused.headers.get('Retry-After'), '669', 'the page can count down'); assert.equal(await waiting(), null);
