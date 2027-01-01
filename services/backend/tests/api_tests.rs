@@ -3567,11 +3567,24 @@ async fn test_otp_delivery_reservation_is_atomic_and_denials_preserve_other_budg
             .unwrap();
         drop(conn);
         let before = counters(&state, target).await;
-        assert!(matches!(
-            abuse::otp_delivery(&state, target).await,
-            Err(AppError::RateLimitExceeded(_))
-        ));
+        match abuse::otp_delivery(&state, target).await {
+            Err(AppError::RateLimitExceeded(limited)) => {
+                assert!((seconds - 30..=seconds).contains(&limited.wait));
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
         assert_eq!(counters(&state, target).await, before);
+    }
+    for _ in 0..5 {
+        abuse::target_attempt(&state, "patient", recipient)
+            .await
+            .unwrap();
+    }
+    match abuse::target_attempt(&state, "patient", recipient).await {
+        Err(AppError::RateLimitExceeded(limited)) => {
+            assert!((870..=900).contains(&limited.wait));
+        }
+        other => panic!("expected a refusal, got {other:?}"),
     }
 
     // 100 distinct recipients race the remaining 29 global reservations. Each

@@ -170,14 +170,18 @@ pub fn validate_password_strength(password: &str) -> Result<(), AppError> {
     if !password.chars().any(|c| SPECIAL_CHARS.contains(c)) {
         missing.push("a special character".to_string());
     }
-    if missing.is_empty() {
-        Ok(())
-    } else {
-        Err(AppError::Validation(format!(
+    if !missing.is_empty() {
+        return Err(AppError::Validation(format!(
             "Password must contain {}.",
             missing.join(", ")
-        )))
+        )));
     }
+    if super::common_passwords::is_common(password) {
+        return Err(AppError::Validation(
+            "This password is too easy to guess. Please choose a different one.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Shared free-text validator: trims, strips control characters other than
@@ -538,7 +542,15 @@ mod password_strength_tests {
 
     #[test]
     fn accepts_valid_password() {
-        assert!(validate_password_strength("Abcdefg1!").is_ok());
+        assert!(validate_password_strength("Mango&Lantern7").is_ok());
+    }
+
+    #[test]
+    fn rejects_a_common_password_that_follows_every_rule() {
+        for password in ["Password1!", "Abcdefg1!"] {
+            let refused = validate_password_strength(password).unwrap_err();
+            assert!(refused.to_string().contains("too easy to guess"));
+        }
     }
 
     #[test]

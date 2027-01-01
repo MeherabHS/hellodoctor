@@ -108,8 +108,8 @@ Admin Web and Doctor Web share `session-seal.ts` (server), `session-key.ts` (bro
 
 ### 2.3 Password Security (Physicians & Administrators)
 - **Algorithm:** Argon2id (`argon2` crate in Rust).
-- **Parameters:** Memory: 64 MB (`65536`), Iterations: 3, Parallelism: 4.
-- **Enforcement:** Minimum 12 characters, uppercase, lowercase, numbers, and symbols. Plaintext passwords must never be logged or transmitted in unencrypted protocols.
+- **Parameters:** Memory: 19 MiB (`19456` KiB), Iterations: 2, Parallelism: 1: the defaults of the crate and OWASP's recommended minimum.
+- **Enforcement:** Minimum 8 characters, uppercase, lowercase, numbers, and symbols (`domain/validation.rs`), and not a well-known word, a row or a repeated letter with only digits and symbols around it, such as `Password1!` (`domain/common_passwords.rs`). Checked when a password is set, never at sign-in. Plaintext passwords must never be logged or transmitted in unencrypted protocols.
 
 ### 2.4 Administrator MFA (historical: TOTP removed)
 Administrator login previously required an enrolled authenticator TOTP as a

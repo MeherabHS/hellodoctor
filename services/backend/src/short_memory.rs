@@ -53,21 +53,28 @@ redis.call('SADD', KEYS[1], ARGV[1]) \
 if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[2]) end \
 return redis.call('SCARD', KEYS[1])";
 
-/// All budgets or none: a refused use spends nothing.
+/// All budgets or none: a refused use spends nothing. Answers 0, or the
+/// seconds until the last of the spent budgets ends.
 const RESERVE: &str = "\
 local n = #KEYS \
+local wait = 0 \
 for i = 1, n do \
   local count = tonumber(redis.call('GET', KEYS[i]) or '0') \
   if not count or count < 0 or count ~= math.floor(count) then \
     return redis.error_reply('Invalid budget counter') \
   end \
-  if count >= tonumber(ARGV[i]) then return 0 end \
+  if count >= tonumber(ARGV[i]) then \
+    local left = redis.call('PTTL', KEYS[i]) \
+    if left < 0 then left = tonumber(ARGV[n + i]) * 1000 end \
+    wait = math.max(wait, math.ceil(left / 1000), 1) \
+  end \
 end \
+if wait > 0 then return wait end \
 for i = 1, n do \
   local count = redis.call('INCR', KEYS[i]) \
   if count == 1 then redis.call('EXPIRE', KEYS[i], tonumber(ARGV[n + i])) end \
 end \
-return 1";
+return 0";
 
 /// Every begin moves the end, so the count outlives the longest single use.
 const BEGIN: &str = "\
@@ -208,15 +215,23 @@ impl Kept {
         Some(entry.names.len() as u32)
     }
 
-    fn reserve(&mut self, now: Instant, budgets: &[Budget]) -> Option<bool> {
-        let left = |(key, limit, _): &Budget| self.counted(now, key) < *limit;
-        if !budgets.iter().all(left) {
-            return Some(false);
+    /// Seconds until `key` ends, rounded up.
+    fn left(&self, now: Instant, key: &str) -> u64 {
+        self.live(now, key)
+            .map_or(0, |entry| (entry.ends - now).as_secs_f64().ceil() as u64)
+    }
+
+    fn reserve(&mut self, now: Instant, budgets: &[Budget]) -> Option<u64> {
+        let spent = budgets
+            .iter()
+            .filter(|(key, limit, _)| self.counted(now, key) >= *limit);
+        if let Some(wait) = spent.map(|(key, _, _)| self.left(now, key)).max() {
+            return Some(wait.max(1));
         }
         for (key, _, secs) in budgets {
             self.count(now, key, *secs)?;
         }
-        Some(true)
+        Some(0)
     }
 
     fn begin(&mut self, now: Instant, key: &str, secs: u64) -> Option<u32> {
@@ -359,6 +374,21 @@ impl ShortMemory {
         self.stricter(there.map(|count| count.unwrap_or(0)), Some(here))
     }
 
+    /// Seconds until the window of `key` ends, at least one. Only to tell
+    /// somebody who was refused already, so it never fails.
+    pub async fn left(&self, key: &str) -> u64 {
+        let here = self.here.kept.lock().left(Instant::now(), key);
+        let there: Option<i64> = self
+            .answer(cmd("PTTL").arg(key), ANY_MEMORY)
+            .await
+            .unwrap_or_default();
+        let there = there.and_then(|ms| Some(u64::try_from(ms).ok()?.div_ceil(1000)));
+        match there {
+            Some(there) if !self.redis_failed_before() => there.max(1),
+            there => there.unwrap_or(0).max(here).max(1),
+        }
+    }
+
     /// Adds a name and says how many different ones there are in the window.
     pub async fn count_names(
         &self,
@@ -374,8 +404,9 @@ impl ShortMemory {
         self.stricter(self.answer(&command, needs).await?, here)
     }
 
-    /// One use of every budget, or of none if one of them is spent.
-    pub async fn reserve(&self, budgets: &[Budget], needs: Duration) -> Result<bool, AppError> {
+    /// One use of every budget, or of none if one of them is spent: then it
+    /// says for how many seconds, otherwise 0.
+    pub async fn reserve(&self, budgets: &[Budget], needs: Duration) -> Result<u64, AppError> {
         let mut command = cmd("EVAL");
         command.arg(RESERVE).arg(budgets.len());
         for (key, _, _) in budgets {
@@ -387,13 +418,14 @@ impl ShortMemory {
         for (_, _, secs) in budgets {
             command.arg(*secs);
         }
-        let there: Option<bool> = self.answer(&command, needs).await?;
-        if there == Some(false) {
-            return Ok(false);
+        let there: Option<u64> = self.answer(&command, needs).await?;
+        if let Some(wait @ 1..) = there {
+            return Ok(wait);
         }
         let here = self.here.kept.lock().reserve(Instant::now(), budgets);
         match (there, here) {
-            (Some(_), here) => Ok(here.unwrap_or(true) || !self.redis_failed_before()),
+            (Some(_), Some(wait)) if self.redis_failed_before() => Ok(wait),
+            (Some(_), _) => Ok(0),
             (None, here) => here.ok_or_else(no_room),
         }
     }
@@ -544,15 +576,19 @@ mod tests {
         let mut kept = Kept::since(start);
         let budgets =
             |who: &str| -> [Budget; 2] { [("all".to_owned(), 2, 60), (who.to_owned(), 1, 900)] };
-        assert_eq!(kept.reserve(start, &budgets("a")), Some(true));
-        assert_eq!(kept.reserve(start, &budgets("a")), Some(false));
+        assert_eq!(kept.reserve(start, &budgets("a")), Some(0));
+        assert_eq!(kept.reserve(start, &budgets("a")), Some(900));
         assert_eq!(kept.counted(start, "all"), 1);
-        assert_eq!(kept.reserve(start, &budgets("b")), Some(true));
-        assert_eq!(kept.reserve(start, &budgets("c")), Some(false));
+        assert_eq!(kept.reserve(start, &budgets("b")), Some(0));
+        assert_eq!(kept.reserve(start, &budgets("c")), Some(60));
+        // Both are spent: the later end counts.
+        assert_eq!(kept.reserve(start, &budgets("b")), Some(900));
         assert_eq!(kept.counted(start, "c"), 0);
         let later = start + secs(60);
-        assert_eq!(kept.reserve(later, &budgets("a")), Some(false));
-        assert_eq!(kept.reserve(later, &budgets("c")), Some(true));
+        assert_eq!(kept.reserve(later, &budgets("a")), Some(840));
+        assert_eq!(kept.reserve(later, &budgets("c")), Some(0));
+        assert_eq!(kept.left(later + Duration::from_millis(1), "c"), 900);
+        assert_eq!(kept.left(later, "nobody"), 0);
     }
 
     #[test]
