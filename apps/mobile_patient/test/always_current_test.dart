@@ -182,7 +182,8 @@ void main() {
           familyProfilesCubit: _family(server))));
       await tester.pumpAndSettle();
       expect(find.text('10:30 AM'), findsNothing); // the first day shows
-      await tester.tap(find.text('${second.day}').first);
+      // The last one: on the first of a month, step 3 above is also a "3".
+      await tester.tap(find.text('${second.day}').last);
       await tester.pumpAndSettle();
       expect(find.text('10:30 AM'), findsOneWidget);
 
