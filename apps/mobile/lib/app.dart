@@ -304,15 +304,64 @@ class _NewCodeButtonState extends State<NewCodeButton> {
   @override
   Widget build(BuildContext context) {
     final left = (widget.auth.newCodeWait.inMilliseconds / 1000).ceil();
+    // After the app was closed a new code needs the password again.
+    final again = widget.auth.canSendNewCode;
     return TextButton(
         key: const ValueKey('code-send-new'),
-        onPressed: widget.busy || left > 0 ? null : widget.auth.sendNewCode,
+        onPressed: widget.busy || left > 0
+            ? null
+            : again
+                ? widget.auth.sendNewCode
+                : widget.auth.restartLogin,
         style:
             TextButton.styleFrom(disabledForegroundColor: context.care.slate),
         child: Text(left > 0
             ? 'Send a new code in ${left ~/ 60}:${'${left % 60}'.padLeft(2, '0')}'
-            : 'Send a new code'));
+            : again
+                ? 'Send a new code'
+                : 'Start again to get a new code'));
   }
+}
+
+/// A green line under the code. Gone at [until], when it stops being true.
+class _CodeNote extends StatefulWidget {
+  const _CodeNote(this.text, {this.until});
+  final String text;
+  final DateTime? until;
+  @override
+  State<_CodeNote> createState() => _CodeNoteState();
+}
+
+class _CodeNoteState extends State<_CodeNote> {
+  Timer? _end;
+  bool _over = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final until = widget.until;
+    if (until == null) return;
+    _end = Timer(
+        until.difference(DateTime.now()), () => setState(() => _over = true));
+  }
+
+  @override
+  void dispose() {
+    _end?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _over
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text(widget.text,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: context.care.primary)));
 }
 
 class LoginPage extends StatefulWidget {
@@ -323,9 +372,8 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginState extends State<LoginPage> {
-  final email = TextEditingController(),
-      password = TextEditingController(),
-      otp = TextEditingController();
+  late final email = TextEditingController(text: widget.auth.codeEmail);
+  final password = TextEditingController(), otp = TextEditingController();
   bool _hidePassword = true;
   @override
   void dispose() {
@@ -448,19 +496,18 @@ class _LoginState extends State<LoginPage> {
                                   if (s is SignedOut && s.notice != null)
                                     AfyaFormError(s.notice!),
                                   if (s is AuthFailure)
-                                    AfyaFormError(s.message),
+                                    AfyaFormError(s.message,
+                                        waitUntil: s.waitUntil),
                                   if (s is MfaRequired && s.error != null)
-                                    AfyaFormError(s.error!),
+                                    AfyaFormError(s.error!,
+                                        waitUntil: s.waitUntil),
                                   if (s is MfaRequired && s.newCode)
-                                    Padding(
-                                        padding: const EdgeInsets.only(top: 12),
-                                        child: Text(
-                                            'New code sent. The old one no longer works.',
-                                            textAlign: TextAlign.center,
-                                            style: TextStyle(
-                                                fontSize: 14,
-                                                fontWeight: FontWeight.w600,
-                                                color: c.care.primary))),
+                                    const _CodeNote(
+                                        'New code sent. The old one no longer works.'),
+                                  if (s is MfaRequired && s.reopened)
+                                    _CodeNote(
+                                        'We already sent you a code. It still works.',
+                                        until: widget.auth.codeEnds),
                                 ])),
                             const SizedBox(height: 20),
                             const Padding(

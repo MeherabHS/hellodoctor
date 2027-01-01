@@ -48,6 +48,7 @@ class _ResetOtpVerifyPageState extends State<ResetOtpVerifyPage>
   @override
   void dispose() {
     timer?.cancel();
+    widget.auth.leftCodeScreen();
     code.dispose();
     super.dispose();
   }

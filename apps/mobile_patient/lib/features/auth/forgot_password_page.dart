@@ -14,15 +14,18 @@ import 'reset_otp_verify_page.dart';
 /// [ResetOtpVerifyPage] on success rather than branching on account
 /// existence (there is nothing here for it to branch on).
 class ForgotPasswordPage extends StatefulWidget {
-  const ForgotPasswordPage({super.key, required this.auth});
+  const ForgotPasswordPage({super.key, required this.auth, this.email = ''});
   final AuthCubit auth;
+
+  /// Filled in already, after the app was closed on the code screen.
+  final String email;
   @override
   State<ForgotPasswordPage> createState() => _ForgotPasswordPageState();
 }
 
 class _ForgotPasswordPageState extends State<ForgotPasswordPage>
     with AuthWaitCountdown {
-  final email = TextEditingController();
+  late final email = TextEditingController(text: widget.email);
   bool navigated = false;
 
   /// Failures show only after this page asked for a code (bug audit B11: a

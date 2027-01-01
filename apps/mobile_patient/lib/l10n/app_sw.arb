@@ -1102,6 +1102,8 @@
   "otpNewCodeIn": "Tuma msimbo mpya baada ya {time}",
   "otpMaybeMade": "Huenda akaunti yako iko tayari. Rudi nyuma uingie.",
   "otpNewCodeSent": "Msimbo mpya umetumwa. Wa zamani haufanyi kazi.",
+  "otpStillWorks": "Tumeshakutumia msimbo. Bado unafanya kazi.",
+  "otpStartAgain": "Anza upya ili upate msimbo mpya",
   "otpUsedUp": "Huna majaribio zaidi kwa msimbo huu. Tuma mpya.",
   "otpVerifyButton": "Thibitisha na uendelee",
   "resetTitle": "Umesahau nenosiri lako?",
