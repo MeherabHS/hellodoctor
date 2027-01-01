@@ -8,7 +8,8 @@ import 'password_reset_success_page.dart';
 
 /// Phase 2 — step 3. The only screen that actually changes the password.
 /// Never signs the user in afterward — every existing session was revoked
-/// by the backend as part of completing the reset.
+/// by the backend as part of completing the reset. Once the time for it is
+/// over it pops `true`: a new code is needed.
 class CreateNewPasswordPage extends StatefulWidget {
   const CreateNewPasswordPage({super.key, required this.auth});
   final AuthCubit auth;
@@ -51,6 +52,7 @@ class _CreateNewPasswordPageState extends State<CreateNewPasswordPage> {
       },
       builder: (c, s) {
         final busy = s is AuthBusy;
+        final ended = s is AuthFailure && s.message == AuthCubit.resetEnded;
         return AfyaAuthFormPage(
             barTitle: 'New Password',
             heading: 'Choose a new password',
@@ -71,7 +73,12 @@ class _CreateNewPasswordPageState extends State<CreateNewPasswordPage> {
                   obscure: _hide),
               const SizedBox(height: 20),
               AfyaPrimaryButton(
-                  label: 'Reset password', busy: busy, onPressed: submit),
+                  label: ended
+                      ? 'Start again to get a new code'
+                      : 'Reset password',
+                  busy: busy,
+                  onPressed:
+                      ended ? () => Navigator.of(context).pop(true) : submit),
               if (localError != null) AfyaFormError(localError!),
               if (s is AuthFailure) AfyaFormError(s.message),
             ]);

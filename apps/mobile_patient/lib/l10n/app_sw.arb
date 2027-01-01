@@ -1141,6 +1141,7 @@
   "authErrVerify": "Imeshindikana kuthibitisha msimbo huu. Tafadhali jaribu tena.",
   "authErrResetRequest": "Imeshindikana kuomba kuweka upya nenosiri. Tafadhali jaribu tena.",
   "authErrReset": "Imeshindikana kuweka upya nenosiri. Tafadhali jaribu tena.",
+  "authErrResetEnded": "Muda wa hatua hii umeisha.",
   "authErrOffline": "Inaonekana hauna mtandao. Angalia muunganisho wako kisha ujaribu tena.",
   "authErrServer": "Hitilafu ya mtandao. Tafadhali angalia muunganisho wako kisha ujaribu tena.",
   "authWaitCodeSent": "Msimbo ulitumwa chini ya dakika moja iliyopita. Tafadhali subiri {time}, kisha ujaribu tena.",

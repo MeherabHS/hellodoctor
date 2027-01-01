@@ -2,14 +2,16 @@
 
 import 'dart:convert';
 
-enum CodeStepKind { signIn, signUp, reset }
+enum CodeStepKind { signIn, signUp, reset, newPassword }
 
 /// A code screen somebody was on, kept in the phone's encrypted storage for
 /// as long as the emailed code works. Closing the app, or Android closing it
 /// while the email is read, no longer loses the step (2027-01-01).
 ///
 /// Never holds the password or the code. [token] alone opens nothing: the
-/// server also wants the emailed code.
+/// server also wants the emailed code. Only [CodeStepKind.newPassword], the
+/// step after a right reset code, can set a new password with it, for the ten
+/// minutes the server allows; signing in still needs an emailed code.
 class CodeStep {
   const CodeStep(
       {required this.kind,

@@ -26,6 +26,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
 
   @override
   void dispose() {
+    widget.auth.leftResetCode();
     email.dispose();
     super.dispose();
   }

@@ -3030,6 +3030,7 @@
   "@authErrResetRequest": {
     "description": "Auth error."
   },
+  "authErrResetEnded": "Time ran out for this step.",
   "authErrReset": "Unable to reset the password. Please retry.",
   "@authErrReset": {
     "description": "Auth error."

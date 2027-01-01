@@ -114,6 +114,9 @@ enum AuthProblem {
   verify,
   resetRequest,
   reset,
+
+  /// The ten minutes to choose a new password are over.
+  resetEnded,
   offline,
   server,
 
@@ -140,6 +143,7 @@ const authProblemEnglish = <AuthProblem, String>{
   AuthProblem.verify: 'Unable to verify this code. Please retry.',
   AuthProblem.resetRequest: 'Unable to request a password reset. Please retry.',
   AuthProblem.reset: 'Unable to reset the password. Please retry.',
+  AuthProblem.resetEnded: 'Time ran out for this step.',
   AuthProblem.offline:
       'You appear to be offline. Check your connection and retry.',
   AuthProblem.server: kNetworkErrorMessage,
@@ -320,6 +324,11 @@ class AuthCubit extends Cubit<AuthState> {
       final step = CodeStep.decode(text);
       if (step == null) return _unstore();
       _step = _leftOpen = step;
+      if (step.kind == CodeStepKind.newPassword) {
+        _resetEmail = step.email;
+        _resetAuthorization = step.token;
+        return;
+      }
       _codeSentAt = step.sentAt;
       if (step.kind == CodeStepKind.reset) _resetEmail = step.email;
     } catch (_) {/* starts at the form, as before */}
@@ -696,13 +705,26 @@ class AuthCubit extends Cubit<AuthState> {
       emit(AuthFailure.of(AuthProblem.sixDigits));
       return;
     }
+    // Back from the new password: this code was right already and is used up.
+    final step = _step;
+    if (step != null && step.kind == CodeStepKind.newPassword && step.works) {
+      emit(const AuthBusy());
+      emit(const PasswordResetVerified());
+      return;
+    }
     _busy = true;
     emit(const AuthBusy());
     try {
+      final asked = DateTime.now();
       final result = await repository.verifyPasswordResetOtp(
           email: _resetEmail!, otpCode: otpCode.trim());
       _resetAuthorization = result.resetAuthorization;
-      _stepDone();
+      _keep(CodeStep(
+          kind: CodeStepKind.newPassword,
+          email: _resetEmail!,
+          token: result.resetAuthorization,
+          sentAt: asked,
+          endsAt: asked.add(Duration(seconds: result.expiresInSeconds))));
       emit(const PasswordResetVerified());
     } on ApiException catch (e) {
       emit(_authFailure(e, otp: true));
@@ -722,8 +744,15 @@ class AuthCubit extends Cubit<AuthState> {
           resetAuthorization: _resetAuthorization!, newPassword: newPassword);
       _resetAuthorization = null;
       _resetEmail = null;
+      _stepDone();
       emit(const PasswordResetCompleted());
     } on ApiException catch (e) {
+      if (e.status == 401) {
+        _resetAuthorization = null;
+        _stepDone();
+        emit(AuthFailure.of(AuthProblem.resetEnded));
+        return;
+      }
       emit(e.status == 422
           ? e.message.isNotEmpty
               ? AuthFailure(e.message)
@@ -742,6 +771,7 @@ class AuthCubit extends Cubit<AuthState> {
     if (_busy) return;
     _resetEmail = null;
     _resetAuthorization = null;
+    _stepDone();
     emit(const SignedOut());
   }
 

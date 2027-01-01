@@ -290,8 +290,13 @@ class AuthCubit extends Cubit<AuthState> {
     _unstore();
   }
 
-  /// The reset's code screen was left.
-  void leftResetCode() => _stepDone();
+  /// The reset was left: its code screen, or the form behind it.
+  void leftResetCode() {
+    final kind = _step?.kind;
+    if (kind == CodeStepKind.reset || kind == CodeStepKind.newPassword) {
+      _stepDone();
+    }
+  }
 
   Future<bool> _findCodeStep() async {
     try {
@@ -305,8 +310,12 @@ class AuthCubit extends Cubit<AuthState> {
         return false;
       }
       _step = _leftOpen = step;
-      if (step.kind == CodeStepKind.reset) {
+      if (step.kind == CodeStepKind.reset ||
+          step.kind == CodeStepKind.newPassword) {
         _resetEmail = step.email;
+        if (step.kind == CodeStepKind.newPassword) {
+          _resetAuthorization = step.token;
+        }
         emit(const SignedOut());
       } else {
         _openCodeStep(step);
@@ -574,6 +583,9 @@ class AuthCubit extends Cubit<AuthState> {
   String? _resetEmail;
   String? _resetAuthorization;
 
+  /// The ten minutes to choose a new password are over.
+  static const resetEnded = 'Time ran out for this step.';
+
   Future<void> requestPasswordReset(String email) async {
     if (_busy) return;
     final trimmed = email.trim().toLowerCase();
@@ -608,14 +620,29 @@ class AuthCubit extends Cubit<AuthState> {
       emit(const AuthFailure('Enter the 6-digit verification code.'));
       return;
     }
+    // Back from the new password: this code was right already and is used up.
+    final step = _step;
+    if (step != null && step.kind == CodeStepKind.newPassword && step.works) {
+      emit(const AuthBusy());
+      emit(const PasswordResetVerified());
+      return;
+    }
     _busy = true;
     emit(const AuthBusy());
     try {
+      final asked = DateTime.now();
       final response = await api.post('/auth/password-reset/verify-otp',
           data: {'email': _resetEmail, 'otp_code': otpCode.trim()});
       final data = response.data['data'];
-      _resetAuthorization = data['reset_authorization'] as String;
-      _stepDone();
+      final right = data['reset_authorization'] as String;
+      final lasts = (data['expires_in'] as num?)?.toInt() ?? 600;
+      _resetAuthorization = right;
+      _keep(CodeStep(
+          kind: CodeStepKind.newPassword,
+          email: _resetEmail!,
+          token: right,
+          sentAt: asked,
+          endsAt: asked.add(Duration(seconds: lasts))));
       emit(const PasswordResetVerified());
     } on ApiException catch (e) {
       emit(AuthFailure(
@@ -641,8 +668,15 @@ class AuthCubit extends Cubit<AuthState> {
       });
       _resetAuthorization = null;
       _resetEmail = null;
+      _stepDone();
       emit(const PasswordResetCompleted());
     } on ApiException catch (e) {
+      if (e.status == 401) {
+        _resetAuthorization = null;
+        _stepDone();
+        emit(const AuthFailure(resetEnded));
+        return;
+      }
       emit(AuthFailure(e.status == 422
           ? e.message.isNotEmpty
               ? e.message
@@ -661,6 +695,7 @@ class AuthCubit extends Cubit<AuthState> {
     if (_busy) return;
     _resetEmail = null;
     _resetAuthorization = null;
+    _stepDone();
     emit(const SignedOut());
   }
 

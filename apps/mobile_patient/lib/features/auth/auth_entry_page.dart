@@ -14,6 +14,7 @@ import 'auth_cubit.dart';
 import 'auth_messages.dart';
 import 'auth_scene.dart';
 import 'code_step.dart';
+import 'create_new_password_page.dart';
 import 'email_otp_verify_page.dart';
 import 'forgot_password_page.dart';
 import 'registration_legal_section.dart';
@@ -68,13 +69,16 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
     final navigator = Navigator.of(context);
     Future<void> show(Widget page) =>
         navigator.push<void>(MaterialPageRoute(builder: (_) => page));
-    if (step.kind == CodeStepKind.reset) {
+    final newPassword = step.kind == CodeStepKind.newPassword;
+    if (newPassword || step.kind == CodeStepKind.reset) {
       navigated = false;
       unawaited(show(ForgotPasswordPage(auth: widget.auth, email: step.email)));
-      await show(ResetOtpVerifyPage(
-          auth: widget.auth,
-          challenge: PasswordResetOtpSent(
-              email: step.email, expiresInSeconds: step.secondsLeft)));
+      await show(newPassword
+          ? CreateNewPasswordPage(auth: widget.auth)
+          : ResetOtpVerifyPage(
+              auth: widget.auth,
+              challenge: PasswordResetOtpSent(
+                  email: step.email, expiresInSeconds: step.secondsLeft)));
       return;
     }
     if (step.kind == CodeStepKind.signUp) _openRegister();

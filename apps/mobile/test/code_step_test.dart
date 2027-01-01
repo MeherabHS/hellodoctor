@@ -13,6 +13,7 @@ import 'package:hellodoctor_mobile/core/theme/tokens.dart';
 import 'package:hellodoctor_mobile/core/widgets/afya_auth_widgets.dart';
 import 'package:hellodoctor_mobile/features/auth/auth_cubit.dart';
 import 'package:hellodoctor_mobile/features/auth/code_step.dart';
+import 'package:hellodoctor_mobile/features/auth/create_new_password_page.dart';
 import 'package:hellodoctor_mobile/features/auth/forgot_password_page.dart';
 import 'package:hellodoctor_mobile/features/auth/reset_otp_verify_page.dart';
 import 'package:hellodoctor_mobile/features/auth/welcome_pages.dart';
@@ -50,6 +51,10 @@ class _Phone {
   final asked = <String>[];
   var tooSoon = false, wait = 60;
 
+  /// How the server answers a new password, and what it was sent.
+  int? refuse;
+  Map? sent;
+
   /// Opens the app; calling it again is a start after the app was closed.
   Future<AuthCubit> open() async {
     final dio = Dio(BaseOptions(baseUrl: 'http://localhost/api/v1'));
@@ -82,9 +87,14 @@ class _Phone {
         return yes({
           'access_token': 'a.b.c',
           'refresh_token': 'r',
-          'reset_authorization': 'reset',
+          'reset_authorization': 'reset-right',
+          'expires_in': 600,
           'user': {'id': 'u', 'role': 'DOCTOR', 'phone_number': '+254700000101'}
         });
+      }
+      if (r.path.endsWith('/password-reset/complete')) {
+        sent = body;
+        if (refuse != null) return no(refuse!);
       }
       if (r.path.endsWith('/login') ||
           r.path.endsWith('/register') ||
@@ -109,11 +119,11 @@ class _Phone {
   String? get kept => store.values[CodeStep.storageKey];
 
   /// As if the code had been sent [ago].
-  void age(Duration ago) {
+  void age(Duration ago, {int lasts = 5}) {
     final map = jsonDecode(kept!) as Map<String, dynamic>;
     final sent = DateTime.now().toUtc().subtract(ago);
     map['sent'] = sent.toIso8601String();
-    map['ends'] = sent.add(const Duration(minutes: 5)).toIso8601String();
+    map['ends'] = sent.add(Duration(minutes: lasts)).toIso8601String();
     store.values[CodeStep.storageKey] = jsonEncode(map);
   }
 }
@@ -199,6 +209,64 @@ void main() {
     await settle();
   });
 
+  group('after a right reset code', () {
+    const password = 'Mango7&x';
+    Future<AuthCubit> choosing(_Phone phone) async {
+      final auth = await phone.open();
+      await auth.requestPasswordReset(_email);
+      await auth.verifyPasswordResetOtp(_right);
+      await settle();
+      expect(auth.state, isA<PasswordResetVerified>());
+      return auth;
+    }
+
+    test('closing the app does not ask for a second code', () async {
+      final phone = _Phone();
+      await choosing(phone);
+      expect('${phone.store.values}', isNot(contains(_right)));
+
+      final auth = await phone.open();
+      expect(auth.takeCodeStep()!.kind, CodeStepKind.newPassword);
+      await auth.completePasswordReset(password);
+      await settle();
+      expect(auth.state, isA<PasswordResetCompleted>());
+      expect(phone.sent,
+          {'reset_authorization': 'reset-right', 'new_password': password});
+      expect(phone.codes, hasLength(1), reason: 'no second code was needed');
+      expect(phone.kept, isNull, reason: 'a used right is not kept');
+    });
+
+    test('a refused password or no service keeps the step', () async {
+      for (final status in [422, 429, 503]) {
+        final phone = _Phone()..refuse = status;
+        await (await choosing(phone)).completePasswordReset(password);
+        phone.refuse = null;
+        final auth = await phone.open();
+        await auth.completePasswordReset(password);
+        expect(auth.state, isA<PasswordResetCompleted>(), reason: '$status');
+      }
+    });
+
+    test('it ends after ten minutes, on the phone and on the server', () async {
+      final late = _Phone();
+      await choosing(late);
+      late.age(const Duration(minutes: 9, seconds: 50), lasts: 10);
+      expect((await late.open()).takeCodeStep(), isNotNull);
+      late.age(const Duration(minutes: 10, seconds: 1), lasts: 10);
+      expect((await late.open()).takeCodeStep(), isNull);
+      await settle();
+      expect(late.kept, isNull);
+
+      final phone = _Phone()..refuse = 401;
+      final auth = await choosing(phone);
+      await auth.completePasswordReset(password);
+      await settle();
+      expect(
+          (auth.state as AuthFailure).message, 'Time ran out for this step.');
+      expect(phone.kept, isNull);
+    });
+  });
+
   Future<AuthCubit> show(WidgetTester tester, _Phone phone) async {
     tester.view.physicalSize = const Size(411, 1100);
     tester.view.devicePixelRatio = 1;
@@ -214,6 +282,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     return auth;
+  }
+
+  Future<void> turn(WidgetTester tester) async {
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
   }
 
   Future<_Phone> closedOnCode(
@@ -286,5 +360,55 @@ void main() {
                 waitUntil:
                     DateTime.now().subtract(const Duration(seconds: 1))))));
     expect(find.text('You can try again now.'), findsOneWidget);
+  });
+
+  testWidgets(
+      'a reset opens on its new password, and when its time is over '
+      'the form is one tap away', (tester) async {
+    final phone = await closedOnCode(tester, (a) async {
+      await a.requestPasswordReset(_email);
+      await a.verifyPasswordResetOtp(_right);
+    });
+    phone.refuse = 401;
+    final auth = await show(tester, phone);
+    expect(find.byType(CreateNewPasswordPage), findsOneWidget);
+    await tester.runAsync(() => auth.completePasswordReset('Mango7&x'));
+    await turn(tester);
+    expect(find.text('Time ran out for this step.'), findsOneWidget);
+    await tester.tap(find.text('Start again to get a new code'));
+    await turn(tester);
+    expect(find.byType(CreateNewPasswordPage), findsNothing);
+    expect(find.byType(ForgotPasswordPage), findsOneWidget);
+    expect(find.widgetWithText(TextField, _email), findsOneWidget);
+  });
+
+  testWidgets('Back on the new password: the used code still goes on',
+      (tester) async {
+    final phone =
+        await closedOnCode(tester, (a) => a.requestPasswordReset(_email));
+    final auth = await show(tester, phone);
+    Future<void> verify() async {
+      await tester.runAsync(() => auth.verifyPasswordResetOtp(_right));
+      await turn(tester);
+    }
+
+    await verify();
+    expect(find.byType(CreateNewPasswordPage), findsOneWidget);
+    Navigator.of(tester.element(find.byType(CreateNewPasswordPage))).pop();
+    await turn(tester);
+    expect(find.byType(CreateNewPasswordPage), findsNothing);
+    final asked = phone.asked.length;
+    await verify();
+    expect(find.byType(CreateNewPasswordPage), findsOneWidget);
+    expect(phone.asked, hasLength(asked), reason: 'the code is used up');
+
+    phone.refuse = 401;
+    await tester.runAsync(() => auth.completePasswordReset('Mango7&x'));
+    await turn(tester);
+    await tester.tap(find.text('Start again to get a new code'));
+    await turn(tester);
+    await turn(tester);
+    expect(find.byType(ResetOtpVerifyPage), findsNothing);
+    expect(find.byType(ForgotPasswordPage), findsOneWidget);
   });
 }

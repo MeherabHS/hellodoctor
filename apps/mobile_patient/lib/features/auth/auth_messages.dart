@@ -34,6 +34,7 @@ String authProblemText(AppLocalizations l, AuthProblem problem) =>
       AuthProblem.verify => l.authErrVerify,
       AuthProblem.resetRequest => l.authErrResetRequest,
       AuthProblem.reset => l.authErrReset,
+      AuthProblem.resetEnded => l.authErrResetEnded,
       AuthProblem.offline => l.authErrOffline,
       AuthProblem.server => l.authErrServer,
       AuthProblem.wait => l.authWaitOver,
