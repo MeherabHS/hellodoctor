@@ -2150,7 +2150,11 @@ async fn a_busy_peer_still_sees_the_latest_session(pool: PgPool) {
     let inbox = json_body(get(&app, "/api/v1/peer/requests", Some(&peer)).await).await;
     let rows = inbox["data"].as_array().unwrap();
     assert_eq!(rows.len(), 300);
-    assert_eq!(rows[299]["id"], accepted.to_string(), "by time, the latest last");
+    assert_eq!(
+        rows[299]["id"],
+        accepted.to_string(),
+        "by time, the latest last"
+    );
     let times: Vec<&str> = rows
         .iter()
         .map(|r| r["start_time"].as_str().unwrap())
