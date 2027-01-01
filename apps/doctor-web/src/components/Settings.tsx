@@ -5,6 +5,7 @@ import { isProfessionallyVerified, professionalVerificationLabel } from '../lib/
 import { useRef, useState } from 'react';
 import { api, ApiError, errorText, post } from '../lib/client';
 import { nameWaits, Profile } from '../lib/contracts';
+import { PASSWORD_RULE } from '../lib/doctorRegistration';
 import { Avatar, Badge, PageHeader, State } from './Common';
 import { Icon, type IconName } from './Icons';
 
@@ -126,7 +127,7 @@ function SecuritySection({ onLogout }: { onLogout: () => void }) {
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [done, setDone] = useState(false);
   async function submit(event: React.FormEvent) {
     event.preventDefault(); setError(''); setDone(false);
-    if (next.length < 12 || next.length > 128) { setError('Use a new password of 12 to 128 characters.'); return; }
+    if (next.length < 8 || next.length > 128) { setError('Use a new password of 8 to 128 characters.'); return; }
     if (next !== confirm) { setError('The new passwords do not match.'); return; }
     setBusy(true);
     try { await post('auth/change-password', { current_password: current, new_password: next }); setDone(true); setCurrent(''); setNext(''); setConfirm(''); }
@@ -138,7 +139,7 @@ function SecuritySection({ onLogout }: { onLogout: () => void }) {
       <form className="am-card-body am-form" onSubmit={event => void submit(event)}>
         <label className="am-field"><span>Current password</span><input className="am-input" type="password" autoComplete="current-password" required value={current} disabled={busy} onChange={e => setCurrent(e.target.value)}/></label>
         <div className="am-form-grid">
-          <label className="am-field"><span>New password</span><input className="am-input" type="password" autoComplete="new-password" required minLength={12} maxLength={128} value={next} disabled={busy} onChange={e => setNext(e.target.value)}/><small>12 to 128 characters.</small></label>
+          <label className="am-field"><span>New password</span><input className="am-input" type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={next} disabled={busy} onChange={e => setNext(e.target.value)}/><small>{PASSWORD_RULE}</small></label>
           <label className="am-field"><span>Confirm new password</span><input className="am-input" type="password" autoComplete="new-password" required value={confirm} disabled={busy} onChange={e => setConfirm(e.target.value)}/></label>
         </div>
         <State error={error}/>

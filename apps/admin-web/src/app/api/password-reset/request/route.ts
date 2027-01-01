@@ -3,6 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readAuthBody, AuthBodyError, verifyChallenge } from '@/lib/turnstile';
 import { NO_STORE, fail, forward } from '../../_public/forward';
+import { keepWaitingCode } from '@/lib/session';
 
 // Step 1 (public): email a reset code. The backend answers identically
 // whether or not the email has an account (no account discovery).
@@ -22,6 +23,7 @@ export async function POST(req: NextRequest) {
   const res = await forward('password-reset/request', { email });
   if (!res.ok) return res;
   const payload = await res.json();
+  await keepWaitingCode({ kind: 'reset', email });
   const dev = process.env.ENVIRONMENT === 'development' && process.env.DEV_AUTH_OTP_ENABLED === 'true';
   return NextResponse.json({ success: true, data: { message: payload.data?.message, debug_otp_code: dev ? payload.data?.debug_otp_code : undefined } }, { headers: NO_STORE });
 }

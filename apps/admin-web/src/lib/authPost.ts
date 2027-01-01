@@ -2,9 +2,14 @@
 
 import { tr } from './i18n/core.ts';
 import { authErrorMessage } from './i18n/apiErrors.ts';
+import { waitUntil } from './code-step.ts';
 
 export interface AuthPostResult {
   ok: boolean;
+  /** 0 when the server could not be reached. */
+  status: number;
+  /** Until when to wait after too many tries, else 0. */
+  waitUntil: number;
   /** Server JSON; each caller checks the fields it uses. */
   data: any;
   error: string;
@@ -21,8 +26,21 @@ export async function authPost(path: string, body: Record<string, unknown>, fetc
   try {
     res = await fetchImpl(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', credentials: 'same-origin' });
   } catch {
-    return { ok: false, data: undefined, error: tr('ui.couldNotReachTheServerPlease'), unreachable: true };
+    return { ok: false, status: 0, waitUntil: 0, data: undefined, error: tr('ui.couldNotReachTheServerPlease'), unreachable: true };
   }
   const json = await res.json().catch(() => null);
-  return { ok: res.ok && json?.success === true, data: json?.data, error: authErrorMessage(res.status, json?.error, tr('ui2.somethingWentWrongPleaseTryAgain')), unreachable: false };
+  return { ok: res.ok && json?.success === true, status: res.status, waitUntil: waitUntil(res), data: json?.data, error: authErrorMessage(res.status, json?.error, tr('ui2.somethingWentWrongPleaseTryAgain')), unreachable: false };
+}
+
+/** The step this browser was on when the page was refreshed or its tab closed:
+ * waiting for an emailed code that still works. */
+export async function waitingCode(kind: 'sign-in' | 'reset'): Promise<{ email: string; ends: number } | null> {
+  try {
+    const json = await (await fetch('/api/login/waiting', { cache: 'no-store' })).json();
+    return json?.data?.kind === kind ? json.data : null;
+  } catch { return null; }
+}
+/** "Use a different account". */
+export function forgetWaitingCode() {
+  void fetch('/api/login/waiting', { method: 'DELETE' }).catch(() => undefined);
 }

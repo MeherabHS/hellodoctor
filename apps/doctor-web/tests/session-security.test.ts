@@ -67,6 +67,41 @@ async function signIn() {
   return calls;
 }
 
+test('a refresh while waiting for the code: the step is kept in a sealed cookie, and ends with the code', async t => {
+  const KEPT = 'hd_doctor_waiting', waiting = async () => (await (await auth('waiting')).json()).data;
+  const form = { email: 'doctor@example.test', password: 'secret', turnstile_token: '' };
+  const start = async () => { jar.clear(); backend(); await keepSessionKey(await newSessionKey()); assert.equal((await auth('login', form)).status, 200); };
+  await start();
+  const { value, options } = jar.get(KEPT)!;
+  assert.equal(options.maxAge, undefined, 'goes with the browser'); assert.equal(options.httpOnly, true);
+  assert.ok(!Buffer.from(value.split('.')[2], 'base64url').toString('latin1').includes('sign-in'), 'sealed');
+  const kept = await waiting();
+  assert.equal(kept.kind, 'sign-in'); assert.ok(kept.ends - Date.now() <= 300_000);
+  assert.ok(!JSON.stringify(kept).includes('challenge-1'), 'the page never gets the sign-in token');
+  // The page asks for a session first: nobody is signed in, and that must not
+  // throw the waiting sign-in away.
+  assert.equal((await profile({ opened: true })).status, 401);
+  assert.equal((await waiting()).kind, 'sign-in');
+  assert.equal((await auth('verify', { otp_code: '123456' })).status, 200);
+  assert.equal(jar.has(KEPT), false, 'used');
+
+  // "Use a different account", too many wrong codes, and five minutes later.
+  await start(); assert.equal((await auth('waiting', { forget: true })).status, 200); assert.equal(await waiting(), null);
+  await start(); const answer = g.fetch;
+  g.fetch = async () => Response.json({ success: false, error: { code: 'X', message: 'Wrong.' } }, { status: 401 });
+  await auth('verify', { otp_code: '000000' }); assert.equal((await waiting()).kind, 'sign-in', 'one wrong code is not the end');
+  g.fetch = async () => Response.json({ success: false, error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many.' } }, { status: 429, headers: { 'Retry-After': '669' } });
+  const refused = await auth('verify', { otp_code: '000000' });
+  assert.equal(refused.headers.get('Retry-After'), '669', 'the page can count down'); assert.equal(await waiting(), null);
+  g.fetch = answer;
+  await start(); const later = Date.now() + 300_001; t.mock.timers.enable({ apis: ['Date'], now: later }); assert.equal(await waiting(), null); t.mock.timers.reset();
+
+  // A new password: the email comes back, a second code is not needed.
+  await auth('reset-request', { email: 'Doctor@Example.test', turnstile_token: '' });
+  const reset = await waiting(); assert.deepEqual([reset.kind, reset.email], ['reset', 'doctor@example.test']);
+  assert.equal((await auth('reset-verify', { email: reset.email, otp_code: '123456' })).status, 200); assert.equal(await waiting(), null);
+});
+
 test('the cookies hold no usable token and are dropped when the browser closes', async () => {
   await signIn();
   assert.deepEqual([...jar.keys()].sort(), ['hd_doctor_access', 'hd_doctor_open', 'hd_doctor_refresh', 'hd_doctor_scope']);
@@ -96,6 +131,8 @@ test('the emailed code and the reset right only work in the browser that asked',
   assert.equal((await auth('reset-verify', { email: 'doctor@example.test', otp_code: '123456' })).status, 200);
   assert.ok(!jar.get('hd_doctor_reset')!.value.includes('reset-1'));
   const password = { new_password: 'a-long-new-password' };
+  // The same least length as the server and the apps.
+  assert.equal((await auth('reset-complete', { new_password: 'Seven7!' })).status, 422);
   assert.equal((await auth('reset-complete', password, await other('reset-complete'))).status, 428);
   assert.ok(!calls.some(c => c.path === 'auth/password-reset/complete'));
   assert.equal((await auth('reset-complete', password)).status, 200);

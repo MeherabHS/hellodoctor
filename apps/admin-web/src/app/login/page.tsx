@@ -6,9 +6,12 @@ import { tr, LanguageSwitch, useT } from '@/lib/i18n';
 import { authErrorMessage } from '@/lib/i18n/apiErrors';
 import { clearAdminRuntime } from '@/lib/api';
 import { keepSessionKey, newSessionKey, signedFetch } from '@/lib/session-key';
-import React, { useState } from 'react';
+import { forgetWaitingCode, waitingCode } from '@/lib/authPost';
+import { waitUntil } from '@/lib/code-step';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { BotChallenge } from '@/components/BotChallenge';
+import { AuthError, StillWorks } from '@/components/AuthNotes';
 
 // Deployed Admin login requires a browser challenge and password, followed by
 // an emailed one-time verification code. Admin, Doctor and Patient share this
@@ -27,11 +30,21 @@ export default function AdminLoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [challengeReset, setChallengeReset] = useState(0);
+  const [waiting, setWaiting] = useState(0);
+  const [reopenedUntil, setReopenedUntil] = useState(0);
+
+  // The page was refreshed or opened again while waiting for the code.
+  useEffect(() => {
+    void waitingCode('sign-in').then(waiting => {
+      if (!waiting) return;
+      setEmail(waiting.email); setReopenedUntil(waiting.ends); setStep('code');
+    });
+  }, []);
 
   async function handleCredentialsSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (submitting || challengeToken === null) return;
-    setError(null);
+    setError(null); setWaiting(0);
     setSubmitting(true);
     try {
       const res = await fetch('/api/login', {
@@ -42,10 +55,12 @@ export default function AdminLoginPage() {
       const json = await res.json();
       if (!res.ok || !json.success) {
         setError(authErrorMessage(res.status, json.error, tr('ui2.invalidCredentials')));
+        setWaiting(waitUntil(res));
         setSubmitting(false);
         return;
       }
       setSessionToken(json.data.session_token);
+      setReopenedUntil(0);
       setDebugCode(json.data.debug_otp_code ?? null);
       setOtpCode('');
       setStep('code');
@@ -74,6 +89,7 @@ export default function AdminLoginPage() {
       }, key);
       const json = await res.json();
       if (!res.ok || !json.success) {
+        setReopenedUntil(0);
         setError(authErrorMessage(res.status, json.error, tr('ui2.invalidOrExpiredVerificationCode')));
         setSubmitting(false);
         return;
@@ -89,6 +105,7 @@ export default function AdminLoginPage() {
   }
 
   function backToCredentials() {
+    forgetWaitingCode();
     setStep('credentials');
     setError(null);
     setOtpCode('');
@@ -126,7 +143,7 @@ export default function AdminLoginPage() {
 
           {step === 'credentials' ? (
             <form onSubmit={handleCredentialsSubmit} className="afya-login-form">
-              {error && <div className="afya-login-error" role="alert">{error}</div>}
+              <AuthError key={waiting} error={error} until={waiting} />
 
               <label htmlFor="email">{tr('ui.adminEmail')}</label>
               <input
@@ -158,6 +175,7 @@ export default function AdminLoginPage() {
           ) : (
             <form onSubmit={handleCodeSubmit} className="afya-login-form">
               {error && <div className="afya-login-error" role="alert">{error}</div>}
+              <StillWorks key={reopenedUntil} until={reopenedUntil} />
               {debugCode && (
                 <p className="afya-login-debug">
                   Development mode — email delivery bypassed. Code: <span>{debugCode}</span>

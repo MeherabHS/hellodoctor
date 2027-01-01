@@ -3,12 +3,14 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, errorText, request } from '../lib/client';
+import { useSecondsLeft, waitTime } from '../lib/code-step';
+import type { WaitingCode } from '../lib/waiting-code';
 import { keepSessionKey, newSessionKey } from '../lib/session-key';
 import { State } from './Common';
 import { Icon, type IconName } from './Icons';
 import { BotChallenge } from './BotChallenge';
 import { filterDoctorApplicableDocuments } from '../lib/legalConsent';
-import { EARLIEST_DATE_OF_BIRTH, KENYA_COUNTIES, REGISTRATION_FIELDS, STRONG_PASSWORD, dateOfBirthProblem, documentLabel, latestDateOfBirth, legalWebPagesFor, readableList, registrationBody, registrationFailure, registrationProblem } from '../lib/doctorRegistration';
+import { EARLIEST_DATE_OF_BIRTH, KENYA_COUNTIES, PASSWORD_RULE, REGISTRATION_FIELDS, STRONG_PASSWORD, dateOfBirthProblem, documentLabel, latestDateOfBirth, legalWebPagesFor, readableList, registrationBody, registrationFailure, registrationProblem } from '../lib/doctorRegistration';
 
 /** Doctor sign-up fields, all required, in the Care app's order
  *  (src/lib/doctorRegistration.ts). */
@@ -35,11 +37,37 @@ function BirthDateInput({ name }: { name: string }) {
     onInput={event => event.currentTarget.setCustomValidity('')}/>;
 }
 
+/** Why it did not work. After too many tries the wait is counted down; a
+ * screen reader says the rest once, not every second. */
+function Problem({ error, until }: { error: string; until: number }) {
+  const left = useSecondsLeft(until);
+  if (error && left > 0) return <p className="am-error-text" role="timer">For your security, please wait {waitTime(left)} before trying again.</p>;
+  return <State compact error={error && until ? 'You can try again now.' : error}/>;
+}
+
+/** The page was refreshed on the code step, and the code still works. */
+function StillWorks({ until }: { until: number }) {
+  return useSecondsLeft(until) > 0 ? <p className="am-ok-text" role="status" style={{ marginTop: 14 }}>We already sent you a code. It still works.</p> : null;
+}
+
+const waitOf = (error: unknown) => error instanceof ApiError ? error.waitUntil : 0;
+type Waiting = WaitingCode & { ends: number };
+/** "Use a different account": a refresh then starts at the sign-in page. */
+const forgetWaiting = () => { void request('/api/auth/waiting', { method: 'POST', body: '{"forget":true}' }).catch(() => undefined); };
+
 export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSignedIn: () => void; onBoundary: () => void; sessionError?: string; onRetry?: () => void }) {
   const [mode, setMode] = useState<'signin' | 'register' | 'mfa' | 'pending' | 'forgot'>('signin');
-  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [waiting, setWaiting] = useState(0);
   const [developmentCode, setDevelopmentCode] = useState<string | null>(null);
   const [challengeToken, setChallengeToken] = useState<string | null>(null); const [challengeReset, setChallengeReset] = useState(0);
+  // The page was refreshed or opened again while waiting for a code. The
+  // sign-in itself is in its sealed cookie, and this browser's key is the same.
+  const [waitingCode, setWaitingCode] = useState<Waiting | null>(null);
+  useEffect(() => {
+    void request<Waiting | null>('/api/auth/waiting', { method: 'POST', body: '{}' }).then(waiting => {
+      if (waiting) { setWaitingCode(waiting); setMode(waiting.kind === 'reset' ? 'forgot' : 'mfa'); }
+    }).catch(() => undefined);
+  }, []);
   const [legalDocs, setLegalDocs] = useState<LegalDocument[] | null>(null); const [legalDocsError, setLegalDocsError] = useState('');
   const [agreed, setAgreed] = useState(false); const [openDocType, setOpenDocType] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -65,7 +93,7 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
       const problem = registrationProblem(values, agreed);
       if (problem) { setError(problem); return; }
     }
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setWaiting(0);
     if (mode === 'signin' || mode === 'register') values.turnstile_token = challengeToken ?? '';
     try {
       if (mode === 'register') {
@@ -79,15 +107,17 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
         // This session will only work with this browser's new key.
         await keepSessionKey(await newSessionKey());
         const data = await request<{ development_otp: string | null }>('/api/auth/login', { method: 'POST', body: JSON.stringify(values) });
+        setWaitingCode(null);
         setDevelopmentCode(data.development_otp); setMode('mfa');
       }
     } catch (e) {
       const said = mode === 'register' && e instanceof ApiError ? registrationFailure(e.status, e.code, navigator.onLine) : null;
       setError(said ?? errorText(e));
+      if (mode === 'mfa') setWaitingCode(null); else setWaiting(waitOf(e));
     }
     finally { setBusy(false); setChallengeToken(null); setChallengeReset(value => value + 1); }
   }
-  function change(next: 'signin' | 'register') { if (!busy) { setChallengeToken(null); setMode(next); setError(''); setDevelopmentCode(null); setAgreed(false); } }
+  function change(next: 'signin' | 'register') { if (!busy) { if (mode === 'mfa' || mode === 'forgot') forgetWaiting(); setWaitingCode(null); setChallengeToken(null); setMode(next); setError(''); setWaiting(0); setDevelopmentCode(null); setAgreed(false); } }
 
   // Like the Care app: only the required Doctor documents, accepted with one tick.
   const requiredDocs = (legalDocs ?? []).filter(doc => doc.required);
@@ -96,7 +126,7 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
     <Art/>
     <div className="am-auth-panel">
       <div className={`am-auth-card${mode === 'register' ? ' wide' : ''}`}>
-        {mode === 'forgot' ? <ForgotPassword onDone={() => change('signin')}/> : mode === 'pending' ? <div className="am-success">
+        {mode === 'forgot' ? <ForgotPassword waiting={waitingCode} onDone={() => change('signin')}/> : mode === 'pending' ? <div className="am-success">
           <span className="am-success-mark"><Icon name="check" size={38} stroke={2.6}/></span>
           <h2>Application submitted</h2>
           <p className="am-muted">Thank you. AfyaMkononi will review your KMPDC registration, usually within one to two business days. Sign in any time to check your status.</p>
@@ -104,6 +134,7 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
         </div> : mode === 'mfa' ? <>
           <span className="am-stat-icon" style={{ marginBottom: 16 }}><Icon name="shield" size={22}/></span>
           <h2>Verify it&apos;s you</h2><p>Enter the 6-digit code sent to your registered contact.</p>
+          <StillWorks key={waitingCode?.ends ?? 0} until={waitingCode?.ends ?? 0}/>
           {developmentCode && <div className="am-callout amber" role="status" style={{ marginTop: 16 }}><Icon name="info"/><span>Development code: <strong>{developmentCode}</strong></span></div>}
           <form className="am-form" style={{ marginTop: 22 }} onSubmit={submit}>
             <label className="am-field" htmlFor="otp"><span>Verification code</span><input className="am-input" id="otp" name="otp_code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required autoFocus style={{ fontSize: 22, letterSpacing: '0.4em', textAlign: 'center' }}/></label>
@@ -129,7 +160,7 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
               {type === 'county'
                 ? <select className="am-input" id={name} name={name} required aria-required="true" defaultValue=""><option value="" disabled>Select your county</option>{KENYA_COUNTIES.map(county => <option key={county} value={county}>{county}</option>)}</select>
                 : type === 'date' ? <BirthDateInput name={name}/>
-                : <input className="am-input" id={name} name={name} type={type} placeholder={hint} required aria-required="true" min={type === 'number' ? 0 : undefined} max={type === 'number' ? 100 : undefined} step={type === 'number' ? 1 : undefined} minLength={name === 'license_number' ? 3 : type === 'password' ? 8 : undefined} pattern={name === 'password' ? STRONG_PASSWORD : undefined} title={name === 'password' ? 'At least 8 characters with an uppercase letter, a lowercase letter, a number and a symbol.' : undefined} maxLength={MAX_LENGTH[name]} autoComplete={type === 'password' ? 'new-password' : undefined}/>}
+                : <input className="am-input" id={name} name={name} type={type} placeholder={hint} required aria-required="true" min={type === 'number' ? 0 : undefined} max={type === 'number' ? 100 : undefined} step={type === 'number' ? 1 : undefined} minLength={name === 'license_number' ? 3 : type === 'password' ? 8 : undefined} pattern={name === 'password' ? STRONG_PASSWORD : undefined} title={name === 'password' ? PASSWORD_RULE : undefined} maxLength={MAX_LENGTH[name]} autoComplete={type === 'password' ? 'new-password' : undefined}/>}
             </label>)}</div>
             <div className="am-stack" style={{ gap: 8 }}>
               <span className="am-label">Agreements</span>
@@ -152,7 +183,7 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
             <button className="am-btn primary lg block" type="submit" disabled={busy || challengeToken === null}>{busy ? 'Submitting…' : 'Submit application'}<Icon name="arrowRight" size={17}/></button>
           </form>}
         </>}
-        <div style={{ marginTop: 14 }}><State compact error={error}/></div>
+        <div style={{ marginTop: 14 }}><Problem key={waiting} error={error} until={waiting}/></div>
         {sessionError && mode === 'signin' && <div className="am-callout amber" style={{ marginTop: 12 }}><Icon name="info"/><span className="am-grow">{sessionError}</span>{onRetry && <button className="am-btn ghost sm" onClick={onRetry}>Restore session</button>}</div>}
         <p className="am-faint" style={{ marginTop: 24, textAlign: 'center' }}>Protected access for licensed practitioners in Kenya.</p>
       </div>
@@ -162,15 +193,17 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
 
 /** Forgot password: email a code, verify it, set a new password. The reset
  * authorization never reaches the browser (HttpOnly cookie in the BFF). */
-function ForgotPassword({ onDone }: { onDone: () => void }) {
-  const [step, setStep] = useState<'email' | 'code' | 'password' | 'done'>('email');
-  const [email, setEmail] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+function ForgotPassword({ waiting: kept, onDone }: { waiting: Waiting | null; onDone: () => void }) {
+  const [step, setStep] = useState<'email' | 'code' | 'password' | 'done'>(kept ? 'code' : 'email');
+  const [email, setEmail] = useState(kept?.email ?? ''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const [waiting, setWaiting] = useState(0); const [reopened, setReopened] = useState(kept?.ends ?? 0);
   const [developmentCode, setDevelopmentCode] = useState<string | null>(null);
   const [challengeToken, setChallengeToken] = useState<string | null>(null); const [challengeReset, setChallengeReset] = useState(0);
   const [password, setPassword] = useState(''); const [confirm, setConfirm] = useState('');
-  async function run(task: () => Promise<void>) { setBusy(true); setError(''); try { await task(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); } }
+  async function run(task: () => Promise<void>) { setBusy(true); setError(''); setWaiting(0); try { await task(); } catch (e) { setError(errorText(e)); if (step === 'email') setWaiting(waitOf(e)); else setReopened(0); } finally { setBusy(false); } }
   const requestCode = (event?: React.FormEvent) => { event?.preventDefault(); void run(async () => {
     const data = await request<{ development_otp: string | null }>('/api/auth/reset-request', { method: 'POST', body: JSON.stringify({ email, turnstile_token: challengeToken ?? '' }) });
+    setReopened(0);
     setDevelopmentCode(data.development_otp); setStep('code');
   }).finally(() => { setChallengeToken(null); setChallengeReset(v => v + 1); }); };
   const steps: [string, string][] = [['email', 'Email'], ['code', 'Code'], ['password', 'New password']];
@@ -193,16 +226,17 @@ function ForgotPassword({ onDone }: { onDone: () => void }) {
       <button className="am-btn primary lg block" disabled={busy || challengeToken === null || !email.trim()}>{busy ? 'Sending…' : 'Send reset code'}<Icon name="arrowRight" size={17}/></button>
     </form>}
     {step === 'code' && <form className="am-form" style={{ marginTop: 18 }} onSubmit={e => { e.preventDefault(); const code = String(new FormData(e.currentTarget).get('otp_code') ?? ''); void run(async () => { await keepSessionKey(await newSessionKey()); await request('/api/auth/reset-verify', { method: 'POST', body: JSON.stringify({ email, otp_code: code }) }); setStep('password'); }); }}>
+      <StillWorks key={reopened} until={reopened}/>
       {developmentCode && <div className="am-callout amber" role="status"><Icon name="info"/><span>Development code: <strong>{developmentCode}</strong></span></div>}
       <label className="am-field" htmlFor="resetCode"><span>Verification code</span><input className="am-input" id="resetCode" name="otp_code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required autoFocus style={{ fontSize: 22, letterSpacing: '0.4em', textAlign: 'center' }}/></label>
       <button className="am-btn primary lg block" disabled={busy}>{busy ? 'Checking…' : 'Verify code'}</button>
-      <button type="button" className="am-btn ghost block" disabled={busy} onClick={() => { setStep('email'); setDevelopmentCode(null); }}>Use a different email or resend</button>
+      <button type="button" className="am-btn ghost block" disabled={busy} onClick={() => { forgetWaiting(); setStep('email'); setDevelopmentCode(null); }}>Use a different email or resend</button>
     </form>}
     {step === 'password' && <form className="am-form" style={{ marginTop: 18 }} onSubmit={e => { e.preventDefault(); if (password !== confirm) { setError('The passwords do not match.'); return; } void run(async () => { await request('/api/auth/reset-complete', { method: 'POST', body: JSON.stringify({ new_password: password }) }); setStep('done'); }); }}>
-      <label className="am-field" htmlFor="resetPassword"><span>New password</span><input className="am-input" id="resetPassword" type="password" autoComplete="new-password" required minLength={12} maxLength={128} value={password} disabled={busy} onChange={e => setPassword(e.target.value)} autoFocus/><small>12 to 128 characters.</small></label>
+      <label className="am-field" htmlFor="resetPassword"><span>New password</span><input className="am-input" id="resetPassword" type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={password} disabled={busy} onChange={e => setPassword(e.target.value)} autoFocus/><small>{PASSWORD_RULE}</small></label>
       <label className="am-field" htmlFor="resetConfirm"><span>Confirm new password</span><input className="am-input" id="resetConfirm" type="password" autoComplete="new-password" required value={confirm} disabled={busy} onChange={e => setConfirm(e.target.value)}/></label>
       <button className="am-btn primary lg block" disabled={busy || !password || !confirm}><Icon name="key" size={17}/>{busy ? 'Updating…' : 'Set new password'}</button>
     </form>}
-    <div style={{ marginTop: 14 }}><State compact error={error}/></div>
+    <div style={{ marginTop: 14 }}><Problem key={waiting} error={error} until={waiting}/></div>
   </>;
 }

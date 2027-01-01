@@ -3,6 +3,7 @@
 import { NextRequest } from 'next/server';
 import { readAuthBody, AuthBodyError } from '@/lib/turnstile';
 import { fail, forward } from '../../_public/forward';
+import { dropWaitingCode } from '@/lib/session';
 
 // Step 2 (public): exchange the emailed 6-digit code for a short-lived,
 // single-use reset authorization.
@@ -14,5 +15,8 @@ export async function POST(req: NextRequest) {
   const email = typeof body.email === 'string' ? body.email.trim() : '';
   const code = typeof body.otp_code === 'string' ? body.otp_code.trim() : '';
   if (!email || email.length > 254 || !/^[0-9]{6}$/.test(code)) return fail('Enter the 6-digit code from the email.', 422);
-  return forward('password-reset/verify-otp', { email, otp_code: code });
+  const res = await forward('password-reset/verify-otp', { email, otp_code: code });
+  // Used, or too many wrong codes: either way this one is over.
+  if (res.ok || res.status === 429) await dropWaitingCode();
+  return res;
 }

@@ -3,9 +3,10 @@
 'use client';
 
 import { tr, LanguageSwitch, useT, type MessageKey } from '@/lib/i18n';
-import { authPost } from '@/lib/authPost';
-import React, { useState } from 'react';
+import { authPost, forgetWaitingCode, waitingCode } from '@/lib/authPost';
+import React, { useEffect, useState } from 'react';
 import { BotChallenge } from '@/components/BotChallenge';
+import { AuthError, StillWorks } from '@/components/AuthNotes';
 
 // Public Admin password reset: email -> 6-digit code -> new password.
 // Every value is sent only in POST bodies to this origin's /api/password-reset/*
@@ -39,21 +40,32 @@ export default function ForgotPasswordPage() {
   const [busy, setBusy] = useState(false);
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [challengeReset, setChallengeReset] = useState(0);
+  const [waiting, setWaiting] = useState(0);
+  const [reopenedUntil, setReopenedUntil] = useState(0);
+
+  // The page was refreshed or opened again while waiting for the code.
+  useEffect(() => {
+    void waitingCode('reset').then(waiting => {
+      if (!waiting) return;
+      setEmail(waiting.email); setReopenedUntil(waiting.ends); setStage('code');
+    });
+  }, []);
 
   async function requestCode(e: React.FormEvent) {
     e.preventDefault();
     const value = email.trim();
     if (!EMAIL.test(value)) { setError(tr('ui.enterAValidEmailAddress')); return; }
     if (challengeToken === null || busy) return;
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setWaiting(0);
     const result = await post('/api/password-reset/request', { email: value, turnstile_token: challengeToken });
     setChallengeToken(null); setChallengeReset((v) => v + 1);
     if (result.ok) {
       const dev = result.data?.debug_otp_code;
       setEmail(value); setCode('');
       setDevCode(typeof dev === 'string' && /^[0-9]{6}$/.test(dev) ? dev : '');
+      setReopenedUntil(0);
       setStage('code');
-    } else setError(result.error);
+    } else { setError(result.error); setWaiting(result.waitUntil); }
     setBusy(false);
   }
 
@@ -65,7 +77,9 @@ export default function ForgotPasswordPage() {
     const result = await post('/api/password-reset/verify', { email, otp_code: code });
     if (result.ok && typeof result.data?.reset_authorization === 'string') {
       setAuthorization(result.data.reset_authorization); setCode(''); setDevCode(''); setStage('password');
-    } else setError(result.error);
+    } else {
+      setReopenedUntil(0); setError(result.error);
+    }
     setBusy(false);
   }
 
@@ -75,13 +89,16 @@ export default function ForgotPasswordPage() {
     if (!rulesMet || password !== confirm || busy) return;
     setBusy(true); setError('');
     const result = await post('/api/password-reset/complete', { reset_authorization: authorization, new_password: password });
-    setAuthorization(''); setPassword(''); setConfirm('');
+    setPassword(''); setConfirm('');
+    // The password was refused, not the code: another one can be chosen here.
+    if (result.status === 422) { setError(result.error); setBusy(false); return; }
+    setAuthorization('');
     if (result.ok) setStage('done');
     else { setError(result.error); setStage('email'); }
     setBusy(false);
   }
 
-  function restart() { setStage('email'); setError(''); setCode(''); setDevCode(''); }
+  function restart() { forgetWaitingCode(); setStage('email'); setError(''); setCode(''); setDevCode(''); }
 
   return (
     <div className="afya-login">
@@ -101,7 +118,7 @@ export default function ForgotPasswordPage() {
             <>
               <div className="afya-login-head"><h1>{tr('ui.forgotPassword')}</h1><p>{tr('ui.enterTheEmailAddressYouUse')}</p></div>
               <form onSubmit={requestCode} className="afya-login-form" noValidate>
-                {error && <div className="afya-login-error" role="alert">{error}</div>}
+                <AuthError key={waiting} error={error} until={waiting} />
                 <label htmlFor="fp-email">{tr('ui.emailAddress')}</label>
                 <input id="fp-email" type="email" autoComplete="username" required maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} />
                 <BotChallenge action="admin_password_reset" reset={challengeReset} onToken={setChallengeToken} />
@@ -114,6 +131,7 @@ export default function ForgotPasswordPage() {
               <div className="afya-login-head"><h1>{tr('ui.checkYourEmail')}</h1><p>{tr('ui.ifAnAdminAccountExistsFor')} <strong>{email}</strong>{tr('ui.weSentItA6Digit')}</p></div>
               <form onSubmit={verifyCode} className="afya-login-form" noValidate>
                 {error && <div className="afya-login-error" role="alert">{error}</div>}
+                <StillWorks key={reopenedUntil} until={reopenedUntil} />
                 {devCode && <p className="afya-login-debug" role="status">{tr('ui.developmentOnlyCode')} <span>{devCode}</span></p>}
                 <label htmlFor="fp-code">{tr('ui.n6DigitCode')}</label>
                 <input id="fp-code" inputMode="numeric" autoComplete="one-time-code" required maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))} />

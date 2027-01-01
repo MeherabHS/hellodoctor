@@ -1,7 +1,8 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import { NextRequest, NextResponse } from 'next/server';
-import { backendUrl, backendHeaders } from '@/lib/session';
+import { backendUrl, backendHeaders, keepWaitingCode } from '@/lib/session';
+import { retryAfter } from '../_public/forward';
 import { verifyChallenge, readAuthBody, AuthBodyError } from '@/lib/turnstile';
 import { webAuthAssertion } from '@/lib/web-assertion';
 
@@ -52,10 +53,11 @@ export async function POST(req: NextRequest) {
   const payload = await backendRes.json().catch(() => null);
   if (!backendRes.ok || !payload?.success) {
     const message = payload?.error?.message || 'Invalid credentials.';
-    return NextResponse.json({ success: false, error: message }, { status: backendRes.status });
+    return NextResponse.json({ success: false, error: message }, { status: backendRes.status, headers: retryAfter(backendRes) });
   }
 
   const { session_token, debug_otp_code } = payload.data;
+  await keepWaitingCode({ kind: 'sign-in', email, token: session_token });
   return NextResponse.json({ success: true, data: { session_token,
     debug_otp_code: process.env.ENVIRONMENT === 'development' && process.env.DEV_AUTH_OTP_ENABLED === 'true' ? debug_otp_code : undefined } },
     { headers: { 'Cache-Control': 'private, no-store' } });
