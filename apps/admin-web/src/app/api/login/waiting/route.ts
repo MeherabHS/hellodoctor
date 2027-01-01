@@ -6,8 +6,9 @@ import { dropWaitingCode, waitingCode } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
 
-/** Whether this browser is waiting for an emailed code, for a page that was
- * refreshed or opened again. The sign-in token itself stays in the cookie. */
+/** Whether this browser is waiting for an emailed code or choosing a new
+ * password, for a page that was refreshed or opened again. The sign-in token
+ * and the reset authorization stay in the cookie. */
 export async function GET() {
   const waiting = await waitingCode();
   return NextResponse.json({ success: true, data: waiting && { kind: waiting.kind, email: waiting.email, ends: waiting.ends } }, { headers: NO_STORE });

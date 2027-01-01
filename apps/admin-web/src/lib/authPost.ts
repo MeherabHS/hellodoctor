@@ -32,15 +32,16 @@ export async function authPost(path: string, body: Record<string, unknown>, fetc
   return { ok: res.ok && json?.success === true, status: res.status, waitUntil: waitUntil(res), data: json?.data, error: authErrorMessage(res.status, json?.error, tr('ui2.somethingWentWrongPleaseTryAgain')), unreachable: false };
 }
 
+type Kind = 'sign-in' | 'reset' | 'new-password';
 /** The step this browser was on when the page was refreshed or its tab closed:
- * waiting for an emailed code that still works. */
-export async function waitingCode(kind: 'sign-in' | 'reset'): Promise<{ email: string; ends: number } | null> {
+ * waiting for an emailed code that still works, or choosing a new password. */
+export async function waitingCode(...kinds: Kind[]): Promise<{ kind: Kind; email: string; ends: number } | null> {
   try {
     const json = await (await fetch('/api/login/waiting', { cache: 'no-store' })).json();
-    return json?.data?.kind === kind ? json.data : null;
+    return kinds.includes(json?.data?.kind) ? json.data : null;
   } catch { return null; }
 }
-/** "Use a different account". */
+/** "Use a different account" or email. */
 export function forgetWaitingCode() {
   void fetch('/api/login/waiting', { method: 'DELETE' }).catch(() => undefined);
 }

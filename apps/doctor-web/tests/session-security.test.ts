@@ -99,7 +99,25 @@ test('a refresh while waiting for the code: the step is kept in a sealed cookie,
   // A new password: the email comes back, a second code is not needed.
   await auth('reset-request', { email: 'Doctor@Example.test', turnstile_token: '' });
   const reset = await waiting(); assert.deepEqual([reset.kind, reset.email], ['reset', 'doctor@example.test']);
-  assert.equal((await auth('reset-verify', { email: reset.email, otp_code: '123456' })).status, 200); assert.equal(await waiting(), null);
+  assert.equal((await auth('reset-verify', { email: reset.email, otp_code: '123456' })).status, 200); assert.equal(jar.has(KEPT), false, 'the code is used');
+});
+
+test('a refresh on the new password opens that step again, until the reset is over', async t => {
+  const waiting = async () => (await (await auth('waiting')).json()).data, password = { new_password: 'Mango7&x' };
+  const start = async () => { jar.clear(); backend(); await keepSessionKey(await newSessionKey()); assert.equal((await auth('reset-verify', { email: 'doctor@example.test', otp_code: '123456' })).status, 200); };
+  await start();
+  const kept = await waiting(); assert.deepEqual(Object.keys(kept).sort(), ['email', 'ends', 'kind'], 'the page never gets the reset right');
+  assert.equal(kept.kind, 'new-password'); assert.ok(kept.ends - Date.now() <= 600_000);
+  // The page asks for a session first: nobody is signed in, and that must not throw the step away.
+  assert.equal((await profile({ opened: true })).status, 401); assert.equal((await waiting()).kind, 'new-password');
+  const answer = g.fetch, no = (status: number) => { g.fetch = async () => Response.json({ success: false, error: { code: 'X', message: 'No.' } }, { status }); };
+  for (const status of [422, 429, 503]) { no(status); await auth('reset-complete', password); assert.equal((await waiting()).kind, 'new-password', String(status)); }
+  g.fetch = answer; assert.equal((await auth('reset-complete', password)).status, 200); assert.equal(await waiting(), null, 'used');
+
+  await start(); no(401); assert.equal((await auth('reset-complete', password)).status, 401); assert.equal(await waiting(), null, 'the server no longer accepts it');
+  await start(); await auth('waiting', { forget: true }); assert.equal(await waiting(), null, 'back to sign in');
+  await start(); await auth('login', { email: 'doctor@example.test', password: 'secret', turnstile_token: '' }); assert.equal((await waiting()).kind, 'sign-in', 'the newer step counts');
+  await start(); t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 600_001 }); assert.equal(await waiting(), null, 'ten minutes later'); t.mock.timers.reset();
 });
 
 test('the cookies hold no usable token and are dropped when the browser closes', async () => {

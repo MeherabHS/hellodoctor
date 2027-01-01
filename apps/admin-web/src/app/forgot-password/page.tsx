@@ -4,6 +4,7 @@
 
 import { tr, LanguageSwitch, useT, type MessageKey } from '@/lib/i18n';
 import { authPost, forgetWaitingCode, waitingCode } from '@/lib/authPost';
+import { keepSessionKey, newSessionKey, signedFetch } from '@/lib/session-key';
 import React, { useEffect, useState } from 'react';
 import { BotChallenge } from '@/components/BotChallenge';
 import { AuthError, StillWorks } from '@/components/AuthNotes';
@@ -11,8 +12,8 @@ import { AuthError, StillWorks } from '@/components/AuthNotes';
 // Public Admin password reset: email -> 6-digit code -> new password.
 // Every value is sent only in POST bodies to this origin's /api/password-reset/*
 // routes and is never placed in the URL. React escapes all rendered text; no
-// HTML from the server is ever injected. The reset authorization lives only in
-// memory and is dropped as soon as it is used.
+// HTML from the server is ever injected. The reset authorization never reaches
+// this page: it is sealed in a cookie for this browser's key (waiting-code.ts).
 // Plain ASCII only, like the backend: no lookalike or invisible characters.
 const EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{3,253}$/;
 const RULES: [MessageKey, (p: string) => boolean][] = [
@@ -25,14 +26,14 @@ const RULES: [MessageKey, (p: string) => boolean][] = [
 
 type Stage = 'email' | 'code' | 'password' | 'done';
 
-const post = (path: string, body: Record<string, unknown>) => authPost(path, body);
+const post = (path: string, body: Record<string, unknown>, key?: CryptoKeyPair) =>
+  authPost(path, body, (address, init) => signedFetch(String(address), init, key));
 
 export default function ForgotPasswordPage() {
   useT(); // re-render this screen when the language changes
   const [stage, setStage] = useState<Stage>('email');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
-  const [authorization, setAuthorization] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState('');
@@ -43,11 +44,13 @@ export default function ForgotPasswordPage() {
   const [waiting, setWaiting] = useState(0);
   const [reopenedUntil, setReopenedUntil] = useState(0);
 
-  // The page was refreshed or opened again while waiting for the code.
+  // The page was refreshed or opened again on the code or the new password.
   useEffect(() => {
-    void waitingCode('reset').then(waiting => {
+    void waitingCode('reset', 'new-password').then(waiting => {
       if (!waiting) return;
-      setEmail(waiting.email); setReopenedUntil(waiting.ends); setStage('code');
+      setEmail(waiting.email);
+      if (waiting.kind === 'new-password') { setStage('password'); return; }
+      setReopenedUntil(waiting.ends); setStage('code');
     });
   }, []);
 
@@ -74,9 +77,11 @@ export default function ForgotPasswordPage() {
     if (!/^[0-9]{6}$/.test(code)) { setError(tr('ui.enterThe6DigitCodeFrom')); return; }
     if (busy) return;
     setBusy(true); setError('');
-    const result = await post('/api/password-reset/verify', { email, otp_code: code });
-    if (result.ok && typeof result.data?.reset_authorization === 'string') {
-      setAuthorization(result.data.reset_authorization); setCode(''); setDevCode(''); setStage('password');
+    const key = await newSessionKey();
+    const result = await post('/api/password-reset/verify', { email, otp_code: code }, key);
+    if (result.ok) {
+      await keepSessionKey(key);
+      setCode(''); setDevCode(''); setStage('password');
     } else {
       setReopenedUntil(0); setError(result.error);
     }
@@ -88,17 +93,16 @@ export default function ForgotPasswordPage() {
     e.preventDefault();
     if (!rulesMet || password !== confirm || busy) return;
     setBusy(true); setError('');
-    const result = await post('/api/password-reset/complete', { reset_authorization: authorization, new_password: password });
+    const result = await post('/api/password-reset/complete', { new_password: password });
     setPassword(''); setConfirm('');
     // The password was refused, not the code: another one can be chosen here.
     if (result.status === 422) { setError(result.error); setBusy(false); return; }
-    setAuthorization('');
     if (result.ok) setStage('done');
-    else { setError(result.error); setStage('email'); }
+    else { setError(result.error); setStage(result.status === 401 ? 'email' : 'password'); }
     setBusy(false);
   }
 
-  function restart() { forgetWaitingCode(); setStage('email'); setError(''); setCode(''); setDevCode(''); }
+  function restart() { forgetWaitingCode(); setStage('email'); setError(''); setCode(''); setDevCode(''); setPassword(''); setConfirm(''); }
 
   return (
     <div className="afya-login">
@@ -154,6 +158,7 @@ export default function ForgotPasswordPage() {
                 <input id="fp-confirm" type="password" autoComplete="new-password" required maxLength={128} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
                 {confirm && password !== confirm && <span className="afya-stat-note" role="alert">{tr('ui.passwordsDoNotMatch')}</span>}
                 <button type="submit" className="afya-btn-primary afya-login-submit" disabled={busy || !rulesMet || password !== confirm}>{busy ? tr('ui2.saving') : tr('ui2.setNewPassword')}</button>
+                <button type="button" className="afya-btn-secondary" disabled={busy} onClick={restart}>{tr('ui.useADifferentEmail')}</button>
               </form>
             </>
           )}

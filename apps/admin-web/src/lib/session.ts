@@ -33,8 +33,8 @@ const cookieOptions = {
   path: '/api',
 };
 
-export async function keepWaitingCode(waiting: WaitingCode) {
-  (await cookies()).set(WAITING_COOKIE, sealWaitingCode(WAITING_COOKIE, waiting), cookieOptions);
+export async function keepWaitingCode(waiting: WaitingCode, browserKey?: string, lasts?: number) {
+  (await cookies()).set(WAITING_COOKIE, sealWaitingCode(WAITING_COOKIE, waiting, browserKey, lasts), cookieOptions);
 }
 export async function waitingCode() {
   return openWaitingCode(WAITING_COOKIE, (await cookies()).get(WAITING_COOKIE)?.value);

@@ -60,12 +60,12 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [waiting, setWaiting] = useState(0);
   const [developmentCode, setDevelopmentCode] = useState<string | null>(null);
   const [challengeToken, setChallengeToken] = useState<string | null>(null); const [challengeReset, setChallengeReset] = useState(0);
-  // The page was refreshed or opened again while waiting for a code. The
+  // The page was refreshed or opened again on a code or a new password. The
   // sign-in itself is in its sealed cookie, and this browser's key is the same.
   const [waitingCode, setWaitingCode] = useState<Waiting | null>(null);
   useEffect(() => {
     void request<Waiting | null>('/api/auth/waiting', { method: 'POST', body: '{}' }).then(waiting => {
-      if (waiting) { setWaitingCode(waiting); setMode(waiting.kind === 'reset' ? 'forgot' : 'mfa'); }
+      if (waiting) { setWaitingCode(waiting); setMode(waiting.kind === 'sign-in' ? 'mfa' : 'forgot'); }
     }).catch(() => undefined);
   }, []);
   const [legalDocs, setLegalDocs] = useState<LegalDocument[] | null>(null); const [legalDocsError, setLegalDocsError] = useState('');
@@ -194,13 +194,13 @@ export function Auth({ onSignedIn, onBoundary, sessionError, onRetry }: { onSign
 /** Forgot password: email a code, verify it, set a new password. The reset
  * authorization never reaches the browser (HttpOnly cookie in the BFF). */
 function ForgotPassword({ waiting: kept, onDone }: { waiting: Waiting | null; onDone: () => void }) {
-  const [step, setStep] = useState<'email' | 'code' | 'password' | 'done'>(kept ? 'code' : 'email');
+  const [step, setStep] = useState<'email' | 'code' | 'password' | 'done'>(kept ? kept.kind === 'new-password' ? 'password' : 'code' : 'email');
   const [email, setEmail] = useState(kept?.email ?? ''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const [waiting, setWaiting] = useState(0); const [reopened, setReopened] = useState(kept?.ends ?? 0);
   const [developmentCode, setDevelopmentCode] = useState<string | null>(null);
   const [challengeToken, setChallengeToken] = useState<string | null>(null); const [challengeReset, setChallengeReset] = useState(0);
   const [password, setPassword] = useState(''); const [confirm, setConfirm] = useState('');
-  async function run(task: () => Promise<void>) { setBusy(true); setError(''); setWaiting(0); try { await task(); } catch (e) { setError(errorText(e)); if (step === 'email') setWaiting(waitOf(e)); else setReopened(0); } finally { setBusy(false); } }
+  async function run(task: () => Promise<void>) { setBusy(true); setError(''); setWaiting(0); try { await task(); } catch (e) { setError(errorText(e)); if (step === 'email') setWaiting(waitOf(e)); else setReopened(0); if (step === 'password' && e instanceof ApiError && e.status === 401) setStep('email'); } finally { setBusy(false); } }
   const requestCode = (event?: React.FormEvent) => { event?.preventDefault(); void run(async () => {
     const data = await request<{ development_otp: string | null }>('/api/auth/reset-request', { method: 'POST', body: JSON.stringify({ email, turnstile_token: challengeToken ?? '' }) });
     setReopened(0);

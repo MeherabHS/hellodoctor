@@ -60,8 +60,9 @@ export async function clearSession() { for (const name of [ACCESS, REFRESH, CHAL
 async function setSealed(name: string, key: string, token: string, until: number, ends = until) {
   (await cookies()).set(name, sealToken(name, key, { token, until, ends }), cookieOptions);
 }
-async function keepWaiting(waiting: WaitingCode) { (await cookies()).set(WAITING, sealWaitingCode(WAITING, waiting), cookieOptions); }
-async function dropWaiting() { (await cookies()).delete({ name: WAITING, path: '/api' }); }
+// Only one of the two steps can be open: waiting for a code, or the new password after it.
+async function keepWaiting(waiting: WaitingCode) { await dropWaiting(); (await cookies()).set(WAITING, sealWaitingCode(WAITING, waiting), cookieOptions); }
+async function dropWaiting() { for (const name of [WAITING, RESET]) (await cookies()).delete({ name, path: '/api' }); }
 async function sealed(name: string) { return openToken(name, (await cookies()).get(name)?.value); }
 async function setTokens(key: string, data: { access_token: string; refresh_token: string }, ends: number) {
   // Just under the 15 minutes of an access token, so it is renewed before it is refused.
@@ -263,12 +264,14 @@ export async function handleAuth(req: NextRequest, action: string) {
       await markPageOpen(beat?.hidden === true);
       return NextResponse.json({ success: true, data: { ends_at: session.ends, now: Date.now() } }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
-    // A page that was refreshed or opened again asks which code it waits for.
+    // A page that was refreshed or opened again asks which code it waits for, or
+    // whether the new password is still to be chosen.
     if (action === 'waiting') {
       const asked = JSON.parse(await readBody(req, 100));
       if (asked?.forget === true) { await dropWaiting(); return NextResponse.json({ success: true, data: null }, { headers: { 'Cache-Control': 'private, no-store' } }); }
-      const waiting = openWaitingCode(WAITING, (await cookies()).get(WAITING)?.value);
-      return NextResponse.json({ success: true, data: waiting }, { headers: { 'Cache-Control': 'private, no-store' } });
+      const reset = await sealed(RESET);
+      const waiting = reset ? { kind: 'new-password', email: '', ends: reset.ends } : openWaitingCode(WAITING, (await cookies()).get(WAITING)?.value);
+      return NextResponse.json({ success: true, data: waiting && { kind: waiting.kind, email: waiting.email, ends: waiting.ends } }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
     // Signing in and choosing a new password only work with the browser that
     // started them. Checked first: the browser may have to sign again, and the
@@ -306,7 +309,6 @@ export async function handleAuth(req: NextRequest, action: string) {
       const res = await upstream('auth/password-reset/request', 'POST', JSON.stringify({ email }));
       if (!res.ok) return responseFor(res);
       const data = (await res.json()).data;
-      (await cookies()).delete({ name: RESET, path: '/api' });
       await keepWaiting({ kind: 'reset', email });
       return NextResponse.json({ success: true, data: { message: data?.message, development_otp: developmentOtpAllowed({ environment: process.env.ENVIRONMENT, devOtp: process.env.DEV_AUTH_OTP_ENABLED }) ? data?.debug_otp_code ?? null : null } });
     }
@@ -329,7 +331,8 @@ export async function handleAuth(req: NextRequest, action: string) {
       if (key !== reset.key) return failure(PROOF_REFUSED, 'SESSION_PROOF_REQUIRED', 'This browser has to confirm the request.');
       if (typeof body.new_password !== 'string' || body.new_password.length < 8 || body.new_password.length > 128) return failure(422, 'VALIDATION_FAILED', 'Use a password of 8 to 128 characters.');
       const res = await upstream('auth/password-reset/complete', 'POST', JSON.stringify({ reset_authorization: reset.token, new_password: body.new_password }));
-      if (res.ok) (await cookies()).delete({ name: RESET, path: '/api' });
+      // Used, or no longer accepted: either way this step is over.
+      if (res.ok || res.status === 401) await dropWaiting();
       return responseFor(res);
     }
     if (action === 'register') {
