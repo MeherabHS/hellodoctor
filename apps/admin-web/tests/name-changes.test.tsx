@@ -51,7 +51,7 @@ function serve(t:TestContext,{status,names=NAMES,answer}:{status?:string;names?:
     if(path==='/admin/doctors')return ok([doctor(status)]);
     if(path.endsWith('/dossier'))return ok({...doctor(status),encounters:[],disciplinary_warnings:[],date_of_birth:null,open_bookings:[booking(8),booking(9)]});
     if(path.endsWith('/history'))return ok({sessions:[],status_history:[]});
-    return ok(path==='/admin/peers'?[peer]:path==='/admin/peer-directory/page'?directoryPart(String(input),'peers',[peer]):[]);
+    return ok(path==='/admin/peers/page'?directoryPart(String(input),'people',[peer]):path==='/admin/peer-directory/page'?directoryPart(String(input),'peers',[peer]):[]);
   });
   return state;
 }

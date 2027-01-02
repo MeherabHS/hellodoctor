@@ -3,11 +3,12 @@
 'use client';
 import { tr, type MessageKey } from '@/lib/i18n';
 import {useEffect,useState} from 'react';
-import {Activity,HeartHandshake,MessageSquare,Users,Video} from 'lucide-react';
+import {Activity,ClipboardCheck,MessageSquareWarning,Stethoscope,Video} from 'lucide-react';
 import {ConsultationTimeline} from './ConsultationTimeline';
 import {PeerSessionTimeline} from './PeerSessionTimeline';
-import {ProgrammeDashboard} from './ProgrammeDashboard';
-import type {AdminOverview,CommandTelemetry,PeerTrackingRow,RxFollowUpRow} from '../../lib/api';
+import {ProgrammePeers} from './ProgrammePeers';
+import {ResultsDashboard,waiting} from './ResultsDashboard';
+import type {ResultsQuery,AdminOverview,CommandTelemetry,PeerTrackingRow,RxFollowUpRow} from '../../lib/api';
 import {Card,Chip,EmptyState,Notice,PageHead,StatTile,Tabs} from '../ui/afya';
 
 /**
@@ -52,6 +53,9 @@ export function TraceTimer({stream,now}:{stream:Stream;now:number}){
 }
 
 export function CommandCenter({telemetry,overview,needsReviewOnly,setNeedsReviewOnly,busyId,onRecordDecision,apiBase}:{telemetry:CommandTelemetry|null;overview:AdminOverview|null;needsReviewOnly:boolean;setNeedsReviewOnly:(v:boolean)=>void;busyId:string|null;onRecordDecision:(sessionId:string)=>void;apiBase:string}){
+  // The list of all peers opens over the dashboard, which keeps its period and its place.
+  const [allPeers,setAllPeers]=useState<{query:ResultsQuery;label:string;from:number}|null>(null);
+  const scroller=()=>document.querySelector('.admin-content-area');
   const [timeline,setTimeline]=useState<string|null>(null);
   const [peerTimeline,setPeerTimeline]=useState<string|null>(null);
   // Which sessions to show: doctor consultations, peer sessions, or both.
@@ -66,16 +70,25 @@ export function CommandCenter({telemetry,overview,needsReviewOnly,setNeedsReview
   const retentionDays=telemetry?.active_streams.find(s=>s.trace_retention_days)?.trace_retention_days??5;
   const anyClosed=streams.some(s=>s.room_closed);
 
-  return <div className="afya-stack">
+  const oldest=(hours:number|null|undefined,before='')=>hours==null?'':`${before}${tr('results.oldest',{time:waiting(hours)})}`;
+  const back=()=>{const at=allPeers?.from??0;setAllPeers(null);requestAnimationFrame(()=>scroller()?.scrollTo(0,at));};
+  return <>
+  {allPeers&&<ProgrammePeers query={allPeers.query} label={allPeers.label} onBack={back}/>}
+  <div className="afya-stack" style={allPeers?{display:'none'}:undefined}>
     {/* First thing an Admin sees after signing in (product owner, 2026-12-04). */}
-    <ProgrammeDashboard/>
-    <PageHead title={tr('ui.realTimeOperationsOverview')} subtitle={<span style={{display:'inline-flex',alignItems:'center',gap:8}}><span className="afya-live-dot" aria-hidden/>{tr('ui.liveRefreshesAutomatically')}</span>}/>
+    <ResultsDashboard onAllPeers={(query,label)=>{setAllPeers({query,label,from:scroller()?.scrollTop??0});scroller()?.scrollTo(0,0);}}>
+      <h3 className="res-now"><span className="afya-live-dot" aria-hidden/>{tr('results.rightNow')} <small>{tr('results.inBoth')}</small></h3>
     <div className="afya-stat-grid">
-      <StatTile icon={Video} tone="green" value={telemetry?.completed_today??'—'} label={tr('ui.consultationsCompletedToday')}/>
-      <StatTile icon={Users} tone="blue" value={telemetry?.active_specialists??'—'} label={tr('ui.activeSpecialists')} note={overview?tr('ui4.ofRegistered', { count: overview.total_doctors }):undefined}/>
-      <StatTile icon={MessageSquare} tone="purple" value={telemetry?.active_sessions_count??'—'} label={tr('ops.ongoing')} note={tr('ui4.videoChat')}/>
-      <StatTile icon={HeartHandshake} tone="amber" value={telemetry?.peer_ongoing_count??'—'} label={tr('ops.peerOngoing')} note={tr('ops.peerChatCall')}/>
+      <StatTile icon={Stethoscope} tone="green" value={overview?`${overview.on_duty_doctors} / ${overview.total_doctors}`:'—'} label={tr('results.onDuty')} note={tr('results.onDutyNote')}/>
+      <StatTile icon={ClipboardCheck} tone="amber" value={overview?overview.pending_professional_verification+(overview.pending_peers??0):'—'} label={tr('results.approvals')}
+        note={overview?`${tr('results.approvalsNote',{doctors:overview.pending_professional_verification,peers:overview.pending_peers??0})}${oldest(overview.oldest_approval_hours,'. ')}`:undefined}/>
+      <StatTile icon={MessageSquareWarning} tone="red" value={overview?.pending_grievances??'—'} label={tr('results.complaints')}
+        note={overview?oldest(overview.oldest_complaint_hours)||tr('results.noneWaiting'):undefined}/>
+      <StatTile icon={Video} tone="blue" value={telemetry?telemetry.active_sessions_count+(telemetry.peer_ongoing_count??0):'—'} label={tr('results.going')}
+        note={telemetry?tr('results.goingNote',{doctor:telemetry.active_sessions_count,peer:telemetry.peer_ongoing_count??0}):undefined}/>
     </div>
+    </ResultsDashboard>
+    <PageHead title={tr('ui.realTimeOperationsOverview')} subtitle={<span style={{display:'inline-flex',alignItems:'center',gap:8}}><span className="afya-live-dot" aria-hidden/>{tr('ui.liveRefreshesAutomatically')}</span>}/>
 
     <Tabs label={tr('ops.showSessions')} value={kind} onChange={setKind} items={[
       {id:'all',label:tr('ops.kindAll')},
@@ -138,5 +151,5 @@ export function CommandCenter({telemetry,overview,needsReviewOnly,setNeedsReview
     </Card>}
     {timeline&&<ConsultationTimeline path={timeline} onClose={()=>setTimeline(null)}/>}
     {peerTimeline&&<PeerSessionTimeline path={peerTimeline} onClose={()=>setPeerTimeline(null)}/>}
-  </div>;
+  </div></>;
 }

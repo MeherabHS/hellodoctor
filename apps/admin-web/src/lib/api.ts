@@ -33,6 +33,9 @@ export interface AdminOverview {
   pending_grievances: number;
   unresolved_traces: number;
   system_health: "OPTIMAL" | "DEGRADED";
+  pending_peers?: number;
+  oldest_approval_hours?: number | null;
+  oldest_complaint_hours?: number | null;
 }
 
 export interface AdminDoctor {
@@ -371,47 +374,49 @@ export async function getAdminOverview(): Promise<AdminOverview> {
 /** Referrals per Peer Navigator (staff name and counts; never a patient). */
 export interface PeerReferralRow { peer_id: string; peer_name: string; referrals: number; booked: number; held: number; held_percent: number | null }
 
-/** GHI Programme Dashboard: anonymised counts only (no identifiers). */
-export interface ProgrammeKpis {
-  period: { kind: 'days' | 'all' | 'range'; days: number | null; from: string; to: string; first_activity?: string | null };
-  peer: {
-    contacts: number; sessions_held: number; missed: number;
-    attendance_percent: number | null; patients_reached: number; referrals: number; referrals_booked: number;
-    referrals_held: number; referrals_held_percent: number | null; referrals_by_peer: PeerReferralRow[];
-    retention_cohort: number; retention_returned: number; retention_percent: number | null;
-  };
-  doctor: {
-    booked: number; attended: number; missed: number; cancelled: number;
-    attendance_percent: number | null; patients_reached: number; doctors_active: number;
-    retention_cohort: number; retention_returned: number; retention_percent: number | null;
-  };
+/** One Peer Navigator's referrals: `held` + `open` + `not` are all of them. */
+export interface ReferralSums { referrals: number; held: number; open: number; not: number }
+export interface PeerReferrals extends ReferralSums { id: string; peer_name: string; county: string }
+export type PeerSort = 'referrals' | 'held' | 'not' | 'fewest' | 'name';
+export async function getProgrammePeers(query: ResultsQuery & { q?: string; works_in?: string; sort?: PeerSort } & PartAsked): Promise<DirectoryPart<PeerReferrals, ReferralSums & { peers: number }>> {
+  return request(directoryPath('/admin/programme-peers', query));
 }
-
-/** The last N days, all history, or a range of Kenya calendar days (YYYY-MM-DD). */
-export type ProgrammePeriodQuery = { days: number } | { all: true } | { from: string; to: string };
-
-export function programmeQueryString(q: ProgrammePeriodQuery): string {
-  const params = new URLSearchParams();
-  if ('days' in q) params.set('days', String(q.days));
-  else if ('all' in q) params.set('period', 'all');
-  else { params.set('from', q.from); params.set('to', q.to); }
-  return params.toString();
+/** Peer Navigators to decide on, one part at a time. */
+export interface PeerApplicationTotals { all: number; pending: number; approved: number; rejected: number; suspended: number }
+export async function getPeerApplications(query: { q?: string; status?: string } & PartAsked): Promise<DirectoryPart<AdminPeer, PeerApplicationTotals>> {
+  return request(directoryPath('/admin/peers/page', query));
 }
-
-export async function getProgrammeKpis(q: ProgrammePeriodQuery): Promise<ProgrammeKpis> {
-  return request<ProgrammeKpis>(`/admin/programme-kpis?${programmeQueryString(q)}`);
+/** Every visit is in exactly one group. */
+export interface VisitGroups { held: number; open: number; cancelled: number; unanswered: number; missed: number; all: number }
+export interface ResultCounts {
+  reached: number; by_doctor: number; by_peer: number; by_both: number; new_patients: number;
+  visits: { doctor: VisitGroups; peer: VisitGroups }; held: number; missed: number; attendance: number | null;
+  referrals: number; referrals_held: number; referrals_open: number; referrals_not: number;
+  /** Of `referrals_not`: made less than 30 days ago. */
+  referrals_has_time: number; referral_rate: number | null;
+  came_back: number; first_time: number; came_back_rate: number | null;
+  wait_hours: number | null; wait_doctor: number | null; wait_peer: number | null;
 }
-
-/** One Kenya calendar month of the GHI indicators (counts only). */
-export interface ProgrammeMonth {
-  month: string; from: string; to: string; in_progress: boolean;
-  peer: Omit<ProgrammeKpis['peer'], 'referrals_by_peer'>;
-  doctor: ProgrammeKpis['doctor'];
+/** A month in Kenya, the newest first. */
+export interface ProgrammeMonth { month: string; so_far: boolean; reached: number; held: number; new_patients: number }
+export interface ProgrammeResults {
+  /** Counted once for every Admin who looks; at most one count a minute. */
+  counted_at: string;
+  now: ResultCounts; before: ResultCounts | null;
+  // The rest is not for a Content Admin.
+  counties?: { county: string | null; reached: number; new_patients: number; held: number; missed: number; attendance: number | null }[];
+  ages?: { bands: { band: string; female: number | null; male: number | null }[]; other: number | null; small_groups: number; fewer_than: number; total: number };
+  months?: ProgrammeMonth[];
+  /** Five peers and one sum for all the others: the same size however many there are. */
+  peers?: { all: number; without: number; top: PeerReferrals[]; others: ReferralSums & { count: number } };
 }
-export interface ProgrammeHistory { first_activity: string | null; months: ProgrammeMonth[] }
-
-export async function getProgrammeHistory(): Promise<ProgrammeHistory> {
-  return request<ProgrammeHistory>('/admin/programme-kpis/history');
+export type ResultsQuery = { days?: number; period?: 'all'; from?: string; to?: string; county?: string };
+export async function getProgrammeResults(q: ResultsQuery): Promise<ProgrammeResults> {
+  return request<ProgrammeResults>(`/admin/programme-results?${new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)]))}`);
+}
+/** Every month since the first visit, for a file. */
+export async function getProgrammeMonths(): Promise<ProgrammeMonth[]> {
+  return request<ProgrammeMonth[]>('/admin/programme-months');
 }
 
 export async function getAdminDoctors(): Promise<AdminDoctor[]> {
@@ -810,9 +815,6 @@ export interface AdminPeer {
   id: string; full_name: string; email: string | null; phone_number: string; county: string;
   organization: string | null; approval_status: PeerApprovalStatus; approval_note: string | null;
   reviewed_at: string | null; created_at: string;
-}
-export async function getAdminPeers(): Promise<AdminPeer[]> {
-  return request<AdminPeer[]>('/admin/peers');
 }
 /** A Peer Navigator with activity counts (Admin Peer Directory). */
 export interface AdminPeerDirectoryRow extends AdminPeer {

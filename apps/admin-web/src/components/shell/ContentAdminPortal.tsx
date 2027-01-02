@@ -10,7 +10,7 @@ import {QuizManager} from '@/components/blogs/QuizManager';
 import {VideoManager} from '@/components/blogs/VideoManager';
 import {FacilityManager} from '@/components/facilities/FacilityManager';
 import {useAdminNavigation} from '@/components/navigation/NavigationGuard';
-import {ProgrammeDashboard} from '@/components/operations/ProgrammeDashboard';
+import {ResultsDashboard} from '@/components/operations/ResultsDashboard';
 import {AdminProfilePage} from '@/components/team/AdminProfilePage';
 import {TableLabels} from '@/components/ui/TableLabels';
 import {AdminSidebar, CONTENT_ADMIN_GROUPS, type AdminPageId} from './AdminSidebar';
@@ -43,7 +43,7 @@ export function ContentAdminPortal({me}: {me: AdminMe}) {
         <TopBar active={active} title={tr('profile.title')} me={me} photo={photo} menuOpen={menuOpen} onOpenMenu={() => setMenuOpen(true)} onOpenProfile={() => go('profile')} />
         <main className="admin-content-area">
           <div className="admin-page-view active" id={`adminPage_${active}`}>
-            {active === 'command' && <ProgrammeDashboard cardsOnly />}
+            {active === 'command' && <ResultsDashboard cardsOnly />}
             {active === 'blogs' && <BlogManager />}
             {active === 'videos' && <VideoManager />}
             {active === 'quizzes' && <QuizManager />}

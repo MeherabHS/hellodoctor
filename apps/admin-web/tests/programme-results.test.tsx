@@ -1,0 +1,132 @@
+import React from 'react';
+import test,{type TestContext} from 'node:test';
+import assert from 'node:assert/strict';
+import {act,create,type ReactTestInstance,type ReactTestRenderer} from 'react-test-renderer';
+import {ResultsDashboard,kenyaToday,waiting} from '../src/components/operations/ResultsDashboard';
+import {ProgrammePeers} from '../src/components/operations/ProgrammePeers';
+import {indicatorRows,peerRows,percent,programmeFile,programmeSheets,success} from '../src/lib/programmeExport';
+import {clearSoftReads} from '../src/lib/api';
+import {setCurrentLocale} from '../src/lib/i18n/core';
+import {typingPause} from './directory-server';
+import {counted,months,results} from './results-fixture';
+
+const words=(n:ReactTestInstance|string):string=>typeof n==='string'?n:n.children.map(words).join('');
+const button=(v:ReactTestRenderer,label:string)=>v.root.findAllByType('button').find(b=>words(b).includes(label))!;
+const press=(b:ReactTestInstance)=>act(async()=>{b.props.onClick();});
+const people=results.peers!.top;
+const totals={...results.peers!.others,peers:150,matching:150,referrals:43,held:20,open:2,not:21};
+
+function serve(t:TestContext,answer:(path:string)=>unknown=path=>path.includes('programme-months')?months:path.includes('programme-peers')?{counted_at:results.counted_at,totals,people}:results){
+  clearSoftReads();const asked:string[]=[];
+  t.mock.method(globalThis,'fetch',async(url:string)=>{
+    const path=String(url).replace('/api/proxy/admin/','');asked.push(path);
+    const data=answer(path);
+    return data instanceof Response?data:new Response(JSON.stringify({success:true,data}));
+  });
+  return asked;
+}
+async function show(t:TestContext,page:React.ReactElement){
+  let v!:ReactTestRenderer;await act(async()=>{v=create(page);});
+  t.after(()=>act(()=>v.unmount()));return v;
+}
+
+test('the first screen: every total is the sum of the parts beside it, compared with the period before',async t=>{
+  const asked=serve(t);const v=await show(t,<ResultsDashboard onAllPeers={()=>{}}/>);const text=words(v.root);
+  for(const shown of ['Programme results','The last 30 days, compared with the 30 days before. Counted at 08:58, the same for every Admin.',
+    'People reached172','▲ 22 more (150 before)','84 by a doctor + 106 by a peer − 18 by both',
+    'New patients41','No change (41 before)',
+    'Visits held247','▼ 3 less (250 before)','247 held + 30 missed = 277 due. Attendance 89%',
+    '20 of 43','20 visits held + 2 booked + 21 no visit yet = 43','9 of those without a visit were referred less than 30 days ago.',
+    '60 35%','60 came back + 112 first time = 172 people',
+    '1 day 18 h','▼ 8 h less (2 days 2 h before)','Doctor 2 days 1 h, peer 3 h',
+  ])assert.ok(text.includes(shown),shown);
+  assert.deepEqual(asked,['programme-results?days=30'],'one request, and nothing for the files');
+  const rows=v.root.findByProps({'aria-label':'Every visit, counted once'}).findAllByType('tr').map(words);
+  assert.deepEqual(rows,['ServiceHeldGoing on nowCancelledNot accepted by the peerMissedTotal','Doctor159224026211','Peer Navigator880534100','Together247229330311']);
+  // Less waiting is better, fewer visits are not.
+  assert.deepEqual(v.root.findAllByProps({className:'better'}).map(words),['▲ 22 more','▼ 8 h less']);
+  assert.deepEqual(v.root.findAllByProps({className:'worse'}).map(words),['▼ 3 less']);
+});
+
+test('small groups are never shown alone, and too few visits get no percentage',async t=>{
+  serve(t);const v=await show(t,<ResultsDashboard onAllPeers={()=>{}}/>);const text=words(v.root);
+  assert.ok(text.includes('18–19small group, not shownsmall group, not shown'));
+  assert.ok(text.includes('Groups with fewer than 11 people are not shown alone, so nobody can be recognised: 19 people together.'));
+  const counties=v.root.findByProps({'aria-label':'By county'}).findAllByType('tr').map(words);
+  assert.deepEqual(counties.slice(1),['Kisumu100201402088%','Nairobi70211041091%','Not chosen yetAccounts from before the question2030—','Together172412473089%']);
+  const peers=v.root.findByProps({'aria-label':'Referrals by Peer Navigator'}).findAllByType('tr').map(words);
+  assert.deepEqual(peers.slice(1),['Grace Wanjiku8131267%','Brian Otieno3036—','148 other peers91152536%','Together202214347%']);
+  assert.equal(success({held:1,referrals:1}),null);assert.equal(percent(null),'—');assert.equal(percent(0),'0%');
+  assert.deepEqual([waiting(null),waiting(0.4),waiting(24),waiting(23.6)],['—','0 h','1 day','1 day']);
+});
+
+test('a county and a period ask the server once each; a range waits for Apply',async t=>{
+  const asked=serve(t);const v=await show(t,<ResultsDashboard onAllPeers={()=>{}}/>);
+  await press(button(v,'Nairobi'));await press(button(v,'All time'));
+  assert.deepEqual(asked.slice(1),['programme-results?days=30&county=Nairobi','programme-results?period=all&county=Nairobi']);
+  assert.equal(v.root.findAllByProps({'aria-label':'By county'}).length,0);
+  await press(button(v,'Custom'));
+  assert.equal(asked.length,3);assert.ok(!words(v.root).includes('People reached'),'no older figures under another label');
+  const [from,to]=v.root.findAllByType('input');assert.equal(button(v,'Apply').props.disabled,true);
+  await act(async()=>{from.props.onChange({target:{value:'2026-11-01'}});});await act(async()=>{to.props.onChange({target:{value:'2026-11-30'}});});
+  await act(async()=>{v.root.findByType('form').props.onSubmit({preventDefault(){}});});
+  assert.equal(asked[3],'programme-results?from=2026-11-01&to=2026-11-30&county=Nairobi');
+  // 22:30 in UTC is already the next day in Nairobi.
+  assert.equal(kenyaToday(new Date('2026-12-04T22:30:00Z')),'2026-12-05');
+});
+
+test('a failed count says so and can be tried again',async t=>{
+  let down=true;serve(t,()=>down?new Response('{}',{status:503}):results);
+  const v=await show(t,<ResultsDashboard onAllPeers={()=>{}}/>);
+  for(let i=0;i<40&&!words(v.root).includes('could not');i++)await act(()=>new Promise(r=>setTimeout(r,250)));
+  assert.ok(words(v.root).includes('The results could not be loaded.'));assert.ok(!words(v.root).includes('People reached'));
+  down=false;await press(button(v,'Try again'));
+  for(let i=0;i<40&&!words(v.root).includes('reached');i++)await act(()=>new Promise(r=>setTimeout(r,50)));
+  assert.ok(words(v.root).includes('People reached172'));
+});
+
+test('a Content Admin sees the numbers at the top only',async t=>{
+  const asked=serve(t,()=>counted);const v=await show(t,<ResultsDashboard cardsOnly/>);const text=words(v.root);
+  assert.ok(text.includes('People reached172')&&text.includes('Waiting time'));
+  for(const gone of ['Custom','Peer Navigator','month by month','Who was reached','By county','Excel'])assert.ok(!text.includes(gone),gone);
+  assert.deepEqual(asked,['programme-results?days=30']);
+});
+
+test('the page speaks Kiswahili too',async t=>{
+  setCurrentLocale('sw');t.after(()=>setCurrentLocale('en'));
+  serve(t);const text=words((await show(t,<ResultsDashboard onAllPeers={()=>{}}/>)).root);
+  for(const shown of ['Matokeo ya programu','Watu waliofikiwa','Siku 1 saa 18','kundi dogo, halionyeshwi','Waelekezi rika wengine 148'])assert.ok(text.includes(shown),shown);
+  for(const english of ['People','Visits','before','Together','Missed','results.'])assert.ok(!text.includes(english),english);
+});
+
+test('all Peer Navigators: one page at a time, searched and sorted by the server',async t=>{
+  const asked=serve(t);let back=0;
+  const v=await show(t,<ProgrammePeers query={{days:30,county:'Kisumu'}} label="The last 30 days" onBack={()=>{back++;}}/>);
+  const first='programme-peers?days=30&county=Kisumu&sort=referrals&limit=20';
+  assert.deepEqual(asked.map(a=>a.replace(/&(q|works_in)=(?=&|$)/g,'').replace('&offset=0','')),[first]);
+  assert.ok(words(v.root).includes('All Peer Navigators (150)')&&words(v.root).includes('Together202214347%'));
+  // Three letters, one request.
+  const field=()=>v.root.findByProps({'aria-label':'Search Peer Navigators'});
+  for(const value of ['g','gr','gra'])await act(async()=>{field().props.onChange({target:{value}});});
+  await act(typingPause);
+  assert.equal(asked.length,2);assert.match(asked[1],/[?&]q=gra&/);
+  await act(async()=>{v.root.findByProps({'aria-label':'Order'}).props.onChange({target:{value:'fewest'}});});await act(typingPause);
+  assert.match(asked[2],/sort=fewest/);
+  await press(button(v,'Back to the dashboard'));assert.equal(back,1);
+});
+
+test('the files hold the same numbers, every month, every peer and how each number is counted',()=>{
+  const report={label:'The last 30 days',results,months,peers:people};
+  const rows=indicatorRows(report);
+  assert.deepEqual(rows[0],['Indicator','The last 30 days','Period before','How it is counted']);
+  assert.deepEqual(rows[1].slice(0,3),['People reached',172,150]);
+  assert.ok(rows.every(r=>r.length===4&&String(r[3]).length>10));
+  assert.deepEqual(programmeSheets(report).map(s=>s.name),['Results','Visits','By county','Age and sex','By month','Referrals by peer']);
+  assert.deepEqual(peerRows(people)[2],['Brian Otieno','Nairobi',3,0,3,6,null]);
+  const [name,csv]=programmeFile('csv',report,new Date('2026-12-26T22:00:00Z'));
+  assert.equal(name,'programme-results-2026-12-27.csv');
+  for(const line of ['2027-01 (so far),12,14,3','2026-11,90,120,77','18-19,"small group, not shown","small group, not shown"','Not chosen yet,2,0,3,0,'])assert.ok(String(csv).includes(line),line);
+  const json=JSON.parse(String(programmeFile('json',report)[1]));
+  assert.equal(json.now.reached,172);assert.equal(json.months.length,3);assert.equal(json.peers.length,2);
+  const [excel,bytes]=programmeFile('xlsx',report);assert.ok(excel.endsWith('.xlsx')&&bytes instanceof Uint8Array);
+});

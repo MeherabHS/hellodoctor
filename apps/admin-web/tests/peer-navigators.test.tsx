@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {act,create,type ReactTestRenderer} from 'react-test-renderer';
 import {PeerNavigators,PEER_ACTIONS,peerDecisionNeedsNote} from '../src/components/people/PeerNavigators';
 import {clearSoftReads} from '../src/lib/api';
+import {directoryPart} from './directory-server';
 
 const peer=(id:string,status:string,name:string)=>({id,full_name:name,email:`${id}@example.test`,phone_number:'+254700000000',county:'Nairobi',organization:'Youth Centre',approval_status:status,approval_note:null,reviewed_at:null,created_at:'2026-11-15T08:00:00Z'});
 const ok=(data:unknown)=>new Response(JSON.stringify({success:true,data}));
@@ -27,7 +28,8 @@ test('pending peers are listed; reject needs a note; approve posts the decision'
   let list=[peer('p1','PENDING','Grace Wanjiku'),peer('p2','APPROVED','Brian Otieno')];
   globalThis.fetch=async(url,init)=>{const method=init?.method||'GET';calls.push({url:String(url),method,body:init?.body?JSON.parse(String(init.body)):null});
     if(method==='POST'){list=list.map(p=>p.id==='p1'?{...p,approval_status:'APPROVED'}:p);return ok(list[0]);}
-    return ok(list);};
+    const of=(status:string)=>list.filter(p=>p.approval_status===status).length;
+    return ok(directoryPart(String(url),'people',list,{all:list.length,pending:of('PENDING'),approved:of('APPROVED'),rejected:0,suspended:0}));};
   let view:ReactTestRenderer|undefined;
   try{
     await act(async()=>{view=create(<PeerNavigators/>);});

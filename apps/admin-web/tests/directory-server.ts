@@ -9,7 +9,7 @@ const letterOf=(row:Row)=>/^[a-z]/.test(sortedName(row))?sortedName(row)[0].toUp
  * to be somewhere in the person, then one part of those that are left. For a
  * PDF (`only`): how many of them each letter has, or the people without totals.
  */
-export function directoryPart(url:string,people:'patients'|'doctors'|'peers',rows:readonly Row[],totals:Row={}){
+export function directoryPart(url:string,people:'patients'|'doctors'|'peers'|'people',rows:readonly Row[],totals:Row={}){
   const asked=new URL(url,'http://admin.test').searchParams;
   const words=(asked.get('q')??'').toLowerCase().split(/\s+/).filter(Boolean);
   const is=(field:string,name:string)=>(row:Row)=>!asked.get(name)||row[field]===asked.get(name);
