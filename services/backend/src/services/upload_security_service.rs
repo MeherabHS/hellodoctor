@@ -555,7 +555,7 @@ mod async_capacity_tests {
 
     static SANITIZER_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-    fn tiny_png() -> Vec<u8> {
+    pub(super) fn tiny_png() -> Vec<u8> {
         let mut output = Cursor::new(Vec::new());
         DynamicImage::ImageRgb8(image::RgbImage::new(2, 2))
             .write_to(&mut output, ImageFormat::Png)
@@ -693,6 +693,7 @@ mod async_capacity_tests {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::async_capacity_tests::tiny_png;
     use super::*;
 
     fn minimal_pdf(body_extra: &[u8]) -> Vec<u8> {

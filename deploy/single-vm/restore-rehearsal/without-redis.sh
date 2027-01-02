@@ -38,13 +38,13 @@ docker pause "$REDIS" > /dev/null
 people present ada
 people join dana
 people guess 2 ben
-people refused 403 ben
+people refused 429 ben
 people signed-in ada dana
 
 say "Redis is back"
 docker unpause "$REDIS" > /dev/null
 redis_answers
-people refused 403 ben
+people refused 429 ben
 next_code
 people present ada
 people join eric

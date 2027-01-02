@@ -16554,7 +16554,11 @@ async fn test_chat_booking_rejects_started_slots(pool: PgPool) {
 // Pre-E2E corrections: additive fixtures and assertions; historical cases above remain intact.
 #[sqlx::test(migrations = "./migrations")]
 async fn test_pre_e2e_queue_excludes_stale_and_terminal_but_preserves_history(pool: PgPool) {
-    let (app, pool) = test_app(pool).await;
+    // The real hour a video room stays open; `test_config` keeps it open for a
+    // day, and then the visit of four hours ago can still be started.
+    let mut config = test_config();
+    config.agora_token_window_after_mins = 60;
+    let (app, pool) = test_app_with_config(pool, config).await;
     let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(&pool)
         .await
