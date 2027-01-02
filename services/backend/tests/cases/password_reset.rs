@@ -555,16 +555,69 @@ async fn too_many_wrong_attempts_locks_out_the_request_even_for_the_correct_code
     // By now the shared account-level brute-force jail (`ip_jail`,
     // independent of and in addition to this request's own 5-attempt
     // ceiling) has also tripped from the same 5 wrong attempts, so the
-    // correct code is rejected at that earlier layer (403) rather than
+    // correct code is rejected at that earlier layer (the lock) rather than
     // reaching this request's own exhausted-attempts check (401) — either
     // way, the correct code must never succeed here.
     let final_attempt =
         verify_otp(&app, hellodoctor_backend::seed::SEED_DOCTOR1_EMAIL, &code).await;
     assert_eq!(
-        final_attempt.status(),
-        StatusCode::FORBIDDEN,
+        locked_for(final_attempt).await,
+        "ACCOUNT_LOCKED",
         "the correct code must still be rejected once max_attempts is exhausted"
     );
+}
+
+/// Five wrong passwords lock the account. Whoever then sets a new password
+/// with an emailed code signs in with it at once, not 15 minutes later. The
+/// old password stays useless and another account stays locked.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_new_password_ends_the_lock_of_its_account(pool: PgPool) {
+    use hellodoctor_backend::{crypto, ip_jail, seed, short_memory::SIGN_IN_MEMORY};
+    let (_, _pool, mut state) = test_app_and_state(pool).await;
+    with_password_reset_enabled(&mut state);
+    let redis = state.redis.clone();
+    reset_owned_redis(&redis).await;
+    let app = hellodoctor_backend::api::create_router(state);
+    let email = seed::SEED_DOCTOR1_EMAIL;
+    let (old, new) = (seed::SEED_DOCTOR1_PASSWORD, "Str0ng!NewPassw0rd");
+    let sign_in = |surface: &'static str, password: &'static str| {
+        let app = app.clone();
+        async move {
+            let path = format!("/api/v1/auth/{surface}/login");
+            let body = serde_json::json!({ "email": email, "password": password });
+            post(&app, &path, None, &body).await
+        }
+    };
+    let (ip, other) = ("203.0.113.78", "care:somebody-else@example.test");
+    for _ in 0..5 {
+        let wrong = sign_in("care", "wrong-password").await;
+        assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+        ip_jail::record_failure(&redis, ip, other).await.unwrap();
+    }
+    let locked = sign_in("care", old).await;
+    assert_eq!(locked_for(locked).await, "ACCOUNT_LOCKED");
+
+    let requested = request_reset(&app, email).await;
+    let code = requested["data"]["debug_otp_code"].as_str().unwrap();
+    let verified = json_body(verify_otp(&app, email, code).await).await;
+    let authorization = verified["data"]["reset_authorization"].as_str().unwrap();
+    // The emailed code alone opens nothing.
+    let locked = sign_in("care", old).await;
+    assert_eq!(locked_for(locked).await, "ACCOUNT_LOCKED");
+    let done = complete_reset(&app, authorization, new).await;
+    assert_eq!(done.status(), StatusCode::OK);
+
+    let cooldown = crypto::hash_code(email);
+    let cooldown = format!("ratelimit:otp-delivery:cooldown:{cooldown}");
+    for surface in ["care", "doctor"] {
+        let wrong = sign_in(surface, old).await;
+        assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED, "{surface}");
+        // One emailed code a minute: as if that minute had passed.
+        redis.forget(&cooldown, SIGN_IN_MEMORY).await.unwrap();
+        let right = sign_in(surface, new).await;
+        assert_eq!(right.status(), StatusCode::OK, "{surface}");
+    }
+    assert!(ip_jail::is_account_jailed(&redis, other).await.unwrap());
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -626,6 +679,52 @@ async fn the_same_completion_again_is_answered_as_done(pool: PgPool) {
 
     reset_owned_redis(&redis).await;
     assert_eq!(send("Str0ng!FirstPassw0rd").await, StatusCode::UNAUTHORIZED);
+}
+
+/// EC-22 (edge cases 2027-01-01): the same for the code before it. Only the
+/// very same check may be repeated, and it replaces the lost authorization.
+#[sqlx::test(migrations = "./migrations")]
+async fn the_same_code_check_again_is_answered_again(pool: PgPool) {
+    let (_, _pool, mut state) = test_app_and_state(pool).await;
+    with_password_reset_enabled(&mut state);
+    reset_owned_redis(&state.redis.clone()).await;
+    let app = hellodoctor_backend::api::create_router(state);
+    let email = hellodoctor_backend::seed::SEED_DOCTOR1_EMAIL;
+    let requested = request_reset(&app, email).await;
+    let code = requested["data"]["debug_otp_code"].as_str().unwrap();
+    let check = |attempt: &'static str| {
+        let (app, body) = (
+            app.clone(),
+            serde_json::json!({ "email": email, "otp_code": code }),
+        );
+        async move {
+            post_idem(
+                &app,
+                "/api/v1/auth/password-reset/verify-otp",
+                None,
+                &body,
+                attempt,
+            )
+            .await
+        }
+    };
+    let lost = check("0123456789abcdef-mine").await;
+    assert_eq!(lost.status(), StatusCode::OK);
+    let lost = json_body(lost).await["data"]["reset_authorization"].clone();
+
+    let other = check("0123456789abcdef-other").await;
+    assert_eq!(other.status(), StatusCode::UNAUTHORIZED);
+    let plain = verify_otp(&app, email, code).await;
+    assert_eq!(plain.status(), StatusCode::UNAUTHORIZED);
+
+    let again = check("0123456789abcdef-mine").await;
+    assert_eq!(again.status(), StatusCode::OK);
+    let again = json_body(again).await["data"]["reset_authorization"].clone();
+    let password = "Str0ng!AgainPassw0rd";
+    let old = complete_reset(&app, lost.as_str().unwrap(), password).await;
+    assert_eq!(old.status(), StatusCode::UNAUTHORIZED);
+    let new = complete_reset(&app, again.as_str().unwrap(), password).await;
+    assert_eq!(new.status(), StatusCode::OK);
 }
 
 #[sqlx::test(migrations = "./migrations")]

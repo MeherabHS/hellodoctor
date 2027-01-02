@@ -47,6 +47,16 @@ test('late replica carrying the same old cookie must not rotate it after the lea
   } finally {await Promise.all([a.disconnect(),b.disconnect()]);}
 });
 
+test('a second copy of the website remembers a renewal as long as an upload may take (EC-36)',async()=>{
+  const client=createClient({url:REDIS_URL});await client.connect();
+  try {
+    const token=`upload-fixture-${Date.now()}-${Math.random()}`;
+    await refreshCoordinator(20,client as never)(token,async()=>({access_token:'synthetic-access',refresh_token:'synthetic-next'}));
+    const left=await client.pTTL(`admin-web:refresh-lock:${createHash('sha256').update(token).digest('hex')}`);
+    assert.ok(left>6*60_000&&left<=6.5*60_000,`kept for ${left} ms`);
+  } finally {await client.disconnect();}
+});
+
 test('transient refresh rejection is handled without a detached rejected promise',async()=>{
   const refresh=refreshCoordinator(1,null);
   await assert.rejects(refresh('synthetic-unavailable-refresh',async()=>{throw new Error('Synthetic transport unavailable');}),/Synthetic transport unavailable/);

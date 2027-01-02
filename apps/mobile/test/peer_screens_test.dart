@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
 import 'package:hellodoctor_mobile/core/time/kenya_time.dart';
 import 'package:hellodoctor_mobile/core/widgets/kenyan_ring.dart';
+import 'package:hellodoctor_mobile/core/widgets/afya_auth_widgets.dart';
 import 'package:hellodoctor_mobile/core/widgets/motion.dart';
 import 'package:hellodoctor_mobile/core/widgets/pill_bottom_nav.dart';
 import 'package:hellodoctor_mobile/features/auth/auth_cubit.dart';
@@ -24,6 +25,7 @@ import 'package:hellodoctor_mobile/features/peer/peer_repository.dart';
 import 'package:hellodoctor_mobile/features/peer/peer_ui.dart';
 import 'birth_date_picker_test.dart' show birthDateField, chooseBirthDate;
 import 'hold.dart';
+import 'skip_photo.dart';
 
 class _MemoryStore implements TokenStore {
   final values = <String, String>{};
@@ -311,8 +313,18 @@ class _FakeRepo extends PeerRepository {
     });
   }
 
+  /// Requests for the sign-up documents that get no answer.
+  int documentsFail = 0;
   @override
-  Future<List<Map<String, dynamic>>> peerDocuments() async => [
+  Future<List<Map<String, dynamic>>> peerDocuments() async {
+    if (documentsFail > 0) {
+      documentsFail--;
+      throw const ApiException(null, 'No connection.');
+    }
+    return _peerDocuments();
+  }
+
+  List<Map<String, dynamic>> _peerDocuments() => [
         for (final (type, t) in [
           ('PEER_TERMS', 'Peer Navigator Terms'),
           ('PEER_PRIVACY_NOTICE', 'Peer Navigator Privacy Notice'),
@@ -715,6 +727,35 @@ void main() {
     expect(find.byKey(const ValueKey('open-conversation-r2')), findsOneWidget);
   });
 
+  // Edge cases 2027-01-01, EC-13: after hundreds of finished sessions, the
+  // one accepted today was the last card of the tab.
+  test('requests: what still needs the peer comes first', () {
+    final now = DateTime.utc(2027, 1, 1, 12);
+    PeerInboxItem at(String id, String status, int hours) => PeerInboxItem(
+        id: id,
+        patientName: 'A.',
+        start: now.add(Duration(hours: hours)),
+        end: now.add(Duration(hours: hours, minutes: 10)),
+        supportType: 'CHAT',
+        topic: 'x',
+        status: status);
+    final ordered = peerRequestsInOrder([
+      at('done-old', 'COMPLETED', -90),
+      at('never-held', 'ACCEPTED', -50),
+      at('done', 'COMPLETED', -2),
+      at('later', 'ACCEPTED', 9),
+      at('soon', 'ACCEPTED', 1),
+      at('asked-later', 'PENDING', 30),
+      at('asked', 'PENDING', 20),
+    ], now);
+    expect([
+      for (final r in ordered) r.id
+    ], [
+      'asked', 'asked-later', 'soon', 'later', //
+      'done', 'never-held', 'done-old'
+    ]);
+  });
+
   testWidgets('requests: search filters by name or topic', (tester) async {
     _phone(tester);
     final repo = _FakeRepo(items: [
@@ -899,6 +940,33 @@ void main() {
       expect(repo.created, hasLength(6));
     });
   }
+
+  // Edge cases 2027-01-02, EC-45.
+  testWidgets('schedule: left open past midnight it goes on to the new day',
+      (tester) async {
+    _phone(tester, height: 1800);
+    var now = kenyaWallTime(2027, 1, 1, 23, 59);
+    await tester.pumpWidget(_host(
+        Scaffold(body: PeerScheduleTab(repo: _FakeRepo(), clock: () => now))));
+    await tester.pumpAndSettle();
+    expect(find.text('Fri, 1 Jan 2027'), findsOneWidget);
+    expect(find.text('Create 12 Slots'), findsNothing);
+
+    now = kenyaWallTime(2027, 1, 2, 0, 0);
+    await tester.pump(const Duration(seconds: 61));
+    await tester.pumpAndSettle();
+    expect(find.text('Sat, 2 Jan 2027'), findsOneWidget);
+    expect(find.text('Create 12 Slots'), findsOneWidget);
+
+    // Another day that was chosen stays.
+    await tester.tap(find.byTooltip('Next week'));
+    await tester.pumpAndSettle();
+    now = kenyaWallTime(2027, 1, 3, 0, 0);
+    await tester.pump(const Duration(seconds: 61));
+    await tester.pumpAndSettle();
+    expect(find.text('Sat, 9 Jan 2027'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('schedule: a closed time menu lays out only the chosen time',
       (tester) async {
@@ -1107,7 +1175,9 @@ void main() {
     _phone(tester);
     final repo = _FakeRepo();
     final notes = _FakeNotifications([
-      _notice('n1', 'PEER_REQUEST_NEW', 'PEER_REQUEST', 'r1'),
+      // Just now: also right after midnight it is today's.
+      _notice('n1', 'PEER_REQUEST_NEW', 'PEER_REQUEST', 'r1',
+          ago: Duration.zero),
       _notice('n2', 'NEW_CHAT_MESSAGE', 'PEER_CHAT', 'c2',
           ago: const Duration(days: 1)),
     ]);
@@ -1343,10 +1413,11 @@ void main() {
     // Opened for the first time, the thread glides in as one piece (product
     // owner, 2026-12-26); its messages have no entrance of their own.
     expect(
-        find.ancestor(of: find.byType(ListView), matching: find.byType(Appear)),
+        find.ancestor(
+            of: find.byType(CustomScrollView), matching: find.byType(Appear)),
         findsOneWidget);
     final inThread = find.descendant(
-        of: find.byType(ListView), matching: find.byType(Appear));
+        of: find.byType(CustomScrollView), matching: find.byType(Appear));
     expect(inThread, findsNothing);
     Finder entrance(String id) => find.ancestor(
         of: find.byKey(ValueKey('peer-message-$id')), matching: inThread);
@@ -1426,6 +1497,38 @@ void main() {
     ]);
   });
 
+  // Edge cases 2027-01-01, EC-14: documents missing at the start stayed
+  // missing, and "try again" never asked for them again.
+  testWidgets('sign-up: documents that did not load are asked for again',
+      (tester) async {
+    _phone(tester, height: 4000);
+    final repo = _FakeRepo()..documentsFail = 3;
+    await tester.pumpWidget(_host(PeerRegistrationPage(repo: repo)));
+    await tester.pumpAndSettle();
+    await _toWork(tester);
+    expect(find.text('The documents could not be loaded.'), findsOneWidget);
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).onChanged, isNull,
+        reason: 'nothing to agree to yet');
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('The documents could not be loaded.'), findsOneWidget);
+    await tester.tap(find.text('Register as Peer Navigator').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Check your connection and try again'),
+        findsOneWidget);
+
+    // The connection is back: the same button brings them.
+    await tester.tap(find.text('Register as Peer Navigator').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Peer Navigator Terms'), findsOneWidget);
+    expect(find.text('The documents could not be loaded.'), findsNothing);
+    expect(find.text('Select your location.'), findsOneWidget);
+    expect(repo.registrations, isEmpty);
+    await tester.tap(find.byType(Checkbox));
+    await tester.pump();
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+  });
+
   testWidgets('sign-up location offers Kisumu and Siaya only', (tester) async {
     _phone(tester, height: 4000);
     await tester.pumpWidget(_host(PeerRegistrationPage(repo: _FakeRepo())));
@@ -1476,29 +1579,44 @@ void main() {
     ]);
   });
 
-  // Product owner (2026-12-23): two screens like the Patient sign-up. A
-  // problem on the account step keeps the form there, and Back from step 2
-  // keeps what was typed.
-  testWidgets('sign-up: two screens, and Back keeps what was typed',
+  // Product owner (2026-12-23 and 2027-01-02): three screens like the Patient
+  // sign-up, the profile picture first. A problem on the account step keeps
+  // the form there, and Back from step 3 keeps what was typed.
+  testWidgets('sign-up: three screens, and Back keeps what was typed',
       (tester) async {
     _phone(tester, height: 4000);
     await tester.pumpWidget(_host(PeerRegistrationPage(repo: _FakeRepo())));
     await tester.pumpAndSettle();
-    expect(find.text('Step 1 of 2'), findsOneWidget);
+    expect(find.text('Step 1 of 3'), findsOneWidget);
+    expect(find.text("Let's start with your profile picture"), findsOneWidget);
+    await skipPhoto(tester);
+    expect(find.text('Step 2 of 3'), findsOneWidget);
     expect(find.text("Let's get started"), findsOneWidget);
     expect(find.text('Peer Navigator Terms'), findsNothing);
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     expect(find.text('Enter your full name.'), findsOneWidget);
-    expect(find.text('Step 1 of 2'), findsOneWidget);
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Full name').first, 'coolboy76');
+    await tester.ensureVisible(find.text('Continue').last);
+    await tester.tap(find.text('Continue').last);
+    await tester.pumpAndSettle();
+    expect(
+        find.text(
+            'Use letters for the name, without numbers or signs like @ or _.'),
+        findsOneWidget);
+    expect(tester.getBottomLeft(find.textContaining('Use letters for')).dy,
+        lessThan(tester.getTopLeft(find.byType(AfyaPrimaryButton)).dy),
+        reason: 'above the button, where it is seen');
+    expect(find.text('Step 2 of 3'), findsOneWidget);
 
     await _toWork(tester);
-    expect(find.text('Step 2 of 2'), findsOneWidget);
+    expect(find.text('Step 3 of 3'), findsOneWidget);
     expect(find.text('Almost there!'), findsOneWidget);
     expect(find.text('Peer Navigator Terms'), findsOneWidget);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(find.text('Step 1 of 2'), findsOneWidget);
+    expect(find.text('Step 2 of 3'), findsOneWidget);
     expect(find.text('Neema Kamau'), findsOneWidget);
     expect(
         find.descendant(
@@ -1507,8 +1625,9 @@ void main() {
   });
 }
 
-/// Fills the account step with valid values and opens step 2.
+/// Fills the account step with valid values and opens step 3.
 Future<void> _toWork(WidgetTester tester) async {
+  await skipPhoto(tester);
   final fields = find.byType(TextField);
   await tester.enterText(fields.at(0), 'Neema Kamau');
   await tester.enterText(fields.at(1), 'neema@example.test');

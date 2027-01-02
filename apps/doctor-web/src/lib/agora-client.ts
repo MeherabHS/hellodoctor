@@ -65,6 +65,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+export const CALL_LOST = 'The connection to the call was lost. Check your internet connection, then join again.';
+
 /** One call's full lifecycle for one appointment. Never reused across a
  * different appointment — the owning hook constructs a fresh instance per
  * `appointment.id`, which is what prevents a duplicate/crossed session when
@@ -88,7 +90,13 @@ export class AgoraCallSession {
   private prefs: DevicePrefs = {};
   private notice = '';
 
-  constructor(private readonly appointmentId: string, private readonly handlers: AgoraCallHandlers) {}
+  private readonly appointmentId: string;
+  private readonly handlers: AgoraCallHandlers;
+
+  constructor(appointmentId: string, handlers: AgoraCallHandlers) {
+    this.appointmentId = appointmentId;
+    this.handlers = handlers;
+  }
 
   setDevicePrefs(prefs: DevicePrefs): void { this.prefs = { ...prefs }; }
 
@@ -210,7 +218,15 @@ export class AgoraCallSession {
           void recordCallTelemetry(this.appointmentId, 'DOCTOR_RECONNECTED');
         }
       } else if (curState === 'DISCONNECTED' && this.joined) {
+        // The video service gave up on this connection. Without clearing what
+        // belonged to it, join() thought the call was still on and did nothing:
+        // "Try joining again" said "Connecting…" for ever, with the camera and
+        // microphone still running (edge cases 2027-01-01, EC-17).
+        this.joined = false;
+        void this.releaseLocalTracks();
+        if (this.remoteUser) { this.remoteUser = null; this.handlers.onRemoteUserChange(false); }
         this.handlers.onPhaseChange('failed');
+        this.handlers.onError(CALL_LOST);
         void recordCallTelemetry(this.appointmentId, 'DOCTOR_DISCONNECTED');
       }
     });

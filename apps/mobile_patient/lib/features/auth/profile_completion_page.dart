@@ -9,6 +9,7 @@ import '../../l10n/app_localizations.dart';
 import '../patient/profile/profile_cubit.dart';
 import '../patient/profile/profile_photo_avatar.dart';
 import '../../core/widgets/appear.dart';
+import '../../core/validation/person_name.dart';
 
 /// Shown once, right after first sign-in, while the patient's
 /// `patient_profiles` row still matches the exact OTP-login placeholder
@@ -56,6 +57,10 @@ class _ProfileCompletionPageState extends State<ProfileCompletionPage> {
     setState(() => _error = null);
     if (_nameController.text.trim().isEmpty) {
       setState(() => _error = l10n.authEnterFullName);
+      return;
+    }
+    if (!isPersonName(_nameController.text)) {
+      setState(() => _error = l10n.nameLettersOnly);
       return;
     }
     if (_dobController.text.trim().isEmpty) {

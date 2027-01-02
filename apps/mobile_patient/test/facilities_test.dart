@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile_patient/core/network/api_client.dart';
+import 'package:hellodoctor_mobile_patient/core/time/server_clock.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/facilities/facility_details_page.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/facilities/facility_directory_page.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/facilities/facility_models.dart';
@@ -120,6 +121,11 @@ Widget _host(Widget child, {String language = 'en'}) => MaterialApp(
     home: child);
 
 void main() {
+  // A Monday, 10:00 in Kenya: the day of the answers in [_json].
+  setUp(() => ServerClock.set(
+      DateTime.utc(2026, 11, 16, 7).difference(DateTime.now().toUtc())));
+  tearDown(() => ServerClock.set(Duration.zero));
+
   group('model', () {
     test('only official Google Maps https links survive parsing', () {
       expect(
@@ -153,6 +159,108 @@ void main() {
       expect(h['SAT']!.allDay, isTrue);
       expect(h['MON']!.periods.single.close, '17:00');
       expect(h['TUE'], isNull);
+    });
+  });
+
+  // EC-31 (edge cases 2027-01-01). The same cases as the server's own tests of
+  // compute_status; 2026-11-13 is a Friday.
+  group('open or closed, worked out on the phone', () {
+    DateTime nairobi(int day, int hour, [int minute = 0]) =>
+        DateTime.utc(2026, 11, day, hour - 3, minute);
+    const day = FacilityDayHours(periods: [FacilityPeriod('08:00', '17:00')]);
+    const always = FacilityDayHours(allDay: true);
+    const weekdays = {
+      'MON': day,
+      'TUE': day,
+      'WED': day,
+      'THU': day,
+      'FRI': day
+    };
+    void check(Map<String, FacilityDayHours>? hours, DateTime at,
+        FacilityOpenState state,
+        [String? time, int? offset, String? weekday]) {
+      final s = facilityStatusAt(hours, at);
+      expect((
+        s.state,
+        s.nextChangeLocalTime,
+        s.nextChangeDayOffset,
+        s.nextChangeWeekday
+      ), (
+        state,
+        time,
+        offset,
+        weekday
+      ), reason: '$at');
+    }
+
+    test('opening counts as open, closing as closed', () {
+      const open = FacilityOpenState.open, closed = FacilityOpenState.closed;
+      check(weekdays, nairobi(13, 7, 59), closed, '08:00', 0, 'FRI');
+      check(weekdays, nairobi(13, 8), open, '17:00', 0, 'FRI');
+      check(weekdays, nairobi(13, 10), open, '17:00', 0, 'FRI');
+      check(weekdays, nairobi(13, 17), closed, '08:00', 3, 'MON');
+      expect(facilityStatusAt(weekdays, nairobi(13, 10)).nextChangeAt,
+          nairobi(13, 17));
+      // 22:00 UTC on Thursday is already Friday in Kenya.
+      expect(facilityStatusAt(weekdays, DateTime.utc(2026, 11, 12, 22)).today,
+          'FRI');
+    });
+
+    test('a break, a night, all day and no hours', () {
+      const open = FacilityOpenState.open, closed = FacilityOpenState.closed;
+      const split = {
+        'FRI': FacilityDayHours(periods: [
+          FacilityPeriod('08:00', '12:00'),
+          FacilityPeriod('14:00', '17:00')
+        ])
+      };
+      check(split, nairobi(13, 13), closed, '14:00', 0, 'FRI');
+      const night = {
+        'THU': FacilityDayHours(
+            periods: [FacilityPeriod('20:00', '06:00', overnight: true)])
+      };
+      check(night, nairobi(13, 2), open, '06:00', 0, 'FRI');
+      check(night, nairobi(12, 23), open, '06:00', 1, 'FRI');
+      final week = {for (final d in facilityWeekdays) d: always};
+      check(week, nairobi(13, 3), FacilityOpenState.open24Hours);
+      const friday = {'FRI': always};
+      check(friday, nairobi(13, 9), FacilityOpenState.open24Hours);
+      check(friday, nairobi(14, 9), closed, '00:00', 6, 'FRI');
+      check(null, nairobi(13, 9), FacilityOpenState.hoursNotAvailable);
+      check({}, nairobi(13, 9), FacilityOpenState.hoursNotAvailable);
+      check({'MON': const FacilityDayHours()}, nairobi(13, 9), closed);
+      // Open until midnight and again from midnight is one stretch.
+      check({
+        'FRI':
+            const FacilityDayHours(periods: [FacilityPeriod('18:00', '24:00')]),
+        'SAT':
+            const FacilityDayHours(periods: [FacilityPeriod('00:00', '03:00')])
+      }, nairobi(13, 20), open, '03:00', 1, 'SAT');
+    });
+
+    test("the server's answer holds until its next change", () {
+      final now = ServerClock.now();
+      final today =
+          facilityWeekdays[now.add(const Duration(hours: 3)).weekday - 1];
+      FacilityDto place(DateTime change, {String? day}) =>
+          FacilityDto.fromJson(_json(_id1, 'A', status: {
+            'state': 'OPEN',
+            'today': day ?? today,
+            'next_change_at': change.toIso8601String(),
+            'next_change_local_time': '17:00',
+            'next_change_day_offset': 0,
+            'next_change_weekday': day ?? today
+          }, hours: const {
+            'MON': {'periods': <Object>[]}
+          }));
+      final later = now.add(const Duration(minutes: 5));
+      final before = now.subtract(const Duration(minutes: 5));
+      const open = FacilityOpenState.open, closed = FacilityOpenState.closed;
+      expect(place(later).statusNow.state, open);
+      expect(place(before).statusNow.state, closed);
+      final another =
+          facilityWeekdays[(facilityWeekdays.indexOf(today) + 6) % 7];
+      expect(place(later, day: another).statusNow.state, closed);
     });
   });
 

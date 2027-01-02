@@ -1,15 +1,21 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../core/media/first_photo.dart';
+import '../../core/widgets/photo_review.dart';
 import '../../app.dart' show RegistrationSubmittedView;
 import '../../core/legal/legal_links.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/validation/kenya_phone.dart';
+import '../../core/validation/person_name.dart';
 import '../../core/widgets/afya_auth_widgets.dart';
 import '../../core/widgets/birth_date_picker.dart';
 import 'auth_cubit.dart';
+import 'first_photo_step.dart';
 import 'sign_up_steps.dart';
 import 'welcome_pages.dart' show kenyaCounties;
 import '../../core/widgets/motion.dart';
@@ -105,10 +111,12 @@ class _RegistrationState extends State<RegistrationPage> {
   bool _hidePassword = true, _hideConfirm = true, _agreed = false;
   List<DoctorLegalDocument>? _documents;
 
-  /// Two screens like the Patient sign-up (product owner, 2026-12-23):
-  /// 1 the account, 2 the practice details and the legal terms. Nothing typed
-  /// is lost between them, and one request is sent after step 2.
+  /// Three screens like the Patient sign-up (product owner, 2026-12-23 and
+  /// 2027-01-02): 1 the profile picture, 2 the account, 3 the practice details
+  /// and the legal terms. Nothing typed is lost between them, and one request
+  /// is sent after step 3.
   int _step = 1;
+  ReviewedPhoto? _photo;
   final _scroll = ScrollController();
 
   @override
@@ -211,25 +219,26 @@ class _RegistrationState extends State<RegistrationPage> {
   String? _required(TextEditingController c, String label) =>
       c.text.trim().isEmpty ? '$label is required.' : null;
 
-  /// Step 1's fields in form order, checked before step 2 opens. Mirrors the
+  /// Step 2's fields in form order, checked before step 3 opens. Mirrors the
   /// backend's `doctor_register` checks so an incomplete form never reaches
   /// the server.
   String? _validateAccount() =>
       _required(_name, 'Full name') ??
+      (isPersonName(_name.text) ? null : personNameProblem) ??
       _required(_email, 'Email address') ??
       (RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(_email.text.trim())
           ? null
           : 'Enter a valid email address.') ??
       _required(_phone, 'Phone number') ??
-      (normalizeKenyaPhone(_phone.text) == null
-          ? 'Enter a Kenyan phone number with 9 digits after +254, e.g. 0712 345 678 or +254 712 345 678.'
+      (newAccountPhone(_phone.text, staff: true) == null
+          ? 'Enter a Kenyan phone number, e.g. 0712 345 678 or +254 712 345 678.'
           : null) ??
       birthDateProblem(_birthDate) ??
       _required(_password, 'Password') ??
       _passwordError(_password.text) ??
       (_password.text != _confirm.text ? 'Passwords do not match.' : null);
 
-  /// Step 2's fields, the legal documents and the agreement.
+  /// Step 3's fields, the legal documents and the agreement.
   String? _validatePractice() {
     final years = int.tryParse(_experience.text.trim());
     final qualifications = _qualificationList;
@@ -263,10 +272,11 @@ class _RegistrationState extends State<RegistrationPage> {
     final problem = _validateAccount() ?? _validatePractice();
     setState(() => _error = problem);
     if (problem != null) return;
+    unawaited(FirstPhoto.current?.belongsTo(_email.text));
     widget.auth.registerDoctor(
       fullName: _name.text,
       licenseNumber: _license.text,
-      phoneNumber: normalizeKenyaPhone(_phone.text)!,
+      phoneNumber: newAccountPhone(_phone.text, staff: true)!,
       dateOfBirth: _birthDate,
       email: _email.text,
       password: _password.text,
@@ -302,17 +312,17 @@ class _RegistrationState extends State<RegistrationPage> {
     final problem = _validateAccount();
     setState(() {
       _error = problem;
-      if (problem == null) _step = 2;
+      if (problem == null) _step = 3;
     });
     if (problem == null) _toTop();
   }
 
-  /// Back from step 2 goes to step 1 (keeping what was typed); from step 1
-  /// it leaves the form.
+  /// Back goes a step back (keeping what was typed); from step 1 it leaves
+  /// the form.
   void _back() {
-    if (_step == 2) {
+    if (_step > 1) {
       setState(() {
-        _step = 1;
+        _step--;
         _error = null;
       });
       _toTop();
@@ -422,13 +432,17 @@ class _RegistrationState extends State<RegistrationPage> {
                   });
                 }
                 final busy = state is AuthBusy;
-                final account = _step == 1;
+                final account = _step == 2;
                 // The phone's back goes back a step first, like the Patient
                 // sign-up.
                 return PopScope(
-                    canPop: account,
+                    canPop: _step == 1,
                     onPopInvokedWithResult: (didPop, _) {
-                      if (!didPop && !busy) _back();
+                      if (didPop) {
+                        unawaited(FirstPhoto.current?.left());
+                      } else if (!busy) {
+                        _back();
+                      }
                     },
                     child: Center(
                         child: ConstrainedBox(
@@ -485,14 +499,28 @@ class _RegistrationState extends State<RegistrationPage> {
                                   const SizedBox(height: 18),
                                   SignUpSteps(
                                       step: _step,
-                                      title: account
-                                          ? "Let's get started"
-                                          : 'Almost there!',
-                                      body: account
-                                          ? 'Please enter your details to create your account.'
-                                          : 'Please tell us about your medical work so we can verify your registration.'),
+                                      title: _step == 1
+                                          ? firstPhotoTitle
+                                          : account
+                                              ? "Let's get started"
+                                              : 'Almost there!',
+                                      body: _step == 1
+                                          ? firstPhotoBody
+                                          : account
+                                              ? 'Please enter your details to create your account.'
+                                              : 'Please tell us about your medical work so we can verify your registration.'),
                                   const SizedBox(height: 16),
-                                  if (account) ...[
+                                  if (_step == 1)
+                                    FirstPhotoStep(
+                                        api: widget.auth.api,
+                                        photo: _photo,
+                                        onPhoto: (photo) =>
+                                            setState(() => _photo = photo),
+                                        onNext: () {
+                                          setState(() => _step = 2);
+                                          _toTop();
+                                        })
+                                  else if (account) ...[
                                     AfyaAuthField(
                                         controller: _name,
                                         hint: 'Full Name',
@@ -547,11 +575,13 @@ class _RegistrationState extends State<RegistrationPage> {
                                         onToggleObscure: () => setState(
                                             () => _hideConfirm = !_hideConfirm),
                                         textInputAction: TextInputAction.next),
+                                    // Above the button: under it, it was out
+                                    // of sight on most phones.
+                                    if (_error != null) AfyaFormError(_error!),
                                     const SizedBox(height: 20),
                                     AfyaPrimaryButton(
                                         label: 'Continue',
                                         onPressed: _continue),
-                                    if (_error != null) AfyaFormError(_error!),
                                   ] else ...[
                                     AfyaAuthField(
                                         controller: _license,
@@ -610,15 +640,15 @@ class _RegistrationState extends State<RegistrationPage> {
                                         maxLength: 200),
 
                                     _legalSection(),
+                                    if (_error != null)
+                                      AfyaFormError(_error!)
+                                    else if (state is AuthFailure)
+                                      AfyaFormError(state.message),
                                     const SizedBox(height: 20),
                                     AfyaPrimaryButton(
                                         label: 'Create Doctor Account',
                                         busy: busy,
                                         onPressed: _submit),
-                                    if (_error != null)
-                                      AfyaFormError(_error!)
-                                    else if (state is AuthFailure)
-                                      AfyaFormError(state.message),
                                   ],
                                   const SizedBox(height: 8),
                                   Wrap(

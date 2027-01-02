@@ -71,12 +71,14 @@ class AuthRepository {
   /// the final step requires. Unlike step 1, a wrong/expired code genuinely
   /// fails here (401) — by this point the caller has already proven receipt
   /// of the emailed code, so there is no enumeration concern left to protect.
+  /// A right code works once; the key lets the same check be sent again when
+  /// its answer got lost (EC-22).
   Future<ResetAuthorizationResult> verifyPasswordResetOtp({
     required String email,
     required String otpCode,
   }) async {
     final response = await api.post('/auth/password-reset/verify-otp',
-        data: {'email': email, 'otp_code': otpCode});
+        data: {'email': email, 'otp_code': otpCode}, idempotent: true);
     return ResetAuthorizationResult.fromJson(
         Map<String, dynamic>.from(_data(response.data) as Map));
   }

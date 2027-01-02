@@ -40,7 +40,9 @@ async function prepareCover(file: File) {
   return { mime_type: 'image/jpeg', base64_content: canvas.toDataURL('image/jpeg', 0.85).split(',')[1] };
 }
 
-export function Articles({ specialty }: { specialty: string }) {
+/** `onUnsaved` tells the page around it that words here are not saved yet: it then keeps this
+ *  screen while the doctor is elsewhere (a menu, Back, a ready patient; edge case EC-34). */
+export function Articles({ specialty, onUnsaved }: { specialty: string; onUnsaved?: (unsaved: boolean) => void }) {
   const [rows, setRows] = useState<DoctorArticle[]>([]), [selected, setSelected] = useState<DoctorArticle | null>(null);
   const [editing, setEditing] = useState(false), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false);
   const [error, setError] = useState(''), [notice, setNotice] = useState(''), [more, setMore] = useState(false);
@@ -63,6 +65,9 @@ export function Articles({ specialty }: { specialty: string }) {
     creationKey.current = crypto.randomUUID(); setEditing(true); setPreview(false); setError(''); setNotice('');
   }
   const typed = () => JSON.stringify([title, summary, body, references, topic, titleSw, summarySw, bodySw]);
+  const unsaved = editing && (busy || typed() !== stored.current);
+  useEffect(() => { onUnsaved?.(unsaved); }, [onUnsaved, unsaved]);
+  useEffect(() => () => onUnsaved?.(false), [onUnsaved]); // signed out: nothing is left to ask about
   function back() { if (typed() === stored.current || window.confirm('Leave without saving? What you typed since the last save will be lost.')) setEditing(false); }
   function content(): ArticleContent {
     const hasSw = !!(titleSw.trim() || summarySw.trim() || bodySw.trim());
@@ -90,9 +95,9 @@ export function Articles({ specialty }: { specialty: string }) {
     catch (e) { if (alive.current) setError(e instanceof Error && !('status' in e) ? e.message : errorText(e)); } finally { locked.current = false; if (alive.current) setBusy(false); }
   }
   async function archive() {
-    if (!selected || locked.current || !window.confirm('Archive this article? It will leave the patient feed.')) return;
+    if (!selected || locked.current || !window.confirm(`Archive this article? It will leave the patient feed.${unsaved ? ' What you typed since the last save will be lost.' : ''}`)) return;
     locked.current = true; setBusy(true); setError('');
-    try { const a = await api<DoctorArticle>(`doctor/articles/${selected.id}/archive`, { method: 'POST', body: JSON.stringify({ version: selected.version }) }); if (!alive.current) return; setSelected(a); setNotice('Article archived.'); await load(0); }
+    try { const a = await api<DoctorArticle>(`doctor/articles/${selected.id}/archive`, { method: 'POST', body: JSON.stringify({ version: selected.version }) }); if (!alive.current) return; open(a); setNotice('Article archived.'); await load(0); }
     catch (e) { if (alive.current) setError(errorText(e)); } finally { locked.current = false; if (alive.current) setBusy(false); }
   }
   const actions = articleActions(selected?.status ?? 'DRAFT');

@@ -1,6 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import '../../../core/widgets/appear.dart';
+import '../../../core/widgets/stale_note.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -38,6 +39,9 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage> {
   final _items = <FacilityDto>[];
   int? _nextOffset;
   bool _loading = false, _failed = false, _loaded = false, _loadingMore = false;
+
+  /// The server gave no answer: what is listed is kept on the phone.
+  bool _saved = false;
   int _generation = 0;
 
   @override
@@ -69,6 +73,7 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage> {
       int? next = 0;
       do {
         final page = await widget.repo.list(_filter, offset: next!);
+        if (page.saved) return; // no answer: nothing changes
         fresh.addAll(page.items);
         next = page.nextOffset;
       } while (next != null && fresh.length < _items.length);
@@ -79,6 +84,7 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage> {
           ..clear()
           ..addAll(fresh);
         _nextOffset = next;
+        _saved = false;
       });
       _scheduleStatusRefresh();
     } catch (_) {/* the next time */}
@@ -109,8 +115,8 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage> {
           ..addAll(page.items);
         _nextOffset = page.nextOffset;
         _loaded = true;
+        _saved = page.saved;
       });
-      _scheduleStatusRefresh();
     } catch (_) {
       if (!mounted || generation != _generation) return;
       setState(() {
@@ -125,6 +131,7 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage> {
     } finally {
       if (mounted && generation == _generation) {
         setState(() => _loading = false);
+        _scheduleStatusRefresh();
       }
     }
   }
@@ -140,6 +147,7 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage> {
       setState(() {
         _items.addAll(page.items);
         _nextOffset = page.nextOffset;
+        _saved = page.saved;
       });
     } catch (_) {
       // The list stays usable; scrolling again retries.
@@ -154,7 +162,7 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage> {
     _statusTimer?.cancel();
     final now = DateTime.now().toUtc();
     final next = _items
-        .map((f) => f.status.nextChangeAt)
+        .map((f) => f.statusNow.nextChangeAt)
         .whereType<DateTime>()
         .where((t) => t.isAfter(now))
         .fold<DateTime?>(null, (a, b) => a == null || b.isBefore(a) ? b : a);
@@ -296,18 +304,14 @@ class _FacilityDirectoryPageState extends State<FacilityDirectoryPage> {
                   FacilityEmptyState(filtered: _filter.isFiltered)
                 else ...[
                   // A refresh failed: the list is the last one that loaded.
-                  if (_failed)
+                  if (_failed || _saved)
                     Padding(
                       key: const ValueKey('facilities-stale'),
                       padding: const EdgeInsets.only(bottom: 8),
-                      child: Row(children: [
-                        Expanded(
-                            child: Text(l.facilitiesLoadError,
-                                style: const TextStyle(color: FacColors.body))),
-                        TextButton(
-                            onPressed: () => _reload(quiet: true),
-                            child: Text(l.facilitiesRetry)),
-                      ]),
+                      child: StaleNote(
+                          saved: _saved && !_failed,
+                          error: l.facilitiesLoadError,
+                          onRetry: () => _reload(quiet: true)),
                     ),
                   for (final f in _items)
                     FacilityCard(

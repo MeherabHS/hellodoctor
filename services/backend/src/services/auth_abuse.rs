@@ -2,19 +2,25 @@
 
 //! Cheap, shared auth target and delivery budgets. Origin admission runs first.
 use crate::error::{AppError, Refusal};
+use crate::short_memory::SIGN_IN_MEMORY;
 use crate::{crypto, rate_limit, repository::AppState};
+
+fn target_key(realm: &str, account: &str) -> String {
+    let target = crypto::hash_code(&account.trim().to_lowercase());
+    format!("ratelimit:auth-target:{realm}:{target}")
+}
 
 /// Proactive target control closes the concurrent failure-jail race. A successful
 /// password does not reset this budget. Hashing keeps email addresses out of keys.
 pub async fn target_attempt(state: &AppState, realm: &str, account: &str) -> Result<(), AppError> {
-    let target = crypto::hash_code(&account.trim().to_lowercase());
-    rate_limit::check_sign_in_limit(
-        &state.redis,
-        &format!("ratelimit:auth-target:{realm}:{target}"),
-        5,
-        900,
-    )
-    .await
+    rate_limit::check_sign_in_limit(&state.redis, &target_key(realm, account), 5, 900).await
+}
+
+/// The owner has set a new password with an emailed code: tries with the old
+/// one no longer count against the account.
+pub async fn forget_target(state: &AppState, realm: &str, account: &str) -> Result<(), AppError> {
+    let target = target_key(realm, account);
+    state.redis.forget(&target, SIGN_IN_MEMORY).await
 }
 
 /// Shared across Patient, Doctor and Admin, so changing surface cannot multiply

@@ -160,3 +160,21 @@ form, so no migration or data cleanup was needed.
 - `DOCTOR_PROFILE_PHONE_EDIT_VERIFIED` — **not applicable**: no such feature
   exists yet on either platform (see Unresolved limitations above), so there
   is nothing to verify; this is stated explicitly rather than claimed.
+
+## New accounts (product owner, 2027-01-02)
+
+AfyaMkononi is for people in Kenya. The structural rule above turned any
+number written as `0` plus 9 digits into a Kenyan one, such as `0999999999`.
+At sign-up the first national digit is now checked as well
+(`normalize_new_account_phone`, mirrored by `newAccountPhone` in both apps):
+
+| Who | Accepted starts |
+|---|---|
+| Patients | mobile: `07`, `01` |
+| Doctors and Peer Navigators (approved one by one by an Admin) | mobile, and landlines: `02`, `04`, `05`, `06` |
+
+No narrower list: new mobile blocks keep being opened (`014` and `018` in
+2026). Accounts that exist are not checked again and keep their number;
+emergency contacts, Admin corrections and facilities keep the structural rule.
+A number cannot prove where somebody lives: numbers of neighbouring countries
+can look the same when they are written without a country code.

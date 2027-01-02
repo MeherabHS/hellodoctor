@@ -12,6 +12,7 @@ import 'package:hellodoctor_mobile_patient/core/video/call_in_progress.dart';
 import 'package:hellodoctor_mobile_patient/core/video/call_service.dart';
 import 'package:hellodoctor_mobile_patient/core/widgets/unread_badge.dart';
 import 'package:hellodoctor_mobile_patient/dev/preview_agora_engine.dart';
+import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_models.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/booking_repository.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/booking/waiting_room_page.dart';
 import 'package:hellodoctor_mobile_patient/features/patient/chat/chat_repository.dart';
@@ -35,6 +36,20 @@ class _Kept implements TokenStore {
   Future<void> delete(String key) async => values.remove(key);
   @override
   Future<void> clear() async => values.clear();
+}
+
+/// The sign-in is renewed the first [times] the call is asked for.
+class _Renewed extends BookingRepository {
+  _Renewed(super.api, this.times);
+  int times, asked = 0;
+  @override
+  Future<RtcSessionDto> mintRtcToken(String appointmentId) {
+    asked++;
+    if (times-- > 0) {
+      throw const ApiException(409, 'Retry', code: 'SESSION_RENEWED');
+    }
+    return super.mintRtcToken(appointmentId);
+  }
 }
 
 void main() {
@@ -257,6 +272,31 @@ void main() {
       };
       server.answers['/consultations/a1/telemetry/events'] =
           <String, dynamic>{};
+    });
+
+    // Edge cases 2027-01-01, EC-16: this said "already live in another
+    // consultation", without Retry.
+    testWidgets('opens although the sign-in is renewed just then',
+        (tester) async {
+      Widget page(BookingRepository repo) => AgoraCallPage(
+          key: ValueKey(repo),
+          appointmentId: 'a1',
+          repo: repo,
+          engine: PreviewAgoraEngine(),
+          requestPermissions: () async => true);
+      final once = _Renewed(server.api, 1);
+      await show(tester, page(once));
+      expect(once.asked, 2);
+      expect(find.byIcon(Icons.mic), findsOneWidget);
+
+      final twice = _Renewed(server.api, 2);
+      await show(tester, page(twice));
+      expect(twice.asked, 2, reason: 'asked again once, not for ever');
+      expect(find.textContaining('Your session was renewed'), findsOneWidget);
+      await tester.tap(find.text('Retry'));
+      await settle(tester);
+      expect(twice.asked, 3);
+      expect(find.byIcon(Icons.mic), findsOneWidget);
     });
 
     testWidgets('its buttons and picture keep clear of the phone\'s own bars',

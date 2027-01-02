@@ -19,16 +19,29 @@ class ReviewedPhoto {
 /// one photo of several ("Photo 2 of 3").
 Future<ReviewedPhoto?> reviewPhoto(
   BuildContext context,
-  Uint8List bytes,
-  String mimeType, {
+  Uint8List bytes, {
   int position = 1,
   int total = 1,
 }) =>
     Navigator.of(context).push<ReviewedPhoto>(MaterialPageRoute(
       fullscreenDialog: true,
-      builder: (_) => PhotoReviewPage(
-          bytes: bytes, mimeType: mimeType, position: position, total: total),
+      builder: (_) =>
+          PhotoReviewPage(bytes: bytes, position: position, total: total),
     ));
+
+/// What a picture is, by its first bytes; null when it is not one the server
+/// takes. Never by its name: Android's picker saves a screenshot again as a
+/// JPEG and keeps the name `.png`, and the server refused such a photo every
+/// time (edge cases 2027-01-01, EC-27 and EC-43).
+String? photoType(Uint8List bytes) {
+  bool starts(List<int> with_) =>
+      bytes.length >= with_.length &&
+      [for (var i = 0; i < with_.length; i++) bytes[i] == with_[i]]
+          .every((same) => same);
+  if (starts(const [0x89, 0x50, 0x4E, 0x47])) return 'image/png';
+  if (starts(const [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
+  return null;
+}
 
 /// The most the server keeps of a photo (`MAX_PRESCRIPTION_IMAGE_BYTES` and
 /// `MAX_IMAGE_DIMENSION`). Anything above that is thrown away on arrival, so
@@ -43,17 +56,23 @@ const int kPhotoSendSide = 2000;
 Future<Uint8List> turnPhoto(Uint8List bytes, int quarterTurns) =>
     compute(_turn, (bytes, quarterTurns));
 
-/// [photo] as it is sent: unchanged when it is small enough already, or when
-/// this phone cannot read it (the server then decides).
-Future<ReviewedPhoto> photoToSend(ReviewedPhoto photo) async {
-  if (photo.bytes.length <= kPhotoSendBytes) return photo;
+/// The photo [bytes] as it is sent: unchanged when it is small enough already,
+/// or when this phone cannot read it (the server then decides). Any other kind
+/// of picture becomes a JPEG; throws when that is not possible.
+Future<ReviewedPhoto> photoToSend(Uint8List bytes) async {
+  final type = photoType(bytes);
+  if (type == null) {
+    return ReviewedPhoto(await turnPhoto(bytes, 0), 'image/jpeg');
+  }
+  final asPicked = ReviewedPhoto(bytes, type);
+  if (bytes.length <= kPhotoSendBytes) return asPicked;
   try {
-    final smaller = await turnPhoto(photo.bytes, 0);
-    return smaller.length < photo.bytes.length
+    final smaller = await turnPhoto(bytes, 0);
+    return smaller.length < bytes.length
         ? ReviewedPhoto(smaller, 'image/jpeg')
-        : photo;
+        : asPicked;
   } catch (_) {
-    return photo;
+    return asPicked;
   }
 }
 
@@ -87,13 +106,11 @@ class PhotoReviewPage extends StatefulWidget {
   const PhotoReviewPage({
     super.key,
     required this.bytes,
-    required this.mimeType,
     this.position = 1,
     this.total = 1,
   });
 
   final Uint8List bytes;
-  final String mimeType;
   final int position;
   final int total;
 
@@ -108,9 +125,9 @@ class _PhotoReviewPageState extends State<PhotoReviewPage> {
 
   Future<void> _use() async {
     if (_busy) return;
-    final asPicked = ReviewedPhoto(widget.bytes, widget.mimeType);
-    if (_turns == 0 && widget.bytes.length <= kPhotoSendBytes) {
-      Navigator.of(context).pop(asPicked);
+    final type = photoType(widget.bytes);
+    if (_turns == 0 && type != null && widget.bytes.length <= kPhotoSendBytes) {
+      Navigator.of(context).pop(ReviewedPhoto(widget.bytes, type));
       return;
     }
     setState(() {
@@ -119,7 +136,7 @@ class _PhotoReviewPageState extends State<PhotoReviewPage> {
     });
     try {
       final photo = _turns == 0
-          ? await photoToSend(asPicked)
+          ? await photoToSend(widget.bytes)
           : ReviewedPhoto(await turnPhoto(widget.bytes, _turns), 'image/jpeg');
       if (!mounted) return;
       Navigator.of(context).pop(photo);
@@ -127,7 +144,7 @@ class _PhotoReviewPageState extends State<PhotoReviewPage> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = 'This photo could not be turned. Please try again or choose '
+        _error = 'This photo could not be used. Please try again or choose '
             'another photo.';
       });
     }

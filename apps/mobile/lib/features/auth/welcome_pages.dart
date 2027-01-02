@@ -1,18 +1,24 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../app.dart';
 import '../../core/legal/legal_links.dart';
+import '../../core/media/first_photo.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/validation/kenya_phone.dart';
+import '../../core/validation/person_name.dart';
 import '../../core/widgets/afya_auth_widgets.dart';
 import '../../core/widgets/birth_date_picker.dart';
+import '../../core/widgets/photo_review.dart';
 import '../../core/network/api_client.dart';
 import '../peer/peer_repository.dart';
 import 'auth_cubit.dart';
 import 'code_step.dart';
 import 'create_new_password_page.dart';
+import 'first_photo_step.dart';
 import 'forgot_password_page.dart';
 import 'reset_otp_verify_page.dart';
 import 'role_choice.dart';
@@ -283,20 +289,38 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
   bool agreed = false, hide = true, hideConfirm = true, checked = false;
   bool busy = false;
   List<Map<String, dynamic>>? documents;
+  bool documentsFailed = false;
 
-  /// Two screens like the Patient sign-up (product owner, 2026-12-23):
-  /// 1 the account, 2 the location, organization and documents. Nothing
-  /// typed is lost between them, and one request is sent after step 2.
+  /// Three screens like the Patient sign-up (product owner, 2026-12-23 and
+  /// 2027-01-02): 1 the profile picture, 2 the account, 3 the location,
+  /// organization and documents. Nothing typed is lost between them, and one
+  /// request is sent after step 3.
   int _step = 1;
+  ReviewedPhoto? _photo;
   final _scroll = ScrollController();
 
   @override
   void initState() {
     super.initState();
-    widget.repo.peerDocuments().then((docs) {
-      if (mounted) setState(() => documents = docs);
-    }).catchError((Object _) {
-      if (mounted) setState(() => documents = const []);
+    _loadDocuments();
+  }
+
+  /// Asked for again after a failure, by "Retry" and by "Register": once they
+  /// were missing at the start, only leaving the form brought them (edge
+  /// cases 2027-01-01, EC-14).
+  Future<void> _loadDocuments() async {
+    setState(() => documentsFailed = false);
+    List<Map<String, dynamic>>? docs;
+    try {
+      docs = await widget.repo.peerDocuments();
+    } catch (_) {/* shown below */}
+    if (!mounted) return;
+    setState(() {
+      if (docs != null && docs.length >= 3) {
+        documents = docs;
+      } else {
+        documentsFailed = true;
+      }
     });
   }
 
@@ -342,14 +366,15 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
     super.dispose();
   }
 
-  /// Step 1's fields, checked before step 2 opens.
+  /// Step 2's fields, checked before step 3 opens.
   String? _validateAccount() {
     if (name.text.trim().isEmpty) return 'Enter your full name.';
+    if (!isPersonName(name.text)) return personNameProblem;
     final mail = email.text.trim();
     if (!mail.contains('@') || !mail.contains('.')) {
       return 'Enter a valid email address.';
     }
-    if (normalizeKenyaPhone(phone.text) == null) {
+    if (newAccountPhone(phone.text, staff: true) == null) {
       return 'Enter a Kenyan phone number, e.g. 0712 345 678.';
     }
     final birthProblem = birthDateProblem(birthDate);
@@ -366,7 +391,7 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
     return null;
   }
 
-  /// Step 2's fields and the agreement.
+  /// Step 3's fields and the agreement.
   String? _validateWork() {
     if (location == null) return 'Select your location.';
     if (facility.text.trim().length < 2) {
@@ -379,19 +404,29 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
   }
 
   Future<void> _submit() async {
+    if (busy) return;
+    if (documents == null) {
+      setState(() {
+        busy = true;
+        error = null;
+      });
+      await _loadDocuments();
+      if (!mounted) return;
+      setState(() => busy = false);
+    }
     final problem = _validateAccount() ??
-        _validateWork() ??
-        ((documents ?? const []).length < 3
+        (documents == null
             ? 'The Peer Navigator documents could not be loaded. Check your connection and try again.'
-            : null);
+            : _validateWork());
     setState(() => error = problem);
-    if (problem != null || busy) return;
+    if (problem != null) return;
     setState(() => busy = true);
+    unawaited(FirstPhoto.current?.belongsTo(email.text));
     try {
       await widget.repo.register(
           fullName: name.text.trim(),
           email: email.text.trim().toLowerCase(),
-          phone: normalizeKenyaPhone(phone.text)!,
+          phone: newAccountPhone(phone.text, staff: true)!,
           dateOfBirth: birthDate,
           password: password.text,
           county: location!,
@@ -429,17 +464,17 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
     final problem = _validateAccount();
     setState(() {
       error = problem;
-      if (problem == null) _step = 2;
+      if (problem == null) _step = 3;
     });
     if (problem == null) _toTop();
   }
 
-  /// Back from step 2 goes to step 1 (keeping what was typed); from step 1
-  /// it leaves the form.
+  /// Back goes a step back (keeping what was typed); from step 1 it leaves
+  /// the form.
   void _back() {
-    if (_step == 2) {
+    if (_step > 1) {
       setState(() {
-        _step = 1;
+        _step--;
         error = null;
       });
       _toTop();
@@ -488,12 +523,16 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
               primaryLabel: 'Back',
               onPrimary: () => Navigator.pop(context)));
     }
-    final account = _step == 1;
+    final account = _step == 2;
     // The phone's back goes back a step first, like the Patient sign-up.
     return PopScope(
-        canPop: account,
+        canPop: _step == 1,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && !busy) _back();
+          if (didPop) {
+            unawaited(FirstPhoto.current?.left());
+          } else if (!busy) {
+            _back();
+          }
         },
         child: Scaffold(
             backgroundColor: DoctorTokens.screen,
@@ -567,14 +606,30 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
                                               children: [
                                                 SignUpSteps(
                                                     step: _step,
-                                                    title: account
-                                                        ? "Let's get started"
-                                                        : 'Almost there!',
-                                                    body: account
-                                                        ? 'Please enter your details to create your account.'
-                                                        : 'Please tell us where you work and read the documents below.'),
+                                                    title: _step == 1
+                                                        ? firstPhotoTitle
+                                                        : account
+                                                            ? "Let's get started"
+                                                            : 'Almost there!',
+                                                    body: _step == 1
+                                                        ? firstPhotoBody
+                                                        : account
+                                                            ? 'Please enter your details to create your account.'
+                                                            : 'Please tell us where you work and read the documents below.'),
                                                 const SizedBox(height: 14),
-                                                if (account) ...[
+                                                if (_step == 1)
+                                                  FirstPhotoStep(
+                                                      api: widget.repo.api,
+                                                      photo: _photo,
+                                                      onPhoto: (photo) =>
+                                                          setState(() =>
+                                                              _photo = photo),
+                                                      onNext: () {
+                                                        setState(
+                                                            () => _step = 2);
+                                                        _toTop();
+                                                      })
+                                                else if (account) ...[
                                                   AfyaAuthField(
                                                       controller: name,
                                                       hint: 'Full name',
@@ -629,6 +684,8 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
                                                           setState(() =>
                                                               hideConfirm =
                                                                   !hideConfirm)),
+                                                  if (error != null)
+                                                    AfyaFormError(error!),
                                                   const SizedBox(height: 16),
                                                   AfyaPrimaryButton(
                                                       label: 'Continue',
@@ -694,7 +751,21 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
                                                               FontWeight.w800,
                                                           color: DoctorTokens
                                                               .navy)),
-                                                  if (documents == null)
+                                                  if (documentsFailed)
+                                                    Row(children: [
+                                                      const Expanded(
+                                                          child: Text(
+                                                              'The documents could not be loaded.',
+                                                              style: TextStyle(
+                                                                  color: DoctorTokens
+                                                                      .fieldText))),
+                                                      TextButton(
+                                                          onPressed:
+                                                              _loadDocuments,
+                                                          child: const Text(
+                                                              'Retry')),
+                                                    ])
+                                                  else if (documents == null)
                                                     const Padding(
                                                         padding:
                                                             EdgeInsets.all(8),
@@ -726,10 +797,15 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
                                                         activeColor:
                                                             DoctorTokens
                                                                 .primary,
-                                                        onChanged: (v) =>
-                                                            setState(() =>
-                                                                agreed = v ??
-                                                                    false)),
+                                                        // Nothing to agree to
+                                                        // before they are here.
+                                                        onChanged: documents ==
+                                                                null
+                                                            ? null
+                                                            : (v) => setState(
+                                                                () => agreed =
+                                                                    v ??
+                                                                        false)),
                                                     const Expanded(
                                                         child: Text.rich(
                                                             TextSpan(
@@ -740,6 +816,8 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
                                                                 color: DoctorTokens
                                                                     .fieldText)))
                                                   ]),
+                                                  if (error != null)
+                                                    AfyaFormError(error!),
                                                   const SizedBox(height: 8),
                                                   AfyaPrimaryButton(
                                                       label:
@@ -749,8 +827,6 @@ class _PeerRegistrationState extends State<PeerRegistrationPage> {
                                                           ? null
                                                           : _submit),
                                                 ],
-                                                if (error != null)
-                                                  AfyaFormError(error!),
                                               ])),
                                       const SizedBox(height: 16),
                                       const _Wave(),

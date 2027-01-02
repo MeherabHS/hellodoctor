@@ -40,11 +40,15 @@ class _Server extends StubDoctorRepository {
   int endCallFails = 0;
   bool refuseUpload = false;
 
+  /// The server's answer to closing a visit the patient never joined
+  /// (`ensure_took_place`).
+  String? notTakenPlace;
+
   @override
   Future<List<AppointmentDto>> queue({int limit = 25, int offset = 0}) async =>
       [listed];
   @override
-  Future<int> uploadedRxPages(String id) async => 0;
+  Future<Set<String>> uploadedRxPages(String id) async => {};
   @override
   Future<void> endCall(String id) async {
     calls.add('end-call');
@@ -72,6 +76,7 @@ class _Server extends StubDoctorRepository {
   @override
   Future<Json> completeNoRx(String id, String reason) async {
     calls.add('no-rx');
+    if (notTakenPlace case final why?) throw ApiException(409, why);
     return {};
   }
 }
@@ -135,7 +140,8 @@ Future<void> _addPhoto(WidgetTester tester) async {
       dir.deleteSync(recursive: true);
     } catch (_) {}
   });
-  final photo = File('${dir.path}/page1.jpg')..writeAsBytesSync([1, 2, 3]);
+  final photo = File('${dir.path}/page1.jpg')
+    ..writeAsBytesSync([0xFF, 0xD8, 0xFF, 1, 2, 3]); // starts as a JPEG does
   const picker = MethodChannel('plugins.flutter.io/image_picker');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -182,6 +188,7 @@ void main() {
       (tester) async {
     final server = await _open(tester);
     expect(find.text('Video call ended'), findsOneWidget);
+    expect(find.textContaining('before you continue'), findsOneWidget);
     expect(find.text('After Call Patient'), findsOneWidget);
     expect(find.text('Take a photo of the prescription'), findsOneWidget);
     // Not the Smart Rx picker, and nothing that leads away.
@@ -206,7 +213,9 @@ void main() {
     expect(find.byKey(const ValueKey('rx-after-call-refused')), findsNothing);
   });
 
-  testWidgets('a patient who never joined: it says why, and can still close',
+  // Edge cases 2027-01-01, EC-02: the server refuses to close a visit that
+  // never took place, and this page could then not be left at all.
+  testWidgets('a patient who never joined: it says why, and can be left',
       (tester) async {
     const why = 'A prescription can be sent once the consultation has started.';
     final server = await _open(tester,
@@ -215,6 +224,49 @@ void main() {
             rx: const RxEligibility(
                 allowed: false, reason: 'NOT_STARTED', message: why)));
     expect(find.text(why), findsOneWidget);
+    expect(find.text('No prescription needed'), findsNothing,
+        reason: 'the server would refuse it');
+    // Nothing on the page may still ask for what cannot be done.
+    expect(find.textContaining('there is nothing to record'), findsOneWidget);
+    expect(find.textContaining('before you continue'), findsNothing);
+    expect(find.text('Take a photo of the prescription'), findsNothing);
+    expect(find.text('Dispatch Prescription to Patient'), findsNothing);
+    expect(find.byKey(const ValueKey('rx-advice')), findsNothing);
+    expect(find.text('Call dropped? Rejoin call'), findsOneWidget);
+    await tester.tap(find.text('Leave: the patient did not join'));
+    await tester.pumpAndSettle();
+    expect(server.calls, isEmpty);
+    expect(find.byType(CallCloseOutPage), findsNothing);
+  });
+
+  testWidgets('a patient who joins after all: the prescription comes back',
+      (tester) async {
+    final server = await _open(tester,
+        listed: _visit(
+            status: 'CONFIRMED',
+            rx: const RxEligibility(
+                allowed: false, reason: 'NOT_STARTED', message: 'Not yet.')));
+    expect(find.text('Dispatch Prescription to Patient'), findsNothing);
+    server.listed = _visit();
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Take a photo of the prescription'), findsOneWidget);
+    expect(find.text('Dispatch Prescription to Patient'), findsOneWidget);
+    expect(find.text('No prescription needed'), findsOneWidget);
+    expect(find.text('Leave: the patient did not join'), findsNothing);
+  });
+
+  testWidgets('a refused close shows the server\'s reason and can be left',
+      (tester) async {
+    const why = 'A consultation can be completed once it has started.';
+    // The list has not caught up yet: it still says the call is going on.
+    final server = await _open(tester)
+      ..notTakenPlace = why;
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(CallCloseOutPage), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('No prescription needed'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(DropdownButtonFormField<String>));
@@ -224,6 +276,11 @@ void main() {
     await holdToConfirm(tester);
     await tester.pumpAndSettle();
     expect(server.calls, ['no-rx']);
+    expect(find.text(why), findsOneWidget);
+    expect(find.text('A decision is already recorded for this consultation.'),
+        findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     expect(find.byType(CallCloseOutPage), findsNothing);
   });
 

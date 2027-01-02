@@ -12,6 +12,31 @@ import 'package:hellodoctor_mobile/features/auth/password_reset_success_page.dar
 import 'fake_server.dart';
 
 void main() {
+  // Edge cases 2027-01-01, EC-08: the pause of the sign-in page greeted a
+  // doctor here as if a new password had to wait too.
+  testWidgets('a paused sign-in does not show on this page', (tester) async {
+    final server = FakeServer()
+      ..answers['POST /auth/password-reset/request'] = 429;
+    final auth = AuthCubit(server.api);
+    addTearDown(auth.close);
+    auth.emit(AuthFailure('server words',
+        locked: true,
+        waitUntil: DateTime.now().add(const Duration(minutes: 14))));
+    await tester.pumpWidget(BlocProvider.value(
+        value: auth,
+        child: MaterialApp(
+            theme: DoctorTokens.doctorTheme(),
+            home: ForgotPasswordPage(auth: auth))));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('try again'), findsNothing);
+
+    // Its own failures do.
+    await tester.tap(find.text('Send verification code'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Enter a valid email address.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('address, code, new password; a lost answer is sent again',
       (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);

@@ -7,6 +7,10 @@ typedef Json = Map<String, dynamic>;
 String _textOf(dynamic value, [String fallback = '']) =>
     value == null ? fallback : value.toString();
 String? _optionalText(dynamic value) => value?.toString();
+String? _wordsOf(dynamic value) {
+  final words = _textOf(value).trim();
+  return words.isEmpty ? null : words;
+}
 
 /// Mirrors one entry of `GET /patients/me/documents`
 /// (`patient_handlers::list_own_documents`) — a merged, chronological view
@@ -29,8 +33,13 @@ class PatientDocumentDto {
     this.appointmentNumber,
     this.modality,
     this.consultationStart,
+    this.advice,
     this.corrections = const [],
   });
+
+  /// What the doctor wrote for the patient when sending this prescription;
+  /// the same on each of its pages.
+  final String? advice;
 
   /// The doctor's correction notes on this prescription (a sent
   /// prescription cannot change; the doctor adds a note instead).
@@ -64,6 +73,7 @@ class PatientDocumentDto {
         modality: _optionalText(j['modality']),
         consultationStart:
             DateTime.tryParse(_textOf(j['consultation_start']))?.toUtc(),
+        advice: _wordsOf(j['advice']),
         corrections: [
           if (j['corrections'] is List)
             for (final c in j['corrections'] as List)

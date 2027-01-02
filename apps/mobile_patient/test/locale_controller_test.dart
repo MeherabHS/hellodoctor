@@ -72,8 +72,55 @@ void main() {
     });
 
     await controller.setLocale('sw');
+    await pumpEventQueue();
     expect(controller.locale.languageCode, 'sw');
     expect(syncedLanguages, ['sw']);
+  });
+
+  // Edge cases 2027-01-01, EC-20: the app was in Kiswahili and every
+  // notification in English.
+  test('a choice made before sign-in survives closing the app', () async {
+    final store = _MemoryStore();
+    var account = 'en', signedIn = false, told = 0;
+    Future<LocaleController> open() async {
+      final controller = LocaleController(store)
+        ..bindBackendSync((code) async {
+          if (!signedIn) throw StateError('signed out');
+          account = code;
+          told++;
+        });
+      await controller.load();
+      // As app.dart after every start and sign-in.
+      if (signedIn) await controller.tellAccount();
+      return controller;
+    }
+
+    await (await open()).setLocale('sw');
+    await pumpEventQueue();
+    expect(account, 'en');
+
+    signedIn = true;
+    final reopened = await open();
+    expect(reopened.locale.languageCode, 'sw');
+    expect(account, 'sw');
+    await open();
+    expect(told, 1, reason: 'an account that knows is not told at every start');
+
+    // Another account on this phone: signing out keeps only the language.
+    store.values.removeWhere((key, _) => key != localeStorageKey);
+    account = 'en';
+    await open();
+    expect(account, 'sw');
+  });
+
+  test('without a choice on this phone the account keeps its language',
+      () async {
+    final told = <String>[];
+    final controller = LocaleController(_MemoryStore())
+      ..bindBackendSync((code) async => told.add(code));
+    await controller.load();
+    await controller.tellAccount();
+    expect(told, isEmpty);
   });
 
   test('setLocale never awaits or fails on a failing backend-sync hook',

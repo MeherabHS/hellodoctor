@@ -70,8 +70,8 @@ class _FakeVaultRepository extends VaultRepository {
   Future<List<PatientDocumentDto>> cachedDocuments() async => const [];
 
   @override
-  Future<Uri> resolveDownloadUrl(
-          String appointmentId, String documentId) async =>
+  Future<Uri> resolveDownloadUrl(String appointmentId, String documentId,
+          {bool offlineCopy = false}) async =>
       Uri.parse('https://example.test/not-a-real-host/$documentId');
 
   @override

@@ -218,20 +218,29 @@ class ChatCubit extends Cubit<ChatState> {
     }
   }
 
+  /// The newest message the server's own list has brought. Catching up goes on
+  /// from there and never from one sent here: a message that came in just
+  /// before that one is older, and would never be asked for.
+  ChatMessageDto? _caughtUpTo;
+
   Future<List<ChatMessageDto>> refreshMessages() async {
     final source = repo;
-    if (state.messages.isEmpty || _fromPhone) {
-      return source.messages(conversationId);
+    final known = _caughtUpTo;
+    if (known == null) {
+      final page = await source.messages(conversationId);
+      if (page.isNotEmpty) _caughtUpTo = page.last;
+      return page;
     }
     final result = <ChatMessageDto>[];
-    var after = state.messages.last;
+    var after = known;
     // Catch up incrementally; older pages stay in memory and are never redownloaded by a tick.
     for (var pageNumber = 0; pageNumber < 4; pageNumber++) {
       final page = await source.newerMessages(conversationId, after);
       result.addAll(page);
+      if (page.isNotEmpty) after = page.last;
       if (page.length < 50) break;
-      after = page.last;
     }
+    _caughtUpTo = after;
     return result;
   }
 

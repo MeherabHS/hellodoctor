@@ -514,10 +514,26 @@ class _PatientDetailsState extends State<PatientDetailsPage> {
           children: [
             Appear(index: 1, child: _WhenCards(a)),
             const SizedBox(height: 12),
-            Appear(
-                index: 2,
-                child: _FactCard(Icons.medical_services_outlined,
-                    'Reason for Visit', a.complaint ?? 'Not provided')),
+            // The list of visits does not carry the reason, only the visit's
+            // own record does (edge cases 2027-01-01, EC-07).
+            FutureBuilder<Json>(
+                future: _summary,
+                builder: (_, snap) {
+                  final reason =
+                      '${snap.data?['chief_complaint'] ?? ''}'.trim();
+                  return Appear(
+                      index: 2,
+                      child: _FactCard(
+                          Icons.medical_services_outlined,
+                          'Reason for Visit',
+                          reason.isNotEmpty
+                              ? reason
+                              : snap.connectionState != ConnectionState.done
+                                  ? 'Loading…'
+                                  : snap.hasError
+                                      ? 'This could not be loaded. Open the visit again when you are online.'
+                                      : 'Not provided'));
+                }),
             FutureBuilder<Json>(
                 future: _summary,
                 builder: (_, snap) {

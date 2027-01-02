@@ -30,6 +30,7 @@ Application roles and ADMIN through the API have SELECT/INSERT only where author
 | Per-user/message first display acknowledgement | CHAT_READ_ACKNOWLEDGED; first timestamp is retained |
 | Clinical image flow | ATTACHMENT_UPLOAD_STARTED/AUTHORIZED/COMPLETED/REJECTED |
 | Authorized retrieval | ATTACHMENT_VIEW_AUTHORIZED/VIEWED, RX_VIEW_AUTHORIZED/VIEWED |
+| Copy kept on the patient's phone for offline use | ATTACHMENT_SAVED_ON_PHONE, RX_SAVED_ON_PHONE: nobody looked at it yet. Opening the copy is ATTACHMENT_VIEWED/RX_VIEWED with `client_reported` and the phone's own time in `client_occurred_at` |
 | Intake/Rx creation | ATTACHMENT_UPLOAD_COMPLETED, RX_CREATED |
 | Completion | CONSULTATION_COMPLETED |
 | Expiry maintenance | CHAT_LOCKED, with persisted locked_at and reason |

@@ -33,6 +33,9 @@ function useScheduleSlots(day: string) {
 export function Schedule({ appointments, action, addSlot, gap, initialDate }: { appointments:Appointment[]; action:ClinicalAction; addSlot:()=>void; gap:(message:string)=>void; initialDate?:string }) {
   const todayKey=dayKey(new Date().toISOString());
   const [filter,setFilter]=useState('all');const [selectedDay,setDay]=useState(initialDate||todayKey);const slots=useScheduleSlots(selectedDay);
+  // Left open past midnight, the page goes on to the new day (EC-45); another chosen day stays.
+  const today=useRef(todayKey);
+  useEffect(()=>{const before=today.current;if(before===todayKey)return;today.current=todayKey;setDay(day=>day===before?todayKey:day);},[todayKey]);
   const [pending,setPending]=useState('');const lock=useRef(false);const [confirm,setConfirm]=useState<{slot:Slot;intent:Intent}|null>(null);const [error,setError]=useState('');const [visible,setVisible]=useState(50);
   const close=useCallback(()=>{if(!lock.current)setConfirm(null);},[]);
   useEffect(()=>setVisible(50),[filter,selectedDay]);

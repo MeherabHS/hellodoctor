@@ -19,6 +19,7 @@ import 'features/onboarding/onboarding_page.dart';
 import 'core/cache/patient_cache_store.dart';
 import 'core/l10n/locale_controller.dart';
 import 'core/network/api_client.dart';
+import 'core/media/first_photo.dart';
 import 'core/network/chat_live.dart';
 import 'core/network/screen_refresh.dart';
 import 'core/network/client_error_reporter.dart';
@@ -35,11 +36,14 @@ import 'features/auth/auth_entry_page.dart';
 import 'features/auth/profile_completion_page.dart';
 import 'features/notifications/notification_cubit.dart';
 import 'features/notifications/notification_repository.dart';
+import 'features/patient/blogs/blogs_repository.dart';
 import 'features/patient/booking/booking_repository.dart';
 import 'features/patient/consultation/call_again.dart';
 import 'features/patient/chat/chat_repository.dart';
 import 'features/patient/chat/patient_chat_list_page.dart';
 import 'features/patient/peer/peer_repository.dart';
+import 'features/patient/education/education_library.dart';
+import 'features/patient/facilities/facility_library.dart';
 import 'features/patient/first_pages.dart';
 import 'features/patient/home/home_cubit.dart';
 import 'features/patient/home/home_repository.dart';
@@ -107,7 +111,9 @@ class _AppState extends State<HelloDoctorPatientApp>
   /// request, which the server refuses.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && auth?.state is SignedIn) {
+    if (state != AppLifecycleState.resumed) return;
+    unawaited(auth?.confirmSignOuts());
+    if (auth?.state is SignedIn) {
       api
           ?.renewIfDue()
           .then((_) => ClientErrorReporter.current?.flushStartup())
@@ -143,7 +149,10 @@ class _AppState extends State<HelloDoctorPatientApp>
       OfflineDocuments.configure(secureStore!);
       SavedPhotos.configure(secureStore!);
       SavedContent.configure(secureStore!);
-      connectivity = ConnectivityService();
+      FirstPhoto.current = FirstPhoto(secureStore!);
+      EducationLibrary.library.configure(secureStore!);
+      FacilityLibrary.library.configure(secureStore!);
+      connectivity = ConnectivityService.current = ConnectivityService();
       api = widget.apiClientFactory?.call(secureStore!) ??
           ApiClient(tokenStore: secureStore);
       ClientErrorReporter.current = ClientErrorReporter(api!,
@@ -170,7 +179,7 @@ class _AppState extends State<HelloDoctorPatientApp>
         }
         if (state is SignedIn) {
           // A language picked while signed out reaches the account.
-          locale?.flushPendingSync();
+          unawaited(locale?.tellAccount());
           unawaited(ClientErrorReporter.current?.flushStartup());
           _incidentRetryTimer =
               Timer.periodic(const Duration(seconds: 30), (_) {
@@ -181,7 +190,7 @@ class _AppState extends State<HelloDoctorPatientApp>
           });
         }
       });
-      unawaited(auth!.restore());
+      unawaited(auth!.restore().then((_) => auth?.confirmSignOuts()));
       _startupError = null;
     } catch (error, stack) {
       unawaited(ClientErrorReporter.captureStartup(error, stack));
@@ -321,6 +330,7 @@ class _SignedInRootState extends State<_SignedInRoot>
     // the Layer 1 realtime-poll-to-local-notification bridge both keep
     // working while the patient is on any tab, not only while the inbox
     // screen itself is open.
+    unawaited(_sendFirstPhoto());
     _notificationCubit = NotificationCubit(NotificationRepository(widget.api))
       ..load()
       ..startPolling(interval: const Duration(minutes: 1));
@@ -348,6 +358,16 @@ class _SignedInRootState extends State<_SignedInRoot>
     // since `dispose()` references it unconditionally.
     unawaited(
         _initializeLocalNotifications().then((_) => _pushService.initialize()));
+  }
+
+  /// The picture chosen while signing up.
+  Future<void> _sendFirstPhoto() async {
+    final cubit = _profileCubit;
+    final sent = await FirstPhoto.current?.send(ProfileCubit.ownPhotoKey,
+        existing: cubit.repo.fetchPhotoBytes,
+        upload: (bytes, mimeType) =>
+            cubit.repo.uploadPhoto(bytes: bytes, mimeType: mimeType));
+    if (sent == true && !cubit.isClosed) await cubit.loadPhoto();
   }
 
   LocaleController? _channelLanguage;
@@ -536,10 +556,17 @@ class _PatientShellState extends State<PatientShell> {
           dark: Theme.of(context).brightness == Brightness.dark);
     }
     if (!mounted || !SavedContent.keeps) return;
-    await prepareFirstPages(context.read<HomeCubit>().repo,
-        language: Localizations.localeOf(context).languageCode,
+    final home = context.read<HomeCubit>().repo;
+    final articles = BlogsRepository(home.api);
+    // The smallest first: a short connection is enough for the facilities.
+    await FacilityLibrary.refresh(home.api, still: () => mounted);
+    final fresh =
+        await EducationLibrary.refresh(articles, still: () => mounted);
+    if (!mounted) return;
+    await prepareFirstPages(home,
         profileId: context.read<FamilyProfilesCubit>().state.activeProfileId,
         still: () => mounted);
+    if (fresh) await EducationLibrary.pictures(articles, () => mounted);
   }
 
   void _selectTab(int index) => setState(() {

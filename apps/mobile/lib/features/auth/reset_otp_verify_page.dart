@@ -81,7 +81,7 @@ class _ResetOtpVerifyPageState extends State<ResetOtpVerifyPage> {
               const SizedBox(height: 8),
               Text(
                   remaining > 0
-                      ? 'Code expires in ${remaining}s'
+                      ? 'Code expires in ${waitTime(remaining)}'
                       : 'Code may have expired. You can still try, or request a new one.',
                   textAlign: TextAlign.center,
                   style:

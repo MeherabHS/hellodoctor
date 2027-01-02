@@ -1,9 +1,11 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import '../../core/network/client_error_reporter.dart';
 import '../../core/network/api_client.dart';
+import '../../core/media/first_photo.dart';
 import '../../core/cache/doctor_cache_store.dart';
 import '../../core/cache/saved_content.dart';
 import '../../core/cache/saved_documents.dart';
@@ -527,7 +529,10 @@ class DoctorRepository {
     }
   }
 
-  Future<List<QnaDto>> questions({int limit = 25, int offset = 0}) async {
+  /// Waiting questions are asked for on their own, as for Peer Navigators:
+  /// newer answered ones pushed them off the list (edge cases 2027-01-01,
+  /// EC-10).
+  Future<List<QnaDto>> questions() async {
     try {
       if (isOffline) {
         final saved = await cached('questions');
@@ -543,10 +548,17 @@ class DoctorRepository {
         }
       }
       requireOnline();
-      final raw = listData(data(await api.get('/doctor/qna/questions',
-          query: {'limit': limit, 'offset': offset, 'status': 'ALL'})));
-      await cacheWrite('questions', raw.take(50).toList(),
-          ttl: const Duration(minutes: 15));
+      final both = await Future.wait([
+        for (final (status, limit) in [('OPEN', 100), ('ANSWERED', 25)])
+          api.get('/doctor/qna/questions',
+              query: {'limit': limit, 'offset': 0, 'status': status})
+      ]);
+      // One answered in between is in both lists: the answered one counts.
+      final raw = {
+        for (final response in both)
+          for (final q in listData(data(response))) textOf(mapData(q)['id']): q
+      }.values.toList();
+      await cacheWrite('questions', raw, ttl: const Duration(minutes: 15));
       return raw
           .map((e) => QnaDto.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
@@ -619,6 +631,7 @@ class DoctorRepository {
         'mime_type': mimeType,
         'base64_content': base64Encode(bytes),
       });
+      unawaited(FirstPhoto.current?.remove());
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,
           screen: 'Settings', operation: 'upload_photo');
@@ -630,6 +643,7 @@ class DoctorRepository {
     try {
       requireOnline();
       await api.delete('/doctor/profile/photo');
+      unawaited(FirstPhoto.current?.remove());
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,
           screen: 'Settings', operation: 'delete_photo');
@@ -831,16 +845,19 @@ class DoctorRepository {
     }
   }
 
-  /// Adds a correction note to a sent prescription; the patient sees it.
-  /// How many prescription pages this doctor already uploaded for the
+  /// The ids of the prescription pages this doctor already uploaded for the
   /// consultation (bug audit Care H2: after the app closed mid-dispatch the
   /// doctor could not tell and sent them again).
-  Future<int> uploadedRxPages(String id) async {
+  Future<Set<String>> uploadedRxPages(String id) async {
     requireOnline();
-    return listData(data(await api.get('/consultations/$id/prescription')))
-        .length;
+    return {
+      for (final page
+          in listData(data(await api.get('/consultations/$id/prescription'))))
+        textOf(mapData(page)['id'])
+    };
   }
 
+  /// Adds a correction note to a sent prescription; the patient sees it.
   Future<void> addPrescriptionCorrection(String id, String note) async {
     try {
       requireOnline();

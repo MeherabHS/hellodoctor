@@ -16,6 +16,9 @@ class ConnectivityService {
     _prime();
   }
 
+  /// The app's own one, so that every page shares its one listener.
+  static ConnectivityService? current;
+
   final Connectivity _connectivity;
   final _changes = StreamController<NetworkStatus>.broadcast();
   late final StreamSubscription<List<ConnectivityResult>> _subscription;

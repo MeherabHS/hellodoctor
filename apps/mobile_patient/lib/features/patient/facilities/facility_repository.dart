@@ -2,10 +2,12 @@
 
 import 'dart:typed_data';
 
+import '../../../core/cache/offline_library.dart';
 import '../../../core/cache/saved_content.dart';
 import '../../../core/cache/saved_photos.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/client_error_reporter.dart';
+import 'facility_library.dart';
 import 'facility_models.dart';
 
 /// Published facilities. Photos are fetched through the authenticated API and
@@ -44,18 +46,20 @@ class FacilityRepository {
     );
   }
 
-  /// The first page as last loaded, to show while it loads again.
+  /// The first page as last loaded, or from the library on the phone, to show
+  /// while it loads again.
   FacilityPage? saved(FacilityFilter filter, {int limit = 20}) {
     final body = SavedContent.peek(
         SavedContent.keyOf('/facilities', _query(filter, 0, limit)));
-    if (body == null) return null;
     try {
-      return _page(body);
-    } catch (_) {
-      return null;
-    }
+      if (body != null) return _page(body);
+    } catch (_) {/* saved by another version of the app */}
+    return FacilityLibrary.page(filter);
   }
 
+  /// One page from the server. When it cannot be reached: everything that
+  /// fits from the library on the phone ([FacilityPage.saved]), if there is
+  /// one.
   Future<FacilityPage> list(FacilityFilter filter,
       {int offset = 0, int limit = 20}) async {
     try {
@@ -70,6 +74,9 @@ class FacilityRepository {
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,
           screen: 'Facilities', operation: 'list');
+      final saved =
+          noAnswer(error) ? FacilityLibrary.page(filter, offset: offset) : null;
+      if (saved != null) return saved;
       rethrow;
     }
   }

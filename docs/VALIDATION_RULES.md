@@ -31,6 +31,7 @@
 | Field / Action | Scope | Client Rule (Flutter) | Server Rule (Rust) | Error Code |
 |---|---|---|---|---|
 | **Phone Number (KE)** | Auth / Profile | Regex `^(?:\+254\|0)[17]\d{8}$` | Normalized to E.164: `^\+254[17]\d{8}$` | `INVALID_PHONE_NUMBER` |
+| **Person's name** (2027-01-02) | Sign-up, profile, family member, Admin adds a doctor | Starts with a letter; no digits; no signs except `'` `-` `.` `,` `( )` and the backtick | `validate_person_name`; a name from before stays until it is changed | `INVALID_NAME` |
 | **Password** | Registration / Reset | Min 12 chars, 1 uppercase, 1 digit, 1 symbol | Min 12 chars, checked against Pwned Passwords list | `WEAK_PASSWORD` |
 | **KMPDC Registration Number** | Doctor Profile | Required submitted registration number | Generic `license_number`, trimmed, minimum 3 characters, DB uniqueness; no fabricated regulator regex or external lookup | `VALIDATION_ERROR` |
 | **Prescription Photos** | Pre-Consult Intake | Max 20 files per consultation; files > 10 MB rejected | Array length $1 \le N \le 20$, file size $\le 10,485,760$ bytes, MIME $\in \{\text{image/jpeg}, \text{image/png}, \text{application/pdf}\}$ | `MAX_PRESCRIPTION_IMAGES_EXCEEDED` |

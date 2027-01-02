@@ -8,7 +8,7 @@ import type {AdminArticle,ArticleContent,ArticleCategory} from '../../lib/blogCo
 import {articleErrors,blankArticle,editableArticle,nairobiSchedule} from '../../lib/blogContent';
 import {getArticle,listCategories,saveCategory,transitionArticle} from '../../lib/blogApi';
 import {categoryFor,choiceErrors,choiceFor,OTHER,topicOptions,type TopicChoice} from '../../lib/contentTopics';
-import {CoverError,PlanLostError,persistEntry,publishEntry,publishSaved} from '../../lib/entryPublish';
+import {CoverError,KeptEntryError,PlanLostError,persistEntry,publishEntry,publishSaved} from '../../lib/entryPublish';
 import {blogErrorMessage} from '../../lib/blogErrors';
 import {useAdminNavigation,useUnsavedChanges} from '../navigation/NavigationGuard';
 import {ArticlePreview} from './ArticlePreview';
@@ -79,6 +79,7 @@ export function ArticleEditor({initial,categories:initialCategories,onSaved,onCl
     try{await work();}
     catch(e){
       if(e instanceof CoverError){settle(e.saved);setError(tr('tpl.textSavedImageNot', { error: blogErrorMessage(e.cause) }));}
+      else if(e instanceof KeptEntryError){if(e.saved){setArticle(e.saved);setCover(null);}setError(e.message);}
       else if(e instanceof PlanLostError)setError(`${e.message} ${blogErrorMessage(e.cause)}`);
       else setError(`${failure}${blogErrorMessage(e)}`);
     }finally{setBusy(false);onSaved();}
@@ -87,7 +88,12 @@ export function ArticleEditor({initial,categories:initialCategories,onSaved,onCl
   // Publish returns to the list: nothing is left unsaved, so no prompt.
   const publish=()=>run(async()=>{const waiting=await publishSaved(await persist(),article);onClose(tr(waiting?'tpl.scheduled':'tpl.published', { title: content.title_en.trim() }));},tr('tpl.notPublished'));
   const schedule=(when:string)=>run(async()=>{const at=nairobiSchedule(when);const saved=await persist();await publishEntry(saved,'schedule',at);onClose(tr('tpl.scheduled', { title: saved.title_en }));});
-  const action=(name:'unpublish'|'archive')=>run(async()=>{if(!article)return;settle(await transitionArticle(article.id,article.version,name));setNotice(name==='unpublish'?tr('ui2.unpublishedItIsADraftAgain'):tr('ui2.archived'));});
+  const action=(name:'unpublish'|'archive')=>run(async()=>{
+    if(!article)return;const saved=await transitionArticle(article.id,article.version,name);
+    // Unpublishing changes only the status: what is not saved yet stays on the screen.
+    if(name==='unpublish'){setArticle(saved);setNotice(tr(dirty?'ui2.unpublishedChangesKept':'ui2.unpublishedItIsADraftAgain'));return;}
+    settle(saved);setCover(null);setNotice(tr('ui2.archived'));
+  });
   async function reload(){setBusy(true);try{settle(await getArticle(id));setCover(null);setError('');}catch(e){setError(blogErrorMessage(e));}finally{setBusy(false);}}
   function format(f:Format){
     const area=bodyRef.current;if(!area)return;const next=applyFormat(area,f);change(`body_${language}`,next.value);

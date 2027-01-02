@@ -14,6 +14,8 @@ import 'package:hellodoctor_mobile/features/auth/welcome_pages.dart';
 import 'package:hellodoctor_mobile/features/peer/peer_repository.dart';
 import 'package:hellodoctor_mobile/l10n/app_localizations.dart';
 
+import 'skip_photo.dart';
+
 /// The "Date of birth" field of either sign-up form.
 final birthDateField = find.byWidgetPredicate(
     (w) => w is AfyaAuthField && w.semanticLabel == 'Date of birth');
@@ -185,6 +187,7 @@ void main() {
                     child: const Text('open')))));
         await tester.tap(find.text('open'));
         await tester.pumpAndSettle();
+        await skipPhoto(tester);
       }
 
       String shown(WidgetTester tester) =>
@@ -193,7 +196,7 @@ void main() {
       DatePickerDialog calendar(WidgetTester tester) =>
           tester.widget(find.byType(DatePickerDialog));
 
-      /// Everything on step 1 except the date of birth.
+      /// Everything on step 2 except the date of birth.
       Future<void> fillAccount(WidgetTester tester) async {
         final fields = find.byType(TextField);
         for (final (i, text) in [
@@ -210,7 +213,7 @@ void main() {
       Future<void> next(WidgetTester tester) =>
           _open(tester, find.text('Continue'));
 
-      /// Step 2 filled in and sent.
+      /// Step 3 filled in and sent.
       Future<void> send(WidgetTester tester) async {
         final fields = find.byType(TextField);
         for (final (i, text) in (peer
@@ -315,12 +318,12 @@ void main() {
         expect(shown(tester), birthDateWords(DateTime(2000, today.month, day)));
       });
 
-      testWidgets('without a date, step 2 does not open', (tester) async {
+      testWidgets('without a date, step 3 does not open', (tester) async {
         await pump(tester);
         await fillAccount(tester);
         await next(tester);
         expect(find.text(missing), findsOneWidget);
-        expect(find.text('Step 1 of 2'), findsOneWidget);
+        expect(find.text('Step 2 of 3'), findsOneWidget);
         expect(server.registrations, isEmpty);
       });
 
@@ -330,7 +333,7 @@ void main() {
         await chooseBirthDate(tester, year: today.year - 17, day: 1);
         await next(tester);
         expect(find.text(tooYoung), findsOneWidget);
-        expect(find.text('Step 1 of 2'), findsOneWidget);
+        expect(find.text('Step 2 of 3'), findsOneWidget);
         expect(server.registrations, isEmpty);
       });
 
@@ -341,7 +344,7 @@ void main() {
         await fillAccount(tester);
         await chooseBirthDate(tester, year: today.year - 18, day: day);
         await next(tester);
-        expect(find.text('Step 2 of 2'), findsOneWidget);
+        expect(find.text('Step 3 of 3'), findsOneWidget);
         await send(tester);
         final (path, body) = server.registrations.single;
         expect(
@@ -353,7 +356,7 @@ void main() {
 
       testWidgets(
           "the server's refusal is shown, and the date is still there on "
-          'step 1', (tester) async {
+          'step 2', (tester) async {
         await pump(tester);
         await fillAccount(tester);
         await chooseBirthDate(tester);
@@ -365,7 +368,7 @@ void main() {
         expect(find.byType(AfyaReviewStatusView), findsNothing);
 
         await _open(tester, find.byTooltip('Back'));
-        expect(find.text('Step 1 of 2'), findsOneWidget);
+        expect(find.text('Step 2 of 3'), findsOneWidget);
         final chosen = DateTime(2001, today.month, 15);
         expect(shown(tester), birthDateWords(chosen));
         await _open(tester, birthDateField);

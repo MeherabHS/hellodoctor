@@ -19,10 +19,23 @@ class _ScheduleState extends State<SchedulePage> {
     super.initState();
     final cubit = context.read<DoctorCubit>();
     unawaited(cubit.refreshSlots(day: selectedDate));
-    _screenRefresh = ScreenRefresh(() => cubit.refreshSlots(day: selectedDate),
+    _screenRefresh = ScreenRefresh(() {
+      _followMidnight();
+      return cubit.refreshSlots(day: selectedDate);
+    },
         interval: const Duration(seconds: 30),
         hasError: () => cubit.state.error != null,
         networkChanges: cubit.connectivity?.changes);
+  }
+
+  /// A page left open past midnight goes on to the new day: yesterday cannot
+  /// be chosen here, yet its visits stayed under "Today" (edge cases
+  /// 2027-01-02, EC-45).
+  void _followMidnight() {
+    final today = _calendarDate(kenyaTime(ServerClock.now()));
+    if (mounted && selectedDate.isBefore(today)) {
+      setState(() => selectedDate = today);
+    }
   }
 
   @override
@@ -43,7 +56,7 @@ class _ScheduleState extends State<SchedulePage> {
   /// follow the sections above them.
   bool picked = false;
   String filter = 'all';
-  late DateTime selectedDate = _calendarDate(kenyaTime(DateTime.now()));
+  late DateTime selectedDate = _calendarDate(kenyaTime(ServerClock.now()));
 
   @override
   Widget build(BuildContext c) {
@@ -51,7 +64,7 @@ class _ScheduleState extends State<SchedulePage> {
     final allSlots = s.slots.cast<SlotDto>().toList()
       ..sort(
           (a, b) => (a.start ?? DateTime(0)).compareTo(b.start ?? DateTime(0)));
-    final today = kenyaTime(DateTime.now());
+    final today = kenyaTime(ServerClock.now());
     final todaySlots = allSlots
         .where((x) => x.start != null && _sameDate(kenyaTime(x.start!), today));
     // Patients only: free and blocked slots count in neither figure.
@@ -159,6 +172,9 @@ class _ScheduleState extends State<SchedulePage> {
                                                       fontWeight:
                                                           FontWeight.w800,
                                                       color: c.care.schInk))),
+                                          _DayButton(
+                                              day: selectedDate,
+                                              onTap: _pickDay),
                                           TextButton.icon(
                                               onPressed:
                                                   busy ? null : createSlot,
@@ -175,15 +191,7 @@ class _ScheduleState extends State<SchedulePage> {
                                         ])),
                                     _DateSlider(
                                         selected: selectedDate,
-                                        onSelected: (d) {
-                                          setState(() {
-                                            selectedDate = d;
-                                            picked = true;
-                                          });
-                                          unawaited(c
-                                              .read<DoctorCubit>()
-                                              .refreshSlots(day: d));
-                                        }),
+                                        onSelected: _showDay),
                                   ])),
                           Appear(
                               index: 2,
@@ -276,11 +284,17 @@ class _ScheduleState extends State<SchedulePage> {
   bool _stillToSee(DoctorState s, SlotDto slot, DateTime now) {
     final a = _matchingAppointment(s, slot);
     if (a?.status == 'IN_CONSULTATION') return !a!.joinBlocked;
+    if (a != null && _stillOpen(a)) return true;
     return slot.end != null &&
         slot.end!.isAfter(now) &&
         (a == null ||
             (!a.isMissed && const ['CONFIRMED', 'WAITING'].contains(a.status)));
   }
+
+  /// Not started yet, and it still can be: the room of a video visit stays
+  /// open for an hour after the slot (edge cases 2027-01-01, EC-05).
+  static bool _stillOpen(AppointmentDto a) =>
+      a.canStart && a.isQueueActionable && !a.isMissed && !a.joinBlocked;
 
   /// A completed consultation, as Home counts it. While a booking's details
   /// are not loaded, its slot time decides.
@@ -307,16 +321,35 @@ class _ScheduleState extends State<SchedulePage> {
     return null;
   }
 
+  void _showDay(DateTime day) {
+    setState(() {
+      selectedDate = day;
+      picked = true;
+    });
+    unawaited(context.read<DoctorCubit>().refreshSlots(day: day));
+  }
+
+  /// The calendar, over every day a time can be opened on.
+  Future<DateTime?> _askDay() async {
+    final today = _calendarDate(kenyaTime(ServerClock.now()));
+    final day = await showDatePicker(
+        context: context,
+        firstDate: today,
+        lastDate: today.add(const Duration(days: _daysAhead)),
+        currentDate: today,
+        initialDate: selectedDate.isBefore(today) ? today : selectedDate);
+    return day == null ? null : _calendarDate(day);
+  }
+
+  Future<void> _pickDay() async {
+    final day = await _askDay();
+    if (mounted && day != null) _showDay(day);
+  }
+
   Future<void> createSlot() async {
     final cubit = context.read<DoctorCubit>();
-    final now = kenyaTime(DateTime.now());
-    final date = await showDatePicker(
-        context: context,
-        firstDate: DateTime(now.year, now.month, now.day),
-        lastDate: now.add(const Duration(days: 90)),
-        initialDate: _calendarDate(selectedDate).isBefore(_calendarDate(now))
-            ? now
-            : selectedDate);
+    final now = kenyaTime(ServerClock.now());
+    final date = await _askDay();
     if (!mounted || date == null) return;
     final startTime = await showTimePicker(
         context: context,
@@ -364,7 +397,7 @@ class _ScheduleState extends State<SchedulePage> {
   /// without silently claiming the whole batch worked).
   Future<void> createBulkSlots() async {
     final cubit = context.read<DoctorCubit>();
-    final now = kenyaTime(DateTime.now());
+    final now = kenyaTime(ServerClock.now());
     final startTime = await showTimePicker(
         context: context,
         helpText: 'START OF FIRST 10-MIN SLOT',
@@ -603,31 +636,118 @@ class _ScheduleSummaryBanner extends StatelessWidget {
   }
 }
 
-/// Today and the next five days, filling the width (both references).
-class _DateSlider extends StatelessWidget {
+/// How far ahead a time can be opened.
+const _daysAhead = 90;
+
+/// The day shown, and the way to one further ahead: the peer schedule's pill.
+class _DayButton extends StatelessWidget {
+  const _DayButton({required this.day, required this.onTap});
+  final DateTime day;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Semantics(
+      container: true,
+      button: true,
+      label: 'Pick a date',
+      child: Pressable(
+          child: Material(
+              color: context.glass.capsule,
+              shape: StadiumBorder(
+                  side: BorderSide(color: context.glass.capsuleLine)),
+              child: InkWell(
+                  key: const ValueKey('schedule-date'),
+                  customBorder: const StadiumBorder(),
+                  onTap: onTap,
+                  child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.calendar_month_outlined,
+                            size: 18, color: context.care.schInk),
+                        const SizedBox(width: 6),
+                        Text('${day.day} ${_monthNames[day.month - 1]}',
+                            style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: context.care.schInk)),
+                      ]))))));
+}
+
+/// Today and the next five days, filling the width (both references); every
+/// later day a time can be opened on is a swipe away (edge cases 2027-01-01,
+/// EC-23: a time opened for next week could not be seen again).
+class _DateSlider extends StatefulWidget {
   const _DateSlider({required this.selected, required this.onSelected});
   final DateTime selected;
   final ValueChanged<DateTime> onSelected;
+  @override
+  State<_DateSlider> createState() => _DateSliderState();
+}
+
+class _DateSliderState extends State<_DateSlider> {
   static const _days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  static const _gap = 8.0;
+  final _scroll = ScrollController();
+  double _step = 0;
+
+  @override
+  void didUpdateWidget(_DateSlider old) {
+    super.didUpdateWidget(old);
+    if (_sameDate(old.selected, widget.selected)) return;
+    // Picked in the calendar: bring it into view. A tapped one is there.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final today = _calendarDate(kenyaTime(ServerClock.now()));
+      final at = widget.selected.difference(today).inDays * _step;
+      final position = _scroll.position;
+      if (at >= position.pixels - 1 &&
+          at + _step <= position.pixels + position.viewportDimension) {
+        return;
+      }
+      final to = (at - 2 * _step).clamp(0.0, position.maxScrollExtent);
+      if (motionOff(context)) return _scroll.jumpTo(to);
+      _scroll.animateTo(to,
+          duration: const Duration(milliseconds: 350),
+          curve: Curves.easeOutCubic);
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext c) {
-    final base = _calendarDate(kenyaTime(DateTime.now()));
-    final dates = List.generate(6, (i) => base.add(Duration(days: i)));
-    return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        child: Row(children: [
-          for (var i = 0; i < dates.length; i++) ...[
-            if (i > 0) const SizedBox(width: 8),
-            Expanded(child: _chip(c, dates[i], i)),
-          ]
-        ]));
+    final today = _calendarDate(kenyaTime(ServerClock.now()));
+    return LayoutBuilder(builder: (c, box) {
+      final width = (box.maxWidth - 2 * 14 - 5 * _gap) / 6;
+      _step = width + _gap;
+      return SingleChildScrollView(
+          controller: _scroll,
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Row(children: [
+            for (var i = 0; i <= _daysAhead; i++) ...[
+              if (i > 0) const SizedBox(width: _gap),
+              SizedBox(
+                  width: width,
+                  child: _chip(c, today.add(Duration(days: i)), i)),
+            ]
+          ]));
+    });
   }
 
   Widget _chip(BuildContext context, DateTime d, int i) {
-    final on = _sameDate(d, selected);
+    final on = _sameDate(d, widget.selected);
+    final ink = on
+        ? Colors.white
+        : context.care.pick(const Color(0xFF415263), CareDark.secondary);
+    final thisMonth = d.month == kenyaTime(ServerClock.now()).month;
     return Pressable(
         child: InkWell(
-            onTap: () => onSelected(d),
+            onTap: () => widget.onSelected(d),
             borderRadius: BorderRadius.circular(16),
             child: AnimatedContainer(
                 duration: _schSelect(context),
@@ -643,12 +763,7 @@ class _DateSlider extends StatelessWidget {
                             : context.glass.capsuleLine)),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Text(i == 0 ? 'Today' : _days[d.weekday % 7],
-                      style: TextStyle(
-                          fontSize: 12,
-                          color: on
-                              ? Colors.white
-                              : context.care.pick(const Color(0xFF415263),
-                                  CareDark.secondary))),
+                      style: TextStyle(fontSize: 12, color: ink)),
                   const SizedBox(height: 2),
                   Text('${d.day}',
                       style: TextStyle(
@@ -657,17 +772,28 @@ class _DateSlider extends StatelessWidget {
                           fontWeight: FontWeight.w800,
                           color: on ? Colors.white : context.care.schInk)),
                   const SizedBox(height: 3),
-                  // Marks today, as in both references.
-                  Container(
-                      width: 5,
+                  // Marks today, as in both references; a day in another month
+                  // says which, in the space below without growing the tile.
+                  SizedBox(
                       height: 5,
-                      decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: i != 0
-                              ? Colors.transparent
-                              : on
-                                  ? context.care.surface
-                                  : context.care.primaryInk)),
+                      child: thisMonth
+                          ? Container(
+                              width: 5,
+                              decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: i != 0
+                                      ? Colors.transparent
+                                      : on
+                                          ? context.care.surface
+                                          : context.care.primaryInk))
+                          : OverflowBox(
+                              maxHeight: 18,
+                              child: Text(_monthNames[d.month - 1],
+                                  style: TextStyle(
+                                      fontSize: 10.5,
+                                      height: 1,
+                                      fontWeight: FontWeight.w600,
+                                      color: ink)))),
                 ]))));
   }
 }
@@ -809,7 +935,7 @@ class _ScheduleSlotCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final now = kenyaTime(DateTime.now());
+    final now = kenyaTime(ServerClock.now());
     final blocked = slot.status == 'BLOCKED';
     final booked = slot.status == 'BOOKED';
     // One that runs over its slot time is still in progress.
@@ -820,8 +946,17 @@ class _ScheduleSlotCard extends StatelessWidget {
                 now.isAfter(slot.start!) &&
                 now.isBefore(slot.end!));
     final past = slot.end != null && !slot.end!.isAfter(now);
-    final done =
-        booked && (appointment?.status == 'COMPLETED' || (past && !live));
+    final late = booked &&
+        past &&
+        !live &&
+        appointment != null &&
+        _ScheduleState._stillOpen(appointment!);
+    // Only the server says "completed". Without the visit's details its slot
+    // time decides.
+    final done = booked &&
+        !live &&
+        (appointment == null ? past : appointment!.status == 'COMPLETED');
+    final notHeld = booked && past && !live && !late && !done;
     // Recorded as missed by the server: never shown as "Completed".
     final missed = booked && appointment?.isMissed == true;
     // (label, icon, accent, row tint, pill bg, pill text)
@@ -845,9 +980,9 @@ class _ScheduleSlotCard extends StatelessWidget {
                 c.care.pick(const Color(0xFFFEF3C7), CareDark.warningContainer),
                 c.care.pick(const Color(0xFFB45309), CareDark.onWarning)
               )
-            : missed
+            : missed || notHeld
                 ? (
-                    'Missed',
+                    missed ? 'Missed' : 'Not held',
                     Icons.event_busy_outlined,
                     const Color(0xFFF87171),
                     c.care.pick(const Color(0xFFFEF6F6), CareDark.subtle),
@@ -865,31 +1000,43 @@ class _ScheduleSlotCard extends StatelessWidget {
                         c.care
                             .pick(const Color(0xFF0B7A35), CareDark.primaryText)
                       )
-                    : live
+                    : late
                         ? (
-                            'In Progress',
-                            Icons.videocam,
-                            const Color(0xFF22C052),
-                            c.care
-                                .pick(const Color(0xFFF0FBF7), CareDark.subtle),
+                            'Not started',
+                            Icons.running_with_errors,
+                            const Color(0xFFF5B83D),
+                            c.care.pick(const Color(0xFFFFFBEF),
+                                CareDark.warningContainer),
+                            c.care.pick(const Color(0xFFFEF3C7),
+                                CareDark.warningContainer),
                             c.care.pick(
-                                const Color(0xFFD0FCD6), CareDark.highlight),
-                            c.care.pick(
-                                const Color(0xFF0B7A35), CareDark.primaryText)
+                                const Color(0xFFB45309), CareDark.onWarning)
                           )
-                        : (
-                            'Upcoming',
-                            Icons.calendar_month_outlined,
-                            const Color(0xFF5CA7FD),
-                            c.care
-                                .pick(const Color(0xFFF4F9FE), CareDark.subtle),
-                            c.care.pick(const Color(0xFFD9EBFE),
-                                CareDark.infoContainer),
-                            // Light blue on the dark pill (was 2.4:1; bug audit
-                            // Care L4).
-                            c.care
-                                .pick(const Color(0xFF1D4ED8), CareDark.onInfo)
-                          );
+                        : live
+                            ? (
+                                'In Progress',
+                                Icons.videocam,
+                                const Color(0xFF22C052),
+                                c.care.pick(
+                                    const Color(0xFFF0FBF7), CareDark.subtle),
+                                c.care.pick(const Color(0xFFD0FCD6),
+                                    CareDark.highlight),
+                                c.care.pick(const Color(0xFF0B7A35),
+                                    CareDark.primaryText)
+                              )
+                            : (
+                                'Upcoming',
+                                Icons.calendar_month_outlined,
+                                const Color(0xFF5CA7FD),
+                                c.care.pick(
+                                    const Color(0xFFF4F9FE), CareDark.subtle),
+                                c.care.pick(const Color(0xFFD9EBFE),
+                                    CareDark.infoContainer),
+                                // Light blue on the dark pill (was 2.4:1; bug audit
+                                // Care L4).
+                                c.care.pick(
+                                    const Color(0xFF1D4ED8), CareDark.onInfo)
+                              );
     final minutes = slot.start != null && slot.end != null
         ? slot.end!.difference(slot.start!).inMinutes
         : null;

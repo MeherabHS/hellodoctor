@@ -38,6 +38,8 @@ test('notification BFF admits only own-inbox operations supported by current Rus
 test('the prescription correction note passes the BFF allowlist (POST only)', async () => {
   const { safeBackendPath: allowed } = await import('../src/lib/contracts.ts');
   const id = '0b1c2d3e-0000-4000-8000-000000000001';
+  assert.equal(allowed(`consultations/${id}/prescription`, 'GET'), true);
+  assert.equal(allowed(`consultations/${id}/prescription`, 'DELETE'), false);
   assert.equal(allowed(`consultations/${id}/prescription/corrections`, 'POST'), true);
   assert.equal(allowed(`consultations/${id}/prescription/corrections`, 'DELETE'), false);
   assert.equal(allowed(`consultations/${id}/prescription/corrections/x`, 'POST'), false);

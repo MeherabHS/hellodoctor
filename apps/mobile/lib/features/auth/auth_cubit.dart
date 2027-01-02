@@ -4,12 +4,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/network/api_client.dart';
+import '../../core/media/first_photo.dart';
 import '../../core/cache/doctor_cache_store.dart';
 import '../../core/cache/saved_content.dart';
 import '../../core/cache/saved_documents.dart';
 import '../../core/cache/saved_photos.dart';
 import '../../core/notifications/local_notification_service.dart';
-import '../notifications/notification_repository.dart';
 import 'code_step.dart';
 
 sealed class AuthState {
@@ -88,8 +88,11 @@ String signUpProblem(ApiException e) => e.isConflict
         : e.userMessage;
 
 class AuthFailure extends AuthState {
-  const AuthFailure(this.message, {this.waitUntil});
+  const AuthFailure(this.message, {this.waitUntil, this.locked = false});
   final String message;
+
+  /// Too many wrong passwords: a new password ends the wait.
+  final bool locked;
 
   /// When the server takes another try, if it asked to wait.
   final DateTime? waitUntil;
@@ -267,7 +270,7 @@ class AuthCubit extends Cubit<AuthState> {
     return left != null && left.works ? left : null;
   }
 
-  /// Until when the last code works.
+  /// Until when the last code works; null once its tries are used up.
   DateTime? get codeEnds => _step?.endsAt;
 
   /// The address the last code went to, for the form behind the code screen.
@@ -427,7 +430,9 @@ class AuthCubit extends Cubit<AuthState> {
       // Too soon for another code, but the last one still works: back to its
       // screen instead of a wait.
       final step = _step;
+      final locked = e.code == 'ACCOUNT_LOCKED';
       if (e.status == 429 &&
+          !locked &&
           step != null &&
           step.kind == CodeStepKind.signIn &&
           step.email == email.trim().toLowerCase() &&
@@ -441,7 +446,8 @@ class AuthCubit extends Cubit<AuthState> {
           e.status == 401
               ? 'The email address or password is incorrect.'
               : e.userMessage,
-          waitUntil: _waitOf(e)));
+          waitUntil: _waitOf(e),
+          locked: locked));
     } catch (_) {
       emit(const AuthFailure('Unable to sign in. Please retry.'));
     } finally {
@@ -551,6 +557,8 @@ class AuthCubit extends Cubit<AuthState> {
       // A new interactive login is an explicit session/account boundary.
       await cache?.clear();
       await cache?.initializeScope(data['access_token'] as String);
+      final email = _step?.email ?? _asked?.$1;
+      if (email != null) unawaited(FirstPhoto.current?.signedIn(email));
       _challenge = null;
       _codeStep = false;
       _asked = null;
@@ -559,14 +567,24 @@ class AuthCubit extends Cubit<AuthState> {
           role: (data['user'] as Map?)?['role']?.toString() ??
               roleFromAccessToken(data['access_token'] as String)));
     } on ApiException catch (e) {
-      _refuse(
-          e.status == 401
-              ? 'That code did not work. Check it, or send a new one.'
-              : e.userMessage,
+      _refuse(e.status == 401 ? _wrongCode() : e.userMessage,
           waitUntil: _waitOf(e));
     } catch (_) {
       _refuse('Unable to verify this session. Please retry.');
     }
+  }
+
+  /// The server takes three tries for one code, and none after its end.
+  String _wrongCode() {
+    final step = _step?.afterWrongCode();
+    final tries = step != null && step.wrongTries < 3;
+    if (step == null || (tries && !step.works)) {
+      return 'That code no longer works. Send a new one.';
+    }
+    tries ? _keep(step) : _stepDone();
+    return tries
+        ? 'That code did not work. Check it and try again.'
+        : 'No tries left for this code. Send a new one.';
   }
 
   /// A refused code: on the code step it stays there with [message]; on the
@@ -631,8 +649,11 @@ class AuthCubit extends Cubit<AuthState> {
     emit(const AuthBusy());
     try {
       final asked = DateTime.now();
+      // A right code works once; the key lets the same check be sent again
+      // when its answer got lost (EC-22).
       final response = await api.post('/auth/password-reset/verify-otp',
-          data: {'email': _resetEmail, 'otp_code': otpCode.trim()});
+          data: {'email': _resetEmail, 'otp_code': otpCode.trim()},
+          idempotent: true);
       final data = response.data['data'];
       final right = data['reset_authorization'] as String;
       final lasts = (data['expires_in'] as num?)?.toInt() ?? 600;
@@ -699,35 +720,34 @@ class AuthCubit extends Cubit<AuthState> {
     emit(const SignedOut());
   }
 
+  /// Ends the session on this phone at once. The server, which then also stops
+  /// this phone's notifications for the account, is told in the background.
   Future<void> logout() async {
     if (_busy) return;
     _busy = true;
-    String? notice;
     try {
-      // Best-effort: a signed-out device must stop receiving push for this
-      // account. Already reported through ClientErrorReporter inside
-      // NotificationRepository.revokeDevice on failure, so swallowed here
-      // rather than surfaced as the (unrelated) server-logout notice below.
-      try {
-        final notificationRepo = NotificationRepository(api);
-        await notificationRepo.revokeDevice(
-            deviceId: await notificationRepo.deviceId());
-      } catch (_) {}
-      final refresh = await api.read('refresh_token');
-      if (refresh != null) {
-        await api.post('/auth/logout', data: {'refresh_token': refresh});
-      }
-    } catch (_) {
-      notice = 'Signed out on this device. Server revocation could not be '
-          'confirmed. Connect to the service and sign in again.';
-    } finally {
-      await api.clearSession();
+      await api.endSession();
       await cache?.clear();
       unawaited(LocalNotificationService.clearShownServerNotifications());
+    } finally {
       _challenge = null;
-      emit(SignedOut(notice: notice));
+      emit(const SignedOut());
       _busy = false;
     }
+    unawaited(confirmSignOuts());
+  }
+
+  /// The sign-in screen says so for as long as the server has not confirmed a
+  /// sign-out from this phone.
+  Future<void> confirmSignOuts() async {
+    final told = await api.tellSignOuts();
+    final now = state;
+    if (isClosed || now is! SignedOut || told == (now.notice == null)) return;
+    emit(SignedOut(
+        notice: told
+            ? null
+            : 'You are signed out on this phone. Our server does not know yet; '
+                'the app will tell it when the internet is back.'));
   }
 
   /// However a session ends (sign-out, expiry, a failed restore), nothing of

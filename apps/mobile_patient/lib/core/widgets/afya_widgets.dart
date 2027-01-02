@@ -163,8 +163,7 @@ class AfyaServiceTile extends StatelessWidget {
       required this.onTap,
       this.look = AfyaTileLook.small,
       this.subtitle,
-      this.enabled = true,
-      this.badge});
+      this.enabled = true});
 
   /// The picture's name, see [AfyaTileArt].
   final String art;
@@ -185,9 +184,6 @@ class AfyaServiceTile extends StatelessWidget {
   /// A disabled tile is drawn in greys (offline design); it still receives
   /// the tap so the caller can explain why.
   final bool enabled;
-
-  /// Small pill under the label, e.g. "Available offline".
-  final String? badge;
 
   /// [minIcon] is what a small picture had before; [restIcon] is its size
   /// where the page scrolls anyway.
@@ -227,10 +223,6 @@ class AfyaServiceTile extends StatelessWidget {
     return _top + _gap + tallest.ceilToDouble() + _end;
   }
 
-  /// The room a [badge] takes under the label.
-  static double badgeHeight(BuildContext context) =>
-      MediaQuery.textScalerOf(context).scale(11) * 1.5 + 10;
-
   static const _grey = ColorFilter.matrix([
     .2126, .7152, .0722, 0, 0, //
     .2126, .7152, .0722, 0, 0, //
@@ -250,12 +242,9 @@ class AfyaServiceTile extends StatelessWidget {
     final feature = look == AfyaTileLook.feature && enabled;
     return GlassCard(
         padding: EdgeInsets.zero,
-        // The offline design: available tiles tinted green, others grey.
-        tint: badge != null
-            ? const Color(0xA6EAF8F0)
-            : enabled
-                ? Color.lerp(Colors.white, tint, .42)!.withValues(alpha: .92)
-                : const Color(0x8CF4F6F7),
+        tint: enabled
+            ? Color.lerp(Colors.white, tint, .42)!.withValues(alpha: .92)
+            : const Color(0x8CF4F6F7),
         fill: feature
             ? LinearGradient(
                 begin: Alignment.topLeft,
@@ -292,7 +281,6 @@ class AfyaServiceTile extends StatelessWidget {
                             ? _labelStyle
                             : _labelStyle.copyWith(
                                 color: PatientTokens.hint)))),
-        if (badge != null) _Badge(badge!),
       ]));
 
   Widget _wide(BuildContext context, double height, bool feature) {
@@ -365,34 +353,6 @@ class _FaintRing extends StatelessWidget {
               child: CustomPaint(
                   size: Size.square(180),
                   painter: KenyanRingPainter(Color(0x17FFFFFF))))));
-}
-
-class _Badge extends StatelessWidget {
-  const _Badge(this.text);
-  final String text;
-  @override
-  Widget build(BuildContext context) => SizedBox(
-      height: AfyaServiceTile.badgeHeight(context) - 2,
-      child: Center(
-          child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                  decoration: BoxDecoration(
-                      color: const Color(0xFFCDEEDB),
-                      borderRadius: BorderRadius.circular(12)),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    const Icon(Icons.download_done_rounded,
-                        size: 13, color: PatientTokens.primaryDark),
-                    const SizedBox(width: 3),
-                    Text(text,
-                        maxLines: 1,
-                        style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: PatientTokens.primaryDark)),
-                  ])))));
 }
 
 /// Back-arrow title bar used by pushed screens (reference panels 2-8, 11).

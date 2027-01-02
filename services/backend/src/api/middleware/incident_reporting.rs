@@ -284,7 +284,6 @@ mod tests {
             Refusal::RefreshTokenExpired,
             Refusal::ProfileIncomplete,
             Refusal::VerificationPending,
-            Refusal::AttemptsLocked,
             Refusal::StepUpPasswordIncorrect,
             Refusal::NotSignedIn,
             Refusal::SessionEnded,
@@ -307,6 +306,7 @@ mod tests {
             AppError::Validation(m()),
             AppError::Conflict(m()),
             AppError::RateLimitExceeded(m().into()),
+            AppError::AccountLocked(m().into()),
             not_yet_open,
             window_closed,
         ] {

@@ -4,9 +4,11 @@
 import { startScheduleSync } from '../lib/schedule-sync';
 import { ClinicalAttachment } from './ClinicalAttachment';
 import { compressRxPhoto } from '../lib/rx-compression';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, chatDrafts, chatReceipts, errorText, post, useResource, runtimeGeneration } from '../lib/client';
 import { Appointment, Conversation, Message, Profile, chatExpired, chatLocked, messageSide, consultationContext, compareMessageInstants, rxDispatchAllowed } from '../lib/contracts';
+import { catchUp } from '../lib/chat-catch-up';
+import { FeedPlace, atFeedEnd, feedTop } from '../lib/chat-feed';
 import { hasMoreRows, withNextPage } from '../lib/paging';
 import { Avatar, Badge, PageHeader, State, demographics } from './Common';
 import { Icon } from './Icons';
@@ -88,6 +90,7 @@ export function ChatThread({ chat, profile, appointment, onBack, action, gap, vi
   const [loadingOlder,setLoadingOlder]=useState(false);
   const paging=useRef(false);
   const initialized=useRef(false);
+  const known=useRef<Message|null>(null);
   const feed=useRef<HTMLDivElement>(null);
   const threadRef=useRef(thread);threadRef.current=thread;
   const acknowledged=useRef(new Set<string>());
@@ -98,9 +101,32 @@ export function ChatThread({ chat, profile, appointment, onBack, action, gap, vi
   const pollDelay=()=>{const last=lastActivity.current;if(last===null)return 10000;const quiet=Date.now()-last;return quiet<120000?3000:quiet<720000?10000:30000;};
   const merge=(old:Message[],next:Message[])=>[...new Map([...old,...next].map(m=>[m.id,m])).values()].sort((a,b)=>compareMessageInstants(a.sent_at,b.sent_at)||a.id.localeCompare(b.id));
   const messages={...latest,data:thread,setData:setThread};
+  const place=useRef<FeedPlace|null>(null);
+  // What came in below while reading further up; null at the newest message.
+  const [waiting,setWaiting]=useState<number|null>(null);
+  // The oldest message when older ones were asked for: without an answer only the button asks again.
+  const askedBefore=useRef('');
+  useLayoutEffect(()=>{
+    const box=feed.current;
+    if(!box?.clientHeight||!thread.length)return;
+    const before=place.current,first=thread[0].id,last=thread.at(-1)!;
+    box.scrollTop=feedTop(before,{height:box.scrollHeight,first,last:last.id,ownLast:last.sender_id===profile.user_id});
+    const atEnd=atFeedEnd(box);
+    place.current={top:box.scrollTop,height:box.scrollHeight,first,last:last.id,atEnd};
+    const added=before?thread.length-1-thread.findIndex(m=>m.id===before.last):0;
+    setWaiting(old=>atEnd?null:(old??0)+added);
+  },[thread,hasOlder,visible,profile.user_id]);
+  function scrolled(){
+    const box=feed.current;
+    if(!box?.clientHeight||!place.current)return;
+    const atEnd=atFeedEnd(box);
+    place.current={...place.current,top:box.scrollTop,height:box.scrollHeight,atEnd};
+    setWaiting(old=>atEnd?null:old??0);
+    if(box.scrollTop<600&&hasOlder&&!loadingOlder&&askedBefore.current!==thread[0]?.id){askedBefore.current=thread[0]?.id??'';void olderMessages();}
+  }
   useEffect(()=>{
     if(!latest.data)return;
-    setThread(old=>merge(old,latest.data!));
+    setThread(old=>merge(old,latest.data!));known.current=latest.data.at(-1)??known.current;
     if(!initialized.current){setHasOlder(latest.data.length===50);initialized.current=true;}
   },[latest.data]);
   useEffect(()=>{
@@ -116,23 +142,15 @@ export function ChatThread({ chat, profile, appointment, onBack, action, gap, vi
       if(paging.current||chatLocked(chat))return;
       paging.current=true;
       try {
-        const known=threadRef.current;
-        let gotNew=false;
-        if(!known.length){const next=await api<Message[]>(`chat/${chat.id}/messages`);if(!stopped)setThread(old=>merge(old,next));gotNew=next.length>0;}
-        else {let after=known[known.length-1];for(let page=0;page<4&&!stopped;page++){
-          const query=new URLSearchParams({after_time:after.sent_at,after_id:after.id});
-          const next=await api<Message[]>(`chat/${chat.id}/messages?${query}`);
-          if(stopped)break;
-          setThread(old=>merge(old,next));
-          if(next.length)gotNew=true;
-          if(next.length<50)break;
-          after=next[next.length-1];
-        }}
+        const had=threadRef.current.length>0;
+        const news=await catchUp(known.current,after=>api<Message[]>(`chat/${chat.id}/messages${after?`?${new URLSearchParams({after_time:after.sent_at,after_id:after.id})}`:''}`));
+        const gotNew=news.messages.length>0;
+        if(!stopped){known.current=news.known;if(gotNew)setThread(old=>merge(old,news.messages));}
         lastRefreshFailed=false;
         if(!stopped)setPollError('');
         const receipt=chatReceipts.get(chat.id);
         if(!stopped&&receipt)setReadUpTo(receipt);
-        if(gotNew&&known.length)lastActivity.current=Date.now();
+        if(gotNew&&had)lastActivity.current=Date.now();
       }
       catch(e){if(!stopped)setPollError(errorText(e));lastRefreshFailed=true;}finally{paging.current=false;}
     };
@@ -224,7 +242,7 @@ export function ChatThread({ chat, profile, appointment, onBack, action, gap, vi
         {!locked&&<button className="am-btn soft sm" disabled={!appointment||!rxDispatchAllowed(appointment)} onClick={()=>clinical('rx')}><Icon name="rx" size={15}/>Prescription</button>}
       </div>}
     </header>
-    <div ref={feed} className="am-feed" id="dwChatMsgStream">
+    <div ref={feed} className="am-feed" id="dwChatMsgStream" onScroll={scrolled}>
       {hasOlder&&thread.length>0&&<button className="am-btn ghost sm" style={{alignSelf:'center'}} disabled={loadingOlder} onClick={()=>void olderMessages()}>{loadingOlder?'Loading…':'Load earlier messages'}</button>}
       <State compact loading={messages.loading&&!thread.length} error={messages.error||pollError||error} retry={()=>{setError('');setPollError('');void messages.refresh();}}/>
       {messages.data?.map(m=>{const side=messageSide(m,profile.user_id);return <div key={m.id} data-message-id={m.id} data-incoming={m.sender_id!==profile.user_id} className={`am-bubble-row ${side}`} data-sender-side={side}>
@@ -233,6 +251,7 @@ export function ChatThread({ chat, profile, appointment, onBack, action, gap, vi
       </div>;})}
       {messages.data?.length===0&&<State compact icon="chat" empty="No messages yet" hint={locked?undefined:'Say hello to start the conversation.'}/>}
     </div>
+    {waiting!==null&&<div className="am-to-newest"><button type="button" className="am-icon-btn" aria-label={waiting?`${waiting} new message${waiting===1?'':'s'}`:'Go to the newest message'} title="Newest message" onClick={()=>feed.current?.scrollTo({top:feed.current.scrollHeight})}><Icon name="arrowDown"/>{waiting>0&&<span className="am-badge-count">{waiting>99?'99+':waiting}</span>}</button></div>}
     {locked?<p className="am-callout" role="status" style={{margin:14}}><Icon name="lock"/>{chatExpired(chat,tick)?'The time for this consultation is over, so the conversation is read-only. The history stays here.':'This consultation window has closed, so the conversation is read-only.'}</p>
     :<form className="am-composer" onSubmit={e=>{e.preventDefault();void send();}}>
       <input ref={picker} type="file" accept="image/jpeg,image/png" hidden aria-label="Clinical image file" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void uploadImage(file);}}/>

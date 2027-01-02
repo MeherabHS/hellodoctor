@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hellodoctor_mobile/core/media/camera_return.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
 import 'package:hellodoctor_mobile/core/widgets/motion.dart';
 import 'package:hellodoctor_mobile/features/doctor/call_close_out_page.dart';
@@ -36,13 +37,29 @@ class _Repo extends StubDoctorRepository {
   int serverPages = 0;
   int uploads = 0;
   @override
-  Future<int> uploadedRxPages(String id) async => serverPages;
+  Future<Set<String>> uploadedRxPages(String id) async {
+    if (listFails) throw const ApiException(null, 'No connection.');
+    return {for (var i = 1; i <= serverPages + stored; i++) 's$i'};
+  }
+
+  /// Pages stored in this visit, whether or not the doctor was told.
+  int stored = 0;
+
+  /// What the next uploads do instead of answering: 'lost' stores the page
+  /// and drops the answer, 'gone' never reaches the server.
+  final mishaps = <String>[];
+  bool listFails = false;
   @override
   Future<dynamic> uploadPrescription(
       String id, String base64Photo, String? notes,
       {String? mimeType, void Function(int, int)? onSendProgress}) async {
+    onSendProgress?.call(1, 1);
+    final mishap = mishaps.isEmpty ? null : mishaps.removeAt(0);
+    if (mishap == 'lost') stored++;
+    if (mishap != null) throw const ApiException(null, 'No connection.');
     uploads++;
-    return {'id': 'p${uploads + serverPages}'};
+    stored++;
+    return {'id': 's${serverPages + stored}'};
   }
 
   @override
@@ -310,7 +327,8 @@ void main() {
         dir.deleteSync(recursive: true);
       } catch (_) {}
     });
-    final photo = File('${dir.path}/page1.jpg')..writeAsBytesSync([1, 2, 3]);
+    final photo = File('${dir.path}/page1.jpg')
+      ..writeAsBytesSync([0xFF, 0xD8, 0xFF]);
     const picker = MethodChannel('plugins.flutter.io/image_picker');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -344,7 +362,8 @@ void main() {
         dir.deleteSync(recursive: true);
       } catch (_) {}
     });
-    final photo = File('${dir.path}/page1.jpg')..writeAsBytesSync([1, 2, 3]);
+    final photo = File('${dir.path}/page1.jpg')
+      ..writeAsBytesSync([0xFF, 0xD8, 0xFF]);
     const picker = MethodChannel('plugins.flutter.io/image_picker');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -403,6 +422,29 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  // Edge cases 2027-01-01, EC-24: after two refusals Android no longer asks,
+  // and the camera button did nothing at all.
+  testWidgets('a refused camera says what can be done', (tester) async {
+    const picker = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(picker, (call) async {
+      if (call.method == 'pickImage') {
+        throw PlatformException(code: 'camera_access_denied');
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+    await _pump(tester, ScannerPage(initialAppointment: _apt()));
+    await tester.tap(find.text('Take a photo of the prescription'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text(cameraOffText), findsOneWidget);
+    expect(find.text('Open Settings'), findsOneWidget);
+    expect(find.text('0/5 pages'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   // Product owner (2026-12-23): a page can be turned upright before it is
   // listed; the turned page replaces the picker's copy that is uploaded.
   testWidgets('a page turned before it is listed is saved turned',
@@ -446,6 +488,97 @@ void main() {
     final saved = img.decodeJpg(photo.readAsBytesSync())!;
     expect((saved.width, saved.height), (2, 4));
     await tester.pumpWidget(const SizedBox());
+  });
+
+  // Edge cases 2027-01-01, EC-09: a page whose answer got lost was removed
+  // and photographed again; the patient had both, the wrong one included.
+  group('a failed page is removed only when it never arrived', () {
+    Future<_Repo> failed(WidgetTester tester, List<String> mishaps,
+        {int serverPages = 0, int pages = 1}) async {
+      final dir = Directory.systemTemp.createTempSync('rx_ec09_');
+      addTearDown(() {
+        try {
+          dir.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      const picker = MethodChannel('plugins.flutter.io/image_picker');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var n = 0;
+      messenger.setMockMethodCallHandler(picker, (call) async {
+        if (call.method != 'pickImage') return null;
+        n++;
+        return (File('${dir.path}/page$n.jpg')
+              ..writeAsBytesSync([0xFF, 0xD8, 0xFF, n]))
+            .path;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+      final repo = await _pump(tester, ScannerPage(initialAppointment: _apt()),
+          serverPages: serverPages);
+      repo.mishaps.addAll(mishaps);
+      await _addPhoto(tester);
+      await tester.tap(find.text('Dispatch Prescription to Patient'));
+      await holdToConfirm(tester);
+      // The page is read from disk, which takes real time.
+      for (var i = 0;
+          i < 20 && find.text('Retry Failed Pages').evaluate().isEmpty;
+          i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('Retry Failed Pages'), findsOneWidget);
+      return repo;
+    }
+
+    testWidgets('it reached the patient: it stays, and the doctor is told',
+        (tester) async {
+      final repo = await failed(tester, ['lost'], serverPages: 1);
+      await tester.tap(find.bySemanticsLabel('Remove page 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('This page was already sent'), findsOneWidget);
+      expect(
+          find.textContaining('It reached Close Out Tester'), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('failed'), findsNothing);
+      expect(find.bySemanticsLabel('Remove page 1'), findsNothing);
+      expect(repo.stored, 1);
+    });
+
+    testWidgets('it never arrived: it goes', (tester) async {
+      final repo = await failed(tester, ['gone']);
+      await tester.tap(find.bySemanticsLabel('Remove page 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('0/5 pages'), findsOneWidget);
+      expect(repo.stored, 0);
+    });
+
+    testWidgets('nobody can tell: it stays and can be retried', (tester) async {
+      final repo = await failed(tester, ['lost']);
+      repo.listFails = true;
+      await tester.tap(find.bySemanticsLabel('Remove page 1'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+          find.textContaining('may have reached the patient'), findsOneWidget);
+      expect(find.text('Retry Failed Pages'), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+    });
+
+    test('which page arrived', () {
+      String? who(Set<String>? before, Set<String>? now,
+              {Set<String> known = const {}, int unsure = 1}) =>
+          arrivedRxPage(before: before, now: now, known: known, unsure: unsure);
+      expect(who({}, {'a'}), 'a');
+      expect(who({'a'}, {'a'}), '');
+      expect(who({'a'}, {'a', 'b'}, known: {'b'}), '');
+      expect(who({}, {'a', 'b'}, unsure: 2), isNotEmpty);
+      expect(who({}, {'a'}, unsure: 2), isNull, reason: 'one of the two');
+      expect(who(null, {'a'}), isNull, reason: 'it may be an older page');
+      expect(who({}, null), isNull);
+    });
   });
 
   // Bug audit Care H2, the remaining gap: after the app was closed mid-

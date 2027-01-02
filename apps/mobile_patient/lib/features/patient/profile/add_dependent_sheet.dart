@@ -7,6 +7,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../../core/validation/kenya_phone.dart';
+import '../../../core/validation/person_name.dart';
+import '../../../core/validation/weight.dart';
 import '../../../core/widgets/birth_date_picker.dart';
 import 'family_profiles_cubit.dart';
 
@@ -73,6 +75,10 @@ class _AddDependentSheetState extends State<_AddDependentSheet> {
           () => _error = AppLocalizations.of(context).dependentNameRequired);
       return;
     }
+    if (!isPersonName(_nameController.text)) {
+      setState(() => _error = AppLocalizations.of(context).nameLettersOnly);
+      return;
+    }
     if (_dobController.text.trim().isEmpty) {
       setState(
           () => _error = AppLocalizations.of(context).dependentDobRequired);
@@ -82,6 +88,15 @@ class _AddDependentSheetState extends State<_AddDependentSheet> {
       setState(() =>
           _error = AppLocalizations.of(context).dependentRelationshipRequired);
       return;
+    }
+    String? weight;
+    if (_weightController.text.trim().isNotEmpty) {
+      weight = normalizeWeightKg(_weightController.text);
+      if (weight == null) {
+        setState(
+            () => _error = AppLocalizations.of(context).profileWeightInvalid);
+        return;
+      }
     }
     String? normalizedPhone;
     if (_emergencyPhoneController.text.trim().isNotEmpty) {
@@ -100,9 +115,7 @@ class _AddDependentSheetState extends State<_AddDependentSheet> {
           bloodGroup: _bloodGroupController.text.trim().isEmpty
               ? null
               : _bloodGroupController.text.trim(),
-          weightKg: _weightController.text.trim().isEmpty
-              ? null
-              : _weightController.text.trim(),
+          weightKg: weight,
           emergencyContactPhone: normalizedPhone,
           emergencyContactRelation:
               _emergencyRelationController.text.trim().isEmpty

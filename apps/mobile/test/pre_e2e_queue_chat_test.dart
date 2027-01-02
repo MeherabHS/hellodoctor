@@ -379,7 +379,7 @@ void main() {
     await tester.pumpWidget(_frostedThread(repo));
     await tester.pumpAndSettle();
     final entrance = find.descendant(
-        of: find.byType(ListView), matching: find.byType(Appear));
+        of: find.byType(CustomScrollView), matching: find.byType(Appear));
     expect(find.text('Hello, I received your message.'), findsOneWidget);
     expect(entrance, findsNothing, reason: 'the history is simply there');
     repo.incoming = const [

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hellodoctor_mobile/core/network/api_client.dart';
 import 'package:hellodoctor_mobile/core/theme/tokens.dart';
 import 'package:hellodoctor_mobile/core/widgets/motion.dart';
 import 'package:hellodoctor_mobile/features/doctor/doctor_cubit.dart';
@@ -17,12 +18,17 @@ import 'doctor_cubit_test.dart' show StubDoctorRepository;
 
 class _Repo extends StubDoctorRepository {
   final chat = Completer<ChatDto>();
+  bool noSummary = false;
+  String? reason = 'Refill (fixture)';
   @override
-  Future<Json> summary(String id) async => {
-        'clinical_notes': 'Intake note (fixture)',
-        'documents': [],
-        'prescriptions': []
-      };
+  Future<Json> summary(String id) async => noSummary
+      ? throw const ApiException(null, 'No connection.')
+      : {
+          'chief_complaint': reason,
+          'clinical_notes': 'Intake note (fixture)',
+          'documents': [],
+          'prescriptions': []
+        };
   @override
   Future<List<Json>> history(String appointment,
           {int limit = 25, int offset = 0}) async =>
@@ -47,17 +53,22 @@ AppointmentDto _appointment(
         modality: modality,
         start: DateTime.utc(2099, 1, 5, 9),
         end: DateTime.utc(2099, 1, 5, 9, 10),
-        complaint: 'Refill (fixture)',
         conversationId: 'c1',
         patientPresent: patientPresent);
 
 Future<_Repo> _open(WidgetTester tester, Widget page, AppointmentDto a,
-    {double width = 360, double textScale = 1, bool dark = false}) async {
+    {double width = 360,
+    double textScale = 1,
+    bool dark = false,
+    bool noSummary = false,
+    String? reason = 'Refill (fixture)'}) async {
   tester.view.physicalSize = Size(width, 800);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final repo = _Repo();
+  final repo = _Repo()
+    ..noSummary = noSummary
+    ..reason = reason;
   final cubit = DoctorCubit(repo);
   cubit.emit(DoctorState(queue: [a]));
   addTearDown(cubit.close);
@@ -102,6 +113,36 @@ bool _enabled(WidgetTester tester, String label) {
 }
 
 void main() {
+  // Edge cases 2027-01-01, EC-07: the list of visits never carries the
+  // reason, so the page said "Not provided" although the patient had given
+  // one, and a closed visit showed its outcome code as the reason.
+  testWidgets('the reason comes with the visit, or says it is not loaded',
+      (tester) async {
+    await _open(tester, _details, _appointment());
+    expect(find.text('Refill (fixture)'), findsOneWidget);
+    expect(find.text('Not provided'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    await _open(tester, _details, _appointment(), noSummary: true);
+    expect(find.text('Not provided'), findsNothing);
+    expect(find.textContaining('could not be loaded'), findsOneWidget);
+
+    // Only the server's own "none" says that there is none.
+    await tester.pumpWidget(const SizedBox());
+    await _open(tester, _details, _appointment(), reason: null);
+    expect(find.text('Not provided'), findsOneWidget);
+  });
+
+  test('an outcome is never taken for the reason', () {
+    final a = AppointmentDto.fromJson(const {
+      'id': 'a1',
+      'status': 'COMPLETED',
+      'clinical_outcome': 'COMPLETED_NO_RX'
+    });
+    expect(a.clinicalOutcome, 'COMPLETED_NO_RX');
+    expect(a.complaint, isNull);
+  });
+
   for (final width in [360.0, 412.0]) {
     for (final scale in [1.0, 2.0]) {
       testWidgets('all three tabs fit $width dp at text scale $scale',

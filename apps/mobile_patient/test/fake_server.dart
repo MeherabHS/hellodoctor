@@ -58,7 +58,8 @@ class FakeServer {
       h.resolve(Response(requestOptions: o, statusCode: 200, data: {
         'success': true,
         'data': value,
-        'next_cursor': null,
+        'next_cursor': nextCursor?.call(o.queryParameters, value),
+        'next_offset': nextOffset?.call(o.queryParameters, value),
         'total': value is List ? value.length : null,
       }));
     }));
@@ -73,6 +74,10 @@ class FakeServer {
   final asked = <String>[];
   final queries = <Map<String, dynamic>>[];
   final bodies = <Object?>[];
+
+  /// What a list says comes after it; nothing by default.
+  Object? Function(Map<String, dynamic> query, Object? answer)? nextCursor,
+      nextOffset;
 
   /// Requests wait for this one, as on a slow connection.
   Completer<void>? hold;

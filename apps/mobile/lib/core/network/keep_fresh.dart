@@ -29,6 +29,9 @@ class KeepFresh extends StatefulWidget {
       this.connectivity});
   final Future<void> Function() refresh;
   final Duration every;
+
+  /// Nothing is asked while the phone is offline, and at once when the
+  /// connection returns. Otherwise the app's own ([ConnectivityService.current]).
   final ConnectivityService? connectivity;
   final Widget child;
   @override
@@ -39,10 +42,13 @@ class _KeepFreshState extends State<KeepFresh> {
   /// A tab that is not in front does no work.
   bool _shown = true;
 
+  ConnectivityService? get _connectivity =>
+      widget.connectivity ?? ConnectivityService.current;
+
   late final _refresh = ScreenRefresh(() => widget.refresh(),
       interval: widget.every,
-      enabled: () => _shown && widget.connectivity?.isOffline != true,
-      networkChanges: widget.connectivity?.changes);
+      enabled: () => _shown && _connectivity?.isOffline != true,
+      networkChanges: _connectivity?.changes);
 
   @override
   void didChangeDependencies() {

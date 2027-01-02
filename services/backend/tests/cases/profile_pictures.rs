@@ -137,6 +137,25 @@ async fn upload_doctor_photo(
     .await
 }
 
+/// The picture chosen in the first step of signing up is sent at the first
+/// sign-in, while an Admin still reviews the account (2027-01-02).
+#[sqlx::test(migrations = "./migrations")]
+async fn a_doctor_waiting_for_approval_adds_the_photo(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    sqlx::query(
+        "UPDATE doctor_profiles SET professional_verification_status='PENDING' WHERE id=$1",
+    )
+    .bind(uid(DOCTOR1_PROFILE_ID))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let upload = upload_doctor_photo(&app, &token, "image/jpeg", &minimal_jpeg_base64()).await;
+    assert_eq!(upload.status(), StatusCode::OK);
+    let own = get(&app, "/api/v1/doctor/profile/photo", Some(&token)).await;
+    assert_eq!(own.status(), StatusCode::OK);
+}
+
 // ============================================================================
 // 1. Valid JPEG upload for a Patient succeeds; GET returns a valid,
 //    <=40KB, correctly-typed, privately-cached image.
@@ -208,6 +227,36 @@ async fn test_doctor_png_upload_self_get_roundtrip(pool: PgPool) {
         "private, no-store"
     );
     assert!(image::load_from_memory(&bytes).is_ok());
+}
+
+// A PNG that is too big is stored as a JPEG in its full size, and is served as
+// what it is (edge cases 2027-01-01, EC-26).
+#[sqlx::test(migrations = "./migrations")]
+async fn test_a_png_over_the_budget_is_served_as_the_jpeg_it_became(pool: PgPool) {
+    use base64::Engine;
+    let (app, _pool) = test_app(pool).await;
+    let doctor_token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let mut seed = 7_u32;
+    let noise = image::RgbImage::from_fn(300, 200, |_, _| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let [r, g, b, _] = seed.to_be_bytes();
+        image::Rgb([r, g, b])
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    noise.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let png = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+
+    let upload = upload_doctor_photo(&app, &doctor_token, "image/png", &png).await;
+    assert_eq!(upload.status(), StatusCode::OK);
+    let (_, headers, bytes) =
+        response_parts(get(&app, "/api/v1/doctor/profile/photo", Some(&doctor_token)).await).await;
+    assert_eq!(
+        header_str(&headers, axum::http::header::CONTENT_TYPE),
+        "image/jpeg"
+    );
+    assert!(bytes.len() <= 40 * 1024);
+    let stored = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).unwrap();
+    assert_eq!((stored.width(), stored.height()), (300, 200));
 }
 
 // ============================================================================

@@ -27,11 +27,13 @@ test('the wait counts down and then it is over; a wrong password shows no wait',
   const text = (r: TestRenderer.ReactTestRenderer) => JSON.stringify(r.toJSON());
   let shown!: TestRenderer.ReactTestRenderer;
   act(() => { shown = TestRenderer.create(<AuthError key="1" error="Too many requests" until={1_002_000}/>); });
-  assert.match(text(shown), /please wait 0:02 before/);
+  assert.match(text(shown), /You can try again in 0:02\./);
   act(() => t.mock.timers.tick(1000));
-  assert.match(text(shown), /please wait 0:01 before/);
+  assert.match(text(shown), /You can try again in 0:01\./);
   act(() => t.mock.timers.tick(1000));
   assert.match(text(shown), /You can try again now/);
+  act(() => shown.update(<AuthError key="locked" error="Paused" until={1_005_000} locked/>));
+  assert.match(text(shown), /We paused sign-in.*0:03.*Forgot password\?/);
   act(() => shown.update(<AuthError key="2" error="Invalid email or password." until={0}/>));
   assert.match(text(shown), /Invalid email or password/);
   act(() => shown.update(<StillWorks key="3" until={1_003_000}/>));

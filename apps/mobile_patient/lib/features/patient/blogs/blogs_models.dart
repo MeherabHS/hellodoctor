@@ -20,9 +20,12 @@ class BlogCursor {
 }
 
 class BlogPage {
-  const BlogPage(this.items, this.next);
+  const BlogPage(this.items, this.next, {this.saved = false});
   final List<BlogArticleDto> items;
   final BlogCursor? next;
+
+  /// The copy kept on the phone: the server gave no answer.
+  final bool saved;
 }
 
 String _textOf(dynamic value, [String fallback = '']) =>

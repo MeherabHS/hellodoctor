@@ -50,8 +50,21 @@ void main() {
     await tester.tap(find.text('Verify and sign in'));
     await pass();
     expect(server.asked, hasLength(2));
-    expect(find.text('That code did not work. Check it, or send a new one.'),
+    expect(find.text('That code did not work. Check it and try again.'),
         findsOneWidget);
+    final newCode = find.byKey(const ValueKey('code-send-new'));
+    expect(newCode, findsNothing);
+    expect(
+        find.textContaining('Then you can ask for a new one.'), findsOneWidget);
+    for (var i = 0; i < 2; i++) {
+      await tester.ensureVisible(find.text('Verify and sign in'));
+      await tester.tap(find.text('Verify and sign in'));
+      await pass();
+    }
+    expect(find.text('No tries left for this code. Send a new one.'),
+        findsOneWidget);
+    expect(find.textContaining('Code expires'), findsNothing);
+    expect(find.textContaining('Send a new code in'), findsOneWidget);
     expect(find.text('Verify and sign in'), findsOneWidget);
 
     auth.restartLogin();

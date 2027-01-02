@@ -619,11 +619,9 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(synced, isEmpty);
     signedIn = true;
-    locale.flushPendingSync();
-    await Future<void>.delayed(Duration.zero);
+    await locale.tellAccount();
     expect(synced, ['sw']);
-    locale.flushPendingSync();
-    await Future<void>.delayed(Duration.zero);
+    await locale.tellAccount();
     expect(synced, ['sw'], reason: 'nothing pending once saved');
   });
 }

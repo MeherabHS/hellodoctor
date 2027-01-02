@@ -34,7 +34,15 @@ const WAITING = 'hd_doctor_waiting';
 // No expiry: the browser drops them when it closes. The time limits are sealed
 // inside, where nobody can stretch them (session-seal.ts, docs/AUTH_SECURITY.md 2.2).
 const cookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict' as const, path: '/api' };
-const rotations = new Map<string, Promise<{ access_token: string; refresh_token: string } | null>>();
+type Renewed = { access_token: string; refresh_token: string };
+type Renewal = { answer: Promise<Renewed | null>; late: boolean };
+const rotations = new Map<string, Renewal>();
+// A write carries the cookies of the moment it was signed, and a photo on a
+// slow connection may arrive minutes later (session-seal.ts WRITE_WINDOW_MS and
+// AHEAD_MS: 6 minutes, and here half a one to spare). Renewing with its old
+// cookie was taken for theft: the doctor was signed out and every Admin alarmed
+// (edge cases 2027-01-01, EC-36). Well within the 15 minutes of an access token.
+const RENEWED_KEPT_MS = 6.5 * 60_000;
 const revoked = new Map<string, number>();
 class PayloadLimit extends Error {}
 async function readBody(req: NextRequest, maximum: number) {
@@ -225,9 +233,9 @@ async function rotate(scope: string) {
   const session = await sealed(REFRESH);
   if (!session || isRevoked(scope)) return null;
   const refresh = session.token;
-  let pending = rotations.get(refresh);
-  if (!pending) {
-    pending = (async () => {
+  let renewal = rotations.get(refresh);
+  if (!renewal) {
+    const answer = (async (): Promise<Renewed | null> => {
       const res = await upstream('auth/refresh', 'POST', JSON.stringify({ refresh_token: refresh }));
       const outcome = refreshOutcome(res.status);
       // Thrown, not "signed out": the callers answer 503 and the cookies stay.
@@ -236,19 +244,21 @@ async function rotate(scope: string) {
       const data = (await res.json()).data;
       return { access_token: data.access_token as string, refresh_token: data.refresh_token as string };
     })();
-    rotations.set(refresh, pending);
-    // Only an answer is shared; after a failure the next request asks again.
-    pending.catch(() => rotations.delete(refresh));
+    const entry: Renewal = { answer, late: false };
+    renewal = entry;
+    rotations.set(refresh, entry);
+    // Requests sent together with the old cookie share one answer.
+    answer.then(data => {
+      setTimeout(() => { entry.late = true; }, 5000).unref();
+      setTimeout(() => rotations.delete(refresh), data ? RENEWED_KEPT_MS : 5000).unref();
+      // Only an answer is shared; after a failure the next request asks again.
+    }, () => rotations.delete(refresh));
   }
-  try {
-    const data = await pending;
-    if (!data || isRevoked(scope)) { await clearSession(); return null; }
-    await setTokens(session.key, data, session.ends);
-    return data;
-  } finally {
-    // Keep a short result grace period for concurrent requests with the old cookie.
-    setTimeout(() => rotations.delete(refresh), 5000).unref();
-  }
+  const data = await renewal.answer;
+  if (!data || isRevoked(scope)) { await clearSession(); return null; }
+  // Late: the browser has had the new cookies for a while.
+  if (!renewal.late) await setTokens(session.key, data, session.ends);
+  return data;
 }
 async function invalidateCurrentScope() {
   const scope = (await cookies()).get(SCOPE)?.value;

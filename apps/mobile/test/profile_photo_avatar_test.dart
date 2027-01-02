@@ -63,19 +63,6 @@ Widget harness(DoctorState seed) => BlocProvider<DoctorCubit>(
     );
 
 void main() {
-  group('mimeTypeForPickedPhoto', () {
-    test('.png (any case) maps to image/png', () {
-      expect(mimeTypeForPickedPhoto('/tmp/photo.png'), 'image/png');
-      expect(mimeTypeForPickedPhoto('/tmp/PHOTO.PNG'), 'image/png');
-    });
-
-    test('.jpg/.jpeg and no-extension all map to image/jpeg', () {
-      expect(mimeTypeForPickedPhoto('/tmp/photo.jpg'), 'image/jpeg');
-      expect(mimeTypeForPickedPhoto('/tmp/photo.jpeg'), 'image/jpeg');
-      expect(mimeTypeForPickedPhoto('/tmp/photo'), 'image/jpeg');
-    });
-  });
-
   group('deletePickedPhotoSourceFile', () {
     late Directory tempDir;
 

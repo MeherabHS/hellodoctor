@@ -13,7 +13,9 @@ import '../blogs/blogs_repository.dart';
 import '../booking/booking_repository.dart';
 import '../consultation/consultation_history_page.dart';
 import '../directory/patient_directory_page.dart';
+import '../education/education_library.dart';
 import '../facilities/facility_directory_page.dart';
+import '../facilities/facility_library.dart';
 import '../facilities/facility_repository.dart';
 import '../home/brand_header.dart';
 import '../home/home_cubit.dart';
@@ -61,8 +63,9 @@ class PatientModule {
   final String label, description;
   final void Function(BuildContext context) open;
 
-  /// Works without a connection: Reminders are stored on the device and
-  /// Health Records has an offline cache.
+  /// Works without a connection: Reminders are stored on the device, Health
+  /// Records has an offline cache; the articles of HIV Prevention & Sexual
+  /// Health Education and the facilities are on the phone once fetched.
   final bool availableOffline;
 
   /// Its heading on the Services tab; `null` for More, listed last.
@@ -110,6 +113,7 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
         label: l.moduleHivPrevention,
         group: ServiceGroup.learn,
         description: l.moduleHivPreventionDesc,
+        availableOffline: EducationLibrary.library.ready.value,
         open: (c) => openEducation(c, nav)),
     PatientModule(
         id: 'support_chat',
@@ -229,12 +233,17 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
         label: l.moduleFacilities,
         group: ServiceGroup.care,
         description: l.moduleFacilitiesDesc,
-        open: (c) => push(
-            c,
-            FacilityDirectoryPage(
-                repo: FacilityRepository(c.read<HomeCubit>().repo.api),
-                nav: nav,
-                appHeader: AppHeaderDeps.of(c, nav)))),
+        availableOffline: FacilityLibrary.library.ready.value,
+        open: (c) {
+          final api = c.read<HomeCubit>().repo.api;
+          unawaited(FacilityLibrary.refresh(api));
+          push(
+              c,
+              FacilityDirectoryPage(
+                  repo: FacilityRepository(api),
+                  nav: nav,
+                  appHeader: AppHeaderDeps.of(c, nav)));
+        }),
     PatientModule(
         id: 'more',
         tint: const Color(0xFFBFE6D5),
@@ -249,11 +258,12 @@ List<PatientModule> patientModules(BuildContext context, PatientShellNav nav) {
 /// repository, as the previous Home and Services pages did.
 void openEducation(BuildContext context, PatientShellNav nav,
     {int initialTab = 0}) {
-  final homeRepo = context.read<HomeCubit>().repo;
+  final repo = BlogsRepository(context.read<HomeCubit>().repo.api);
+  unawaited(EducationLibrary.refresh(repo));
   Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => EducationHubPage(
           nav: nav,
-          repo: BlogsRepository(homeRepo.api),
+          repo: repo,
           initialTab: initialTab,
           appHeader: AppHeaderDeps.of(context, nav))));
 }

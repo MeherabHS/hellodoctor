@@ -136,6 +136,13 @@ async fn peer_signs_up_waits_for_approval_then_opens_slots_patients_can_see(pool
     assert_eq!(profile["data"]["approval_status"], "PENDING");
     assert_eq!(profile["data"]["full_name"], "Neema Kamau");
     assert_eq!(profile["data"]["county"], "Kisumu");
+    // The picture chosen while signing up is sent while an Admin reviews.
+    let photo = serde_json::json!({
+        "mime_type": "image/jpeg",
+        "base64_content": minimal_jpeg_base64()
+    });
+    let sent = post(&app, "/api/v1/peer/profile/photo", Some(&peer), &photo).await;
+    assert_eq!(sent.status(), StatusCode::OK);
     // A profile edit cannot move the peer outside Kisumu or Siaya, and the
     // county is stored in its canonical spelling.
     let moved = send(
@@ -2062,6 +2069,97 @@ async fn programme_peer_session(
     .fetch_one(pool)
     .await
     .unwrap()
+}
+
+/// Edge cases 2027-01-01, EC-15: these boxes have several lines, but Enter in
+/// them was refused with "must contain 3-300 characters".
+#[sqlx::test(migrations = "./migrations")]
+async fn texts_of_several_lines_are_kept_as_written(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let (peer, _, slots) =
+        approved_peer_with_slots(&app, &pool, "peer.lines@example.test", "+254711239002", 1).await;
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+    let topic = "I forget my tablets on weekends.\nCan we talk about it?";
+    let ask = |topic: &str| {
+        serde_json::json!({
+            "slot_id": slots[0].clone(), "support_type": "CHAT", "topic": topic
+        })
+    };
+    for too_short in [" \n \n ", "a\n", "\u{0}\u{202E}ab"] {
+        let refused = post(
+            &app,
+            "/api/v1/peer-requests",
+            Some(&patient),
+            &ask(too_short),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let made = post(
+        &app,
+        "/api/v1/peer-requests",
+        Some(&patient),
+        &ask(&format!(" {topic}\u{202E}\n")),
+    )
+    .await;
+    assert_eq!(made.status(), StatusCode::CREATED);
+    let request = json_body(made).await["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let inbox = json_body(get(&app, "/api/v1/peer/requests", Some(&peer)).await).await;
+    assert_eq!(inbox["data"][0]["topic"], topic);
+
+    let declined = post(
+        &app,
+        &format!("/api/v1/peer/requests/{request}/decline"),
+        Some(&peer),
+        &serde_json::json!({"note": "I am away that day.\nPlease choose another time."}),
+    )
+    .await;
+    assert_eq!(declined.status(), StatusCode::OK);
+}
+
+/// Edge cases 2027-01-01, EC-13: with 300 finished sessions, one accepted
+/// today was missing from the peer's own list.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_busy_peer_still_sees_the_latest_session(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let (peer, peer_id, _) =
+        approved_peer_with_slots(&app, &pool, "peer.busy@example.test", "+254711239001", 0).await;
+    let peer_id = uid(&peer_id);
+    sqlx::query(
+        "WITH s AS (INSERT INTO peer_slots (peer_id, start_time, end_time, status) \
+           SELECT $1, t, t + interval '10 minutes', 'BOOKED' \
+             FROM generate_series(1, 300) n, LATERAL (SELECT now() - n * interval '1 day' AS t) d \
+           RETURNING id, start_time) \
+         INSERT INTO peer_requests (patient_id, patient_user_id, peer_id, peer_user_id, slot_id, \
+                support_type, topic, patient_display_name, status, decided_at, completed_at) \
+         SELECT $2, $3, p.id, p.user_id, s.id, 'CHAT', 'A topic', 'A.', 'COMPLETED', now(), now() \
+           FROM s, peer_profiles p WHERE p.id = $1",
+    )
+    .bind(peer_id)
+    .bind(uid(PATIENT_PROFILE_ID))
+    .bind(uid(PATIENT_USER_ID))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let soon = Utc::now() + Duration::hours(3);
+    let accepted =
+        programme_peer_session(&pool, peer_id, uid(PATIENT_PROFILE_ID), soon, "ACCEPTED").await;
+    let inbox = json_body(get(&app, "/api/v1/peer/requests", Some(&peer)).await).await;
+    let rows = inbox["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 300);
+    assert_eq!(
+        rows[299]["id"],
+        accepted.to_string(),
+        "by time, the latest last"
+    );
+    let times: Vec<&str> = rows
+        .iter()
+        .map(|r| r["start_time"].as_str().unwrap())
+        .collect();
+    assert!(times.windows(2).all(|t| t[0] <= t[1]));
 }
 
 async fn missed_at(pool: &PgPool, table: &str, id: Uuid) -> Option<DateTime<Utc>> {

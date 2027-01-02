@@ -6,6 +6,7 @@ import { useRef, useState } from 'react';
 import { api, ApiError, errorText, post } from '../lib/client';
 import { nameWaits, Profile } from '../lib/contracts';
 import { PASSWORD_RULE } from '../lib/doctorRegistration';
+import { PERSON_NAME_PROBLEM, isPersonName } from '../lib/person-name';
 import { Avatar, Badge, PageHeader, State } from './Common';
 import { Icon, type IconName } from './Icons';
 
@@ -76,6 +77,7 @@ function ProfileSection({ profile, photo, onPhotoChanged, onUpdated }: { profile
     event.preventDefault(); if (lock.current) return;
     setError(''); setFieldError(''); setDone('');
     if (!name.trim() || [...name].length > 120) { setFieldError('Enter a display name of 1–120 characters.'); return; }
+    if (name.trim() !== profile.full_name.trim() && !isPersonName(name)) { setFieldError(PERSON_NAME_PROBLEM); return; }
     lock.current = true; setBusy(true);
     try { await api('doctor/profile', { method: 'PATCH', body: JSON.stringify({ full_name: name.trim() }) }); const updated = await api<Profile>('doctor/profile'); onUpdated(updated); setDone(nameWaits(updated, name) ? 'sent' : 'saved'); setName(updated.full_name); }
     catch (e) { if (e instanceof ApiError && [400, 422].includes(e.status)) setFieldError(errorText(e)); else setError(errorText(e)); }

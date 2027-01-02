@@ -106,6 +106,14 @@ pub enum AppError {
     #[error("Rate limit exceeded: {0}")]
     RateLimitExceeded(Limited),
 
+    /// The failed-attempt jail is holding this account. The lock itself was
+    /// the security signal (`ip_jail` reports it). 429 with its own code, so
+    /// clients count the time down and never take it for the limit on emailed
+    /// codes. It was a 403, which the apps showed as "You do not have
+    /// permission" (2027-01-01).
+    #[error("Account locked: {0}")]
+    AccountLocked(Limited),
+
     #[error("Rate-limit service unavailable: {0}")]
     RateLimitServiceUnavailable(String),
 
@@ -217,9 +225,6 @@ pub enum Refusal {
     /// A refresh token past its lifetime: the user signs in again. Reuse of a
     /// rotated refresh token is not this (it stays a security alert).
     RefreshTokenExpired,
-    /// The failed-attempt jail is holding this account or network. The lock
-    /// itself was the security signal (`ip_jail` reports it).
-    AttemptsLocked,
     /// Signed in, but the role's profile does not exist yet.
     ProfileIncomplete,
     /// A Doctor whose professional verification is still pending.
@@ -254,9 +259,9 @@ impl Refusal {
             | Refusal::NotSignedIn
             | Refusal::SessionEnded
             | Refusal::SessionUnknown => StatusCode::UNAUTHORIZED,
-            Refusal::AttemptsLocked
-            | Refusal::VerificationPending
-            | Refusal::StepUpPasswordIncorrect => StatusCode::FORBIDDEN,
+            Refusal::VerificationPending | Refusal::StepUpPasswordIncorrect => {
+                StatusCode::FORBIDDEN
+            }
             Refusal::ProfileIncomplete | Refusal::NoProfilePicture => StatusCode::NOT_FOUND,
         }
     }
@@ -277,7 +282,6 @@ impl Refusal {
             Refusal::InvalidVerificationCode => "invalid_verification_code",
             Refusal::AccessTokenExpired => "access_token_expired",
             Refusal::RefreshTokenExpired => "refresh_token_expired",
-            Refusal::AttemptsLocked => "attempts_locked",
             Refusal::ProfileIncomplete => "profile_incomplete",
             Refusal::VerificationPending => "verification_pending",
             Refusal::StepUpPasswordIncorrect => "step_up_password_incorrect",
@@ -479,6 +483,7 @@ impl AppError {
             | AppError::Conflict(_)
             | AppError::ReauthRequired
             | AppError::RateLimitExceeded(_)
+            | AppError::AccountLocked(_)
             | AppError::PayloadTooLarge(_)
             | AppError::JoinDenied { .. }
             | AppError::Refused { .. } => IncidentDisposition::Expected,
@@ -496,6 +501,7 @@ impl AppError {
     fn refusal_label(&self) -> Option<&'static str> {
         match self {
             AppError::Refused { reason, .. } => Some(reason.label()),
+            AppError::AccountLocked(_) => Some("attempts_locked"),
             _ => None,
         }
     }
@@ -604,6 +610,11 @@ impl IntoResponse for AppError {
             AppError::RateLimitExceeded(limited) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "RATE_LIMIT_EXCEEDED",
+                limited.message.clone(),
+            ),
+            AppError::AccountLocked(limited) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "ACCOUNT_LOCKED",
                 limited.message.clone(),
             ),
             AppError::PayloadTooLarge(msg) => (
@@ -789,7 +800,9 @@ impl IntoResponse for AppError {
         response.extensions_mut().insert(info);
         if status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::SERVICE_UNAVAILABLE {
             let wait = match &self {
-                AppError::RateLimitExceeded(limited) => limited.wait,
+                AppError::RateLimitExceeded(limited) | AppError::AccountLocked(limited) => {
+                    limited.wait
+                }
                 _ => 1,
             };
             response
@@ -883,7 +896,6 @@ mod tests {
                 Refusal::RefreshTokenExpired,
                 AppError::Unauthorized(m.into()),
             ),
-            (Refusal::AttemptsLocked, AppError::Forbidden(m.into())),
             (Refusal::VerificationPending, AppError::Forbidden(m.into())),
             (
                 Refusal::StepUpPasswordIncorrect,
@@ -965,12 +977,31 @@ mod tests {
         assert_eq!(asked(outage), "1");
     }
 
+    /// A locked account is told how long, under its own code, and stays off
+    /// the incident log.
+    #[tokio::test]
+    async fn a_locked_account_says_how_long_to_wait() {
+        let locked = || {
+            AppError::AccountLocked(Limited {
+                message: "x".into(),
+                wait: 872,
+            })
+        };
+        let response = locked().into_response();
+        assert_eq!(response.headers()["retry-after"], "872");
+        let (status, body, info) = parts(locked()).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(body["error"]["code"], "ACCOUNT_LOCKED");
+        assert_eq!(info.disposition, IncidentDisposition::Expected);
+        assert_eq!(info.reason, Some("attempts_locked"));
+        assert!(!locked().is_unauthorized());
+    }
+
     #[test]
     fn only_401_refusals_count_as_unauthorized() {
         assert!(AppError::Unauthorized("x".into()).is_unauthorized());
         assert!(AppError::refused(Refusal::InvalidCredentials, "x").is_unauthorized());
         assert!(AppError::refused(Refusal::InvalidVerificationCode, "x").is_unauthorized());
-        assert!(!AppError::refused(Refusal::AttemptsLocked, "x").is_unauthorized());
         assert!(!AppError::Forbidden("x".into()).is_unauthorized());
         assert!(!AppError::RateLimitServiceUnavailable("x".into()).is_unauthorized());
     }

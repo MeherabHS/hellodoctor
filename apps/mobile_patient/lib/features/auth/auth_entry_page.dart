@@ -5,17 +5,21 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/legal/legal_links.dart';
+import '../../core/media/first_photo.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/birth_date_picker.dart';
 import '../../core/widgets/onboarding_language_switch.dart';
 import '../../core/widgets/patient_widgets.dart';
+import '../../core/widgets/photo_review.dart';
+import '../../core/validation/person_name.dart';
 import 'auth_cubit.dart';
 import 'auth_messages.dart';
 import 'auth_scene.dart';
 import 'code_step.dart';
 import 'create_new_password_page.dart';
 import 'email_otp_verify_page.dart';
+import 'first_photo_step.dart';
 import 'forgot_password_page.dart';
 import 'registration_legal_section.dart';
 import 'reset_otp_verify_page.dart';
@@ -33,8 +37,10 @@ class AuthEntryPage extends StatefulWidget {
 class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
   bool register = false, navigated = false, _obscure = true;
 
-  /// Sign-up step: 1 "Tell us about you", 2 "Almost there!".
+  /// Sign-up step: 1 the profile picture (product owner, 2027-01-02),
+  /// 2 "Tell us about you", 3 "Almost there!".
   int step = 1;
+  ReviewedPhoto? photo;
   final email = TextEditingController();
   final phone = TextEditingController();
   final password = TextEditingController();
@@ -55,6 +61,7 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
   @override
   void initState() {
     super.initState();
+    waitPerAccount(email);
     final step = widget.auth.takeCodeStep();
     if (step == null) return;
     email.text = step.email;
@@ -130,24 +137,28 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
   }
 
   void _openLogin() {
+    unawaited(FirstPhoto.current?.left());
     setState(() {
       register = false;
+      photo = null;
       formError = null;
     });
   }
 
-  /// Step 1's fields, checked before step 2 opens (the server re-checks).
+  /// Step 2's fields, checked before step 3 opens (the server re-checks).
   String? _aboutProblem() {
     final name = fullName.text.trim(), home = address.text.trim();
     final problem = name.isEmpty
         ? AuthProblem.fullNameRequired
-        : dateOfBirth.text.trim().isEmpty
-            ? AuthProblem.dateOfBirthRequired
-            : home.isEmpty
-                ? AuthProblem.addressRequired
-                : home.length < 3 || home.length > 300
-                    ? AuthProblem.addressLength
-                    : null;
+        : !isPersonName(name)
+            ? AuthProblem.notAName
+            : dateOfBirth.text.trim().isEmpty
+                ? AuthProblem.dateOfBirthRequired
+                : home.isEmpty
+                    ? AuthProblem.addressRequired
+                    : home.length < 3 || home.length > 300
+                        ? AuthProblem.addressLength
+                        : null;
     return problem == null ? null : authProblemText(authL10n(context), problem);
   }
 
@@ -155,13 +166,15 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
     final problem = _aboutProblem();
     setState(() {
       formError = problem;
-      if (problem == null) step = 2;
+      if (problem == null) step = 3;
     });
+    // The documents are on step 3: an answer lost on the way is asked again.
+    if (problem == null && legalLoadError != null) _loadLegalDocuments();
   }
 
-  void _backToAbout() {
+  void _backAStep() {
     setState(() {
-      step = 1;
+      step--;
       formError = null;
     });
   }
@@ -218,6 +231,7 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
       setState(() => formError = problem);
       if (problem != null) return;
       final docs = legalDocuments ?? const <PatientLegalDocument>[];
+      unawaited(FirstPhoto.current?.belongsTo(email.text));
       widget.auth.requestPatientRegistration(
           email.text, phone.text, password.text,
           fullName: fullName.text,
@@ -250,8 +264,8 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
       canPop: !register,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop || !register) return;
-        if (step == 2) {
-          _backToAbout();
+        if (step > 1) {
+          _backAStep();
         } else {
           _openLogin();
         }
@@ -260,7 +274,7 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
         backgroundColor: register ? AuthColors.cream : const Color(0xFFCFE9DD),
         body: BlocConsumer<AuthCubit, AuthState>(
             bloc: widget.auth,
-            listenWhen: (_, s) => s is EmailChallengeSent || s is AuthFailure,
+            listenWhen: (_, s) => s is! AuthBusy,
             listener: (context, state) {
               watchWait(state);
               if (state is EmailChallengeSent && !navigated) {
@@ -277,14 +291,16 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
             builder: (context, state) {
               final busy = state is AuthBusy;
               final error = formError ??
-                  (state is AuthFailure && requestFromRegister == register
+                  (state is AuthFailure &&
+                          requestFromRegister == register &&
+                          !(state.retryAt != null && otherAccount)
                       ? authFailureText(authL10n(context), state,
                           remaining: waitRemaining)
                       : null);
               return register
-                  // Step 1 shows only its own checks; a server reply
-                  // belongs to step 2, where its fields are.
-                  ? _registerScene(context, busy, step == 1 ? formError : error)
+                  // Step 2 shows only its own checks; a server reply
+                  // belongs to step 3, where its fields are.
+                  ? _registerScene(context, busy, step == 3 ? error : formError)
                   : _loginScene(context, busy, error,
                       note: state is SignedOut && state.notice != null
                           ? authL10n(context).authSignedOutUnconfirmed
@@ -531,11 +547,11 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
   /// birth, gender, address), then "Almost there!" (phone, email, password,
   /// terms). The account details sit next to Create account, so a server
   /// reply about them shows where it can be fixed. Nothing typed is lost
-  /// between the steps, and one request is sent after step 2, as before.
+  /// between the steps, and one request is sent after step 3, as before.
   /// Every field is required and marked *.
   Widget _registerScene(BuildContext context, bool busy, String? error) {
     final l = authL10n(context);
-    final about = step == 1;
+    final first = step == 1, about = step == 2;
     PatientField f(
             String label, TextEditingController c, String hint, IconData icon,
             {TextInputType? type,
@@ -577,20 +593,22 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextButton.icon(
-                key: ValueKey(about
+                key: ValueKey(first
                     ? 'register-back-to-login'
-                    : 'register-back-to-about'),
+                    : about
+                        ? 'register-back-to-photo'
+                        : 'register-back-to-about'),
                 onPressed: busy
                     ? null
-                    : about
+                    : first
                         ? _openLogin
-                        : _backToAbout,
+                        : _backAStep,
                 style: TextButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     minimumSize: const Size(48, 40),
                     foregroundColor: AuthColors.link),
                 icon: const Icon(Icons.arrow_back_rounded, size: 20),
-                label: Text(about ? l.authBackToLogin : l.authBack,
+                label: Text(first ? l.authBackToLogin : l.authBack,
                     style: const TextStyle(
                         fontSize: 14, fontWeight: FontWeight.w700)),
               ),
@@ -603,7 +621,7 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
               const SizedBox(height: 8),
               ExcludeSemantics(
                 child: Row(children: [
-                  for (var i = 1; i <= 2; i++) ...[
+                  for (var i = 1; i <= 3; i++) ...[
                     if (i > 1) const SizedBox(width: 6),
                     Expanded(
                       child: Container(
@@ -619,7 +637,12 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
                 ]),
               ),
               const SizedBox(height: 16),
-              Text(about ? l.signUpAboutTitle : l.signUpAccountTitle,
+              Text(
+                  first
+                      ? l.signUpPhotoTitle
+                      : about
+                          ? l.signUpAboutTitle
+                          : l.signUpAccountTitle,
                   style: const TextStyle(
                       fontSize: 24,
                       height: 1.2,
@@ -627,11 +650,22 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
                       letterSpacing: -.3,
                       color: AuthColors.title)),
               const SizedBox(height: 6),
-              Text(about ? l.signUpAboutBody : l.signUpAccountBody,
+              Text(
+                  first
+                      ? l.signUpPhotoBody
+                      : about
+                          ? l.signUpAboutBody
+                          : l.signUpAccountBody,
                   style: const TextStyle(
                       fontSize: 14, height: 1.45, color: AuthColors.body)),
               const SizedBox(height: 20),
-              if (about) ...[
+              if (first)
+                FirstPhotoStep(
+                    api: widget.auth.api,
+                    photo: photo,
+                    onPhoto: (value) => setState(() => photo = value),
+                    onNext: () => setState(() => step = 2))
+              else if (about) ...[
                 f(l.authFullNameLabel, fullName, l.signUpFullNameHint,
                     Icons.person_outline_rounded,
                     maxLength: 120),

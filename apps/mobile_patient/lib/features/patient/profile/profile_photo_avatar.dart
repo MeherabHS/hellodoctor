@@ -29,12 +29,6 @@ Future<void> deletePickedPhotoSourceFile(String path) async {
   }
 }
 
-String mimeTypeForPickedPhoto(String path) {
-  final lower = path.toLowerCase();
-  if (lower.endsWith('.png')) return 'image/png';
-  return 'image/jpeg';
-}
-
 /// Circular profile-photo display + tap-to-change affordance, backed by
 /// [ProfileCubit] so every place this widget appears shares the same
 /// loaded/cached bytes. Entirely optional and non-blocking by design: a
@@ -75,10 +69,9 @@ class _ProfilePhotoAvatarState extends State<ProfilePhotoAvatar> {
           source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
       if (picked == null) return;
       final bytes = await picked.readAsBytes();
-      final mimeType = mimeTypeForPickedPhoto(picked.path);
       await deletePickedPhotoSourceFile(picked.path);
       if (!mounted) return;
-      final photo = await reviewPhoto(context, bytes, mimeType);
+      final photo = await reviewPhoto(context, bytes);
       if (photo == null) return;
       final ok = await cubit.uploadPhoto(photo.bytes, photo.mimeType);
       if (!ok) {

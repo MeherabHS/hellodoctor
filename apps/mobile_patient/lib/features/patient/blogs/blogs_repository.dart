@@ -2,10 +2,12 @@
 
 import 'dart:typed_data';
 
+import '../../../core/cache/offline_library.dart';
 import '../../../core/cache/saved_content.dart';
 import '../../../core/cache/saved_photos.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/client_error_reporter.dart';
+import '../education/education_library.dart';
 import 'blogs_models.dart';
 import 'quiz_repository.dart';
 
@@ -85,9 +87,10 @@ class BlogsRepository {
         : null;
   }
 
-  /// An article read before.
+  /// The article as last read, or from the library on the phone.
   BlogArticleDto? savedDetail(String id) =>
-      SavedContent.one('/articles/$id', BlogArticleDto.fromJson);
+      SavedContent.one('/articles/$id', BlogArticleDto.fromJson) ??
+      EducationLibrary.article(id);
 
   static Map<String, dynamic> _listQuery(
           {String search = '',
@@ -120,7 +123,8 @@ class BlogsRepository {
             : null);
   }
 
-  /// The first page of a list as last loaded, to show while it loads again.
+  /// The first page of a list as last loaded, or from the library on the
+  /// phone, to show while it loads again.
   BlogPage? savedPage(
           {required String language,
           required int limit,
@@ -136,8 +140,15 @@ class BlogsRepository {
                   topic: topic,
                   videos: videos,
                   standaloneQuizzes: standaloneQuizzes)),
-          _page);
+          _page) ??
+      EducationLibrary.page(
+          language: language,
+          topic: topic,
+          videos: videos,
+          standaloneQuizzes: standaloneQuizzes);
 
+  /// One page from the server. When it cannot be reached: everything that
+  /// fits from the library on the phone ([BlogPage.saved]), if there is one.
   Future<BlogPage> discover(
       {String search = '',
       String language = 'en',
@@ -174,6 +185,16 @@ class BlogsRepository {
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,
           screen: 'Blogs', operation: 'discover');
+      if (noAnswer(error)) {
+        final saved = EducationLibrary.page(
+            search: search,
+            language: language,
+            after: cursor?.id,
+            topic: topic,
+            videos: videos,
+            standaloneQuizzes: standaloneQuizzes);
+        if (saved != null) return saved;
+      }
       rethrow;
     }
   }

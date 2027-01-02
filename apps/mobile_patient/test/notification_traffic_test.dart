@@ -54,6 +54,27 @@ class PageNotifications extends NotificationRepository {
   }
 }
 
+/// As Android does it: every state on the way.
+void _leave(WidgetTester tester) {
+  for (final state in [
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused,
+  ]) {
+    tester.binding.handleAppLifecycleStateChanged(state);
+  }
+}
+
+void _comeBack(WidgetTester tester) {
+  for (final state in [
+    AppLifecycleState.hidden,
+    AppLifecycleState.inactive,
+    AppLifecycleState.resumed,
+  ]) {
+    tester.binding.handleAppLifecycleStateChanged(state);
+  }
+}
+
 void main() {
   testWidgets(
       'application-wide notification cadence is one delta and count per foreground minute',
@@ -71,11 +92,11 @@ void main() {
     expect(repo.deltas, 1);
     expect(repo.counts, 2);
     expect(repo.lists, 1);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    _leave(tester);
     await tester.pump(const Duration(minutes: 5));
     expect(repo.deltas, 1);
     expect(repo.counts, 2);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    _comeBack(tester);
     await cubit.close();
     repo.api.dispose();
   });
@@ -105,10 +126,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(repo.deltas, idleDeltas + 1);
     expect(repo.lists, 1);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    _leave(tester);
     await tester.pump(const Duration(seconds: 120));
     expect(repo.deltas, idleDeltas + 1);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    _comeBack(tester);
     await cubit.close();
     repo.api.dispose();
   });

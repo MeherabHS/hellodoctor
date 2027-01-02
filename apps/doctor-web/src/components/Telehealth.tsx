@@ -101,10 +101,11 @@ export function Telehealth({ appointment: a, appointments, select, profile, phot
           <h2>{a.patient_display_name}</h2>
           {a.modality === 'CHAT' ? <><p>This is a chat consultation.</p><button className="am-btn white lg" style={{ background: '#fff', color: 'var(--am-green-deep)' }} onClick={() => action('chat', a)}><Icon name="chat"/>Open consultation chat</button></>
             : lockText && gate ? <div data-testid="join-locked" className="am-stack" style={{ alignItems: 'center', gap: 6 }}><p>{lockText}</p>{gate.state === 'locked' && <strong style={{ fontSize: 28, color: '#fff' }}>{formatCountdown(gate.msUntilOpen ?? 0)}</strong>}{gate.state === 'locked' && <p style={{ fontSize: 13 }}>The room opens automatically. You can review the patient&apos;s uploads meanwhile.</p>}</div>
-            : eligible && (call.state.phase === 'idle' || call.state.phase === 'failed') ? <div className="am-stack" style={{ alignItems: 'center', gap: 8 }}>
+            : eligible && !callActive ? <div className="am-stack" style={{ alignItems: 'center', gap: 8 }}>
               {call.state.error && <p style={{ color: '#fecaca', fontWeight: 600 }}>{call.state.error}</p>}
+              {call.state.phase === 'ended' && <p>You left the call. Press Complete to record the outcome, or go back in.</p>}
               {call.state.diagnostic && <p data-testid="call-diagnostic" style={{ fontSize: 12 }}>Diagnostic: {call.state.diagnostic}</p>}
-              <button className="am-btn lg" style={{ background: '#fff', color: 'var(--am-green-deep)' }} onClick={call.join}><Icon name="video"/>{call.state.phase === 'failed' ? 'Try joining again' : 'Join video consultation'}</button>
+              <button className="am-btn lg" style={{ background: '#fff', color: 'var(--am-green-deep)' }} onClick={call.join}><Icon name="video"/>{call.state.phase === 'failed' ? 'Try joining again' : call.state.phase === 'ended' ? 'Rejoin call' : 'Join video consultation'}</button>
               <p style={{ fontSize: 13 }}>Your microphone, and your camera if you have one, will be requested when you join.</p>
             </div>
             : <p>{callStatusText(a, eligible, call.state.phase, call.state.remotePresent)}</p>}

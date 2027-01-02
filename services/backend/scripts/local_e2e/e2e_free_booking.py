@@ -56,7 +56,7 @@ n = uuid.uuid4().hex[:8]
 email = f'e2e-{n}@example.test'; temp_pw = 'Aa1!' + secrets.token_urlsafe(18)
 phone = '+2547' + str(int(n, 16) % 100000000).zfill(8)
 docs = [{'type': t, 'version': legal[t]} for t in ('DOCTOR_TERMS', 'PRIVACY_NOTICE', 'PROFESSIONAL_VERIFICATION_DECLARATION', 'TELEMEDICINE_PRACTITIONER_POLICY')]
-_, reg = call('POST', 'auth/doctor/register', {'full_name': f'E2E Doctor {n}', 'license_number': f'E2E-{n}', 'phone_number': phone, 'email': email,
+_, reg = call('POST', 'auth/doctor/register', {'full_name': 'Free Booking Doctor', 'license_number': f'E2E-{n}', 'phone_number': phone, 'email': email,
     'password': temp_pw, 'primary_specialty': 'General Medicine', 'experience_years': 3, 'current_hospital': 'Synthetic Clinic',
     'qualifications': ['MBChB'], 'residential_address': 'Nairobi', 'accepted_documents': docs})
 doctor_id = sql(f"select id from doctor_profiles where license_number='E2E-{n}'")

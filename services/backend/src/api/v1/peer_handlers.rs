@@ -12,7 +12,7 @@ use crate::auth_context::AuthContext;
 use crate::domain::ids::UserId;
 use crate::domain::models::{User, UserRole};
 use crate::domain::validation;
-use crate::error::{AppError, Refusal};
+use crate::error::AppError;
 use crate::repository::{
     directory_search, idempotency_repo, peer_repo, user_repo, AppState, DbRole,
 };
@@ -56,6 +56,20 @@ fn text_field(value: &str, min: usize, max: usize, label: &str) -> Result<String
     Ok(clean.to_owned())
 }
 
+/// `text_field` for a box with several lines: Enter is part of the text. The
+/// one-line check refused it with a wrong reason ("must contain 3-300
+/// characters"; edge cases 2027-01-01, EC-15).
+fn lines_field(value: &str, min: usize, max: usize, label: &str) -> Result<String, AppError> {
+    let clean = validation::validate_text_field(value, label, max)?;
+    let clean = clean.trim();
+    if clean.chars().count() < min {
+        return Err(AppError::Validation(format!(
+            "{label} must contain {min}-{max} characters."
+        )));
+    }
+    Ok(clean.to_owned())
+}
+
 /// Counties Peer Navigators serve (product-owner decision, 2026-12-05).
 pub const PEER_COUNTIES: [&str; 2] = ["Kisumu", "Siaya"];
 
@@ -71,7 +85,7 @@ pub fn peer_county(raw: &str) -> Result<String, AppError> {
 fn optional_text(value: Option<&str>, max: usize, label: &str) -> Result<Option<String>, AppError> {
     match value.map(str::trim).filter(|v| !v.is_empty()) {
         None => Ok(None),
-        Some(v) => text_field(v, 1, max, label).map(Some),
+        Some(v) => lines_field(v, 1, max, label).map(Some),
     }
 }
 
@@ -127,6 +141,7 @@ pub async fn register(
     )
     .await?;
     let full_name = text_field(&payload.full_name, 2, 120, "Full name")?;
+    validation::validate_person_name(&full_name)?;
     let county = peer_county(&payload.county)?;
     // Required at sign-up (product-owner decision, 2026-12-05).
     let organization = text_field(
@@ -137,7 +152,7 @@ pub async fn register(
     )?;
     let date_of_birth =
         validation::validate_staff_date_of_birth(payload.date_of_birth, Utc::now())?;
-    let phone = validation::normalize_kenya_phone_number(&payload.phone_number)?;
+    let phone = validation::normalize_new_account_phone(&payload.phone_number, true)?;
     validation::validate_email(&payload.email)?;
     validation::validate_password_strength(&payload.password)?;
     let email = validation::normalize_email(&payload.email);
@@ -322,12 +337,7 @@ pub async fn login(
     let ip = addr.ip().to_string();
     let email = validation::normalize_email(&payload.email);
     let account_key = format!("peer:{email}");
-    if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-        return Err(AppError::refused(
-            Refusal::AttemptsLocked,
-            "Too many failed login attempts for this account. Try again later.",
-        ));
-    }
+    ip_jail::check_account(&state.redis, &account_key).await?;
     ip_jail::check_network(&state.redis, &ip).await?;
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
     match AuthService::peer_login_step1(&state, &email, &payload.password).await {
@@ -473,7 +483,7 @@ pub async fn update_profile(
     let bio = match body.bio.as_deref() {
         None => None,
         Some(v) if v.trim().is_empty() => Some(String::new()),
-        Some(v) => Some(text_field(v, 1, 500, "About you")?),
+        Some(v) => Some(lines_field(v, 1, 500, "About you")?),
     };
     let profile = own_profile(&state, &ctx).await?;
     let mut tx = state.begin_authed(&ctx).await?;
@@ -1293,7 +1303,7 @@ pub async fn create_request(
             ))
         }
     };
-    let topic = text_field(&body.topic, 3, 300, "Topic")?;
+    let topic = lines_field(&body.topic, 3, 300, "Topic")?;
     let created = match idempotency.created(&state, &ctx).await? {
         Some(id) => sent_request(&state, &ctx, id).await?,
         None => {
@@ -1713,12 +1723,7 @@ pub async fn care_login(
     let ip = addr.ip().to_string();
     let email = validation::normalize_email(&payload.email);
     let account_key = format!("care:{email}");
-    if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-        return Err(AppError::refused(
-            Refusal::AttemptsLocked,
-            "Too many failed login attempts for this account. Try again later.",
-        ));
-    }
+    ip_jail::check_account(&state.redis, &account_key).await?;
     ip_jail::check_network(&state.redis, &ip).await?;
     rate_limit::check_login_attempt_limit(&state.redis, &ip).await?;
     match AuthService::care_any_login_step1(&state, &email, &payload.password).await {

@@ -114,6 +114,10 @@
   "@genderOther": {
     "description": "Gender option: other."
   },
+  "nameLettersOnly": "Use letters for the name, without numbers or signs like @ or _.",
+  "@nameLettersOnly": {
+    "description": "A person's name was typed with digits or signs."
+  },
   "authEnterFullName": "Enter your full name.",
   "@authEnterFullName": {
     "description": "Profile completion validation error."
@@ -438,7 +442,7 @@
   "@profilePhotoRemoveError": {
     "description": "Patient interface: profilePhotoRemoveError"
   },
-  "profilePhotoPermissionDenied": "Camera access was denied. You can still choose a photo from your gallery.",
+  "profilePhotoPermissionDenied": "Camera access is off. Allow it in the phone's settings, or choose a photo from your gallery.",
   "@profilePhotoPermissionDenied": {
     "description": "Patient interface: profilePhotoPermissionDenied"
   },
@@ -1154,6 +1158,10 @@
   "profileBloodGroup": "Blood group (optional)",
   "@profileBloodGroup": {
     "description": "Patient interface: profileBloodGroup"
+  },
+  "profileWeightInvalid": "Enter the weight in kg, for example 62.5.",
+  "@profileWeightInvalid": {
+    "description": "Patient interface: profileWeightInvalid"
   },
   "profileWeight": "Weight in kg (optional)",
   "@profileWeight": {
@@ -2099,10 +2107,11 @@
   "offlineTitle": "You're offline",
   "offlineBody": "Most services are currently unavailable without an internet connection.",
   "offlineTryAgain": "Try Again",
-  "offlineAvailable": "Available offline",
   "offlineLimitedTitle": "Limited offline access",
   "offlineLimitedBody": "You can still use Reminders and view your Health Records offline. Other services need an internet connection.",
   "offlineNeedsInternet": "This service needs an internet connection.",
+  "offlineLimitedBodyLibrary": "You can still use Reminders, view your Health Records, find Facilities and read the HIV Prevention & Sexual Health articles offline. Other services need an internet connection.",
+  "offlineSavedCopy": "You are offline. This is the copy saved on your phone.",
   "consultConfirmedTitle": "Consultation Confirmed!",
   "consultConfirmedVideo": "Your video consultation has been booked successfully.",
   "consultConfirmedChat": "Your chat consultation has been booked successfully.",
@@ -2543,6 +2552,10 @@
   "@callOpenChat": {
     "description": "In-call button that opens the consultation chat over the video call"
   },
+  "vaultAdvice": "Advice from your doctor",
+  "@vaultAdvice": {
+    "description": "Health Records: what the doctor typed under 'Advice for the Patient' with the prescription"
+  },
   "vaultDoctorNote": "Note from your doctor, {date}",
   "@vaultDoctorNote": {
     "description": "Health Records: a correction note the doctor added to a sent prescription",
@@ -2878,6 +2891,8 @@
     "description": "Code expired."
   },
   "otpNewCode": "Send a new code",
+  "otpExpiresThenNew": "Code expires in {time}.\nThen you can ask for a new one.",
+  "@otpExpiresThenNew": {"placeholders": {"time": {"type": "String"}}},
   "otpNewCodeIn": "Send a new code in {time}",
   "@otpNewCodeIn": {"placeholders": {"time": {"type": "String"}}},
   "otpMaybeMade": "Your account may be ready already. Go back and log in.",
@@ -2978,7 +2993,7 @@
   "@authErrSixDigits": {
     "description": "Auth error."
   },
-  "authErrInvalidPhone": "Enter a valid Kenyan phone number.",
+  "authErrInvalidPhone": "Enter a Kenyan mobile number, e.g. 0712 345 678.",
   "@authErrInvalidPhone": {
     "description": "Auth error."
   },
@@ -3043,7 +3058,7 @@
   "@authErrServer": {
     "description": "Auth error."
   },
-  "authWaitCodeSent": "A code was sent less than a minute ago. Please wait {time}, then try again.",
+  "authWaitCodeSent": "We just sent you a code. Please check your email. You can ask for a new one in {time}.",
   "@authWaitCodeSent": {
     "description": "The server sends one code per minute; {time} counts down, e.g. 0:42.",
     "placeholders": {
@@ -3052,7 +3067,16 @@
       }
     }
   },
-  "authWaitGeneric": "For your security, please wait {time} before trying again.",
+  "authWaitLocked": "We paused sign-in for a short while to keep your account safe. You can try again in {time}. Can't remember your password? Tap \"Forgot password?\" to set a new one now.",
+  "@authWaitLocked": {
+    "description": "Sign-in after too many wrong passwords; {time} counts down, e.g. 14:32. The quoted words are signInForgotPassword.",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "authWaitGeneric": "Let's take a short break to keep your account safe. You can try again in {time}.",
   "@authWaitGeneric": {
     "description": "The server asked the app to wait; {time} counts down, e.g. 0:42.",
     "placeholders": {
@@ -3061,7 +3085,7 @@
       }
     }
   },
-  "authWaitOver": "You can try again now.",
+  "authWaitOver": "Thank you for waiting. You can try again now.",
   "@authWaitOver": {
     "description": "The wait is over."
   },
@@ -3073,7 +3097,11 @@
   "@signUpLegalLoadError": {
     "description": "Shown in the Terms and consent section when its documents fail to load."
   },
-  "signUpStepOf": "Step {step} of 2",
+  "signUpPhotoTitle": "Let's start with your profile picture",
+  "signUpPhotoBody": "Your doctor and Peer Navigator will see it. You can change it at any time.",
+  "signUpPhotoSkip": "Skip, do it later",
+  "signUpPhotoUnread": "That photo could not be opened. Try another one.",
+  "signUpStepOf": "Step {step} of 3",
   "@signUpStepOf": {
     "description": "Sign-up progress.",
     "placeholders": {
@@ -3237,7 +3265,7 @@
   "apiCancelled": "The request was cancelled.",
   "apiSessionRenewed": "Your session was renewed. Please retry this action.",
   "profileLoadFailed": "Unable to load your profile.",
-  "authSignedOutUnconfirmed": "Signed out on this phone. The server could not confirm it yet, so sign in again once you are connected.",
+  "authSignedOutUnconfirmed": "You are signed out on this phone. Our server does not know yet; the app will tell it when the internet is back.",
   "channelRemindersName": "Consultation reminders",
   "channelRemindersDesc": "Reminders shortly before a scheduled consultation starts.",
   "channelMessagesName": "Messages",
@@ -3319,6 +3347,12 @@
   "errVaultLoad": "Unable to load your Health Vault.",
   "chatLoadingHistory": "Loading history...",
   "chatLoadEarlier": "Load earlier messages",
+  "chatToNewest": "{count, plural, =0{Go to the newest message} =1{1 new message} other{{count} new messages}}",
+  "@chatToNewest": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
   "chatSendMessage": "Send message",
   "clinicalImageTitle": "Clinical image",
   "clinicalImageView": "View image",
@@ -3380,7 +3414,7 @@
   "photoReviewUse": "Use photo",
   "photoReviewCancel": "Cancel",
   "photoReviewSkip": "Skip this photo",
-  "photoReviewError": "This photo could not be turned. Please try again or choose another photo.",
+  "photoReviewError": "This photo could not be used. Please try again or choose another photo.",
   "@photoReviewCount": {
     "placeholders": {
       "position": {

@@ -733,3 +733,59 @@ async fn test_admin_notifications_feed(pool: PgPool) {
         StatusCode::BAD_REQUEST
     );
 }
+
+/// EC-40 (edge cases 2027-01-01): the account was created, its answer got lost,
+/// and the next try said that the invitation is not valid.
+#[sqlx::test(migrations = "./migrations")]
+async fn an_accepted_invitation_answers_the_same_request_again(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let (status, body) = invite(&app, &admin, "lost.answer@example.test").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let token = token_of(&body);
+    let accept = |phone: &'static str, password: &'static str| {
+        let (app, token) = (app.clone(), token.clone());
+        async move {
+            post(
+                &app,
+                "/api/v1/auth/admin/invitations/accept",
+                None,
+                &json!({"token": token, "phone_number": phone, "password": password}),
+            )
+            .await
+        }
+    };
+    let first = accept("0712000333", "InvitedAdmin!2026").await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first = json_body(first).await;
+    let again = accept("0712 000 333", "InvitedAdmin!2026").await;
+    assert_eq!(again.status(), StatusCode::CREATED);
+    assert_eq!(json_body(again).await["data"], first["data"]);
+
+    // Only the person who made the account: same phone number and password.
+    for (phone, password) in [
+        ("0712000333", "SomebodyElse!2026"),
+        ("0712000334", "InvitedAdmin!2026"),
+    ] {
+        let other = accept(phone, password).await;
+        assert_eq!(other.status(), StatusCode::UNAUTHORIZED, "{phone}");
+    }
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM users WHERE email='lost.answer@example.test'), \
+         (SELECT COUNT(*) FROM audit_events WHERE action='ADMIN_INVITATION_ACCEPTED')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(counts, (1, 1), "nothing is created or logged twice");
+
+    // The link itself now says that it was used.
+    let lookup = post(
+        &app,
+        "/api/v1/auth/admin/invitations/lookup",
+        None,
+        &json!({"token": token}),
+    )
+    .await;
+    assert_eq!(lookup.status(), StatusCode::CONFLICT);
+}

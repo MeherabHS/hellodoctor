@@ -66,6 +66,7 @@ class _ArticleQuizSectionState extends State<ArticleQuizSection> {
           QuizFailure.answer => l10n.quizAnswerError,
           QuizFailure.session => l10n.quizSessionExpired,
           QuizFailure.rateLimited => l10n.quizRateLimited,
+          QuizFailure.offline => l10n.offlineNeedsInternet,
           _ => l10n.quizLoadError
         };
         if (c.phase == QuizPhase.complete) {

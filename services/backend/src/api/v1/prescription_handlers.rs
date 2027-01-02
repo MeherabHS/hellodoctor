@@ -18,6 +18,7 @@ use axum::{
     Json,
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -297,6 +298,10 @@ pub async fn complete_no_rx(
 #[derive(Debug, Deserialize, Default)]
 pub struct DocumentContextQuery {
     pub current_appointment_id: Option<Uuid>,
+    /// The patient's app fetches a copy to keep on the phone; nobody is
+    /// looking at it. Ignored for every other role.
+    #[serde(default)]
+    pub offline_copy: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -308,6 +313,8 @@ struct DocumentGrant {
     document_id: Uuid,
     #[serde(default)]
     session_id: Option<Uuid>,
+    #[serde(default)]
+    offline_copy: bool,
 }
 
 #[derive(Deserialize)]
@@ -412,6 +419,7 @@ pub async fn get_document_download_url(
     )
     .await?;
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let offline_copy = query.offline_copy && ctx.role == UserRole::Patient;
     let grant = DocumentGrant {
         user_id: ctx.user_id,
         role: ctx.role,
@@ -419,8 +427,18 @@ pub async fn get_document_download_url(
         appointment_id,
         document_id,
         session_id: ctx.session_id,
+        offline_copy,
     };
-    trace_document_access(&state, &ctx, appointment_id, document_id, false).await?;
+    if !offline_copy {
+        trace_document_access(
+            &state,
+            &ctx,
+            appointment_id,
+            document_id,
+            DocumentAccess::Authorized,
+        )
+        .await?;
+    }
     let key = format!(
         "document-grant:{}",
         hex::encode(Sha256::digest(token.as_bytes()))
@@ -495,7 +513,19 @@ pub async fn download_document(
     let bytes =
         DocumentStorageService::get(&state, &location.key, location.hash.as_deref().unwrap())
             .await?;
-    trace_document_access(&state, &ctx, grant.appointment_id, grant.document_id, true).await?;
+    let access = if grant.offline_copy {
+        DocumentAccess::SavedOnPhone
+    } else {
+        DocumentAccess::Retrieved
+    };
+    trace_document_access(
+        &state,
+        &ctx,
+        grant.appointment_id,
+        grant.document_id,
+        access,
+    )
+    .await?;
     let mime = location
         .mime
         .unwrap_or_else(|| "application/octet-stream".into());
@@ -517,12 +547,44 @@ pub async fn download_document(
     ))
 }
 
+#[derive(Deserialize)]
+pub struct DocumentViewedRequest {
+    /// When the patient opened it, by the app's clock.
+    pub opened_at: DateTime<Utc>,
+}
+
+/// `POST /appointments/:id/documents/:document_id/viewed`: the patient opened
+/// the copy kept on the phone, so no download tells the server.
+pub async fn document_viewed(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path((appointment_id, document_id)): Path<(Uuid, Uuid)>,
+    Json(payload): Json<DocumentViewedRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::PatientRead)?;
+    authorized_document(&state, &ctx, appointment_id, appointment_id, document_id).await?;
+    let access = DocumentAccess::OpenedCopy(payload.opened_at);
+    trace_document_access(&state, &ctx, appointment_id, document_id, access).await?;
+    Ok(Json(serde_json::json!({ "success": true, "data": {} })))
+}
+
+/// What happened to a document. Only a real opening counts as viewed: the
+/// patient's app saves every document for offline use as soon as the list
+/// opens, and in a complaint that read as if the patient had seen them all
+/// (edge cases 2027-01-01, EC-28).
+enum DocumentAccess {
+    Authorized,
+    Retrieved,
+    SavedOnPhone,
+    OpenedCopy(DateTime<Utc>),
+}
+
 async fn trace_document_access(
     state: &AppState,
     ctx: &AuthContext,
     appointment: Uuid,
     document: Uuid,
-    retrieved: bool,
+    access: DocumentAccess,
 ) -> Result<(), AppError> {
     use crate::services::consultation_trace::{self, Event};
     let mut tx = state.begin_authed(ctx).await?;
@@ -533,22 +595,24 @@ async fn trace_document_access(
     .bind(appointment)
     .fetch_one(&mut *tx)
     .await?;
-    let event = match (is_rx, retrieved) {
-        (true, true) => "RX_VIEWED",
-        (true, false) => "RX_VIEW_AUTHORIZED",
-        (false, true) => "ATTACHMENT_VIEWED",
-        (false, false) => "ATTACHMENT_VIEW_AUTHORIZED",
+    let what = match access {
+        DocumentAccess::Authorized => "VIEW_AUTHORIZED",
+        DocumentAccess::SavedOnPhone => "SAVED_ON_PHONE",
+        DocumentAccess::Retrieved | DocumentAccess::OpenedCopy(_) => "VIEWED",
     };
-    consultation_trace::record(
-        &mut tx,
-        appointment,
-        None,
-        Event::accepted(
-            event,
-            Some((if is_rx { "RX" } else { "DOCUMENT" }, document)),
-        ),
-    )
-    .await?;
+    let name = format!("{}_{what}", if is_rx { "RX" } else { "ATTACHMENT" });
+    let mut event = Event::accepted(
+        &name,
+        Some((if is_rx { "RX" } else { "DOCUMENT" }, document)),
+    );
+    if let DocumentAccess::OpenedCopy(opened_at) = access {
+        // Told later when the phone was offline: the app's own time beside ours.
+        event.metadata = serde_json::json!({
+            "client_reported": true,
+            "client_occurred_at": opened_at,
+        });
+    }
+    consultation_trace::record(&mut tx, appointment, None, event).await?;
     consultation_trace::admin_read(
         &mut tx,
         ctx,

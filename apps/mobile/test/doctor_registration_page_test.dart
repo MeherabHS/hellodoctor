@@ -8,10 +8,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/app.dart';
 import 'package:hellodoctor_mobile/core/legal/legal_links.dart';
 import 'package:hellodoctor_mobile/core/network/api_client.dart';
+import 'package:hellodoctor_mobile/core/widgets/afya_auth_widgets.dart';
 import 'package:hellodoctor_mobile/features/auth/auth_cubit.dart';
 import 'package:hellodoctor_mobile/features/auth/doctor_registration_page.dart'
     show requiredDoctorDocuments;
 import 'birth_date_picker_test.dart' show birthDateField, chooseBirthDate;
+
+import 'skip_photo.dart';
 
 class _MemoryTokenStore implements TokenStore {
   final values = <String, String>{};
@@ -158,14 +161,15 @@ Finder _field(String hint) => find.ancestor(
     matching: find.byType(TextField));
 
 Future<void> _fill(WidgetTester tester,
-    {String phone = '0712345678',
+    {String name = 'Dr Jane Doe',
+    String phone = '0712345678',
     String experience = '7',
     String confirm = 'Abcdefg1!',
     bool county = true,
     bool agree = true,
     Set<String> skip = const {}}) async {
   final values = {
-    'Full Name': 'Dr Jane Doe',
+    'Full Name': name,
     'Email Address': 'Jane.Doe@Example.com',
     'Phone Number': phone,
     'Password': 'Abcdefg1!',
@@ -177,6 +181,7 @@ Future<void> _fill(WidgetTester tester,
     'Residential Address': 'Kilimani Road',
     'Current Hospital / Facility': 'Kenyatta National Hospital',
   };
+  await skipPhoto(tester);
   for (final hint in _accountHints) {
     if (skip.contains(hint)) continue;
     if (hint == _birthHint) {
@@ -188,7 +193,7 @@ Future<void> _fill(WidgetTester tester,
   await tester.tap(find.text('Continue'));
   await tester.pumpAndSettle();
   // A problem on the account step keeps the form there.
-  if (find.text('Step 2 of 2').evaluate().isEmpty) return;
+  if (find.text('Step 3 of 3').evaluate().isEmpty) return;
   for (final hint in _practiceHints) {
     if (skip.contains(hint)) continue;
     await tester.enterText(_field(hint).first, values[hint]!);
@@ -205,7 +210,7 @@ Future<void> _fill(WidgetTester tester,
   }
 }
 
-/// Fills step 1 with valid values and opens step 2.
+/// Fills step 2 with valid values and opens step 3.
 Future<void> _toPractice(WidgetTester tester) async {
   const values = {
     'Full Name': 'Dr Jane Doe',
@@ -214,6 +219,7 @@ Future<void> _toPractice(WidgetTester tester) async {
     'Password': 'Abcdefg1!',
     'Confirm Password': 'Abcdefg1!',
   };
+  await skipPhoto(tester);
   for (final hint in _accountHints) {
     if (hint == _birthHint) {
       await chooseBirthDate(tester);
@@ -248,15 +254,23 @@ void main() {
     ]);
   });
 
-  // Product owner (2026-12-23): two screens like the Patient sign-up, the
-  // account first, then the practice details, legal terms and the button.
-  testWidgets('two screens: the account, then the practice and legal terms',
+  // Product owner (2026-12-23 and 2027-01-02): three screens like the Patient
+  // sign-up, the profile picture, the account, then the practice details,
+  // legal terms and the button.
+  testWidgets(
+      'three screens: the picture, the account, the practice and legal terms',
       (tester) async {
     await _pump(tester);
     expect(find.text('Sign Up'), findsOneWidget);
     expect(find.image(const AssetImage('assets/brand/afya_logo.webp')),
         findsOneWidget);
-    expect(find.text('Step 1 of 2'), findsOneWidget);
+    expect(find.text('Step 1 of 3'), findsOneWidget);
+    expect(find.text("Let's start with your profile picture"), findsOneWidget);
+    for (final hint in _accountHints) {
+      expect(_field(hint), findsNothing, reason: hint);
+    }
+    await skipPhoto(tester);
+    expect(find.text('Step 2 of 3'), findsOneWidget);
     expect(find.text("Let's get started"), findsOneWidget);
     expect(find.text('Create Doctor Account'), findsOneWidget);
     final accountTops = [
@@ -269,7 +283,7 @@ void main() {
     expect(find.text('Legal terms and notices'), findsNothing);
 
     await _toPractice(tester);
-    expect(find.text('Step 2 of 2'), findsOneWidget);
+    expect(find.text('Step 3 of 3'), findsOneWidget);
     expect(find.text('Almost there!'), findsOneWidget);
     final practiceTops = [
       for (final hint in _practiceHints)
@@ -281,10 +295,10 @@ void main() {
     expect(find.byType(Checkbox), findsOneWidget);
     expect(find.text('Create Doctor Account'), findsNWidgets(2));
 
-    // Back returns to step 1 with what was typed.
+    // Back returns to step 2 with what was typed.
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(find.text('Step 1 of 2'), findsOneWidget);
+    expect(find.text('Step 2 of 3'), findsOneWidget);
     expect(find.text('Dr Jane Doe'), findsOneWidget);
     expect(
         find.descendant(
@@ -408,7 +422,10 @@ void main() {
       final (_, adapter, _) = await _pump(tester);
       await fill();
       await _submit(tester);
-      expect(find.textContaining(message), findsOneWidget);
+      // Above the button that was tapped; under it, it was out of sight on a
+      // phone (2027-01-02).
+      expect(tester.getBottomLeft(find.textContaining(message)).dy,
+          lessThan(tester.getTopLeft(find.byType(AfyaPrimaryButton)).dy));
       expect(adapter.registrations, isEmpty);
     }
 
@@ -422,6 +439,11 @@ void main() {
       await _fill(tester, phone: '0203413710');
       await _submit(tester);
       expect(adapter.registrations.single['phone_number'], '+254203413710');
+    });
+
+    testWidgets('a name with a number', (tester) async {
+      await expectBlocked(tester, () => _fill(tester, name: 'coolboy76'),
+          'Use letters for the name');
     });
 
     testWidgets('missing name', (tester) async {

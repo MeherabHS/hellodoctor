@@ -28,3 +28,15 @@ String? normalizeKenyaPhone(String input) {
   }
   return '+254$national';
 }
+
+/// As [normalizeKenyaPhone], for a new account (product owner, 2027-01-02):
+/// Kenyan mobile numbers start with 07 or 01; [staff], whom an Admin approves
+/// one by one, may also give a landline (02, 04, 05, 06). Mirrors
+/// normalize_new_account_phone on the server. Accounts that exist keep the
+/// number they have.
+String? newAccountPhone(String input, {required bool staff}) {
+  final phone = normalizeKenyaPhone(input);
+  return phone != null && (staff ? '124567' : '17').contains(phone[4])
+      ? phone
+      : null;
+}

@@ -14,6 +14,13 @@ test('the ready bar sits in the page and covers nothing', () => {
   assert.ok(app.indexOf('<ReadyToast') < app.indexOf('</Shell>'), 'inside the page, not over it');
 });
 
+// Edge cases 2027-01-01, EC-42: the list behind the notice was loaded on some pages only.
+test('a patient who is ready is announced on every page', () => {
+  const app = source('components/DoctorApplication.tsx');
+  assert.match(app, /const queue = useAppointments\(enabled, [^\n]*, dialog === null && document === null\);/);
+  assert.match(app, /ready && !\['telehealth', 'chat', 'dashboard', 'appointments'\]\.includes\(page\) && <ReadyToast/, 'those four have their own Start button');
+});
+
 test('lists use the full width until something is opened beside them', () => {
   for (const file of ['Qna', 'Patients', 'ConsultationHistory'])
     assert.match(source(`components/${file}.tsx`), /selected \? 'am-grid main-side align-start' : 'am-stack'\}>/);

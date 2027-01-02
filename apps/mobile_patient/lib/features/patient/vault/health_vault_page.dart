@@ -443,35 +443,21 @@ class _DocumentTile extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                       fontSize: 11.5, color: PatientTokens.textSub)),
-              // The doctor's correction notes, once per prescription (on
-              // its first page).
-              if (isRx && (doc.pageNumber ?? 1) == 1)
+              // The doctor's advice and correction notes, once per
+              // prescription (on its first page).
+              if (isRx && (doc.pageNumber ?? 1) == 1) ...[
+                if (doc.advice case final advice?)
+                  _DoctorWords(
+                      AppLocalizations.of(context).vaultAdvice, advice),
                 for (final c in doc.corrections)
-                  Container(
-                    margin: const EdgeInsets.only(top: 6),
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                        color: PatientTokens.primaryLight,
-                        borderRadius: BorderRadius.circular(8)),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                              AppLocalizations.of(context).vaultDoctorNote(
-                                  c.createdAt == null
-                                      ? ''
-                                      : MaterialLocalizations.of(context)
-                                          .formatShortDate(c.createdAt!)),
-                              style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: PatientTokens.primaryDark)),
-                          const SizedBox(height: 2),
-                          Text(c.note,
-                              style: const TextStyle(
-                                  fontSize: 12.5, color: PatientTokens.text)),
-                        ]),
-                  ),
+                  _DoctorWords(
+                      AppLocalizations.of(context).vaultDoctorNote(
+                          c.createdAt == null
+                              ? ''
+                              : MaterialLocalizations.of(context)
+                                  .formatShortDate(c.createdAt!)),
+                      c.note),
+              ],
               // Its line is kept free while a record is being saved: the list
               // must not move when that is done.
               Visibility(
@@ -516,6 +502,32 @@ class _DocumentTile extends StatelessWidget {
   }
 }
 
+/// Something the doctor wrote to the patient about a prescription.
+class _DoctorWords extends StatelessWidget {
+  const _DoctorWords(this.title, this.words);
+  final String title, words;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(top: 6, right: 8),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+            color: PatientTokens.primaryLight,
+            borderRadius: BorderRadius.circular(8)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title,
+              style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: PatientTokens.primaryDark)),
+          const SizedBox(height: 2),
+          Text(words,
+              style:
+                  const TextStyle(fontSize: 12.5, color: PatientTokens.text)),
+        ]),
+      );
+}
+
 class _ImageViewerPage extends StatelessWidget {
   const _ImageViewerPage({required this.bytes, required this.title});
   final Uint8List bytes;
@@ -527,6 +539,8 @@ class _ImageViewerPage extends StatelessWidget {
         appBar: blackAppBar(title: title),
         body: Center(
           child: InteractiveViewer(
+            // Small handwriting on a small phone.
+            maxScale: 6,
             child: Image.memory(
               bytes,
               gaplessPlayback: true,

@@ -155,6 +155,9 @@ elif step == "refused":
         status, raw = call("POST", "/api/v1/auth/patient/login", None, {"email": email(name), "password": PASSWORD})
         if status != int(names[0]):
             sys.exit(f"{name}: expected {names[0]}, but the server answered {status}: {raw[:300]!r}")
+        # 429 is the answer of every limit; here it has to be the pause after wrong passwords.
+        if status == 429 and json.loads(raw)["error"]["code"] != "ACCOUNT_LOCKED":
+            sys.exit(f"{name}: refused, but not for the wrong passwords: {raw[:300]!r}")
         print(f"{name}: refused ({status})")
 else:
     sys.exit(__doc__)

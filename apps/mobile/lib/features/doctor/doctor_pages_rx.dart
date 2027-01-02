@@ -22,6 +22,30 @@ class _RxPage {
   /// the UI falls back to an indeterminate spinner rather than a fake value.
   double? progress;
   bool get isPdf => file.path.toLowerCase().endsWith('.pdf');
+
+  /// Its id on the server, once it is known to be there.
+  String? id;
+
+  /// It left the phone and no clear answer came back, so the server may have
+  /// it although it says "Failed" here.
+  bool unsure = false;
+  bool checking = false;
+}
+
+/// Which stored page a failed one is (edge cases 2027-01-01, EC-09): its id,
+/// '' when it never arrived, null when nobody can tell. [before] is what the
+/// server had when the consultation was opened, [known] the pages confirmed
+/// since, [unsure] how many pages here have no clear answer.
+@visibleForTesting
+String? arrivedRxPage(
+    {required Set<String>? before,
+    required Set<String>? now,
+    required Set<String> known,
+    required int unsure}) {
+  if (before == null || now == null) return null;
+  final extra = now.difference(before).difference(known);
+  if (extra.isEmpty) return '';
+  return extra.length >= unsure ? extra.first : null;
 }
 
 /// Best-effort cleanup of one picked Rx page's on-disk file. Extracted as a
@@ -209,11 +233,20 @@ class RxAfterCall {
       {required this.busy,
       required this.onNoRx,
       required this.onRejoin,
+      required this.onLeave,
+      this.nothingToClose = false,
       required this.onAlreadyDecided});
 
   /// One of the other ways is being recorded.
   final bool busy;
   final VoidCallback onNoRx, onRejoin;
+
+  /// Leaves without a decision. Only offered when the server takes none: the
+  /// patient never joined, so there is no consultation to close.
+  final VoidCallback onLeave;
+
+  /// The server has just refused to close it.
+  final bool nothingToClose;
 
   /// The server turned out to hold a decision from elsewhere.
   final VoidCallback onAlreadyDecided;
@@ -257,7 +290,10 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
   /// visit that ended before the dispatch finished (the app was closed, or
   /// the doctor left). They are dispatched with "Finish Dispatch" instead of
   /// being photographed again (bug audit Care H2).
-  int _onServer = 0;
+  int get _onServer => _before?.length ?? 0;
+
+  /// Their ids; null until the server has said so.
+  Set<String>? _before;
 
   /// How many pages the doctor last confirmed sending.
   int? _confirmedPages;
@@ -265,17 +301,20 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
   /// Asks the server what is already uploaded for [a]; best effort.
   Future<void> _loadServerPages(AppointmentDto a) async {
     try {
-      final count =
+      final stored =
           await context.read<DoctorCubit>().repo.uploadedRxPages(a.id);
-      if (mounted && appointment?.id == a.id) {
-        setState(() => _onServer = count);
+      // Once a page of this visit has left, the list may contain it.
+      if (mounted &&
+          appointment?.id == a.id &&
+          pages.every((p) => p.status == _PageStatus.pending)) {
+        setState(() => _before = stored);
       }
     } catch (_) {}
   }
 
   void _open(AppointmentDto a) {
     appointment = a;
-    _onServer = 0;
+    _before = null;
     _confirmedPages = null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -397,11 +436,34 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Future<void> pick(ImageSource source) async {
+  Future<void> pick(ImageSource source) => _adding(() => _pick(source));
+  Future<void> pickFile() => _adding(_pickFile);
+
+  /// A page that could not be added says why.
+  Future<void> _adding(Future<void> Function() add) async {
+    try {
+      await add();
+    } catch (e) {
+      if (!mounted) return;
+      final off = e is ApiException && e.code == cameraOff;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+            content: Text(off
+                ? cameraOffText
+                : 'This page could not be added. Please try again.'),
+            action: off
+                ? const SnackBarAction(
+                    label: 'Open Settings', onPressed: openAppSettings)
+                : null));
+    }
+  }
+
+  Future<void> _pick(ImageSource source) async {
     final List<XFile> selected;
     if (source == ImageSource.gallery) {
       selected = await ImagePicker()
-          .pickMultiImage(imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
+          .pickMultiImage(imageQuality: 95, maxWidth: 2000, maxHeight: 2000);
     } else {
       final one = await _camera.pick(appointment?.id ?? '', source);
       selected = one == null ? <XFile>[] : [one];
@@ -435,10 +497,8 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     final page = _RxPage(file, fromFilePicker: fromFilePicker);
     final bytes = await File(file.path).readAsBytes();
     if (!mounted) return null;
-    final png = bytes.length >= 4 && bytes[0] == 0x89 && bytes[1] == 0x50;
-    final photo = await reviewPhoto(
-        context, bytes, png ? 'image/png' : 'image/jpeg',
-        position: position, total: total);
+    final photo =
+        await reviewPhoto(context, bytes, position: position, total: total);
     if (photo == null) {
       unawaited(_cleanupPage(page));
       return null;
@@ -449,7 +509,7 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     return page;
   }
 
-  Future<void> pickFile() async {
+  Future<void> _pickFile() async {
     final selected = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: const ['jpg', 'jpeg', 'png', 'pdf'],
@@ -493,19 +553,23 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
       if (bytes.length > 7 * 1024 * 1024) {
         throw const ApiException(422, 'This page is larger than 7 MB.');
       }
-      await repo.uploadPrescription(appointmentId, base64Encode(bytes),
-          doctorNotes.isEmpty ? null : doctorNotes,
-          mimeType: page.isPdf
-              ? 'application/pdf'
-              : bytes.length >= 4 && bytes[0] == 0x89 && bytes[1] == 0x50
-                  ? 'image/png'
-                  : 'image/jpeg', onSendProgress: (sent, total) {
+      final stored = await repo.uploadPrescription(appointmentId,
+          base64Encode(bytes), doctorNotes.isEmpty ? null : doctorNotes,
+          mimeType:
+              page.isPdf ? 'application/pdf' : photoType(bytes) ?? 'image/jpeg',
+          onSendProgress: (sent, total) {
         if (!mounted || total <= 0) return;
         setState(() => page.progress = sent / total);
       });
+      page.id = stored is Map ? textOf(stored['id']) : null;
       if (mounted) setState(() => page.status = _PageStatus.done);
       unawaited(_cleanupPage(page));
     } catch (e) {
+      // Bytes have left, and it was not the server that refused the page.
+      final status = e is ApiException ? e.status ?? 0 : 0;
+      if (page.progress != null && (status < 400 || status >= 500)) {
+        page.unsure = true;
+      }
       if (mounted) {
         setState(() {
           page.status = _PageStatus.failed;
@@ -545,6 +609,7 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     final doctorCubit = context.read<DoctorCubit>();
     var sealed = false;
     try {
+      if (_before == null) await _loadServerPages(appointment!);
       // Every page is attempted even if an earlier one fails — a doctor
       // must be able to see exactly which pages went through and retry
       // only the ones that didn't, not resend pages that already succeeded.
@@ -607,6 +672,34 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
       appointment != null &&
       (_onServer > 0 || pages.any((p) => p.status == _PageStatus.done));
 
+  /// Advice travels with a page. When only "Finish Dispatch" is left, what is
+  /// typed would go nowhere (edge cases 2027-01-01, EC-06).
+  bool get _noPageForAdvice =>
+      _onServer + pages.length > 0 &&
+      pages.every((p) => p.status == _PageStatus.done);
+
+  /// After a call the patient never joined, the server takes no decision at
+  /// all, so the page can be left without one (edge cases 2027-01-01, EC-02).
+  bool get _nothingToClose {
+    final afterCall = widget.afterCall;
+    if (afterCall == null) return false;
+    return afterCall.nothingToClose || _neverStarted;
+  }
+
+  /// The server says so since the call. It is asked again every minute, and
+  /// a patient who still joins changes the answer.
+  bool get _neverStarted =>
+      _readSinceCall &&
+      const ['NOT_STARTED', 'UNAVAILABLE'].contains(appointment?.rx?.reason);
+
+  /// Photographing for a visit that never started is work for nothing: the
+  /// server takes no page for it. Pages already added stay in sight.
+  bool get _nothingToSend =>
+      widget.afterCall != null &&
+      _neverStarted &&
+      pages.isEmpty &&
+      _onServer == 0;
+
   /// Back from the capture step: wait while sending, confirm before leaving
   /// pages that are sent but not dispatched, else leave as before.
   Future<void> _leaveCapture() async {
@@ -615,6 +708,7 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
           'Sending the prescription. Stay on this screen until it finishes.');
       return;
     }
+    if (_nothingToClose) return widget.afterCall!.onLeave();
     if (widget.afterCall != null) {
       showMessage(context,
           'Record the prescription decision before leaving this consultation.');
@@ -680,7 +774,7 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
       _dispatched.add(a.id);
       pages.clear();
       notes.clear();
-      _onServer = 0;
+      _before = null;
       // After a call the page stays as it is behind the receipt, then closes.
       if (widget.afterCall == null) appointment = null;
       _candidateId = null;
@@ -700,8 +794,64 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
     }
   }
 
-  void remove(_RxPage page) {
+  /// A page that says "Failed" may have reached the patient with only its
+  /// answer lost. Taking it off this screen then sent the patient two pages,
+  /// the wrong one included (edge cases 2027-01-01, EC-09), so the server is
+  /// asked first.
+  Future<void> remove(_RxPage page) async {
     if (dispatching || page.status == _PageStatus.uploading) return;
+    if (page.unsure && page.status != _PageStatus.done) {
+      final a = appointment!;
+      setState(() {
+        page.status = _PageStatus.uploading;
+        page.progress = null;
+        page.checking = true;
+      });
+      Set<String>? stored;
+      try {
+        stored = await context.read<DoctorCubit>().repo.uploadedRxPages(a.id);
+      } catch (_) {}
+      if (!mounted || !pages.contains(page)) return;
+      final id = arrivedRxPage(
+          before: _before,
+          now: stored,
+          known: pages.map((p) => p.id).whereType<String>().toSet(),
+          unsure: pages
+              .where((p) => p.unsure && p.status != _PageStatus.done)
+              .length);
+      setState(() {
+        page.checking = false;
+        page.status =
+            id == null || id.isEmpty ? _PageStatus.failed : _PageStatus.done;
+        if (id != null && id.isNotEmpty) page.id = id;
+      });
+      if (id == null) {
+        showMessage(
+            context,
+            'This page may have reached the patient. Tap it to retry: the '
+            'same page is never sent twice.');
+        return;
+      }
+      if (id.isNotEmpty) {
+        unawaited(_cleanupPage(page));
+        await showDialog<void>(
+            context: context,
+            builder: (d) => AlertDialog(
+                  title: const Text('This page was already sent'),
+                  content: Text(
+                      'It reached ${a.patientName ?? 'the patient'} before the '
+                      'connection was lost, so it cannot be removed. If it is '
+                      'the wrong page, add the right one and dispatch. Then '
+                      'add a correction note to the prescription.'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(d),
+                        child: const Text('OK')),
+                  ],
+                ));
+        return;
+      }
+    }
     if (page.status != _PageStatus.done) unawaited(_cleanupPage(page));
     setState(() => pages.remove(page));
   }
@@ -976,10 +1126,10 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (widget.afterCall != null) ...[
-            const Appear(
-                key: ValueKey('rx-call-ended'),
+            Appear(
+                key: const ValueKey('rx-call-ended'),
                 always: true,
-                child: _RxCallEnded()),
+                child: _RxCallEnded(nothingToClose: _nothingToClose)),
             const SizedBox(height: 12),
           ],
           if (offline) ...[
@@ -1044,13 +1194,15 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
                                 MaterialPageRoute(
                                     builder: (_) =>
                                         HistoryPage(appointmentId: a.id))))),
-                    Divider(
-                        height: 1,
-                        indent: 18,
-                        endIndent: 18,
-                        color: c.glass.cardLine),
-                    // Not animated: this part holds the prescription photos.
-                    _photos(c),
+                    if (!_nothingToSend) ...[
+                      Divider(
+                          height: 1,
+                          indent: 18,
+                          endIndent: 18,
+                          color: c.glass.cardLine),
+                      // Not animated: this part holds the prescription photos.
+                      _photos(c),
+                    ],
                   ])),
           const SizedBox(height: 10),
           if (widget.afterCall == null)
@@ -1058,36 +1210,49 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
                 icon: Icons.warning_amber_rounded,
                 tone: _RxNoteTone.amber,
                 text: 'Changing consultation clears pages and notes.'),
-          const SizedBox(height: 18),
-          ValueListenableBuilder<TextEditingValue>(
-              valueListenable: notes,
-              builder: (_, value, __) => Row(children: [
-                    Expanded(
-                        child: Text.rich(TextSpan(
-                            style: TextStyle(fontSize: 15, color: c.care.navy),
-                            children: [
-                          const TextSpan(
-                              text: 'Advice for the Patient ',
-                              style: TextStyle(fontWeight: FontWeight.w800)),
-                          TextSpan(
-                              text: '(Optional)',
-                              style: TextStyle(color: c.care.slate)),
-                        ]))),
-                    const SizedBox(width: 8),
-                    Text('${value.text.characters.length}/1000',
-                        style: TextStyle(fontSize: 12, color: c.care.textSub)),
-                  ])),
-          const SizedBox(height: 8),
-          TextField(
-              key: const ValueKey('rx-advice'),
-              controller: notes,
-              enabled: !dispatching,
-              minLines: 3,
-              maxLines: 5,
-              maxLength: 1000,
-              style: const TextStyle(fontSize: 13.5, height: 1.4),
-              decoration: _rxField(c, 'e.g. Take after meals with warm water…')
-                  .copyWith(counterText: '')),
+          if (!_nothingToSend) ...[
+            const SizedBox(height: 18),
+            ValueListenableBuilder<TextEditingValue>(
+                valueListenable: notes,
+                builder: (_, value, __) => Row(children: [
+                      Expanded(
+                          child: Text.rich(TextSpan(
+                              style:
+                                  TextStyle(fontSize: 15, color: c.care.navy),
+                              children: [
+                            const TextSpan(
+                                text: 'Advice for the Patient ',
+                                style: TextStyle(fontWeight: FontWeight.w800)),
+                            TextSpan(
+                                text: '(Optional)',
+                                style: TextStyle(color: c.care.slate)),
+                          ]))),
+                      const SizedBox(width: 8),
+                      Text('${value.text.characters.length}/1000',
+                          style:
+                              TextStyle(fontSize: 12, color: c.care.textSub)),
+                    ])),
+            const SizedBox(height: 8),
+            TextField(
+                key: const ValueKey('rx-advice'),
+                controller: notes,
+                enabled: !dispatching && !_noPageForAdvice,
+                minLines: 3,
+                maxLines: 5,
+                maxLength: 1000,
+                style: const TextStyle(fontSize: 13.5, height: 1.4),
+                decoration:
+                    _rxField(c, 'e.g. Take after meals with warm water…')
+                        .copyWith(counterText: '')),
+            if (_noPageForAdvice) ...[
+              const SizedBox(height: 8),
+              const _RxNote(
+                  icon: Icons.info_outline,
+                  tone: _RxNoteTone.neutral,
+                  text:
+                      'Advice goes with a page, and all pages are sent. To say more, finish the dispatch and then add a correction note.'),
+            ],
+          ],
         ]));
   }
 
@@ -1197,8 +1362,10 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _dispatchButton(),
-            const SizedBox(height: 8),
+            if (!_nothingToSend) ...[
+              _dispatchButton(),
+              const SizedBox(height: 8),
+            ],
             if (widget.afterCall case final afterCall?)
               ..._afterCallActions(c, afterCall)
             else
@@ -1226,7 +1393,11 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
         const SizedBox(height: 8),
       ],
       OutlinedButton.icon(
-          onPressed: wait ? null : () => _noRxAfterCall(afterCall),
+          onPressed: wait
+              ? null
+              : _nothingToClose
+                  ? afterCall.onLeave
+                  : () => _noRxAfterCall(afterCall),
           style: OutlinedButton.styleFrom(
               minimumSize: const Size(0, 48),
               foregroundColor: c.care.primaryInk,
@@ -1238,8 +1409,14 @@ class _ScannerState extends State<ScannerPage> with WidgetsBindingObserver {
                   width: 18,
                   height: 18,
                   child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.do_not_disturb_alt_outlined, size: 20),
-          label: const Text('No prescription needed')),
+              : Icon(
+                  _nothingToClose
+                      ? Icons.logout
+                      : Icons.do_not_disturb_alt_outlined,
+                  size: 20),
+          label: Text(_nothingToClose
+              ? 'Leave: the patient did not join'
+              : 'No prescription needed')),
       TextButton.icon(
           onPressed: wait ? null : () => _rejoinAfterCall(afterCall),
           icon: const Icon(Icons.videocam_outlined, size: 20),
@@ -1458,7 +1635,8 @@ class _RxHeader extends StatelessWidget {
 
 /// Top of the page after a video call.
 class _RxCallEnded extends StatelessWidget {
-  const _RxCallEnded();
+  const _RxCallEnded({required this.nothingToClose});
+  final bool nothingToClose;
   @override
   Widget build(BuildContext c) => GlassCard(
       hero: true,
@@ -1477,7 +1655,9 @@ class _RxCallEnded extends StatelessWidget {
                   color: c.care.navy)),
           const SizedBox(height: 3),
           Text(
-              'Send the prescription here, or record that none is needed, before you continue.',
+              nothingToClose
+                  ? 'The patient did not join, so there is nothing to record. You can rejoin the call or leave.'
+                  : 'Send the prescription here, or record that none is needed, before you continue.',
               style:
                   TextStyle(fontSize: 13.5, height: 1.4, color: c.care.slate)),
         ])),
@@ -2197,7 +2377,11 @@ class _RxPageSlot extends StatelessWidget {
   Widget build(BuildContext c) {
     final (Color border, Color label, String text) = switch (page.status) {
       _PageStatus.done => (c.care.primaryInk, c.care.fieldText, 'Sent'),
-      _PageStatus.uploading => (c.care.info, c.care.info, 'Uploading…'),
+      _PageStatus.uploading => (
+          c.care.info,
+          c.care.info,
+          page.checking ? 'Checking…' : 'Uploading…'
+        ),
       _PageStatus.failed => (
           c.care.danger,
           c.care.danger,

@@ -42,7 +42,7 @@ export function PublishCard({article,noun,busy,canSave,problems,onSave,onPublish
       </details>}
       {article&&!archived&&<div style={{display:'flex',gap:8,flexWrap:'wrap',borderTop:'1px solid var(--afya-line-soft)',paddingTop:12}}>
         {(live||article.status==='SCHEDULED')&&<button type="button" className="afya-btn-secondary" disabled={busy} onClick={()=>onAction('unpublish')}>{tr('ui.unpublish')}</button>}
-        <button type="button" className="afya-btn-danger" disabled={busy} onClick={()=>{if(window.confirm(tr(`tpl.${noun}.archive` as MessageKey)))onAction('archive');}}>{tr('ui.archive')}</button>
+        <button type="button" className="afya-btn-danger" disabled={busy} onClick={()=>{if(window.confirm(tr(`tpl.${noun}.archive` as MessageKey)+(canSave?'\n\n'+tr('ui2.archiveLosesChanges'):'')))onAction('archive');}}>{tr('ui.archive')}</button>
       </div>}
       {archived&&<span className="afya-stat-note">{tr('ui.archivedItIsNoLongerShown')}</span>}
       <span className="afya-stat-note">{tr('ui.publishingSendsNoNotificationToPatients')}</span>

@@ -36,6 +36,7 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
   late int mode = widget.initialMode;
   DateTime _now() => (widget.clock ?? ServerClock.now)();
   late DateTime day = peerDay(_now());
+  late DateTime _today;
   late Future<(List<PeerSlot>, List<PeerInboxItem>)> _load = _fetch();
   int start = 8 * 60, end = 10 * 60;
   bool busy = false;
@@ -56,9 +57,22 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
         : (slots, widget.repo.recentRequests ?? const []);
   }
 
+  @override
+  void initState() {
+    super.initState();
+    _today = day;
+  }
+
   /// Slots booked meanwhile change on the open page; a failure leaves it.
+  /// Left open past midnight it goes on to the new day, where it stayed on
+  /// yesterday (edge cases 2027-01-02, EC-45); another chosen day stays.
   Future<void> _refresh() async {
     if (busy) return;
+    final before = _today;
+    _today = peerDay(_now());
+    if (!peerSameDay(before, _today) && peerSameDay(day, before)) {
+      return _setDay(_today);
+    }
     final asked = day;
     try {
       final data = await _fetch();
@@ -84,7 +98,8 @@ class _PeerScheduleTabState extends State<PeerScheduleTab> {
         context: context,
         initialDate: day.isBefore(today) ? today : day,
         firstDate: today,
-        lastDate: today.add(const Duration(days: 90)));
+        lastDate: today.add(const Duration(days: 90)),
+        currentDate: today);
     if (picked != null) {
       _setDay(kenyaWallTime(picked.year, picked.month, picked.day, 0, 0));
     }

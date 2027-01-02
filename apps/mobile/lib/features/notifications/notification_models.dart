@@ -30,6 +30,7 @@ class NotificationDto {
     this.deliveredAt,
     this.readAt,
     this.metadata,
+    this.usefulUntil,
   });
 
   final String id, userId, type, title, body, deliveryStatus;
@@ -38,7 +39,25 @@ class NotificationDto {
   final DateTime? scheduledFor, deliveredAt, readAt;
   final Json? metadata;
 
+  /// After this the message is only for the list: a phone that was offline
+  /// for hours announced "Your consultation starts in 15 minutes" (edge cases
+  /// 2027-01-01, EC-19). Null when it stays of use.
+  final DateTime? usefulUntil;
+
   bool get isRead => readAt != null;
+
+  static DateTime? _usefulUntil(Json j) {
+    final from =
+        DateTime.tryParse(_textOf(j['scheduled_for'] ?? j['created_at']));
+    final seconds = j['ttl_seconds'] ??
+        (_textOf(j['notification_type'] ?? j['type']) ==
+                'CONSULTATION_REMINDER_15M'
+            ? 900
+            : null);
+    return from == null || seconds is! num
+        ? null
+        : from.toUtc().add(Duration(seconds: seconds.toInt()));
+  }
 
   factory NotificationDto.fromJson(Json j) => NotificationDto(
       id: _textOf(j['id']),
@@ -56,7 +75,8 @@ class NotificationDto {
       readAt: DateTime.tryParse(_textOf(j['read_at'])),
       metadata: j['metadata'] is Map
           ? Map<String, dynamic>.from(j['metadata'] as Map)
-          : null);
+          : null,
+      usefulUntil: _usefulUntil(j));
 
   NotificationDto copyWith({DateTime? readAt}) => NotificationDto(
       id: id,
@@ -71,6 +91,7 @@ class NotificationDto {
       scheduledFor: scheduledFor,
       deliveredAt: deliveredAt,
       readAt: readAt ?? this.readAt,
+      usefulUntil: usefulUntil,
       metadata: metadata);
 }
 

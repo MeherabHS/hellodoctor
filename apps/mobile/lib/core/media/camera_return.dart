@@ -4,9 +4,15 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:image_picker/image_picker.dart';
 
 import '../network/api_client.dart';
+
+/// [ApiException.code] when the phone does not let this app use the camera.
+const cameraOff = 'CAMERA_OFF';
+const cameraOffText =
+    "Camera access is off. Allow it in the phone's settings, or choose a photo from your gallery.";
 
 /// On a phone with little memory Android may close this app while its camera is
 /// open. The photo then waits in the picker plugin, and nothing says what it
@@ -30,13 +36,18 @@ class CameraReturn {
     return (await ImagePicker().retrieveLostData()).files ?? const [];
   }
 
-  /// A photo for [place] from the camera or the gallery.
+  /// A photo for [place] from the camera or the gallery. After two refusals
+  /// Android no longer asks, and the camera button did nothing at all (edge
+  /// cases 2027-01-01, EC-24): an [ApiException] says what can be done.
   Future<XFile?> pick(String place, ImageSource source) async {
     final camera = source == ImageSource.camera;
     if (camera) unawaited(opening(place));
     try {
       return await ImagePicker().pickImage(
-          source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
+          source: source, imageQuality: 95, maxWidth: 2000, maxHeight: 2000);
+    } on PlatformException catch (e) {
+      if (!e.code.startsWith('camera_access_denied')) rethrow;
+      throw const ApiException(422, cameraOffText, code: cameraOff);
     } finally {
       if (camera) unawaited(closed());
     }

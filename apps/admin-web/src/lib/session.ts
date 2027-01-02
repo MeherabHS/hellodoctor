@@ -152,9 +152,10 @@ export async function withAdminSession(req: SignedRequest, ask:(access:string)=>
     });
     if(result.outcome==='raced')return sessionError(503,'Session renewal is in progress. Retry this request.','SESSION_REFRESH_IN_PROGRESS');
     if(result.outcome==='failed'){await clearSessionCookies();return sessionError(401,'Not authenticated.');}
-    await setSessionCookies(session.key,result.tokens.access_token,result.tokens.refresh_token,session.ends);
+    if(!result.late)await setSessionCookies(session.key,result.tokens.access_token,result.tokens.refresh_token,session.ends);
     response=await send(result.tokens.access_token);
-    if(response.status===401)await clearSessionCookies();
+    // A late answer says nothing about the cookies that the browser has now.
+    if(response.status===401&&!result.late)await clearSessionCookies();
     return response;
   } catch (error) {
     // The service did not answer the request itself: each route says so.

@@ -60,6 +60,7 @@ pub async fn save(
     if name == old_name {
         return waiting(tx, ctx).await;
     }
+    crate::domain::validation::validate_person_name(name)?;
     // Withdrawn and suspended people were checked too, and may come back.
     if !["VERIFIED", "REVOKED", "APPROVED", "SUSPENDED"].contains(&status.as_str()) {
         sqlx::query(&format!(

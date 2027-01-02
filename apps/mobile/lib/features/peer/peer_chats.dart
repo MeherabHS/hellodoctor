@@ -16,6 +16,7 @@ import '../../core/network/chat_live.dart';
 import '../../core/network/keep_fresh.dart';
 import '../../core/network/retry_key.dart';
 import '../../core/network/screen_refresh.dart';
+import '../../core/widgets/chat_scroll.dart';
 import '../../core/widgets/motion.dart';
 import '../../core/widgets/person_photo.dart';
 import '../../core/widgets/unread_badge.dart';
@@ -326,6 +327,23 @@ class _ChatRow extends StatelessWidget {
 // Chat (reference 06). Never closes; images allowed as in doctor chat.
 // ---------------------------------------------------------------------------
 
+/// The chat after the server's newest messages came: they replace what is shown
+/// from there on, and older pages stay. The server lists 50 at a time, so
+/// without this nothing before them could ever be read (edge cases
+/// 2027-01-01, EC-11). When the two have nothing in common, messages may be
+/// missing in between: then only the newest count.
+List<PeerChatMessage> withNewestPeerMessages(
+    List<PeerChatMessage>? shown, List<PeerChatMessage> newest) {
+  if (shown == null || newest.isEmpty) return newest;
+  final ids = {for (final m in newest) m.id};
+  if (!shown.any((m) => ids.contains(m.id))) return newest;
+  return [
+    ...shown.where(
+        (m) => !ids.contains(m.id) && !m.sentAt.isAfter(newest.first.sentAt)),
+    ...newest
+  ];
+}
+
 class PeerChatPage extends StatefulWidget {
   const PeerChatPage(
       {super.key,
@@ -357,6 +375,14 @@ class _PeerChatPageState extends State<PeerChatPage> {
   /// the only one that slides in.
   String? _arrived;
   bool _sending = false;
+
+  /// Nothing older is left on the server.
+  bool _wholeChat = false;
+  bool _loadingOlder = false;
+
+  /// Messages came that were not marked read yet: the chat was not on screen,
+  /// or the server did not hear it.
+  bool _readPending = true;
   late final ScreenRefresh _refresh;
   late final LiveChatHook _live;
 
@@ -425,25 +451,52 @@ class _PeerChatPageState extends State<PeerChatPage> {
       _me ??= peerUserIdFromToken(await widget.repo.api.read('access_token'));
       if (!mounted || added != _added) return;
       final shown = _messages;
-      final grew = messages.length != (shown?.length ?? -1);
+      // By message, not by number: a long chat always lists 50 (edge cases
+      // 2027-01-01, EC-12).
+      final known = {...?shown?.map((m) => m.id)};
+      final grew = messages.any((m) => !known.contains(m.id));
       setState(() {
         if (shown != null &&
             messages.isNotEmpty &&
             shown.every((m) => m.id != messages.last.id)) {
           _arrived = messages.last.id;
         }
-        _messages = messages;
+        _messages = withNewestPeerMessages(shown, messages);
+        if (shown?.firstOrNull?.id != _messages!.firstOrNull?.id) {
+          _wholeChat = false;
+        }
         _error = null;
       });
-      // A failed read receipt must not hide the conversation.
-      if (grew) {
+      _readPending |= grew;
+      if (_readPending && _refresh.visible) {
+        _readPending = false;
         try {
           await widget.repo.markRead(widget.chatId);
-        } catch (_) {}
+        } catch (_) {
+          // A failed read receipt must not hide the conversation.
+          _readPending = true;
+        }
       }
     } catch (e) {
       _pollFailed = true;
       if (mounted && !quiet) setState(() => _error = peerErrorText(e));
+    }
+  }
+
+  Future<void> _loadOlder() async {
+    final oldest = _messages!.first;
+    setState(() => _loadingOlder = true);
+    try {
+      final older = await widget.repo.olderMessages(widget.chatId, oldest);
+      if (!mounted || _messages!.first.id != oldest.id) return;
+      setState(() {
+        _messages = [...older, ..._messages!];
+        _wholeChat = older.length < 50;
+      });
+    } catch (e) {
+      if (mounted) peerToast(context, peerErrorText(e));
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
     }
   }
 
@@ -490,23 +543,18 @@ class _PeerChatPageState extends State<PeerChatPage> {
   Future<(Uint8List, String)?> _checked(XFile file) async {
     final picked = await _read(file);
     if (!mounted) return null;
-    final photo = await reviewPhoto(context, picked.$1, picked.$2);
+    final photo = await reviewPhoto(context, picked);
     return photo == null ? null : (photo.bytes, photo.mimeType);
   }
 
   /// The picker's own copy is deleted once read so the photo is not left in a
   /// generic disk cache.
-  Future<(Uint8List, String)> _read(XFile file) async {
-    final name = file.name.toLowerCase();
-    final png = name.endsWith('.png');
+  Future<Uint8List> _read(XFile file) async {
     try {
-      if (!png && !name.endsWith('.jpg') && !name.endsWith('.jpeg')) {
-        throw const ApiException(422, 'Select a JPEG or PNG image.');
-      }
       if (await file.length() > 10 * 1024 * 1024) {
         throw const ApiException(413, 'Select an image smaller than 10 MB.');
       }
-      return (await file.readAsBytes(), png ? 'image/png' : 'image/jpeg');
+      return await file.readAsBytes();
     } finally {
       try {
         final copy = File(file.path);
@@ -749,22 +797,34 @@ class _PeerChatPageState extends State<PeerChatPage> {
                               child: Text('No messages yet. Say hello.',
                                   style: TextStyle(color: context.care.grey)))
                           : Appear(
-                              child: ListView(
-                                  reverse: true,
+                              child: ChatScroll(
+                                  ids: [for (final m in messages) m.id],
+                                  newestLabel: newestMessagesLabel,
+                                  ownNewest: messages.last.senderId == _me,
                                   padding:
                                       const EdgeInsets.fromLTRB(12, 12, 12, 8),
-                                  children: [
-                                  for (final m in messages.reversed)
+                                  onEarlier: _loadingOlder ? null : _loadOlder,
+                                  earlier: !_wholeChat && messages.length >= 50
+                                      ? TextButton(
+                                          key:
+                                              const ValueKey('peer-chat-older'),
+                                          onPressed:
+                                              _loadingOlder ? null : _loadOlder,
+                                          child: Text(_loadingOlder
+                                              ? 'Loading history...'
+                                              : 'Load earlier messages'))
+                                      : null,
+                                  itemBuilder: (_, index) {
+                                    final m = messages[index];
                                     // The key keeps it still at later polls.
-                                    if (m.id == _arrived &&
-                                        identical(m, messages.last))
-                                      Appear(
-                                          key: ValueKey('arrived-${m.id}'),
-                                          always: true,
-                                          child: _message(m))
-                                    else
-                                      _message(m),
-                                ]))),
+                                    return m.id == _arrived &&
+                                            index == messages.length - 1
+                                        ? Appear(
+                                            key: ValueKey('arrived-${m.id}'),
+                                            always: true,
+                                            child: _message(m))
+                                        : _message(m);
+                                  }))),
           if (widget.status == 'ACCEPTED' && !widget.callClosed)
             Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),

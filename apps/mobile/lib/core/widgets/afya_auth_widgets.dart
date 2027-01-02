@@ -238,8 +238,12 @@ class AfyaSecurityNote extends StatelessWidget {
 
 /// Inline error under a form.
 class AfyaFormError extends StatefulWidget {
-  const AfyaFormError(this.message, {super.key, this.waitUntil});
+  const AfyaFormError(this.message,
+      {super.key, this.waitUntil, this.locked = false});
   final String message;
+
+  /// The wait is for too many wrong passwords.
+  final bool locked;
 
   /// The server asked to wait until then: the time left is counted down in
   /// place of [message], in the Patient app's words.
@@ -250,6 +254,16 @@ class AfyaFormError extends StatefulWidget {
 
 class _AfyaFormErrorState extends State<AfyaFormError> {
   Timer? _tick;
+
+  /// The message takes the place of the button that was tapped, which may be at
+  /// the edge of the screen: the page moves up by what is missing of both.
+  void _bringIntoView() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final box = context.findRenderObject()! as RenderBox;
+        if (!box.hasSize) return; // on a page that lies under another one
+        box.showOnScreen(
+            rect: Rect.fromLTWH(0, 0, box.size.width, box.size.height + 84));
+      });
 
   int get _left {
     final until = widget.waitUntil;
@@ -271,12 +285,14 @@ class _AfyaFormErrorState extends State<AfyaFormError> {
   void initState() {
     super.initState();
     _count();
+    _bringIntoView();
   }
 
   @override
   void didUpdateWidget(AfyaFormError old) {
     super.didUpdateWidget(old);
     if (old.waitUntil != widget.waitUntil) _count();
+    if (old.message != widget.message) _bringIntoView();
   }
 
   @override
@@ -294,8 +310,13 @@ class _AfyaFormErrorState extends State<AfyaFormError> {
             widget.waitUntil == null
                 ? widget.message
                 : left == 0
-                    ? 'You can try again now.'
-                    : 'For your security, please wait ${waitTime(left)} before trying again.',
+                    ? 'Thank you for waiting. You can try again now.'
+                    : widget.locked
+                        ? 'We paused sign-in for a short while to keep your account safe. '
+                            'You can try again in ${waitTime(left)}. '
+                            'Can\'t remember your password? Tap "Forgot password?" to set a new one now.'
+                        : 'Let\'s take a short break to keep your account safe. '
+                            'You can try again in ${waitTime(left)}.',
             textAlign: TextAlign.center,
             style: TextStyle(
                 color: context.care.danger, fontWeight: FontWeight.w600)));

@@ -23,6 +23,7 @@ export function blogErrorMessage(error: unknown): string {
   }
   if (/approval by another admin|approval required from another admin/i.test(message)) return tr('lib.independentApproval');
   if (message === 'Article media storage is not configured.') return tr('lib.coverUploadDeferred');
+  if (/^(Malformed image|Image MIME type must match)/.test(message)) return tr('lib.notARealPicture');
   if (status === 403) return tr('errors.FORBIDDEN');
   if (status === 401) return tr('errors.UNAUTHORIZED');
   if (status && status >= 500) return tr('errors.SERVICE_UNAVAILABLE');

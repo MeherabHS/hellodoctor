@@ -4,13 +4,15 @@
 
 import { tr, LanguageSwitch, useT, type MessageKey } from '@/lib/i18n';
 import { authPost } from '@/lib/authPost';
+import { keepSessionKey, newSessionKey, sessionProof, signedFetch } from '@/lib/session-key';
 import React, { useEffect, useRef, useState } from 'react';
 import { BotChallenge } from '@/components/BotChallenge';
 
 // Public page for accepting an Admin invitation. The token arrives in the
 // emailed link (?token=…). It is read once, removed from the address bar and
-// history straight away, kept only in memory, and sent only in POST bodies to
-// this origin's /api/invite/* routes. React escapes every rendered value.
+// history straight away and sent once, in a POST body, to this origin, which
+// keeps it in a sealed cookie for this browser's key (waiting-code.ts), so a
+// refresh does not lose the page. React escapes every rendered value.
 const TOKEN_PATTERN = /^[0-9a-f]{64}$/i;
 const RULES: [MessageKey, (p: string) => boolean][] = [
   ['extra.pwLength', (p) => p.length >= 8],
@@ -20,14 +22,18 @@ const RULES: [MessageKey, (p: string) => boolean][] = [
   ['extra.pwSpecial', (p) => /[^A-Za-z0-9]/.test(p)],
 ];
 
-type Stage = 'checking' | 'invalid' | 'unreachable' | 'form' | 'done';
+type Stage = 'checking' | 'invalid' | 'reopen' | 'used' | 'unreachable' | 'form' | 'done';
 
-const post = (path: string, body: Record<string, unknown>) => authPost(path, body);
+const post = (path: string, body: Record<string, unknown>) =>
+  authPost(path, body, (address, init) => signedFetch(String(address), init));
+/** A key for this browser; the one of an Admin who is signed in here stays. */
+async function haveBrowserKey() {
+  if (!await sessionProof('POST', '/api/invite/lookup')) await keepSessionKey(await newSessionKey());
+}
 
 export default function AcceptInvitationPage() {
   useT(); // re-render this screen when the language changes
   const [stage, setStage] = useState<Stage>('checking');
-  const [token, setToken] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
@@ -40,6 +46,7 @@ export default function AcceptInvitationPage() {
   // Read the token exactly once: the effect below can run twice (React
   // StrictMode), and the address bar is already cleaned on the second run.
   const tokenRef = useRef<string | null>(null);
+  const keyRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     if (tokenRef.current === null) {
@@ -50,12 +57,15 @@ export default function AcceptInvitationPage() {
     const raw = tokenRef.current;
     let active = true;
     (async () => {
-      if (!TOKEN_PATTERN.test(raw)) { if (active) setStage('invalid'); return; }
+      if (raw && !TOKEN_PATTERN.test(raw)) { if (active) setStage('invalid'); return; }
+      await (keyRef.current ??= haveBrowserKey());
       const result = await post('/api/invite/lookup', { token: raw });
       if (!active) return;
-      if (result.ok && typeof result.data?.email === 'string') { setToken(raw); setEmail(result.data.email); setStage('form'); }
+      if (result.ok && typeof result.data?.email === 'string') { setEmail(result.data.email); setStage('form'); }
       // No answer is not an invalid invitation: offer a retry with the same link.
       else if (result.unreachable) { setError(result.error); setStage('unreachable'); }
+      else if (result.status === 404) setStage('reopen');
+      else if (result.status === 409) setStage('used');
       else { setError(result.error); setStage('invalid'); }
     })();
     return () => { active = false; };
@@ -68,9 +78,9 @@ export default function AcceptInvitationPage() {
     e.preventDefault();
     if (!canSubmit) return;
     setSubmitting(true); setError('');
-    const result = await post('/api/invite/accept', { token, phone_number: phone.trim(), password, turnstile_token: challengeToken });
+    const result = await post('/api/invite/accept', { phone_number: phone.trim(), password, turnstile_token: challengeToken });
     setChallengeToken(null); setChallengeReset((v) => v + 1);
-    if (result.ok) { setPassword(''); setConfirm(''); setToken(''); setStage('done'); }
+    if (result.ok) { setPassword(''); setConfirm(''); setStage('done'); }
     else setError(result.error);
     setSubmitting(false);
   }
@@ -102,6 +112,19 @@ export default function AcceptInvitationPage() {
               <h1>{tr('ui.invitationNotValid')}</h1>
               <p>{error || tr('ui2.thisInvitationLinkIsInvalidOr')}{tr('mix.askNewInvitation')}</p>
               <a className="afya-btn-secondary" href="/login" style={{ textDecoration: 'none' }}>{tr('ui.goToSignIn')}</a>
+            </div>
+          )}
+          {stage === 'reopen' && (
+            <div className="afya-login-head">
+              <h1>{tr('ui.openYourInvitationAgain')}</h1>
+              <p>{tr('ui.openTheLinkInYourInvitation')}</p>
+            </div>
+          )}
+          {stage === 'used' && (
+            <div className="afya-login-head">
+              <h1>{tr('ui.yourAdminAccountIsReady')}</h1>
+              <p>{tr('ui.thisInvitationWasAlreadyUsed')}</p>
+              <a className="afya-btn-primary afya-login-submit" href="/login" style={{ textDecoration: 'none' }}>{tr('ui.goToSignIn')}</a>
             </div>
           )}
           {stage === 'done' && (

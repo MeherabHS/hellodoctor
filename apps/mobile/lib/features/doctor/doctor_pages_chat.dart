@@ -580,18 +580,34 @@ class _ChatThreadState extends State<ChatThreadPage> {
     _screenRefresh.attach(context);
   }
 
+  /// The newest message the server's own list has brought. Catching up goes on
+  /// from there and never from one sent here: a message that came in just
+  /// before that one is older, and would never be asked for.
+  MessageDto? _caughtUpTo;
+
   Future<List<MessageDto>> refreshMessages() async {
     final source = context.read<DoctorCubit>().repo;
-    if (messages.isEmpty) return source.messages(widget.chat.id);
+    final known = _caughtUpTo;
+    if (known == null) {
+      final fromPhone = source.isOffline;
+      final page = await source.messages(widget.chat.id);
+      if (page.isNotEmpty && !fromPhone) {
+        _caughtUpTo = page.last;
+        // The copy kept on the phone may have a gap: the server's replaces it.
+        messages = const [];
+      }
+      return page;
+    }
     final result = <MessageDto>[];
-    var after = messages.last;
+    var after = known;
     // Catch up incrementally; older pages stay in memory and are never redownloaded by a tick.
     for (var pageNumber = 0; pageNumber < 4; pageNumber++) {
       final page = await source.newerMessages(widget.chat.id, after);
       result.addAll(page);
+      if (page.isNotEmpty) after = page.last;
       if (page.length < 50) break;
-      after = page.last;
     }
+    _caughtUpTo = after;
     return result;
   }
 
@@ -668,6 +684,7 @@ class _ChatThreadState extends State<ChatThreadPage> {
           context.read<DoctorCubit>().repo.forgetMessages(widget.chat.id);
         }
         messages = [];
+        _caughtUpTo = null;
       }
       error = 'Unable to load this conversation.';
     } catch (_) {
@@ -799,8 +816,7 @@ class _ChatThreadState extends State<ChatThreadPage> {
       } finally {
         await FilePicker.platform.clearTemporaryFiles();
       }
-      final photo = await photoToSend(ReviewedPhoto(bytes,
-          file.extension?.toLowerCase() == 'png' ? 'image/png' : 'image/jpeg'));
+      final photo = await photoToSend(bytes);
       if (!mounted) return;
       pendingAttachment = photo.bytes;
       pendingMime = photo.mimeType;
@@ -830,14 +846,8 @@ class _ChatThreadState extends State<ChatThreadPage> {
     try {
       final file = await take();
       if (file == null || !mounted) return;
-      final name = file.name.toLowerCase();
-      final png = name.endsWith('.png');
-      final jpeg = name.endsWith('.jpg') || name.endsWith('.jpeg');
       Uint8List? bytes;
       try {
-        if (!png && !jpeg) {
-          throw const ApiException(422, 'Select a JPEG or PNG image.');
-        }
         if (await file.length() > 10 * 1024 * 1024) {
           throw const ApiException(413, 'Select an image smaller than 10 MB.');
         }
@@ -849,8 +859,7 @@ class _ChatThreadState extends State<ChatThreadPage> {
         } catch (_) {/* best-effort cleanup */}
       }
       if (!mounted) return;
-      final photo =
-          await reviewPhoto(context, bytes, png ? 'image/png' : 'image/jpeg');
+      final photo = await reviewPhoto(context, bytes);
       if (photo == null || !mounted) return;
       pendingAttachment = photo.bytes;
       pendingMime = photo.mimeType;
@@ -938,37 +947,31 @@ class _ChatThreadState extends State<ChatThreadPage> {
                               child: Text('No messages yet',
                                   style: TextStyle(color: c.care.textSub)))
                           : Appear(
-                              child: ListView.builder(
-                                  reverse: true,
-                                  scrollCacheExtent:
+                              child: ChatScroll(
+                                  ids: [for (final m in messages) m.id],
+                                  newestLabel: newestMessagesLabel,
+                                  ownNewest: messages.last.senderId == myUserId,
+                                  cacheExtent:
                                       const ScrollCacheExtent.pixels(0),
-                                  padding: const EdgeInsets.all(16),
-                                  itemCount: messages.length +
-                                      1 +
-                                      (_pendingText != null ? 1 : 0),
+                                  sending: switch (_pendingText) {
+                                    null => null,
+                                    final text => Appear(
+                                        key: const ValueKey('sending'),
+                                        always: true,
+                                        child:
+                                            _PendingDoctorBubble(text: text)),
+                                  },
+                                  onEarlier: loadingOlder ? null : loadOlder,
+                                  earlier: hasOlder
+                                      ? TextButton(
+                                          onPressed:
+                                              loadingOlder ? null : loadOlder,
+                                          child: Text(loadingOlder
+                                              ? 'Loading history...'
+                                              : 'Load earlier messages'))
+                                      : null,
                                   itemBuilder: (_, index) {
-                                    final pending = _pendingText;
-                                    if (pending != null && index == 0) {
-                                      return Appear(
-                                          key: const ValueKey('sending'),
-                                          always: true,
-                                          child: _PendingDoctorBubble(
-                                              text: pending));
-                                    }
-                                    final i =
-                                        pending != null ? index - 1 : index;
-                                    if (i == messages.length) {
-                                      return hasOlder
-                                          ? TextButton(
-                                              onPressed: loadingOlder
-                                                  ? null
-                                                  : loadOlder,
-                                              child: Text(loadingOlder
-                                                  ? 'Loading history...'
-                                                  : 'Load earlier messages'))
-                                          : const SizedBox.shrink();
-                                    }
-                                    final m = messages[messages.length - 1 - i];
+                                    final m = messages[index];
                                     if (m.senderId != myUserId) {
                                       _displayed.add(m.id);
                                       WidgetsBinding.instance
@@ -993,7 +996,8 @@ class _ChatThreadState extends State<ChatThreadPage> {
                                                                 m.id)))));
                                     // The doctor's own text already rose into
                                     // place as the "Sending…" bubble.
-                                    return index == 0 &&
+                                    return _pendingText == null &&
+                                            index == messages.length - 1 &&
                                             _justArrived(m.id) &&
                                             (m.senderId != myUserId ||
                                                 m.attachmentId != null)

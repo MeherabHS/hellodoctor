@@ -274,7 +274,9 @@ class ReminderSession {
       final now = DateTime.now();
       for (final r in await store.load(userId)) {
         if (!r.enabled) continue;
-        await scheduler.schedule(r, text: text, now: now);
+        // Nothing was changed: a ring snoozed for later still comes (edge
+        // cases 2027-01-01, EC-04).
+        await scheduler.schedule(r, text: text, now: now, keepSnooze: true);
         _scheduled.add(r.id);
       }
     } catch (_) {

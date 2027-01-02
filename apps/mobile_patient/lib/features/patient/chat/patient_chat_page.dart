@@ -17,6 +17,7 @@ import '../../../core/utils/time_format.dart';
 import '../../../core/media/camera_return.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/notifications/battery_optimization.dart';
+import '../../../core/widgets/chat_scroll.dart';
 import '../../../core/widgets/patient_widgets.dart';
 import '../../../core/widgets/consultation_chat_day.dart';
 import '../../../core/widgets/appear.dart';
@@ -307,8 +308,11 @@ class _PatientChatPageState extends State<PatientChatPage> {
     final XFile? file;
     try {
       file = await _camera.pick(_photoPlace, source);
-    } catch (_) {
-      if (mounted) _attachProblem(l10n.chatAttachInvalid);
+    } catch (e) {
+      if (mounted) {
+        _attachProblem(
+            e is ApiException ? e.userMessage : l10n.chatAttachInvalid);
+      }
       return;
     }
     if (file != null) await _sendPhoto(file);
@@ -326,17 +330,6 @@ class _PatientChatPageState extends State<PatientChatPage> {
   Future<void> _sendPhoto(XFile file) async {
     if (!mounted) return deletePickedSourceFile(file.path);
     final l10n = AppLocalizations.of(context);
-    final name = file.name.toLowerCase();
-    final mime = name.endsWith('.png')
-        ? 'image/png'
-        : name.endsWith('.jpg') || name.endsWith('.jpeg')
-            ? 'image/jpeg'
-            : null;
-    if (mime == null) {
-      unawaited(deletePickedSourceFile(file.path));
-      _attachProblem(l10n.chatAttachInvalid);
-      return;
-    }
     if (await file.length() > 10 * 1024 * 1024) {
       unawaited(deletePickedSourceFile(file.path));
       if (mounted) _attachProblem(l10n.chatAttachTooLarge);
@@ -345,7 +338,7 @@ class _PatientChatPageState extends State<PatientChatPage> {
     final bytes = await file.readAsBytes();
     unawaited(deletePickedSourceFile(file.path));
     if (!mounted) return;
-    final photo = await reviewPhoto(context, bytes, mime);
+    final photo = await reviewPhoto(context, bytes);
     if (photo == null || !mounted) return;
     await _cubit.sendImage(photo.bytes, photo.mimeType);
   }
@@ -443,38 +436,30 @@ class _PatientChatPageState extends State<PatientChatPage> {
                                         widget.doctorDisplayName)))));
                   }
                   return Appear(
-                      child: ListView.builder(
-                    reverse: true,
-                    scrollCacheExtent: const ScrollCacheExtent.pixels(0),
-                    padding: const EdgeInsets.all(16),
-                    itemCount: state.messages.length +
-                        1 +
-                        (state.pendingText != null ? 1 : 0),
-                    itemBuilder: (_, index) {
-                      // A message being sent shows at the bottom (index 0 of
-                      // this reversed list) until the server stores it.
-                      final pending = state.pendingText;
-                      if (pending != null && index == 0) {
-                        return _PendingBubble(text: pending);
-                      }
-                      final i = pending != null ? index - 1 : index;
-                      if (i == state.messages.length) {
-                        return state.hasOlder
-                            ? TextButton(
-                                onPressed: state.loadingOlder
-                                    ? null
-                                    : _cubit.loadOlder,
-                                child: Text(state.loadingOlder
-                                    ? AppLocalizations.of(context)
-                                        .chatLoadingHistory
-                                    : AppLocalizations.of(context)
-                                        .chatLoadEarlier))
-                            : const SizedBox.shrink();
-                      }
-                      final m = state.messages[state.messages.length - 1 - i];
-                      return _bubble(m, state);
-                    },
-                  ));
+                      child: ChatScroll(
+                          ids: [for (final m in state.messages) m.id],
+                          newestLabel: l10n.chatToNewest,
+                          ownNewest:
+                              state.messages.last.senderId == widget.myUserId,
+                          cacheExtent: const ScrollCacheExtent.pixels(0),
+                          // Shows until the server has stored it.
+                          sending: switch (state.pendingText) {
+                            null => null,
+                            final text => _PendingBubble(text: text),
+                          },
+                          onEarlier:
+                              state.loadingOlder ? null : _cubit.loadOlder,
+                          earlier: state.hasOlder
+                              ? TextButton(
+                                  onPressed: state.loadingOlder
+                                      ? null
+                                      : _cubit.loadOlder,
+                                  child: Text(state.loadingOlder
+                                      ? l10n.chatLoadingHistory
+                                      : l10n.chatLoadEarlier))
+                              : null,
+                          itemBuilder: (_, index) =>
+                              _bubble(state.messages[index], state)));
                 },
               ),
             ),

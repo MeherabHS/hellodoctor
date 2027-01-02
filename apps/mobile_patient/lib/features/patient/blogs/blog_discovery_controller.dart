@@ -14,6 +14,9 @@ class BlogDiscoveryController extends ChangeNotifier {
   BlogCursor? next;
   String query = '', language = 'en';
   bool loading = true, loadingMore = false, failed = false, pageFailed = false;
+
+  /// The server gave no answer: what is listed is kept on the phone.
+  bool saved = false;
   int _generation = 0;
   bool _disposed = false;
   Timer? _debounce;
@@ -52,6 +55,7 @@ class BlogDiscoveryController extends ChangeNotifier {
       if (_disposed || generation != _generation) return;
       items = {for (final a in page.items) a.id: a}.values.toList();
       next = page.next;
+      saved = page.saved;
     } catch (_) {
       if (!_disposed && generation == _generation) failed = true;
     } finally {
@@ -79,6 +83,7 @@ class BlogDiscoveryController extends ChangeNotifier {
         for (final a in [...items, ...page.items]) a.id: a
       }.values.toList();
       next = page.next;
+      saved = page.saved;
     } catch (_) {
       if (!_disposed && generation == _generation) pageFailed = true;
     } finally {

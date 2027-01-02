@@ -143,7 +143,16 @@ void main() {
     await auth.verify('000000');
     expect(auth.state, isA<MfaRequired>(), reason: 'still on the code step');
     expect((auth.state as MfaRequired).error,
-        'That code did not work. Check it, or send a new one.');
+        'That code did not work. Check it and try again.');
+    expect(auth.inCodeStep, isTrue);
+    expect(auth.codeEnds, isNotNull);
+
+    // The server takes three tries for one code.
+    await auth.verify('000000');
+    await auth.verify('000000');
+    expect((auth.state as MfaRequired).error,
+        'No tries left for this code. Send a new one.');
+    expect(auth.codeEnds, isNull, reason: 'a new one can be asked for');
     expect(auth.inCodeStep, isTrue);
 
     auth.restartLogin();

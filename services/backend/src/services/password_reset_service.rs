@@ -32,6 +32,7 @@ use crate::repository::{
     doctor_repo, notification_repo, password_reset_repo, patient_repo, session_repo, user_repo,
     AppState,
 };
+use crate::short_memory::ANY_MEMORY;
 use chrono::{Duration, Utc};
 use uuid::Uuid;
 
@@ -53,6 +54,13 @@ const REPEAT_ANSWER_SECS: u64 = 600;
 
 fn completed_key(authorization_hash: &str) -> String {
     format!("password-reset-done:{authorization_hash}")
+}
+
+/// `attempt` is the secret the app makes up for one check of one code, and
+/// sends again with the same check (its `Idempotency-Key`).
+fn verified_key(request: &str, otp_code: &str, attempt: &str) -> String {
+    let all = format!("{request}:{otp_code}:{attempt}");
+    format!("password-reset-verified:{}", crypto::hash_code(&all))
 }
 
 pub struct PasswordResetService;
@@ -177,6 +185,7 @@ impl PasswordResetService {
         ip: &str,
         email: &str,
         otp_code: &str,
+        attempt: Option<&str>,
     ) -> Result<(String, i64), AppError> {
         Self::feature_gate(state)?;
         let email = crate::domain::validation::normalize_email(email);
@@ -189,12 +198,7 @@ impl PasswordResetService {
         };
 
         ip_jail::check_network(&state.redis, ip).await?;
-        if ip_jail::is_account_jailed(&state.redis, &account_key).await? {
-            return Err(AppError::refused(
-                Refusal::AttemptsLocked,
-                "Too many failed attempts for this account. Try again later.",
-            ));
-        }
+        ip_jail::check_account(&state.redis, &account_key).await?;
 
         let mut tx = state.auth_db.begin().await?;
 
@@ -212,11 +216,21 @@ impl PasswordResetService {
             return Err(invalid());
         };
 
-        if request.authorization_hash.is_some() {
+        let answered = attempt.map(|secret| verified_key(&request.token, otp_code, secret));
+        let repeated = match &answered {
+            Some(key) if request.authorization_hash.is_some() => {
+                state.redis.take(key).await?.is_some()
+            }
+            _ => false,
+        };
+        if request.authorization_hash.is_some() && !repeated {
             // Already verified once (OTP_VERIFIED) — the OTP itself must
             // never be checked again from this state; treat exactly like an
             // unknown/expired request rather than re-validating a consumed
-            // secret.
+            // secret. Except for the very same check sent again because its
+            // answer got lost (edge cases 2027-01-01, EC-22): the limits
+            // below still apply, and the new authorization replaces the one
+            // nobody received.
             tx.commit().await?;
             ip_jail::record_failure(&state.redis, ip, &account_key).await?;
             return Err(invalid());
@@ -250,6 +264,15 @@ impl PasswordResetService {
         .await?;
         tx.commit().await?;
         ip_jail::record_success(&state.redis, &account_key).await?;
+        if let Some(key) = answered {
+            let noted = state
+                .redis
+                .keep(&key, "1", REPEAT_ANSWER_SECS, ANY_MEMORY)
+                .await;
+            if let Err(error) = noted {
+                tracing::warn!(%error, "A verified reset code could not be noted");
+            }
+        }
 
         Ok((authorization, PASSWORD_RESET_AUTHORIZATION_TTL_SECONDS))
     }
@@ -362,6 +385,7 @@ impl PasswordResetService {
         );
 
         if let Some(recipient) = user.email.clone() {
+            Self::lift_sign_in_lock(state, user.role, &recipient).await;
             let first_name = Self::first_name_for(state, &user).await;
             let rendered = crate::services::email_templates::render_password_changed(
                 &first_name,
@@ -379,6 +403,29 @@ impl PasswordResetService {
             .await;
         }
         Ok(())
+    }
+
+    /// Whoever set a new password with an emailed code is the owner: wrong
+    /// tries with the old one no longer hold the account back. They used to
+    /// wait up to 15 minutes with the right password (2027-01-01). Best
+    /// effort: the lock also ends by itself.
+    async fn lift_sign_in_lock(state: &AppState, role: UserRole, email: &str) {
+        let email = validation::normalize_email(email);
+        let surfaces: &[&str] = match role {
+            UserRole::Patient => &["patient"],
+            UserRole::Doctor => &["care", "doctor"],
+            UserRole::Peer => &["care", "peer"],
+            _ => &["admin"],
+        };
+        for surface in surfaces {
+            let account = format!("{surface}:{email}");
+            let lock = ip_jail::lift_lock(&state.redis, &account).await;
+            let tries =
+                crate::services::auth_service::abuse::forget_target(state, surface, &email).await;
+            if let Err(error) = lock.and(tries) {
+                tracing::warn!(%error, "A sign-in lock could not be lifted after a new password");
+            }
+        }
     }
 
     /// Notes that this authorization set a password, for a repeat whose first

@@ -7,6 +7,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../../core/validation/kenya_phone.dart';
+import '../../../core/validation/person_name.dart';
+import '../../../core/validation/weight.dart';
 import '../../../core/widgets/birth_date_picker.dart';
 import 'profile_cubit.dart';
 import 'profile_models.dart';
@@ -103,11 +105,27 @@ class _ProfileEditSheetState extends State<_ProfileEditSheet> {
 
   Future<void> _submit() async {
     setState(() => _error = null);
+    final name = _nameController.text.trim();
+    if (name.isNotEmpty &&
+        name != widget.profile.fullName.trim() &&
+        !isPersonName(name)) {
+      setState(() => _error = AppLocalizations.of(context).nameLettersOnly);
+      return;
+    }
     final address = _addressController.text.trim();
     if (widget.profile.residentialAddress != null || address.isNotEmpty) {
       if (address.length < 3 || address.length > 300) {
         setState(
             () => _error = AppLocalizations.of(context).profileAddressInvalid);
+        return;
+      }
+    }
+    String? weight;
+    if (_weightController.text.trim().isNotEmpty) {
+      weight = normalizeWeightKg(_weightController.text);
+      if (weight == null) {
+        setState(
+            () => _error = AppLocalizations.of(context).profileWeightInvalid);
         return;
       }
     }
@@ -121,9 +139,7 @@ class _ProfileEditSheetState extends State<_ProfileEditSheet> {
       }
     }
     final ok = await context.read<ProfileCubit>().save(
-          fullName: _nameController.text.trim().isEmpty
-              ? null
-              : _nameController.text.trim(),
+          fullName: name.isEmpty ? null : name,
           dateOfBirth: _dobController.text.trim().isEmpty
               ? null
               : _dobController.text.trim(),
@@ -131,9 +147,7 @@ class _ProfileEditSheetState extends State<_ProfileEditSheet> {
           bloodGroup: _bloodGroupController.text.trim().isEmpty
               ? null
               : _bloodGroupController.text.trim(),
-          weightKg: _weightController.text.trim().isEmpty
-              ? null
-              : _weightController.text.trim(),
+          weightKg: weight,
           emergencyContactPhone: normalizedPhone,
           emergencyContactRelation:
               _emergencyRelationController.text.trim().isEmpty

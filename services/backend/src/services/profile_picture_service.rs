@@ -82,7 +82,8 @@ impl ProfilePictureService {
         validate_profile_photo_mime(&mime_type)?;
         // PHASE A — no transaction held across this CPU-bound work.
         let sanitized =
-            UploadSecurityService::sanitize_profile_picture_async(bytes, mime_type.clone()).await?;
+            UploadSecurityService::sanitize_profile_picture_async(bytes, mime_type).await?;
+        let mime_type = UploadSecurityService::stored_type(&sanitized);
         let hash = format!("{:x}", Sha256::digest(&sanitized));
         let object_key = format!("avatars/patient/{}/{}.bin", patient_id, Uuid::now_v7());
 
@@ -99,7 +100,7 @@ impl ProfilePictureService {
             Some(&object_key),
             Some(&state.config.storage_bucket),
             Some(&hash),
-            Some(&mime_type),
+            Some(mime_type),
             Some(sanitized.len() as i32),
             Utc::now(),
         )
@@ -191,7 +192,8 @@ impl ProfilePictureService {
         validate_profile_photo_mime(&mime_type)?;
         // PHASE A
         let sanitized =
-            UploadSecurityService::sanitize_profile_picture_async(bytes, mime_type.clone()).await?;
+            UploadSecurityService::sanitize_profile_picture_async(bytes, mime_type).await?;
+        let mime_type = UploadSecurityService::stored_type(&sanitized);
         let hash = format!("{:x}", Sha256::digest(&sanitized));
         let object_key = format!("avatars/doctor/{}/{}.bin", doctor_id, Uuid::now_v7());
 
@@ -208,7 +210,7 @@ impl ProfilePictureService {
             Some(&object_key),
             Some(&state.config.storage_bucket),
             Some(&hash),
-            Some(&mime_type),
+            Some(mime_type),
             Some(sanitized.len() as i32),
             Utc::now(),
         )
@@ -313,7 +315,8 @@ impl ProfilePictureService {
         validate_profile_photo_mime(&mime_type)?;
         // PHASE A — no transaction held across this CPU-bound work.
         let sanitized =
-            UploadSecurityService::sanitize_profile_picture_async(bytes, mime_type.clone()).await?;
+            UploadSecurityService::sanitize_profile_picture_async(bytes, mime_type).await?;
+        let mime_type = UploadSecurityService::stored_type(&sanitized);
         let hash = format!("{:x}", Sha256::digest(&sanitized));
         let object_key = format!("avatars/peer/{}/{}.bin", peer_id, Uuid::now_v7());
 
@@ -329,7 +332,7 @@ impl ProfilePictureService {
             Some(&object_key),
             Some(&state.config.storage_bucket),
             Some(&hash),
-            Some(&mime_type),
+            Some(mime_type),
             Some(sanitized.len() as i32),
             Utc::now(),
         )
@@ -507,7 +510,8 @@ impl ProfilePictureService {
         let user_id = ctx.user_id.into_inner();
         // PHASE A — no transaction held across this CPU-bound work.
         let sanitized =
-            UploadSecurityService::sanitize_profile_picture_async(bytes, mime_type.clone()).await?;
+            UploadSecurityService::sanitize_profile_picture_async(bytes, mime_type).await?;
+        let mime_type = UploadSecurityService::stored_type(&sanitized);
         let hash = format!("{:x}", Sha256::digest(&sanitized));
         let object_key = format!("avatars/admin/{}/{}.bin", user_id, Uuid::now_v7());
 
@@ -524,7 +528,7 @@ impl ProfilePictureService {
         .bind(&object_key)
         .bind(&state.config.storage_bucket)
         .bind(&hash)
-        .bind(&mime_type)
+        .bind(mime_type)
         .bind(sanitized.len() as i32)
         .bind(Utc::now())
         .execute(&mut *tx)

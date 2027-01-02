@@ -47,6 +47,47 @@ pub fn normalize_kenya_phone_number(phone: &str) -> Result<String, AppError> {
     Ok(format!("+254{national}"))
 }
 
+/// The number of a new account (product owner, 2027-01-02): Kenyan mobile
+/// numbers start with 07 or 01; staff, whom an Admin approves one by one, may
+/// also give a landline (02, 04, 05, 06). This refuses many foreign and
+/// invented numbers written with a 0 in front. Accounts that exist keep the
+/// number they have: this is checked at sign-up only.
+pub fn normalize_new_account_phone(phone: &str, staff: bool) -> Result<String, AppError> {
+    let phone = normalize_kenya_phone_number(phone)?;
+    let message = if staff {
+        "Enter a Kenyan phone number, e.g. 0712 345 678 or 020 123 4567."
+    } else {
+        "Enter a Kenyan mobile number, e.g. 0712 345 678 or 0112 345 678."
+    };
+    match phone.as_bytes()[4] {
+        b'1' | b'7' => Ok(phone),
+        b'2' | b'4'..=b'6' if staff => Ok(phone),
+        _ => Err(AppError::FieldValidation {
+            field: "phone_number",
+            code: "INVALID_KENYAN_PHONE",
+            message: message.into(),
+        }),
+    }
+}
+
+/// A person's name (product owner, 2027-01-02): it starts with a letter and has
+/// no digits and none of the signs only user names have. "coolboy76", "7amina"
+/// and "cool_boy" are refused; "Ng'ang'a", "Anne-Marie", "José" and "Dr. Otieno
+/// (Jr)" are names. The length is checked where a name is saved, and a name
+/// from before the rule stays until it is changed. Mirrored by `isPersonName`
+/// in both apps and in Doctor Web.
+pub fn validate_person_name(name: &str) -> Result<(), AppError> {
+    let odd = |c: char| c.is_numeric() || (c.is_ascii_punctuation() && !"'(),-.`".contains(c));
+    if name.trim().starts_with(char::is_alphabetic) && !name.contains(odd) {
+        return Ok(());
+    }
+    Err(AppError::FieldValidation {
+        field: "full_name",
+        code: "INVALID_NAME",
+        message: "Use letters for the name, without numbers or signs like @ or _.".into(),
+    })
+}
+
 /// Canonical form used for every email lookup and for storage: trimmed and
 /// ASCII-lowercased. Non-ASCII input is returned trimmed but otherwise
 /// unchanged, so it can never equal a stored (always ASCII) address. Unicode
@@ -404,6 +445,75 @@ mod kenya_phone_tests {
             "é254711884920",  // no recognized country/trunk prefix at all
         ] {
             assert!(normalize_kenya_phone_number(invalid).is_err(), "{invalid}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod person_name_tests {
+    use super::*;
+
+    #[test]
+    fn a_name_has_letters_and_no_digits() {
+        for name in [
+            "Amina Wanjiru",
+            " Ng'ang'a ",
+            "Ng’ang’a",
+            "Anne-Marie",
+            "José Óscar",
+            "Dr. Otieno, M. (Jr)",
+            "محمد",
+        ] {
+            assert!(validate_person_name(name).is_ok(), "{name}");
+        }
+        for other in [
+            "coolboy76",
+            "76coolboy",
+            "Cool 7 Boy",
+            "Amina ٣",
+            "Amina²",
+            "cool_boy",
+            "@amina",
+            "amina@example.test",
+            "<b>Amina</b>",
+            "-Amina",
+            "...",
+            "",
+        ] {
+            assert!(validate_person_name(other).is_err(), "{other}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod new_account_phone_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_account_needs_a_kenyan_number() {
+        let taken = |phone: &str, staff| normalize_new_account_phone(phone, staff).is_ok();
+        // New mobile blocks (014, 018 in 2026) need no change here.
+        for mobile in ["0712 345 678", "+254140123456", "254182000111"] {
+            assert!(taken(mobile, false), "{mobile}");
+            assert!(taken(mobile, true), "{mobile}");
+        }
+        for landline in ["020 341 3710", "+254412345678", "0572345678"] {
+            assert!(!taken(landline, false), "{landline}");
+            assert!(taken(landline, true), "{landline}");
+        }
+        for other in [
+            "0999999999",
+            "0000000000",
+            "0312345678",
+            "0812345678",
+            "+8801712345678",
+            "01712345678",
+            "+256772123456",
+            "+255712345678",
+            "+1 202 555 0143",
+        ] {
+            assert!(!taken(other, false), "{other}");
+            assert!(!taken(other, true), "{other}");
         }
     }
 }

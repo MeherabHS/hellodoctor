@@ -298,6 +298,19 @@ class PatientPeerRepository {
       () async => _list(await _keep('/peer-chats/$chatId/messages'))
           .map(PeerChatMessageDto.fromJson)
           .toList());
+
+  /// The 50 messages before [before], the oldest one shown.
+  Future<List<PeerChatMessageDto>> olderMessages(
+          String chatId, PeerChatMessageDto before) =>
+      _run(
+          'peer_messages_older',
+          () async => _list(_data(await api.get('/peer-chats/$chatId/messages',
+                      query: {
+                    'before_time': before.sentAt.toUtc().toIso8601String(),
+                    'before_id': before.id
+                  })))
+                  .map(PeerChatMessageDto.fromJson)
+                  .toList());
   List<PeerChatMessageDto>? savedMessages(String chatId) => SavedContent.list(
       '/peer-chats/$chatId/messages', PeerChatMessageDto.fromJson);
 

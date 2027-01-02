@@ -608,6 +608,9 @@ pub async fn insert_slot<'e, E: PgExecutor<'e>>(
 /// chosen instant. Production passes `Utc::now()`; semantics are unchanged:
 /// * `view=upcoming`  — IN_CONSULTATION work, then *today's* (Nairobi calendar day)
 ///   remaining actionable consultations; terminal records and tomorrow's are absent.
+///   A video visit stays until its room closes, `$8` minutes after the slot ends
+///   (`domain::join_window`), so a doctor who is late can still start it, also past
+///   midnight. Visits still on time come before those (2027-01-01).
 /// * `view=schedule`  — CONFIRMED/WAITING on a later Nairobi calendar day.
 /// * `view=history`   — terminal/elapsed encounters.
 /// * `view=all`       — everything (the master Schedule data source).
@@ -623,6 +626,7 @@ pub async fn list_appointments_as_of<'e, E: PgExecutor<'e>>(
     limit: i64,
     offset: i64,
     as_of: chrono::DateTime<chrono::Utc>,
+    window_after_mins: i64,
 ) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
     sqlx::query(&format!(r#"
       WITH encounters AS (
@@ -637,8 +641,8 @@ pub async fn list_appointments_as_of<'e, E: PgExecutor<'e>>(
           CASE WHEN a.status='COMPLETED' AND (COALESCE(cs.ended_at,a.completed_at) IS NULL OR $7::timestamptz>=COALESCE(cs.ended_at,a.completed_at)+INTERVAL '24 hours') THEN 'DONE' ELSE a.status::text END AS doctor_lifecycle,
           (a.status='IN_CONSULTATION' OR (
             a.status IN ('CONFIRMED','WAITING')
-            AND (s.start_time AT TIME ZONE 'Africa/Nairobi')::date=($7::timestamptz AT TIME ZONE 'Africa/Nairobi')::date
-            AND ((a.modality='VIDEO' AND s.end_time>$7::timestamptz) OR
+            AND (s.start_time AT TIME ZONE 'Africa/Nairobi')::date<=($7::timestamptz AT TIME ZONE 'Africa/Nairobi')::date
+            AND ((a.modality='VIDEO' AND s.end_time+make_interval(mins => $8::int)>=$7::timestamptz) OR
               (a.modality='CHAT' AND COALESCE(NOT c.is_locked AND c.expires_at>$7::timestamptz,false)))
           )) AS queue_actionable
         FROM appointments a JOIN doctor_schedule_slots s ON s.id=a.slot_id
@@ -653,8 +657,9 @@ pub async fn list_appointments_as_of<'e, E: PgExecutor<'e>>(
             (start_time AT TIME ZONE 'Africa/Nairobi')::date>($7::timestamptz AT TIME ZONE 'Africa/Nairobi')::date))
           AND ($6::text<>'history' OR status IN ('COMPLETED','CANCELLED','EXPIRED','PREMATURE_TERMINATION','DISPUTED') OR
             (NOT queue_actionable AND (end_time<=$7::timestamptz OR (modality='CHAT' AND (chat_locked OR chat_expires_at<=$7::timestamptz)))))
-        ORDER BY CASE WHEN status='IN_CONSULTATION' THEN 0 WHEN queue_actionable THEN 1
-            WHEN status IN ('CONFIRMED','WAITING') AND start_time>$7::timestamptz THEN 2 ELSE 3 END,
+        ORDER BY CASE WHEN status='IN_CONSULTATION' THEN 0 WHEN queue_actionable AND end_time>$7::timestamptz THEN 1
+            WHEN queue_actionable THEN 2
+            WHEN status IN ('CONFIRMED','WAITING') AND start_time>$7::timestamptz THEN 3 ELSE 4 END,
           CASE WHEN queue_actionable OR (status IN ('CONFIRMED','WAITING') AND start_time>$7::timestamptz) THEN start_time END ASC,
           CASE WHEN NOT queue_actionable AND NOT(status IN ('CONFIRMED','WAITING') AND start_time>$7::timestamptz) THEN start_time END DESC,id ASC
         LIMIT $2 OFFSET $3
@@ -677,6 +682,7 @@ pub async fn list_appointments_as_of<'e, E: PgExecutor<'e>>(
         .bind(user_id)
         .bind(view)
         .bind(as_of)
+        .bind(window_after_mins)
         .fetch_all(executor)
         .await
 }

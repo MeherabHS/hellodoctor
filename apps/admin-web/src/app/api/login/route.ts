@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
   const payload = await backendRes.json().catch(() => null);
   if (!backendRes.ok || !payload?.success) {
     const message = payload?.error?.message || 'Invalid credentials.';
-    return NextResponse.json({ success: false, error: message }, { status: backendRes.status, headers: retryAfter(backendRes) });
+    return NextResponse.json({ success: false, error: message, code: payload?.error?.code }, { status: backendRes.status, headers: retryAfter(backendRes) });
   }
 
   const { session_token, debug_otp_code } = payload.data;

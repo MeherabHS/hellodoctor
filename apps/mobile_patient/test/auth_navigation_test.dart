@@ -13,6 +13,8 @@ import 'package:hellodoctor_mobile_patient/features/auth/email_otp_verify_page.d
 
 import 'birth_date_picker_test.dart' show chooseBirthDate;
 
+import 'skip_photo.dart';
+
 const profile = {
   'id': 'patient-y-profile',
   'user_id': 'patient-y',
@@ -134,7 +136,8 @@ void main() {
         if (registration) {
           await tester.tap(find.text('Create an account'));
           await tester.pumpAndSettle();
-          // Step 1: about you.
+          // Step 1 is the profile picture; step 2: about you.
+          await skipPhoto(tester);
           await tester.enterText(field('Full name'), 'Patient Y');
           await tester.ensureVisible(field('Date of birth'));
           await tester.pumpAndSettle();
@@ -150,7 +153,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(next);
           await tester.pumpAndSettle();
-          // Step 2: the account, and the documents ticked beside it.
+          // Step 3: the account, and the documents ticked beside it.
           await tester.enterText(field('Phone number'), '0712345678');
           for (final type in documentTypes) {
             final tick = find.byKey(ValueKey('patient-legal-$type'));

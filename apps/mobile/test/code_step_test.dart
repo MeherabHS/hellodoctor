@@ -49,7 +49,7 @@ class _Phone {
   final store = _Store();
   final codes = <String>[];
   final asked = <String>[];
-  var tooSoon = false, wait = 60;
+  var tooSoon = false, locked = false, wait = 60;
 
   /// How the server answers a new password, and what it was sent.
   int? refuse;
@@ -71,7 +71,10 @@ class _Phone {
               }),
               data: {
                 'success': false,
-                'error': {'code': 'X', 'message': 'server words'}
+                'error': {
+                  'code': locked ? 'ACCOUNT_LOCKED' : 'X',
+                  'message': 'server words'
+                }
               })));
       void yes(Map<String, Object?> data) => h.resolve(Response(
           requestOptions: r,
@@ -99,7 +102,7 @@ class _Phone {
       if (r.path.endsWith('/login') ||
           r.path.endsWith('/register') ||
           r.path.endsWith('/request')) {
-        if (tooSoon) return no(429);
+        if (tooSoon || locked) return no(429);
         codes.add('token-${codes.length + 1}');
         return yes({
           'challenge_token': codes.last,
@@ -199,6 +202,21 @@ void main() {
     final wait = (auth.state as AuthFailure).waitUntil!;
     expect(
         wait.difference(DateTime.now()).inSeconds, inInclusiveRange(538, 540));
+  });
+
+  // Edge cases 2027-01-01, EC-08: after five wrong passwords both apps said
+  // "You do not have permission to perform this action."
+  test('a locked account waits; its last code is not offered', () async {
+    final phone = _Phone()..wait = 872;
+    final auth = await phone.open();
+    await auth.login(_email, _password);
+    auth.restartLogin();
+    phone.locked = true;
+    await auth.login(_email, _password);
+    final failure = auth.state as AuthFailure;
+    expect(failure.locked, isTrue);
+    expect(failure.waitUntil!.difference(DateTime.now()).inSeconds,
+        inInclusiveRange(870, 872));
   });
 
   test('a phone that cannot store anything signs in as before', () async {
@@ -304,11 +322,19 @@ void main() {
       (tester) async {
     final phone = await closedOnCode(tester, (a) => a.login(_email, _password));
     phone.age(const Duration(seconds: 90));
-    await show(tester, phone);
+    final auth = await show(tester, phone);
     expect(find.text('Check your email'), findsOneWidget);
     expect(find.text('We already sent you a code. It still works.'),
         findsOneWidget);
     final again = find.text('Start again to get a new code');
+    expect(again, findsNothing);
+    expect(find.textContaining('Code expires in 3:'), findsOneWidget);
+    for (var i = 0; i < 3; i++) {
+      await tester.runAsync(() => auth.verify('000000'));
+    }
+    await turn(tester);
+    expect(find.text('No tries left for this code. Send a new one.'),
+        findsOneWidget);
     await tester.ensureVisible(again);
     await tester.tap(again);
     await tester.pump(const Duration(milliseconds: 300));
@@ -350,7 +376,8 @@ void main() {
         home: Scaffold(
             body: AfyaFormError('x',
                 waitUntil: DateTime.now().add(const Duration(seconds: 42))))));
-    expect(find.textContaining('please wait 0:4'), findsOneWidget);
+    expect(find.textContaining('You can try again in 0:4'), findsOneWidget);
+    expect(find.textContaining('Forgot password'), findsNothing);
     expect(waitTime(540), '9:00');
     expect(waitTime(36610), '10:10:10');
     await tester.pumpWidget(MaterialApp(
@@ -359,7 +386,16 @@ void main() {
             body: AfyaFormError('x',
                 waitUntil:
                     DateTime.now().subtract(const Duration(seconds: 1))))));
-    expect(find.text('You can try again now.'), findsOneWidget);
+    expect(find.text('Thank you for waiting. You can try again now.'),
+        findsOneWidget);
+    await tester.pumpWidget(MaterialApp(
+        theme: DoctorTokens.theme(),
+        home: Scaffold(
+            body: AfyaFormError('x',
+                locked: true,
+                waitUntil: DateTime.now().add(const Duration(minutes: 9))))));
+    expect(find.textContaining('We paused sign-in'), findsOneWidget);
+    expect(find.textContaining('Forgot password'), findsOneWidget);
   });
 
   testWidgets(
