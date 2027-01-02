@@ -15,6 +15,10 @@ pub struct PatientRegistrationProfile {
     /// field existed still deserializes; it then fails the same check.
     #[serde(default)]
     pub residential_address: String,
+    /// Kisumu or Nairobi; asked since 2027-01-02. An earlier app sends none,
+    /// and the next version then asks for it once.
+    #[serde(default)]
+    pub county: Option<String>,
 }
 use sqlx::PgExecutor;
 

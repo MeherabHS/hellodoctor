@@ -98,8 +98,12 @@ async fn a_founding_admin_chooses_the_level_of_the_admins_they_invite(pool: PgPo
     assert_eq!(me["data"]["level"], "CONTENT");
     let patients = get(&app, "/api/v1/admin/patients", Some(&content)).await;
     assert_eq!(patients.status(), StatusCode::FORBIDDEN);
-    let kpis = get(&app, "/api/v1/admin/programme-kpis", Some(&content)).await;
-    assert_eq!(kpis.status(), StatusCode::OK);
+    // The numbers, but no names, counties, ages or months.
+    let results = "/api/v1/admin/programme-results";
+    let results = json_body(get(&app, results, Some(&content)).await).await;
+    assert!(results["data"]["now"]["reached"].is_i64());
+    let keys = results["data"].as_object().unwrap().keys();
+    assert_eq!(keys.collect::<Vec<_>>(), ["before", "counted_at", "now"]);
     let invitation = json!({
         "email": "friend@example.test", "level": "FOUNDING", "current_password": PASSWORD,
     });

@@ -145,18 +145,11 @@ async fn investigate_admin_doctor_grievance_queries(pool: PgPool) {
     );
 
     let t = Instant::now();
-    let patients = hellodoctor_backend::repository::patient_repo::directory_page(
-        &pool,
-        &Default::default(),
-        &hellodoctor_backend::repository::directory_search::Part {
-            limit: i64::MAX,
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
+    let patients = hellodoctor_backend::repository::patient_repo::directory(&pool)
+        .await
+        .unwrap();
     eprintln!(
-        "patient_repo::directory_page -> {} rows in {:?}",
+        "patient_repo::directory -> {} rows in {:?}",
         patients.len(),
         t.elapsed()
     );

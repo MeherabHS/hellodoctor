@@ -49,11 +49,12 @@ pub async fn get_own_profile(
     let profile = patient_repo::find_by_id(&mut *tx, id)
         .await?
         .ok_or_else(|| AppError::NotFound("Patient profile not found.".into()))?;
-    let address = patient_repo::find_residential_address(&mut *tx, id).await?;
+    let (address, county) = patient_repo::find_home(&mut *tx, id).await?;
     tx.commit().await?;
     let mut data = serde_json::to_value(profile)
         .map_err(|_| AppError::internal("Patient profile could not be read.".into()))?;
     data["residential_address"] = json!(address);
+    data["county"] = json!(county);
     Ok(Json(ApiResponse {
         success: true,
         data,
@@ -75,6 +76,9 @@ pub struct PatientProfileUpdate {
     pub relationship: Option<String>,
     /// Self profile only (`PATCH /patients/me`); ignored for dependents.
     pub residential_address: Option<String>,
+    /// Kisumu or Nairobi. Self profile only, like the address: dependents
+    /// count where their guardian lives.
+    pub county: Option<String>,
     /// Optional fields the patient emptied on the form, set to NULL. Only
     /// [`CLEARABLE_PROFILE_FIELDS`] can be cleared (bug audit F9: emptying
     /// one was silently ignored, because a missing value means "keep").
@@ -219,6 +223,10 @@ pub async fn update_own_profile(
         .as_deref()
         .map(crate::domain::validation::validate_residential_address)
         .transpose()?;
+    let county = body.county.as_deref();
+    let county = county
+        .map(crate::domain::validation::programme_county)
+        .transpose()?;
     let id = ctx.patient_profile_id(&state).await?;
     let mut tx = state.begin_authed(&ctx).await?;
     // `WELCOME_GREETING` fires on the genuine "account activation" event for
@@ -266,8 +274,8 @@ pub async fn update_own_profile(
     if rows != 1 {
         return Err(AppError::NotFound("Patient profile not found.".into()));
     }
-    if let Some(address) = address {
-        patient_repo::update_residential_address(&mut *tx, id, &address).await?;
+    if address.is_some() || county.is_some() {
+        patient_repo::update_home(&mut *tx, id, address.as_deref(), county).await?;
     }
     if was_placeholder && !will_still_be_placeholder {
         crate::services::NotificationService::notify_welcome_greeting(&mut tx, id).await?;

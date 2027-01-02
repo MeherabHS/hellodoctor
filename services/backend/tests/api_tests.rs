@@ -27,6 +27,7 @@ use hellodoctor_backend::seed::{
     SEED_DOCTOR1_PASSWORD,
 };
 use hellodoctor_backend::services::upload_security_service::MAX_PRESCRIPTION_IMAGE_BYTES;
+use hellodoctor_backend::shared_answers::SharedAnswers;
 use hellodoctor_backend::short_memory::ShortMemory;
 use http_body_util::BodyExt;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
@@ -109,6 +110,8 @@ mod intake_removal_and_doctor_window;
 mod name_changes;
 #[path = "cases/notification_localization_preferences.rs"]
 mod notification_localization_preferences;
+#[path = "cases/one_count_for_all.rs"]
+mod one_count_for_all;
 #[path = "cases/one_email_one_role.rs"]
 mod one_email_one_role;
 #[path = "cases/password_reset.rs"]
@@ -649,6 +652,8 @@ async fn test_app_with_storage_fixture(
         redis,
         Arc::new(config),
     );
+    // Tests write to the database themselves and read at once.
+    state.shared_answers = Arc::new(SharedAnswers::kept_at_most(std::time::Duration::ZERO));
     // Test-only fixture; production never substitutes in-memory upload success.
     if enable_storage_fixture {
         let store = test_object_storage();
@@ -747,6 +752,8 @@ async fn test_app_and_state_with_config(
         redis,
         Arc::new(config),
     );
+    // Tests write to the database themselves and read at once.
+    state.shared_answers = Arc::new(SharedAnswers::kept_at_most(std::time::Duration::ZERO));
     let store = test_object_storage();
     state.object_storage = Some(store.clone());
     state.article_media_storage = Some(store);
@@ -12666,11 +12673,11 @@ async fn test_security_idempotency_reads_keep_query_semantics_and_current_author
     // The same idempotency key on two reads with different query strings must
     // never replay the first answer for the second query.
     let key = Uuid::new_v4().to_string();
-    for days in [7, 30] {
+    for limit in [1, 2] {
         let response = send(
             &app,
             "GET",
-            &format!("/api/v1/admin/programme-kpis?days={days}"),
+            &format!("/api/v1/admin/doctor-directory?limit={limit}"),
             Some(&admin),
             None,
             Some(&key),
@@ -12678,9 +12685,10 @@ async fn test_security_idempotency_reads_keep_query_semantics_and_current_author
         .await;
         assert_eq!(response.status(), StatusCode::OK);
         let body = json_body(response).await;
-        assert_eq!(body["data"]["period"]["days"], days);
+        let shown = body["data"]["doctors"].as_array().unwrap().len();
+        assert_eq!(shown, limit);
     }
-    let uri = "/api/v1/admin/programme-kpis?days=7";
+    let uri = "/api/v1/admin/doctor-directory?limit=1";
     assert_eq!(
         send(&app, "GET", uri, None, None, Some(&key))
             .await

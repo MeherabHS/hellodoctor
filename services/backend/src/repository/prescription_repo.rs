@@ -2,6 +2,7 @@
 
 use crate::domain::ids::{PatientProfileId, UserId};
 use crate::domain::models::{Prescription, PrescriptionIntakeDocument};
+use chrono::{DateTime, Utc};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
@@ -288,12 +289,18 @@ pub async fn find_prescription_by_id<'e, E: PgExecutor<'e>>(
     .await
 }
 
-pub async fn list_all_prescriptions<'e, E: PgExecutor<'e>>(
+/// Prescriptions whose notes name a controlled substance: ID, number, doctor
+/// and date. The database looks for the words. Before, every open Admin page
+/// read all prescriptions with their notes every 30 seconds (2027-01-02).
+pub async fn with_controlled_substances<'e, E: PgExecutor<'e>>(
     executor: E,
-) -> Result<Vec<Prescription>, sqlx::Error> {
-    sqlx::query_as::<_, Prescription>(
-        "SELECT id, appointment_id, doctor_id, patient_id, rx_number, integrity_verification_hash, rx_image_object_bucket, rx_image_object_key, doctor_notes, is_no_rx_required, no_rx_reason, security_status, created_at, page_number, mime_type \
-         FROM prescriptions",
+) -> Result<Vec<(Uuid, String, String, DateTime<Utc>)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT p.id, p.rx_number, COALESCE(d.full_name, 'Doctor'), p.created_at \
+           FROM prescriptions p \
+           LEFT JOIN doctor_profiles d ON d.id = p.doctor_id AND d.deleted_at IS NULL \
+          WHERE p.doctor_notes ~* 'morphine|pethidine|schedule h' \
+          ORDER BY p.created_at DESC, p.id",
     )
     .fetch_all(executor)
     .await

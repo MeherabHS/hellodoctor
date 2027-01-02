@@ -67,6 +67,12 @@ pub enum Cost {
     /// budget: the 2026-11-17 load test showed refresh alone reaching the
     /// shared 240/min auth budget at about 3,600 active users.
     Session,
+    /// What the Admin website shows again and again, counted once for all
+    /// Admins (`shared_answers.rs`, 2027-01-02). In the `Expensive` lane four
+    /// Admins who waited for the same count kept all the others out. These
+    /// requests hold no database connection while they wait, so many may wait
+    /// together, in a lane of their own that takes no place from a patient.
+    AdminRead,
 }
 impl Cost {
     pub fn label(self) -> &'static str {
@@ -80,10 +86,14 @@ impl Cost {
             Self::Expensive => "expensive",
             Self::Normal => "normal",
             Self::Session => "session",
+            Self::AdminRead => "admin_read",
         }
     }
     fn reserved(self) -> bool {
-        matches!(self, Self::Health | Self::Webhook | Self::Consultation)
+        matches!(
+            self,
+            Self::Health | Self::Webhook | Self::Consultation | Self::AdminRead
+        )
     }
     fn index(self) -> usize {
         self as usize
@@ -92,6 +102,23 @@ impl Cost {
 
 /// Where an app or website renews its sign-in.
 const REFRESH_PATH: &str = "/api/v1/auth/refresh";
+
+/// The Admin's pages that are answered from `shared_answers.rs`.
+const ADMIN_READS: [&str; 13] = [
+    "overview",
+    "programme-results",
+    "programme-peers",
+    "programme-months",
+    "command/telemetry",
+    "system-errors",
+    "grievances",
+    "doctors/pending-verification",
+    "doctor-directory",
+    "patient-directory",
+    "peer-directory",
+    "peer-directory/page",
+    "peers/page",
+];
 
 /// Classify from the method/path, never User-Agent, caller role, or IP.
 pub fn classify(method: &Method, path: &str) -> Cost {
@@ -119,6 +146,10 @@ pub fn classify(method: &Method, path: &str) -> Cost {
     }
     if path == "/api/v1/appointments/book" {
         return Cost::Booking;
+    }
+    let admin_page = path.strip_prefix("/api/v1/admin/");
+    if *method == Method::GET && admin_page.is_some_and(|page| ADMIN_READS.contains(&page)) {
+        return Cost::AdminRead;
     }
     if path.starts_with("/api/v1/documents/")
         || path.contains("/documents/")
@@ -165,8 +196,8 @@ impl Bucket {
 pub struct Admission {
     ordinary: Arc<Semaphore>,
     other_work: Arc<Semaphore>,
-    lanes: [Arc<Semaphore>; 9],
-    lane_tokens: [Mutex<Bucket>; 9],
+    lanes: [Arc<Semaphore>; 10],
+    lane_tokens: [Mutex<Bucket>; 10],
     /// Uploads whose body is still on its way ([`receive_upload`]).
     pub arriving: Arc<ArrivingUploads>,
 }
@@ -299,6 +330,7 @@ impl Admission {
             n.min(4),
             n.min(64),
             n.min(8),
+            40,
         ];
         // Milestone 8.0R: Normal's local per-process rate (index 7) raised
         // from 100 to 400/s — still a bounded, evidence-justified global
@@ -329,7 +361,7 @@ impl Admission {
         // and 60/s capped open chats at ~600 at the old 10 s poll), Auth
         // 12 -> 20/s (sign-ins; refresh moved to Session at 100/s). Each stays
         // at or above its Redis budget below, as for Payment/Webhook.
-        let rates = [10, 20, 200, 20, 8, 20, 20, 400, 100];
+        let rates = [10, 20, 200, 20, 8, 20, 20, 400, 100, 40];
         Self {
             ordinary: Arc::new(Semaphore::new(n.saturating_mul(2).min(128))),
             other_work: Arc::new(Semaphore::new(
@@ -847,7 +879,8 @@ pub async fn middleware(
     let relevant_pools: &[(&str, &sqlx::PgPool)] = match cost {
         Cost::Health => &[],
         Cost::Webhook => &[("payment", &state.payment_db)],
-        Cost::Auth | Cost::Session => &[("auth", &state.auth_db)],
+        // Whether the count itself finds a connection is up to the one who counts.
+        Cost::Auth | Cost::Session | Cost::AdminRead => &[("auth", &state.auth_db)],
         Cost::Booking => &[("auth", &state.auth_db), ("payment", &state.payment_db)],
         Cost::Expensive => &[
             ("auth", &state.auth_db),
@@ -961,6 +994,7 @@ pub async fn middleware(
             // webhook signature/idempotency integrity.
             Cost::Booking => 1200,
             Cost::Expensive => 600,
+            Cost::AdminRead => 2400,
             _ => 30000,
         };
         let key = format!("ratelimit:service:{}", cost.label());
@@ -1169,6 +1203,28 @@ mod tests {
         ] {
             assert_eq!(classify(&Method::POST, path), Cost::Auth, "{path}");
         }
+    }
+
+    #[test]
+    fn twenty_admins_can_wait_for_one_count_without_taking_a_patients_place() {
+        let page = "/api/v1/admin/programme-results";
+        assert_eq!(classify(&Method::GET, page), Cost::AdminRead);
+        for (method, path) in [
+            (Method::POST, "/api/v1/admin/grievances"),
+            (Method::GET, "/api/v1/admin/patients"),
+            (Method::GET, "/api/v1/admin/notifications"),
+            (Method::GET, "/api/v1/admin/patient-directory/x"),
+        ] {
+            assert_eq!(classify(&method, path), Cost::Expensive, "{path}");
+        }
+        let gate = Admission::new(10);
+        let mut waiting: Vec<_> = (0..40)
+            .map(|_| gate.enter(Cost::AdminRead).unwrap())
+            .collect();
+        let refused = gate.enter(Cost::AdminRead).err().unwrap();
+        assert_eq!(refused.1, "lane_concurrency");
+        waiting.extend((0..10).map(|_| gate.enter(Cost::Normal).unwrap()));
+        assert!(gate.enter(Cost::Booking).is_ok());
     }
 
     #[test]

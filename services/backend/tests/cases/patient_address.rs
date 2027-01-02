@@ -56,6 +56,7 @@ async fn patient_registration_requires_and_stores_residential_address(pool: PgPo
 
     let me = json_body(get(&app, "/api/v1/patients/me", Some(&token)).await).await;
     assert_eq!(me["data"]["residential_address"], "Kilimani, Nairobi");
+    assert!(me["data"]["county"].is_null(), "an app that does not ask yet");
 
     let updated = send(
         &app,
@@ -80,6 +81,45 @@ async fn patient_registration_requires_and_stores_residential_address(pool: PgPo
     )
     .await;
     assert_eq!(too_short.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+/// The county is chosen at sign-up (product owner, 2027-01-02) and is gone
+/// after an erasure, like the address.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_new_patient_chooses_kisumu_or_nairobi(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let mut form = serde_json::json!({
+        "full_name": "County Patient",
+        "date_of_birth": "1990-05-01",
+        "gender": "FEMALE",
+        "email": "county.patient@example.test",
+        "phone_number": "+254700009972",
+        "password": "Synthetic-Pass-2026!",
+        "residential_address": "Nyalenda, Kisumu",
+        "county": "Siaya"
+    });
+    let register = "/api/v1/auth/patient/register";
+    let refused = post(&app, register, None, &form).await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    form["county"] = serde_json::json!("Kisumu");
+    let started = json_body(post(&app, register, None, &form).await).await;
+    let created = post(
+        &app,
+        "/api/v1/auth/patient/verify-otp",
+        None,
+        &serde_json::json!({
+            "challenge_token": started["data"]["challenge_token"],
+            "otp_code": started["data"]["debug_otp_code"],
+            "accepted_documents": current_patient_acceptances(&pool).await
+        }),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::OK);
+    let created = json_body(created).await;
+    let token = created["data"]["access_token"].as_str().unwrap();
+    let me = json_body(get(&app, "/api/v1/patients/me", Some(token)).await).await;
+    assert_eq!(me["data"]["county"], "Kisumu");
+    assert_eq!(me["data"]["residential_address"], "Nyalenda, Kisumu");
 }
 
 /// Bug audit F9 (2026-12-22): emptying an optional field on the profile form

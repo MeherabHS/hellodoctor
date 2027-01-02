@@ -135,6 +135,7 @@ def main():
     first.ready()
     new = first.ask("/admin/programme-results?days=30", 1)[0] == 200
     results = "/admin/programme-results" if new else "/admin/programme-kpis"
+    months = "/admin/programme-months" if new else results + "/history"
     approvals = "/admin/peers/page?status=PENDING&limit=20&offset=0" if new else "/admin/peers"
     board = [(0, "/admin/overview"), (0, q(results, days=30))]
     always = ["/admin/system-errors?limit=50", "/admin/grievances", "/admin/doctors/pending-verification"]
@@ -146,7 +147,7 @@ def main():
     play("Dashboard: 20 Admins open it at once", [(a, board) for a in admins])
     play("Dashboard: 20 Admins, 20 different periods", [(a, [(0, q(results, days=40 + i))]) for i, a in enumerate(admins)])
     play("Dashboard: all time, 20 Admins", [(a, [(0, q(results, period="all"))]) for a in admins])
-    play("Dashboard: months for the report, 5 Admins", [(a, [(0, results + "/history")]) for a in admins[:5]])
+    play("Dashboard: months for the report, 5 Admins", [(a, [(0, months)]) for a in admins[:5]])
     play("Dashboard: 20 Admins leave it open for a minute", [(a, minute + [(at, x) for at in (0, 30) for x in ("/admin/overview", "/admin/command/telemetry")]) for a in admins])
     for title, path, text in (("Patients", p, None), ("Doctors", d, None), ("Peer Navigators", n, None)):
         play(f"{title}: 1 Admin types a name slowly", [(first, typed(path, NAMES[0]))])

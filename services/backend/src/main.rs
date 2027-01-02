@@ -18,6 +18,7 @@ pub mod repository;
 pub mod sanitize;
 pub mod seed;
 pub mod services;
+pub mod shared_answers;
 pub mod short_memory;
 pub mod system_error;
 pub mod telemetry;

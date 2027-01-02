@@ -25,6 +25,7 @@ pub mod peer_chat_handlers;
 pub mod peer_handlers;
 pub mod prescription_handlers;
 pub mod profile_picture_handlers;
+pub mod programme_handlers;
 pub mod qna_audit_handlers;
 pub mod webhook_handlers;
 

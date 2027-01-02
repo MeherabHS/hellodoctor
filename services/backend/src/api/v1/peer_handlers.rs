@@ -14,13 +14,14 @@ use crate::domain::models::{User, UserRole};
 use crate::domain::validation;
 use crate::error::AppError;
 use crate::repository::{
-    directory_search, idempotency_repo, peer_repo, user_repo, AppState, DbRole,
+    directory_search::Part, idempotency_repo, peer_repo, user_repo, AppState, DbRole,
 };
 use crate::services::audit_service::{AuditLogEntry, AuditService};
 use crate::services::auth_service::AuthService;
 use crate::services::email_templates::AlreadyTaken;
 use crate::services::name_change::{self, Person};
 use crate::services::qna::{self, QnaChannel};
+use crate::services::shared_lists;
 use crate::services::unconfirmed_sign_up;
 use crate::{crypto, ip_jail, rate_limit};
 use axum::{
@@ -31,6 +32,7 @@ use axum::{
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use uuid::Uuid;
 
@@ -68,18 +70,6 @@ fn lines_field(value: &str, min: usize, max: usize, label: &str) -> Result<Strin
         )));
     }
     Ok(clean.to_owned())
-}
-
-/// Counties Peer Navigators serve (product-owner decision, 2026-12-05).
-pub const PEER_COUNTIES: [&str; 2] = ["Kisumu", "Siaya"];
-
-/// A Peer Navigator's county: one of [`PEER_COUNTIES`], matched without
-/// regard to case or surrounding spaces and stored in its canonical form.
-pub fn peer_county(raw: &str) -> Result<String, AppError> {
-    crate::domain::facilities::canonical_county(raw)
-        .filter(|c| PEER_COUNTIES.contains(c))
-        .map(str::to_owned)
-        .ok_or_else(|| AppError::Validation("Choose Kisumu or Siaya County.".into()))
 }
 
 fn optional_text(value: Option<&str>, max: usize, label: &str) -> Result<Option<String>, AppError> {
@@ -142,7 +132,7 @@ pub async fn register(
     .await?;
     let full_name = text_field(&payload.full_name, 2, 120, "Full name")?;
     validation::validate_person_name(&full_name)?;
-    let county = peer_county(&payload.county)?;
+    let county = validation::programme_county(&payload.county)?.to_owned();
     // Required at sign-up (product-owner decision, 2026-12-05).
     let organization = text_field(
         payload.organization.as_deref().unwrap_or(""),
@@ -472,7 +462,6 @@ pub async fn update_profile(
         .as_deref()
         .map(|v| text_field(v, 2, 120, "Full name"))
         .transpose()?;
-    let county = body.county.as_deref().map(peer_county).transpose()?;
     // The facility is required, so it can be changed but not cleared.
     let organization = body
         .organization
@@ -486,6 +475,14 @@ pub async fn update_profile(
         Some(v) => Some(lines_field(v, 1, 500, "About you")?),
     };
     let profile = own_profile(&state, &ctx).await?;
+    // The form sends the county with every change, and one from before
+    // Nairobi replaced Siaya stays until it is changed.
+    let county = match body.county.as_deref() {
+        Some(county) if !county.trim().eq_ignore_ascii_case(&profile.county) => {
+            Some(validation::programme_county(county)?)
+        }
+        _ => None,
+    };
     let mut tx = state.begin_authed(&ctx).await?;
     // An approved Peer Navigator's new name waits for an Admin.
     let pending_name = match &full_name {
@@ -495,7 +492,7 @@ pub async fn update_profile(
     peer_repo::update_own(
         &mut *tx,
         profile.id,
-        county.as_deref(),
+        county,
         organization.as_deref(),
         bio.as_deref(),
     )
@@ -608,17 +605,60 @@ pub async fn cancel_slot(
 // Patients choosing a peer
 // ---------------------------------------------------------------------------
 
-/// `GET /peers` — approved peers with their next open slot.
+/// Which part of a list an app asks for.
+fn app_part(limit: i64, offset: Option<i64>) -> Result<Part, AppError> {
+    let offset = offset.unwrap_or(0);
+    if !(1..=100).contains(&limit) || offset < 0 {
+        return Err(admin_handlers::no_such_part());
+    }
+    Ok(Part {
+        limit: limit as usize,
+        offset: offset as usize,
+        ..Default::default()
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerListQuery {
+    pub search: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+/// `GET /peers?limit=&offset=&search=` — approved peers with their next open
+/// slot, those of the patient's own county first. Without `limit`, for an app
+/// from before the parts: the first 200 as one plain list.
 pub async fn directory(
     State(state): State<AppState>,
     ctx: AuthContext,
+    Query(q): Query<PeerListQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::PatientRead)?;
+    let search = optional_text(q.search.as_deref(), 80, "Search")?.unwrap_or_default();
+    let part = q.limit.map(|limit| app_part(limit, q.offset)).transpose()?;
     let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
+    let peers = shared_lists::peers_to_choose(&state, &ctx, review).await?;
+    let Some(part) = part else {
+        return Ok(ok(json!(peers.all().take(200).collect::<Vec<_>>())));
+    };
     let mut tx = state.begin_authed(&ctx).await?;
-    let peers = peer_repo::directory(&mut *tx, review).await?;
+    let home: Option<String> =
+        sqlx::query_scalar("SELECT county FROM patient_profiles WHERE user_id = $1")
+            .bind(ctx.user_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
     tx.commit().await?;
-    Ok(ok(peers))
+    let found = peers.find(&search, |_| true);
+    let total = found.matching();
+    let found = match &home {
+        Some(home) => found.sorted_by(|p| (p.county != *home, p.county.clone())),
+        None => found,
+    };
+    Ok(ok(
+        json!({ "peers": found.part(&part), "total": total, "county": home }),
+    ))
 }
 
 /// `GET /peers/:peer_id/slots` — that peer's open, future slots.
@@ -660,6 +700,56 @@ pub async fn admin_list(
     let peers = peer_repo::admin_list(&mut *tx, status.as_deref()).await?;
     tx.commit().await?;
     Ok(ok(peers))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerApplicationsQuery {
+    #[serde(default)]
+    pub q: String,
+    pub status: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+/// `GET /admin/peers/page?status=PENDING` — one page of the Peer Navigators
+/// to decide on. Who waits longest is first; the decided ones, newest first.
+/// The decision itself reads the database, never this list.
+pub async fn admin_list_page(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Query(q): Query<PeerApplicationsQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    abac::authorize(&ctx, Action::ManagePeerNavigators)?;
+    let part = admin_handlers::directory_part(&q.q, (q.limit, q.offset), (None, None), None)?;
+    let status = known_status(q.status.as_deref())?;
+    let peers = shared_lists::peers(&state, &ctx).await?;
+    let with = |status: &str| {
+        let mine = |p: &&peer_repo::PeerDirectoryRow| p.peer.approval_status == status;
+        peers.all().filter(mine).count()
+    };
+    let found = peers.find(&q.q, |p| status.is_none_or(|s| p.peer.approval_status == s));
+    let found = found.sorted_by(|p| {
+        let waits = p.peer.approval_status == "PENDING";
+        let since = p.peer.created_at.timestamp_micros();
+        (!waits, if waits { since } else { -since })
+    });
+    let totals = json!({
+        "all": peers.all().count(), "pending": with("PENDING"), "approved": with("APPROVED"),
+        "rejected": with("REJECTED"), "suspended": with("SUSPENDED"),
+        "matching": found.matching(),
+    });
+    let people: Vec<_> = found.part(&part).into_iter().map(|p| &p.peer).collect();
+    Ok(ok(json!({ "totals": totals, "people": people })))
+}
+
+/// A status to filter by; none is everybody.
+fn known_status(status: Option<&str>) -> Result<Option<&str>, AppError> {
+    match status.filter(|status| !status.is_empty()) {
+        None => Ok(None),
+        Some(s @ ("PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED")) => Ok(Some(s)),
+        Some(_) => Err(admin_handlers::no_such_part()),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -725,55 +815,40 @@ async fn approved_profile_id(state: &AppState, ctx: &AuthContext) -> Result<Uuid
 pub struct ReferralDoctorQuery {
     pub search: Option<String>,
     pub specialty: Option<String>,
-}
-
-#[derive(serde::Serialize, sqlx::FromRow)]
-struct ReferralDoctor {
-    id: Uuid,
-    full_name: String,
-    primary_specialty: String,
-    current_hospital: String,
-    profile_picture_updated_at: Option<DateTime<Utc>>,
-    /// Earliest open slot from now, if any.
-    next_available: Option<DateTime<Utc>>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 /// `GET /peer/referral-doctors` — the doctors a Peer Navigator can refer a
-/// patient to (product owner board "Select a doctor"): verified, active, with
-/// their earliest open slot. Public directory details only.
+/// patient to (product owner board "Select a doctor"): verified, active, who
+/// is free first. Public directory details only. Without `limit`, for an app
+/// from before the parts: the first 100 as one plain list.
 pub async fn referral_doctors(
     State(state): State<AppState>,
     ctx: AuthContext,
-    Query(query): Query<ReferralDoctorQuery>,
+    Query(q): Query<ReferralDoctorQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::PeerSelf)?;
     approved_profile_id(&state, &ctx).await?;
-    let search = optional_text(query.search.as_deref(), 80, "Search")?;
-    let specialty = optional_text(query.specialty.as_deref(), 80, "Specialty")?;
+    let search = optional_text(q.search.as_deref(), 80, "Search")?.unwrap_or_default();
+    let specialty = optional_text(q.specialty.as_deref(), 80, "Specialty")?;
+    let part = q.limit.map(|limit| app_part(limit, q.offset)).transpose()?;
     // Only doctors in the Peer Navigator's own group (services::play_review).
     let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
-    let mut tx = state.begin_authed(&ctx).await?;
-    let doctors: Vec<ReferralDoctor> = sqlx::query_as(
-        "SELECT d.id, d.full_name, d.primary_specialty, d.current_hospital, \
-                d.profile_picture_updated_at, \
-                (SELECT min(s.start_time) FROM doctor_schedule_slots s \
-                  WHERE s.doctor_id = d.id AND s.status = 'AVAILABLE' \
-                    AND s.start_time > clock_timestamp()) AS next_available \
-         FROM doctor_public_directory d \
-         WHERE d.professional_verification_status = 'VERIFIED' AND d.account_active \
-           AND d.review_account = $3 \
-           AND ($1::text IS NULL OR d.full_name ILIKE '%' || $1 || '%' \
-                OR d.primary_specialty ILIKE '%' || $1 || '%') \
-           AND ($2::text IS NULL OR lower(d.primary_specialty) = lower($2)) \
-         ORDER BY next_available NULLS LAST, d.full_name LIMIT 100",
-    )
-    .bind(search)
-    .bind(specialty)
-    .bind(review)
-    .fetch_all(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(ok(doctors))
+    let doctors = shared_lists::doctors_to_refer_to(&state, &ctx, review).await?;
+    let wanted = specialty.map(|name| name.to_lowercase());
+    let found = doctors.find(&search, |d| {
+        let wanted = wanted.as_ref();
+        wanted.is_none_or(|name| d.primary_specialty.to_lowercase() == *name)
+    });
+    let Some(part) = part else {
+        return Ok(ok(json!(found.rows().take(100).collect::<Vec<_>>())));
+    };
+    // Of all doctors, not only of those on this page.
+    let specialties: BTreeSet<&str> = doctors.all().map(|d| &*d.primary_specialty).collect();
+    Ok(ok(json!({
+        "specialties": specialties, "total": found.matching(), "doctors": found.part(&part),
+    })))
 }
 
 /// `GET /admin/peer-directory` — Peer Navigators with activity counts, for an
@@ -783,14 +858,8 @@ pub async fn admin_directory(
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ManagePeerNavigators)?;
-    let mut tx = state.begin_authed(&ctx).await?;
-    let part = directory_search::Part {
-        limit: 500,
-        ..Default::default()
-    };
-    let peers = peer_repo::directory_page(&mut *tx, "", None, &part).await?;
-    tx.commit().await?;
-    Ok(ok(peers))
+    let peers = shared_lists::peers(&state, &ctx).await?;
+    Ok(ok(peers.all().take(500).collect::<Vec<_>>()))
 }
 
 #[derive(Debug, Deserialize)]
@@ -822,27 +891,24 @@ pub async fn admin_directory_page(
         (q.names_from, q.names_to),
         q.order,
     )?;
-    let status = q.status.as_deref();
-    if !matches!(
-        status,
-        None | Some("PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED")
-    ) {
-        return Err(admin_handlers::no_such_part());
-    }
-    let mut tx = state.begin_authed(&ctx).await?;
-    let data = if q.only == Some(DirectoryOnly::Letters) {
-        let counts = peer_repo::directory_letters(&mut *tx, &q.q, status).await?;
-        admin_handlers::letters(counts)
-    } else {
-        let peers = peer_repo::directory_page(&mut *tx, &q.q, status, &part).await?;
-        let mut data = json!({ "peers": peers });
-        if q.only.is_none() {
-            let totals = peer_repo::directory_totals(&mut *tx, &q.q, status).await?;
-            data["totals"] = json!(totals);
-        }
-        data
+    let status = known_status(q.status.as_deref())?;
+    let peers = shared_lists::peers(&state, &ctx).await?;
+    let found = peers.find(&q.q, |p| status.is_none_or(|s| p.peer.approval_status == s));
+    let data = match q.only {
+        Some(DirectoryOnly::Letters) => json!({ "letters": found.letters() }),
+        Some(DirectoryOnly::People) => json!({ "peers": found.part(&part) }),
+        // The numbers above the list count everybody, whatever is searched for.
+        None => json!({
+            "totals": {
+                "peers": peers.all().count(),
+                "approved": peers.all().filter(|p| p.peer.approval_status == "APPROVED").count(),
+                "sessions_completed": peers.all().map(|p| p.activity.sessions_completed).sum::<i64>(),
+                "patients_supported": peers.all().map(|p| p.activity.patients_supported).sum::<i64>(),
+                "matching": found.matching(),
+            },
+            "peers": found.part(&part),
+        }),
     };
-    tx.commit().await?;
     Ok(ok(data))
 }
 
@@ -1955,19 +2021,4 @@ pub async fn admin_cancel_session(
     tx.commit().await?;
     send_queued_emails(&state, email.into_iter().collect());
     Ok(ok(json!({"request_id": request_id, "status": "CANCELLED"})))
-}
-
-#[cfg(test)]
-mod peer_county_tests {
-    use super::peer_county;
-
-    #[test]
-    fn only_kisumu_and_siaya_are_accepted_in_canonical_form() {
-        assert_eq!(peer_county("Kisumu").unwrap(), "Kisumu");
-        assert_eq!(peer_county("  siaya ").unwrap(), "Siaya");
-        assert_eq!(peer_county("KISUMU").unwrap(), "Kisumu");
-        for refused in ["Nairobi", "Mombasa", "", "  ", "Kisumu City", "Atlantis"] {
-            assert!(peer_county(refused).is_err(), "{refused:?} must be refused");
-        }
-    }
 }

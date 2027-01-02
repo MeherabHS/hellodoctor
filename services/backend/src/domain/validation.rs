@@ -107,6 +107,17 @@ pub fn validate_residential_address(address: &str) -> Result<String, AppError> {
     Ok(clean.to_owned())
 }
 
+/// The counties the programme works in (product owner, 2027-01-02): where
+/// patients live, and where new Peer Navigators work.
+pub const PROGRAMME_COUNTIES: [&str; 2] = ["Kisumu", "Nairobi"];
+
+/// One of [`PROGRAMME_COUNTIES`], whatever the case and the spaces around it.
+pub fn programme_county(raw: &str) -> Result<&'static str, AppError> {
+    crate::domain::facilities::canonical_county(raw)
+        .filter(|county| PROGRAMME_COUNTIES.contains(county))
+        .ok_or_else(|| AppError::Validation("Choose Kisumu or Nairobi.".into()))
+}
+
 /// The date of birth of whoever signs up as a Doctor or a Peer Navigator, by
 /// the same rule as for patients: 18 to 120 years old, by Kenya's date.
 /// Versions of the apps from before 2026-12-26 send none.
@@ -729,5 +740,14 @@ mod email_canonical_tests {
             assert!(validate_email(bad).is_err(), "{bad:?}");
         }
         assert!(validate_email("first.last+ops@example.co.ke").is_ok());
+    }
+
+    #[test]
+    fn the_programme_works_in_kisumu_and_nairobi() {
+        assert_eq!(programme_county("  nairobi ").unwrap(), "Nairobi");
+        assert_eq!(programme_county("KISUMU").unwrap(), "Kisumu");
+        for refused in ["Siaya", "Mombasa", "", "  ", "Kisumu City", "Atlantis"] {
+            assert!(programme_county(refused).is_err(), "{refused:?}");
+        }
     }
 }

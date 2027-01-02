@@ -4,7 +4,6 @@ use crate::domain::ids::{DoctorProfileId, UserId};
 use crate::domain::models::{
     DoctorProfile, ProfessionalVerificationStatus, ScheduleSlot, SlotStatus,
 };
-use crate::repository::directory_search;
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
@@ -122,80 +121,8 @@ pub async fn list_public<'e, E: PgExecutor<'e>>(
 pub async fn list<'e, E: PgExecutor<'e>>(executor: E) -> Result<Vec<DoctorProfile>, sqlx::Error> {
     sqlx::query_as::<_, DoctorProfile>(
         "SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
-         FROM doctor_profiles WHERE deleted_at IS NULL ORDER BY full_name",
+         FROM doctor_profiles WHERE deleted_at IS NULL ORDER BY full_name, id",
     )
-    .fetch_all(executor)
-    .await
-}
-
-/// The search of the Admin's doctors directory: name, registration number,
-/// specialty and hospital.
-fn directory_filter() -> String {
-    directory_search::matches(&[
-        "full_name",
-        "license_number",
-        "primary_specialty",
-        "current_hospital",
-    ])
-}
-
-/// How many doctors there are, and how many the search leaves.
-pub async fn directory_totals<'e, E: PgExecutor<'e>>(
-    executor: E,
-    search: &str,
-) -> Result<(i64, i64), sqlx::Error> {
-    sqlx::query_as(&format!(
-        "WITH {} SELECT COUNT(*), COUNT(*) FILTER(WHERE {}) \
-           FROM doctor_profiles WHERE deleted_at IS NULL",
-        directory_search::asked(),
-        directory_filter()
-    ))
-    .bind(search)
-    .fetch_one(executor)
-    .await
-}
-
-/// How many of the doctors a search leaves are listed under each letter.
-pub async fn directory_letters<'e, E: PgExecutor<'e>>(
-    executor: E,
-    search: &str,
-) -> Result<Vec<(String, i64)>, sqlx::Error> {
-    sqlx::query_as(&format!(
-        "WITH {} SELECT {}, COUNT(*) \
-           FROM doctor_profiles WHERE deleted_at IS NULL AND {} GROUP BY 1",
-        directory_search::asked(),
-        directory_search::letter("full_name"),
-        directory_filter()
-    ))
-    .bind(search)
-    .fetch_all(executor)
-    .await
-}
-
-/// One part of the doctors that [`list`] lists.
-pub async fn directory_page<'e, E: PgExecutor<'e>>(
-    executor: E,
-    search: &str,
-    part: &directory_search::Part,
-) -> Result<Vec<DoctorProfile>, sqlx::Error> {
-    let order = if part.by_name {
-        directory_search::by_name("full_name")
-    } else {
-        "full_name, id".into()
-    };
-    sqlx::query_as(&format!(
-        "WITH {} SELECT id, user_id, full_name, license_number, license_authority, license_country, primary_specialty, experience_years, current_hospital, qualifications, residential_address, verified_phone, is_on_duty, is_verified, professional_verification_status, professional_verification_reviewed_at, professional_verification_reviewed_by, professional_verification_note, created_at, updated_at, deleted_at \
-           FROM doctor_profiles WHERE deleted_at IS NULL AND {} AND {} \
-          ORDER BY {order} LIMIT $2 OFFSET $3",
-        directory_search::asked(),
-        directory_filter(),
-        directory_search::under_letters("full_name", 4)
-    ))
-    .bind(search)
-    .bind(part.limit)
-    .bind(part.offset)
-    .bind(part.names.as_ref().map(|(from, _)| from))
-    .bind(part.names.as_ref().map(|(_, to)| to))
     .fetch_all(executor)
     .await
 }
@@ -460,7 +387,7 @@ pub async fn list_slots_for_doctor<'e, E: PgExecutor<'e>>(
     review: bool,
 ) -> Result<Vec<ScheduleSlot>, sqlx::Error> {
     sqlx::query_as::<_, ScheduleSlot>(
-        "SELECT id, doctor_id, start_time, end_time, status, created_at FROM doctor_schedule_slots WHERE doctor_id = $1 AND status = 'AVAILABLE' AND start_time > clock_timestamp() AND EXISTS (SELECT 1 FROM doctor_public_directory d WHERE d.id=$1 AND d.professional_verification_status='VERIFIED' AND d.review_account=$2) ORDER BY start_time",
+        "SELECT id, doctor_id, start_time, end_time, status, created_at FROM doctor_schedule_slots WHERE doctor_id = $1 AND status = 'AVAILABLE' AND start_time > now() AND EXISTS (SELECT 1 FROM doctor_public_directory d WHERE d.id=$1 AND d.professional_verification_status='VERIFIED' AND d.review_account=$2) ORDER BY start_time",
     )
     .bind(doctor_id)
     .bind(review)

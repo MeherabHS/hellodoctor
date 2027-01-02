@@ -95,7 +95,7 @@ async fn a_content_admin_reads_only_the_numbers_and_the_content(pool: PgPool) {
     ];
     let open = |path: &str| {
         let path = path.trim_start_matches("/api/v1/admin/");
-        ["overview", "programme-kpis", "me"].contains(&path)
+        ["overview", "programme-results", "me"].contains(&path)
             || content.iter().any(|start| path.starts_with(start))
     };
 
