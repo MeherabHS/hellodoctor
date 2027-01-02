@@ -63,7 +63,10 @@ jobs:
       # The build takes about 20 minutes; an app that did not change is kept.
       - name: Which version of the apps
         id: apps
-        run: echo "key=ios-live-$(git rev-parse HEAD:apps)" >> "$GITHUB_OUTPUT"
+        run: |
+          # Only what gets into an app: a changed test builds nothing.
+          parts=$(for app in mobile mobile_patient; do git rev-parse "HEAD:apps/$app/lib" "HEAD:apps/$app/ios" "HEAD:apps/$app/assets" "HEAD:apps/$app/pubspec.lock" "HEAD:apps/$app/pubspec.yaml"; done)
+          echo "key=ios-live-$(echo "$parts" | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: built
         with:
