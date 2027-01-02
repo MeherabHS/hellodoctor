@@ -65,7 +65,7 @@ where
     send().await
 }
 
-async fn clear_rate_limits(redis: &deadpool_redis::Pool) {
+pub(super) async fn clear_rate_limits(redis: &deadpool_redis::Pool) {
     let mut conn = redis.get().await.unwrap();
     let _: i64 = deadpool_redis::redis::cmd("EVAL")
         .arg("local n=0 for _,k in ipairs(redis.call('KEYS','ratelimit:*')) do redis.call('DEL',k) n=n+1 end return n")
