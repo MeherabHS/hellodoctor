@@ -8,6 +8,7 @@ import 'package:hellodoctor_mobile_patient/features/auth/auth_cubit.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/auth_entry_page.dart';
 import 'package:hellodoctor_mobile_patient/features/auth/forgot_password_page.dart';
 
+import 'about_you.dart';
 import 'birth_date_picker_test.dart' show chooseBirthDate;
 
 import 'skip_photo.dart';
@@ -66,6 +67,7 @@ void main() {
     await tester.tap(field('Date of birth'));
     await tester.pumpAndSettle();
     await chooseBirthDate(tester);
+    await chooseGenderAndCounty(tester);
     await tester.ensureVisible(field('Address'));
     await tester.enterText(field('Address'), 'Kilimani, Nairobi');
     FocusManager.instance.primaryFocus?.unfocus();

@@ -13,6 +13,7 @@ import '../../core/widgets/onboarding_language_switch.dart';
 import '../../core/widgets/patient_widgets.dart';
 import '../../core/widgets/photo_review.dart';
 import '../../core/validation/person_name.dart';
+import '../../core/validation/programme_counties.dart';
 import 'auth_cubit.dart';
 import 'auth_messages.dart';
 import 'auth_scene.dart';
@@ -48,7 +49,10 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
   final fullName = TextEditingController();
   final dateOfBirth = TextEditingController();
   final address = TextEditingController();
-  String gender = 'OTHER';
+
+  /// Both are chosen by the patient; nothing is set beforehand (product
+  /// owner, 2027-01-02), so that nobody is counted as what they did not say.
+  String? gender, county;
 
   /// Patient documents ticked on the Create account form (loaded when the
   /// form opens). Null while loading or after a failed load.
@@ -154,11 +158,15 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
             ? AuthProblem.notAName
             : dateOfBirth.text.trim().isEmpty
                 ? AuthProblem.dateOfBirthRequired
-                : home.isEmpty
-                    ? AuthProblem.addressRequired
-                    : home.length < 3 || home.length > 300
-                        ? AuthProblem.addressLength
-                        : null;
+                : gender == null
+                    ? AuthProblem.genderRequired
+                    : county == null
+                        ? AuthProblem.countyRequired
+                        : home.isEmpty
+                            ? AuthProblem.addressRequired
+                            : home.length < 3 || home.length > 300
+                                ? AuthProblem.addressLength
+                                : null;
     return problem == null ? null : authProblemText(authL10n(context), problem);
   }
 
@@ -236,7 +244,8 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
           email.text, phone.text, password.text,
           fullName: fullName.text,
           dateOfBirth: dateOfBirth.text,
-          gender: gender,
+          gender: gender!,
+          county: county!,
           residentialAddress: address.text,
           acceptedDocuments: [for (final d in docs) d.acceptance]);
     } else {
@@ -490,32 +499,27 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
     );
   }
 
-  /// Female / Male / Other side by side: one tap instead of opening a list.
-  Widget _genderChoice(bool busy) {
-    final l = authL10n(context);
-    final genders = [
-      ('FEMALE', l.genderFemale),
-      ('MALE', l.genderMale),
-      ('OTHER', l.genderOther),
-    ];
-    return Row(
-      children: [
-        for (final (value, label) in genders) ...[
-          if (value != genders.first.$1) const SizedBox(width: 8),
-          Expanded(child: _genderOption(value, label, busy)),
+  /// The choices side by side: one tap instead of opening a list.
+  Widget _choice(String name, List<(String, String)> options, String? chosen,
+          ValueChanged<String>? onChosen) =>
+      Row(
+        children: [
+          for (final (value, label) in options) ...[
+            if (value != options.first.$1) const SizedBox(width: 8),
+            Expanded(
+                child: _option('$name-$value', label, chosen == value,
+                    onChosen == null ? null : () => onChosen(value))),
+          ],
         ],
-      ],
-    );
-  }
+      );
 
-  Widget _genderOption(String value, String label, bool busy) {
-    final selected = gender == value;
+  Widget _option(String key, String label, bool selected, VoidCallback? onTap) {
     return Semantics(
       button: true,
       selected: selected,
       child: InkWell(
-        key: ValueKey('gender-$value'),
-        onTap: busy ? null : () => setState(() => gender = value),
+        key: ValueKey(key),
+        onTap: onTap,
         borderRadius: BorderRadius.circular(14),
         child: Container(
           height: 44,
@@ -542,9 +546,26 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
     );
   }
 
+  Widget _choiceLabel(IconData icon, String label) => Row(children: [
+        Icon(icon, size: 19, color: AuthColors.title),
+        const SizedBox(width: 8),
+        Text.rich(
+            TextSpan(text: label, children: const [
+              TextSpan(
+                  text: ' *',
+                  style: TextStyle(
+                      color: PatientTokens.danger,
+                      fontWeight: FontWeight.w800)),
+            ]),
+            style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AuthColors.title)),
+      ]);
+
   /// Sign-up in two short steps on a cream card over the countryside scene
   /// (approved design, 2026-12-22): "Tell us about you" (name, date of
-  /// birth, gender, address), then "Almost there!" (phone, email, password,
+  /// birth, gender, county, address), then "Almost there!" (phone, email, password,
   /// terms). The account details sit next to Create account, so a server
   /// reply about them shows where it can be fixed. Nothing typed is lost
   /// between the steps, and one request is sent after step 3, as before.
@@ -677,25 +698,25 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
                     suffix:
                         const Icon(Icons.calendar_today_outlined, size: 18)),
                 const SizedBox(height: 14),
-                Row(children: [
-                  const Icon(Icons.wc_rounded,
-                      size: 19, color: AuthColors.title),
-                  const SizedBox(width: 8),
-                  Text.rich(
-                      TextSpan(text: l.authGenderLabel, children: const [
-                        TextSpan(
-                            text: ' *',
-                            style: TextStyle(
-                                color: PatientTokens.danger,
-                                fontWeight: FontWeight.w800)),
-                      ]),
-                      style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AuthColors.title)),
-                ]),
+                _choiceLabel(Icons.wc_rounded, l.authGenderLabel),
                 const SizedBox(height: 8),
-                _genderChoice(busy),
+                _choice(
+                    'gender',
+                    [
+                      ('FEMALE', l.genderFemale),
+                      ('MALE', l.genderMale),
+                      ('OTHER', l.genderOther),
+                    ],
+                    gender,
+                    busy ? null : (value) => setState(() => gender = value)),
+                const SizedBox(height: 14),
+                _choiceLabel(Icons.location_on_outlined, l.profileCounty),
+                const SizedBox(height: 8),
+                _choice(
+                    'county',
+                    [for (final name in programmeCounties) (name, name)],
+                    county,
+                    busy ? null : (value) => setState(() => county = value)),
                 const SizedBox(height: 14),
                 f(l.profileAddress, address, l.signUpAddressHint,
                     Icons.home_outlined,

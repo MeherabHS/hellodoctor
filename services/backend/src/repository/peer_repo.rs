@@ -5,7 +5,6 @@
 //! see docs/peer-navigator/PEER_NAVIGATOR_PLAN.md.
 
 use crate::domain::ids::UserId;
-use crate::repository::directory_search;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::PgExecutor;
@@ -202,7 +201,7 @@ pub async fn admin_list<'e, E: PgExecutor<'e>>(
     .await
 }
 
-/// What a Peer Navigator did (`fn_admin_peer_directory`).
+/// What a Peer Navigator did (`fn_admin_peer_activity`).
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct PeerActivity {
     #[serde(skip_serializing)]
@@ -228,105 +227,18 @@ pub struct PeerDirectoryRow {
     pub activity: PeerActivity,
 }
 
-/// The numbers above the directory (every Peer Navigator, whatever is
-/// searched for) and how many the search and the status leave.
-#[derive(Debug, Serialize, sqlx::FromRow)]
-pub struct PeerDirectoryTotals {
-    pub peers: i64,
-    pub approved: i64,
-    pub sessions_completed: i64,
-    pub patients_supported: i64,
-    pub matching: i64,
-}
-
-/// Every Peer Navigator with their activity. A Kenyan number is also found
-/// as it is dialled in Kenya (0712 ...).
-const DIRECTORY_PEOPLE: &str = "people AS ( \
-         SELECT p.id, p.full_name, u.email, u.phone_number, p.county, p.organization, \
-                p.approval_status, p.approval_note, p.reviewed_at, p.created_at, a.*, \
-                regexp_replace(u.phone_number, '^[+]?254', '0') AS local_phone \
-           FROM peer_profiles p JOIN users u ON u.id = p.user_id \
-           JOIN fn_admin_peer_directory() a ON a.peer_id = p.id)";
-
-fn directory_filter() -> String {
-    format!(
-        "($2::text IS NULL OR approval_status = $2) AND {}",
-        directory_search::matches(&[
-            "full_name",
-            "county",
-            "organization",
-            "email",
-            "phone_number",
-            "local_phone",
-        ])
-    )
-}
-
-pub async fn directory_totals<'e, E: PgExecutor<'e>>(
+/// Every Peer Navigator with their activity, the newest session first. Read
+/// once for all Admins who look (`shared_lists::peers`).
+pub async fn admin_directory<'e, E: PgExecutor<'e>>(
     executor: E,
-    search: &str,
-    status: Option<&str>,
-) -> Result<PeerDirectoryTotals, sqlx::Error> {
-    sqlx::query_as(&format!(
-        "WITH {}, {DIRECTORY_PEOPLE} \
-         SELECT COUNT(*) AS peers, \
-                COUNT(*) FILTER(WHERE approval_status = 'APPROVED') AS approved, \
-                COALESCE(SUM(sessions_completed), 0)::bigint AS sessions_completed, \
-                COALESCE(SUM(patients_supported), 0)::bigint AS patients_supported, \
-                COUNT(*) FILTER(WHERE {}) AS matching \
-           FROM people",
-        directory_search::asked(),
-        directory_filter()
-    ))
-    .bind(search)
-    .bind(status)
-    .fetch_one(executor)
-    .await
-}
-
-/// How many of the Peer Navigators a filter leaves are listed under each letter.
-pub async fn directory_letters<'e, E: PgExecutor<'e>>(
-    executor: E,
-    search: &str,
-    status: Option<&str>,
-) -> Result<Vec<(String, i64)>, sqlx::Error> {
-    sqlx::query_as(&format!(
-        "WITH {}, {DIRECTORY_PEOPLE} SELECT {}, COUNT(*) FROM people WHERE {} GROUP BY 1",
-        directory_search::asked(),
-        directory_search::letter("full_name"),
-        directory_filter()
-    ))
-    .bind(search)
-    .bind(status)
-    .fetch_all(executor)
-    .await
-}
-
-/// One part, the Peer Navigators with the newest session first or from A to Z.
-pub async fn directory_page<'e, E: PgExecutor<'e>>(
-    executor: E,
-    search: &str,
-    status: Option<&str>,
-    part: &directory_search::Part,
 ) -> Result<Vec<PeerDirectoryRow>, sqlx::Error> {
-    let order = if part.by_name {
-        directory_search::by_name("full_name")
-    } else {
-        "last_session_at DESC NULLS LAST, lower(full_name), id".into()
-    };
-    sqlx::query_as(&format!(
-        "WITH {}, {DIRECTORY_PEOPLE} \
-         SELECT * FROM people WHERE {} AND {} ORDER BY {order} LIMIT $3 OFFSET $4",
-        directory_search::asked(),
-        directory_filter(),
-        directory_search::under_letters("full_name", 5)
-    ))
-    .bind(search)
-    .bind(status)
-    .bind(part.limit)
-    .bind(part.offset)
-    .bind(part.names.as_ref().map(|(from, _)| from))
-    .bind(part.names.as_ref().map(|(_, to)| to))
+    sqlx::query_as(
+        "SELECT p.id, p.full_name, u.email, u.phone_number, p.county, p.organization, \
+                p.approval_status, p.approval_note, p.reviewed_at, p.created_at, a.* \
+           FROM peer_profiles p JOIN users u ON u.id = p.user_id \
+           JOIN fn_admin_peer_activity() a ON a.peer_id = p.id \
+          ORDER BY a.last_session_at DESC NULLS LAST, lower(p.full_name), p.id",
+    )
     .fetch_all(executor)
     .await
 }
@@ -429,7 +341,8 @@ pub async fn cancel_open_slot<'e, E: PgExecutor<'e>>(
         == 1)
 }
 
-/// Approved peers with their next open slot, for patients.
+/// Approved peers with their next open slot, for patients, who is free first.
+/// `now()`, unlike `clock_timestamp()`, lets the index skip all past slots.
 /// `review` is the caller's group (services::play_review): only Peer
 /// Navigators in the same group are listed.
 pub async fn directory<'e, E: PgExecutor<'e>>(
@@ -439,10 +352,10 @@ pub async fn directory<'e, E: PgExecutor<'e>>(
     sqlx::query_as::<_, PeerDirectoryEntry>(
         "SELECT p.id, p.full_name, p.county, p.organization, p.bio, \
                 (SELECT min(s.start_time) FROM peer_slots s \
-                  WHERE s.peer_id = p.id AND s.status = 'AVAILABLE' AND s.start_time > clock_timestamp()) AS next_available \
+                  WHERE s.peer_id = p.id AND s.status = 'AVAILABLE' AND s.start_time > now()) AS next_available \
          FROM peer_profiles p WHERE p.approval_status = 'APPROVED' \
            AND is_play_review_user(p.user_id) = $1 \
-         ORDER BY next_available NULLS LAST, p.full_name LIMIT 200",
+         ORDER BY next_available NULLS LAST, p.full_name, p.id",
     )
     .bind(review)
     .fetch_all(executor)
@@ -459,7 +372,7 @@ pub async fn open_slots<'e, E: PgExecutor<'e>>(
     sqlx::query_as::<_, PeerSlot>(
         "SELECT s.id, s.peer_id, s.start_time, s.end_time, s.status FROM peer_slots s \
          JOIN peer_profiles p ON p.id = s.peer_id AND p.approval_status = 'APPROVED' \
-         WHERE s.peer_id = $1 AND s.status = 'AVAILABLE' AND s.start_time > clock_timestamp() \
+         WHERE s.peer_id = $1 AND s.status = 'AVAILABLE' AND s.start_time > now() \
            AND is_play_review_user(p.user_id) = $2 \
          ORDER BY s.start_time LIMIT 300",
     )

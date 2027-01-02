@@ -403,6 +403,11 @@ impl AppError {
         }
     }
 
+    /// `true` when PostgreSQL ended the statement because it took too long.
+    pub fn is_too_slow(&self) -> bool {
+        matches!(self, AppError::Database(e) if is_too_slow(e))
+    }
+
     /// Preferred way to construct `AppError::Internal` — captures the exact
     /// call site via `#[track_caller]` so the resulting `system_error_logs`
     /// row carries a real "file:line" `stack_trace` instead of `None`. Call

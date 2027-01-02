@@ -118,6 +118,8 @@ pub struct AppState {
     pub web_auth: Arc<crate::api::middleware::web_auth::WebAuthGate>,
     /// Soft cache for published, non-personal content (`content_cache.rs`).
     pub content_cache: Arc<crate::content_cache::ContentCache>,
+    /// Figures and lists counted once for everybody who asks (`shared_answers.rs`).
+    pub shared_answers: Arc<crate::shared_answers::SharedAnswers>,
     pub notification_transport:
         Arc<dyn crate::services::notification_transport::NotificationTransport>,
     pub email_transport: Arc<dyn crate::services::email_transport::EmailTransport>,
@@ -375,6 +377,7 @@ impl AppState {
             used_proofs: Arc::new(UsedProofs::since(chrono::Utc::now().timestamp())),
             web_auth,
             content_cache: Arc::new(crate::content_cache::ContentCache::default()),
+            shared_answers: Arc::default(),
             notification_transport,
             email_assets,
             email_links,

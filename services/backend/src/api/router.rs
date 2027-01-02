@@ -507,7 +507,9 @@ fn public_routes() -> Router<AppState> {
 /// automatically; resource-level ownership/role checks still happen inside
 /// each handler via `abac::authorize` and `AuthContext`.
 /// Clears the soft content cache (`content_cache.rs`) after any successful
-/// change to articles or facilities, so patients see Admin edits at once.
+/// change to articles or facilities, so patients see Admin edits at once, and
+/// the lists read once for everybody (`shared_answers.rs`) after an Admin's
+/// change to something they show.
 async fn content_cache_invalidation(
     State(state): State<AppState>,
     request: axum::extract::Request,
@@ -521,6 +523,12 @@ async fn content_cache_invalidation(
     let response = next.run(request).await;
     if changes && response.status().is_success() {
         let rest = path.strip_prefix("/api/v1").unwrap_or(&path);
+        if crate::shared_answers::changes_the_lists(rest) {
+            state.shared_answers.renew_lists();
+        }
+        if crate::shared_answers::changes_the_answers(rest) {
+            state.shared_answers.renew_answers();
+        }
         if [
             "/admin/articles",
             "/admin/article-categories",
@@ -802,9 +810,11 @@ fn protected_routes() -> Router<AppState> {
         )
         // Admin & Telemetry & Governance
         .route("/admin/overview", get(admin_handlers::get_admin_overview))
-        .route("/admin/programme-kpis", get(admin_handlers::get_programme_kpis))
-        .route("/admin/programme-kpis/history", get(admin_handlers::get_programme_history))
+        .route("/admin/programme-results", get(crate::api::v1::programme_handlers::results))
+        .route("/admin/programme-peers", get(crate::api::v1::programme_handlers::peers))
+        .route("/admin/programme-months", get(crate::api::v1::programme_handlers::all_months))
         .route("/admin/peers", get(crate::api::v1::peer_handlers::admin_list))
+        .route("/admin/peers/page", get(crate::api::v1::peer_handlers::admin_list_page))
         .route("/admin/peer-directory", get(crate::api::v1::peer_handlers::admin_directory))
         .route("/admin/peer-directory/page", get(crate::api::v1::peer_handlers::admin_directory_page))
         .route("/admin/patients/:id/peer-sessions", get(crate::api::v1::peer_handlers::admin_patient_sessions))

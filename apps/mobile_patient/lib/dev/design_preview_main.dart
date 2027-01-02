@@ -120,6 +120,7 @@ const _profile = {
   'full_name': 'Amina Preview',
   'date_of_birth': '2004-03-14',
   'gender': 'FEMALE',
+  'county': 'Nairobi',
 };
 
 Map<String, Object?> _join(Duration opensIn, Duration closesIn) => {

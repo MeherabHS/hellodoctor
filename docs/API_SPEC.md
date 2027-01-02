@@ -194,7 +194,7 @@ All authenticated endpoints employ Attribute-Based Access Control (ABAC) in addi
 - **Query Parameters:**
   - `modality`: `all` | `video` | `chat` (Default: `all`)
   - `specialty`: String (e.g., `Internal Medicine`, `Cardiology`)
-  - `search`: String (Doctor name or hospital)
+  - `search`: String (Doctor name or hospital; at most 80 characters, like `specialty`; `%` and `_` stand for themselves)
   - `page`: Integer (Default: 1)
   - `limit`: Integer (Default: 20)
 - **Response:** `200 OK`
@@ -540,7 +540,7 @@ Migration `20261216000001_admin_invitations` (reversible). There is no Admin sel
 Migration `20261228000001_additive_admin_levels`. The level is on the account and is read with every request, so a change counts at once whatever the access token says; an Admin without one counts as Content.
 
 - **Founding Admin** (`FOUNDING`): every Admin right. Only they invite Admins, choose the level, and switch accounts off.
-- **Content Admin** (`CONTENT`): `GET /admin/overview` and `/admin/programme-kpis` (without the Peer Navigators' names), articles, categories, quizzes, facilities, and their own profile. Every other route answers 403, including those open to any signed-in person. `abac.rs` has the rule; `admin_access_sweep.rs` checks it on every route.
+- **Content Admin** (`CONTENT`): `GET /admin/overview` and `/admin/programme-results` (without the Peer Navigators' names and the referrals per peer), articles, categories, quizzes, facilities, and their own profile. Every other route answers 403, including those open to any signed-in person. `abac.rs` has the rule; `admin_access_sweep.rs` checks it on every route.
 
 | Endpoint | Purpose |
 |---|---|
@@ -572,7 +572,21 @@ and `/verify-otp` has one refusal for a wrong, expired or used-up code and for a
 Admins use the same protected flow as patients and doctors (`POST /api/v1/auth/password-reset/request` → `/verify-otp` → `/complete`), gated by `PASSWORD_RESET_ENABLED`. The request answers identically whether or not the email has an account; the 6-digit code is single use; the reset authorization is single use and short lived; completing signs out every session. The same completion sent again within 10 minutes (same authorization, same password), after its answer got lost, is answered as done and changes nothing. Admin Web: `/forgot-password`, BFF routes `/api/password-reset/{request,verify,complete}` (Turnstile action `admin_password_reset` on request; input shape checked before forwarding).
 
 ### Activity log (2026-11-14)
-`GET /api/v1/admin/activity?limit=&before=&area=&search=&actor_id=&mine=` (Admin, `ViewLogs`). Newest first from `audit_events`; `limit` 1–100 (default 50); `before` is the cursor (`next_before` in the response). `area` = `content`, `people`, `operations`, `campaigns`, `finance`, `security` or `team`. `search` matches the action name (letters, digits, spaces, `_`). `mine=true` limits to the caller. Each item: `id, at, actor_role, actor_email` (Admins only; patients and doctors by role), `is_you, action, resource_type, resource_id, result`. Before/after data, reasons, IP hashes and request ids are never returned. Admin sign-ins are recorded as `ADMIN_SIGNED_IN`. Admin Web shows it as **Admin Team → Activity Log**, refreshed every 10 s.
+`GET /api/v1/admin/activity?limit=&before=&area=&search=&actor_id=&mine=` (Admin, `ViewLogs`). Newest first from `audit_events`; `limit` 1–100 (default 50); `before` is the cursor (`next_before` in the response). `area` = `content`, `people`, `operations`, `campaigns`, `finance`, `security` or `team`. `search` matches the action name (letters, digits, spaces, `_`). `mine=true` limits to the caller. Each item: `id, at, actor_role, actor_email` (Admins only; patients and doctors by role), `is_you, action, resource_type, resource_id, result`. Before/after data, reasons, IP hashes and request ids are never returned. Admin sign-ins are recorded as `ADMIN_SIGNED_IN`. Admin Web shows it as **Admin Team → Activity Log**, refreshed every 10 s. The word is looked up among the names of the actions first, so a word that is nowhere does not read the whole log.
+
+### Programme results (2027-01-02)
+
+What every figure means, with numerator and denominator: `docs/admin-ui/PROGRAMME_INDICATORS.md`. The first two take `days` (1–365, default 30), `period=all`, or `from` and `to` (Kenyan days, both included), and `county` (`Kisumu` or `Nairobi`).
+
+| Endpoint | Answer |
+|---|---|
+| `GET /api/v1/admin/programme-results` | The six results with the period before, the visits by outcome, age and sex without small groups, both counties, six months, and the five Peer Navigators with the most referrals plus one sum for all the others |
+| `GET /api/v1/admin/programme-peers` | Referrals of every Peer Navigator: `q`, `works_in` (the navigator's county), `sort`, `limit`, `offset`, and the totals of everybody found |
+| `GET /api/v1/admin/programme-months` | All months, for the downloaded report |
+
+**Counted once, shown to all** (`shared_answers.rs`). These pages, `/admin/overview`, `/admin/command/telemetry`, `/admin/system-errors`, `/admin/grievances`, `/admin/doctors/pending-verification`, `/admin/peers/page` and the three directories below are read from the database once for all Admins: who asks while it is being counted waits for that same count, and the answer is kept for 60 seconds (results), 30 seconds (lists) or 15 seconds (right now). After an Admin's change to people, visits, complaints or incidents the lists and "right now" are read anew; the results keep their 60 seconds, and only an erasure clears them too. Rights are checked for every request before the answer is given. `counted_at` says when it was counted. Different periods are counted one after the other. A request that waited longer than the time limit gets `408` and may be sent again: the website shows that it is counting and does so.
+
+`GET /api/v1/admin/peers/page?status=&q=&limit=&offset=`: applications, those waiting first: `{totals: {all, pending, approved, rejected, suspended, matching}, people: [...]}`.
 
 ### The Admin's directories, page by page
 
@@ -718,6 +732,12 @@ data model supports detecting staleness; no login-time gate/UI is built yet).
 
 `GET /api/v1/patients/me/qna/questions?include_own_open=true` additively includes the authenticated Patient's own and guardian-dependent OPEN questions alongside the public ANSWERED feed. Omitting the parameter preserves the answered-only result. Each row includes `status` (`OPEN`/`ANSWERED`) and `answering_doctor_verified`; OPEN answer/doctor fields are null. Author IDs remain inaccessible and are never serialized. POST returns the server-created OPEN DTO with HTTP 201. CHAT consultation availability continues to use the existing positive-fee directory contract and requires slot selection/payment.
 
+### Lists of Peer Navigators and doctors in parts, and the patient's county (2027-01-02)
+
+- `GET /api/v1/peers?limit=&offset=&search=` (Patient): `{peers, total, county}`, the patient's own county first. Without `limit`, for an app from before: a plain list of the first 200.
+- `GET /api/v1/peer/referral-doctors?limit=&offset=&search=&specialty=` (Peer Navigator): `{doctors, total, specialties}`. Without `limit`: a plain list of the first 100.
+- `county` (`Kisumu` or `Nairobi`) is part of a patient's sign-up and of `GET` and `PATCH /api/v1/patients/me`; it is null for an account from before until the patient answers. Peer Navigators choose the same two counties; who chose Siaya before keeps it until they change it.
+
 ### Open questions for Peer Navigators (2026-12-24)
 Migration `20261224000002_peer_open_questions` (reversible while no Peer Navigator question exists). A question is sent to one of two channels and stays on it: `DOCTOR` (the default, and what every earlier question and app version uses) or `PEER`. Verified doctors answer only DOCTOR questions, approved Peer Navigators only PEER questions, one answer each. The database enforces it: an answer has exactly one author, whose kind must match the question's channel.
 
@@ -814,7 +834,7 @@ Product-owner checklist, checked against the code. "Changed" items were fixed on
 
 ## Admin notifications (2026-11-14)
 
-`GET /api/v1/admin/notifications?since=` (Admin, `ViewLogs`). Returns `{items, server_time}`; the client passes the previous `server_time` as `since` (absent = last 24 hours; at most 7 days back). Items, newest first, at most 60:
+`GET /api/v1/admin/notifications?since=` (Admin, `ViewLogs`). Returns `{items, server_time}`; the client passes the previous `server_time` as `since` (absent = last 24 hours; at most 7 days back). Since 2027-01-02 one reading is shared by all Admins for up to 10 seconds, and `server_time` is the moment of that reading, so nothing is missed between two calls. Items, newest first, at most 60:
 
 - `kind: "activity"` — other Admins' successful actions (not sign-ins or record views; never your own) plus `DOCTOR_PROFILE_CREATED`, `DATA_RIGHTS_ERASURE_REQUESTED`, `AUTH_ROLE_MISMATCH`, `CONCURRENT_LIVE_PARTICIPATION_DETECTED` and `LATE_PAYMENT_RECONCILIATION_REQUIRED`, and (2026-12-28) `ACCOUNT_DELETION_REQUESTED` and `PATIENT_DATA_REQUESTED`: `action`, `resource_type`, `result`, `actor_role`, `actor_email` (Admins only).
 - `kind: "grievance"` — new grievances: `grievance_number` only.

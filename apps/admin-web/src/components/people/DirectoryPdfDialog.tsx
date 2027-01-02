@@ -6,7 +6,7 @@ import {tr,type MessageKey} from '@/lib/i18n';
 import {recordDirectoryExport,type FileAsked} from '../../lib/api';
 import {FILE_PEOPLE,LETTERS,fileParts,fileText,namesText,peopleText,peopleUnder,type LetterCounts,type Names} from '../../lib/directoryFile';
 import {buildDirectoryPdf,directoryFileName,usedFilters,type DirectoryReport,type ReportFilter} from '../../lib/directoryPdf';
-import type {PdfImage} from '../../lib/pdf';
+import {loadLogo} from '../../lib/pdfLogo';
 import {downloadFile} from '../../lib/xlsx';
 import {ExportPasswordDialog} from './ExportPasswordDialog';
 
@@ -20,19 +20,6 @@ export interface DirectoryPdf {
   letters: () => Promise<LetterCounts>;
   /** Reads the chosen people, in one request. */
   report: (asked: FileAsked, filters: readonly ReportFilter[]) => Promise<DirectoryReport>;
-}
-
-/** The app's logo as a JPEG on white, or null when the browser cannot make one (the name is printed either way). */
-async function loadLogo():Promise<PdfImage|null>{
-  try{
-    const image=new Image();image.src='/brand/afya_logo.png';
-    await Promise.race([image.decode(),new Promise((_,reject)=>setTimeout(()=>reject(new Error('logo')),3000))]);
-    const size=192;const canvas=document.createElement('canvas');canvas.width=size;canvas.height=size;
-    const paint=canvas.getContext('2d')!;
-    paint.fillStyle='#fff';paint.fillRect(0,0,size,size);paint.drawImage(image,0,0,size,size);
-    const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/jpeg',0.92));
-    return blob?.type==='image/jpeg'?{jpeg:new Uint8Array(await blob.arrayBuffer()),width:size,height:size}:null;
-  }catch{return null;}
 }
 
 /**

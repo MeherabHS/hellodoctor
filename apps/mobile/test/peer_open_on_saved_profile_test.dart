@@ -40,11 +40,15 @@ void main() {
           '/peer/requests',
           '/peer/slots',
           '/peer/qna/questions',
-          '/peer/referral-doctors',
           '/peer-chats',
           '/notifications'
         ])
           list: const <Object>[],
+        '/peer/referral-doctors': const {
+          'total': 0,
+          'specialties': <Object>[],
+          'doctors': <Object>[],
+        },
         '/notifications/unread-count': const {'unread_count': 0},
       })
       ..slow();

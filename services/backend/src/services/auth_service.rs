@@ -139,6 +139,8 @@ impl AuthService {
                 return Err(AppError::Validation("Self-registration requires age 18 to 120. Use an adult guardian's family profile for a child.".into()));
             }
             validation::validate_residential_address(&profile.residential_address)?;
+            let county = profile.county.as_deref();
+            county.map(validation::programme_county).transpose()?;
             let active_count = user_repo::count_active(&state.auth_db).await?;
             if active_count as u32 >= state.config.max_active_users {
                 return Err(AppError::CapacityLimitReached(
@@ -467,7 +469,9 @@ impl AuthService {
             };
             new_patient_full_name = Some(profile.full_name.clone());
             let address = validation::validate_residential_address(&details.residential_address)?;
-            patient_repo::insert_with_address(&mut *tx, &profile, &address).await?;
+            let county = details.county.as_deref();
+            let county = county.map(validation::programme_county).transpose()?;
+            patient_repo::insert_with_home(&mut *tx, &profile, &address, county).await?;
         }
         if new_patient {
             for consent in documents {

@@ -5,6 +5,7 @@ import '../../core/theme/care_colors.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/network/api_client.dart';
+import '../../core/network/paged_list.dart';
 import '../../core/widgets/motion.dart';
 import 'peer_repository.dart';
 import 'peer_ui.dart';
@@ -38,8 +39,12 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
   int _step = 0;
   final _search = TextEditingController();
   final _reason = TextEditingController();
-  late List<ReferralDoctor>? _doctors = widget.repo.savedReferralDoctors;
-  String? _error, _specialty;
+  late final _list = PagedList<ReferralDoctor>(
+      (limit, offset) => widget.repo
+          .referralDoctorPart(_search.text.trim(), _specialty, limit, offset),
+      idOf: (d) => d.id,
+      saved: widget.repo.savedReferralDoctors);
+  String? _specialty;
   ReferralDoctor? _doctor;
   bool _sending = false;
 
@@ -48,28 +53,15 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
   @override
   void initState() {
     super.initState();
-    _load();
+    _list.first();
   }
 
   @override
   void dispose() {
     _search.dispose();
     _reason.dispose();
+    _list.dispose();
     super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      final doctors = await widget.repo.referralDoctors(search: _search.text);
-      if (mounted) {
-        setState(() {
-          _doctors = doctors;
-          _error = null;
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => _error = peerErrorText(e));
-    }
   }
 
   /// The patient is told at once, so it is held, not tapped.
@@ -179,68 +171,75 @@ class _PeerReferralFlowState extends State<PeerReferralFlow> {
   }
 
   // 1. Select a doctor ------------------------------------------------------
-  Widget _selectStep() {
-    final doctors = _doctors;
-    final specialties = <String>{
-      for (final d in doctors ?? const <ReferralDoctor>[]) d.specialty
-    }.where((s) => s.isNotEmpty).toList()
-      ..sort();
-    final shown = (doctors ?? const <ReferralDoctor>[])
-        .where((d) => _specialty == null || d.specialty == _specialty)
-        .toList();
-    return ListView(
+  Widget _selectStep() => LoadNearEnd(
+      list: _list,
+      child: ListenableBuilder(
+          listenable: _list, builder: (context, _) => _selectList()));
+
+  /// Another specialty is asked of the server: the phone has only a part.
+  void _choose(String? specialty) {
+    setState(() => _specialty = specialty);
+    _list.first();
+  }
+
+  Widget _selectList() {
+    final doctors = _list.items;
+    final head = [
+      TextField(
+          key: const ValueKey('referral-search'),
+          controller: _search,
+          textInputAction: TextInputAction.search,
+          onChanged: (_) => _list.typed(),
+          decoration: InputDecoration(
+              hintText: 'Search doctor (name or specialty)',
+              prefixIcon: const Icon(Icons.search_rounded),
+              filled: true,
+              fillColor: context.care.surface,
+              contentPadding: const EdgeInsets.symmetric(vertical: 14),
+              border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(28),
+                  borderSide: BorderSide(color: context.care.line)),
+              enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(28),
+                  borderSide: BorderSide(color: context.care.line)))),
+      const SizedBox(height: 14),
+      SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            _chip('All Doctors', _specialty == null, () => _choose(null)),
+            for (final s in widget.repo.specialties)
+              _chip(s, _specialty == s, () => _choose(s)),
+          ])),
+      const SizedBox(height: 14),
+    ];
+    final count = doctors?.length ?? 0;
+    return ListView.builder(
         key: const ValueKey('referral-step-doctor'),
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-        children: [
-          TextField(
-              key: const ValueKey('referral-search'),
-              controller: _search,
-              textInputAction: TextInputAction.search,
-              onSubmitted: (_) => _load(),
-              onChanged: (v) {
-                if (v.isEmpty) _load();
-              },
-              decoration: InputDecoration(
-                  hintText: 'Search doctor (name or specialty)',
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  filled: true,
-                  fillColor: context.care.surface,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 14),
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(28),
-                      borderSide: BorderSide(color: context.care.line)),
-                  enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(28),
-                      borderSide: BorderSide(color: context.care.line)))),
-          const SizedBox(height: 14),
-          SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(children: [
-                _chip('All Doctors', _specialty == null,
-                    () => setState(() => _specialty = null)),
-                for (final s in specialties)
-                  _chip(
-                      s, _specialty == s, () => setState(() => _specialty = s)),
-              ])),
-          const SizedBox(height: 14),
-          if (_error != null && doctors == null)
-            Center(child: TextButton(onPressed: _load, child: Text(_error!)))
-          else if (doctors == null)
-            const Skeleton(height: 94, padding: EdgeInsets.zero)
-          else if (shown.isEmpty)
-            Appear(
-                child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text('No doctors match this search.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: context.care.grey))))
-          else
-            for (final (i, d) in shown.indexed)
-              Appear(
-                  key: ValueKey('$_specialty-${d.id}'),
-                  index: i,
-                  child: _doctorCard(d)),
-        ]);
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        itemCount: head.length + count + 1,
+        itemBuilder: (context, i) {
+          if (i < head.length) return head[i];
+          if (i < head.length + count) {
+            return _doctorCard(doctors![i - head.length]);
+          }
+          // The end of the list: what is still to come, or why there is nothing.
+          if (_list.error != null) {
+            return Center(
+                child: TextButton(
+                    onPressed: doctors == null ? _list.first : _list.more,
+                    child: Text(peerErrorText(_list.error!))));
+          }
+          if (doctors == null || _list.hasMore) {
+            return const Skeleton(height: 94, padding: EdgeInsets.zero);
+          }
+          if (doctors.isNotEmpty) return const SizedBox.shrink();
+          return Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text('No doctors match this search.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: context.care.grey)));
+        });
   }
 
   Widget _chip(String label, bool active, VoidCallback onTap) => Padding(

@@ -937,7 +937,7 @@ class _PeerProfileTabState extends State<PeerProfileTab> {
     }
   }
 
-  /// Peers serve Kisumu or Siaya only, so the county is picked, not typed.
+  /// Peers serve Kisumu or Nairobi only, so the county is picked, not typed.
   Future<void> _editCounty() async {
     final value = await showDialog<String>(
         context: context,

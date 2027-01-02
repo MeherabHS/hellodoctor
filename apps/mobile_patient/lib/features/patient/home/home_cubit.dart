@@ -184,6 +184,7 @@ class HomeCubit extends Cubit<HomeState> {
   void setReminderUser(String? userId) {
     if (userId == _reminderUser) return;
     _reminderUser = userId;
+    mayAskCounty = false;
     unawaited(loadReminders());
     unawaited(_loadTip(userId));
   }
@@ -193,7 +194,9 @@ class HomeCubit extends Cubit<HomeState> {
     final turns = tips;
     if (turns == null || userId == null || userId.isEmpty) return;
     final turn = await turns.read(userId);
+    final putAway = await turns.countyPutAway(userId);
     if (isClosed || userId != _reminderUser) return;
+    mayAskCounty = !putAway;
     emit(state.copyWith(tipTurn: turn));
   }
 
@@ -208,6 +211,16 @@ class HomeCubit extends Cubit<HomeState> {
   void tipDone() {
     _tipPutAway = true;
     emit(state.copyWith(tipTurn: null));
+  }
+
+  /// False until it is known that this account has not put the question away.
+  bool mayAskCounty = false;
+
+  void putCountyAway() {
+    final user = _reminderUser;
+    mayAskCounty = false;
+    if (user != null) unawaited(tips?.putCountyAway(user));
+    emit(state.copyWith());
   }
 
   /// Finds the reminder that rings next later today (device time).

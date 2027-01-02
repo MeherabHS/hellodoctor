@@ -29,6 +29,8 @@ class PatientProfileDto {
     this.guardianPatientId,
     this.relationship,
     this.residentialAddress,
+    this.county,
+    this.asksCounty = false,
   });
 
   final String id, userId, fullName, dateOfBirth, gender;
@@ -36,6 +38,13 @@ class PatientProfileDto {
   /// Self profile only (`GET /patients/me`); null on dependents and on
   /// accounts created before the address was collected.
   final String? residentialAddress;
+
+  /// Kisumu or Nairobi, of the account itself only.
+  final String? county;
+
+  /// The server knows about counties and this account has not chosen one: it
+  /// was made before the question (2027-01-02).
+  final bool asksCounty;
   final String? bloodGroup,
       weightKg,
       emergencyContactPhone,
@@ -74,5 +83,8 @@ class PatientProfileDto {
         guardianPatientId: _optionalText(j['guardian_patient_id']),
         relationship: _optionalText(j['relationship']),
         residentialAddress: _optionalText(j['residential_address']),
+        county: _optionalText(j['county']),
+        asksCounty:
+            j.containsKey('county') && _optionalText(j['county']) == null,
       );
 }

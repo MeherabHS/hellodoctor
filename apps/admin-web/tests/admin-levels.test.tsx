@@ -3,6 +3,7 @@ import Module from 'node:module';
 import test,{type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {act,create,type ReactTestInstance,type ReactTestRenderer} from 'react-test-renderer';
+import {counted,results} from './results-fixture';
 import {AccountAccessDialog,type AccessChange} from '../src/components/people/AccountAccessDialog';
 import {PatientRecord} from '../src/components/people/PatientRecord';
 import {AdminTeamPage} from '../src/components/team/AdminTeamPage';
@@ -20,9 +21,6 @@ const type=(n:ReactTestInstance,value:string)=>act(async()=>{n.props.onChange({t
 const views=new Set<ReactTestRenderer>();const closeAll=()=>{for(const v of views)act(()=>v.unmount());views.clear();};
 const render=async(t:TestContext,node:React.ReactElement)=>{let v!:ReactTestRenderer;await act(async()=>{v=create(node);});views.add(v);t.after(closeAll);await flush();return v;};
 
-const METRICS={contacts:12,sessions_held:9,missed:3,attendance_percent:75,patients_reached:8,referrals:4,referrals_booked:3,referrals_held:2,referrals_held_percent:50,referrals_by_peer:[],retention_cohort:0,retention_returned:0,retention_percent:null};
-const KPIS={period:{kind:'days',days:30,from:'2026-11-04T00:00:00Z',to:'2026-12-04T00:00:00Z'},peer:METRICS,
-  doctor:{booked:20,attended:15,missed:5,cancelled:2,attendance_percent:75,patients_reached:14,doctors_active:3,retention_cohort:10,retention_returned:6,retention_percent:60}};
 const admin=(id:string,level:string,more:object={})=>({id,level,email:`${id}@example.test`,phone:'+254700000001',is_active:true,is_you:false,created_at:'2026-12-01T08:00:00Z',invited_by:null,invited_at:null,...more});
 const TEAM={admins:[admin('founder','FOUNDING',{is_you:true}),admin('editor','CONTENT'),admin('former','CONTENT',{is_active:false})],
   invitations:[{id:'i1',level:'CONTENT',email:'new@example.test',status:'PENDING',invited_by:'founder@example.test',created_at:'2026-12-01T08:00:00Z',expires_at:'2026-12-01T08:05:00Z'}]};
@@ -40,7 +38,7 @@ function serve(t:TestContext,{me,refuse}:{me?:object|null;refuse?:()=>Response|u
       state.sent.push({path,body:JSON.parse(String(init.body))});
       return refuse?.()??ok({id:'x',is_active:false,open_bookings_count:0,invitation:TEAM.invitations[0],email_sent:true});
     }
-    const answers:Record<string,unknown>={'/admin/me':state.me,'/admin/programme-kpis':KPIS,'/admin/programme-kpis/history':{first_activity:null,months:[]},'/admin/team':TEAM,
+    const answers:Record<string,unknown>={'/admin/me':state.me,'/admin/programme-results':(state.me as {level?:string}|null)?.level==='CONTENT'?counted:results,'/admin/team':TEAM,
       '/admin/articles':{items:[],total:0},'/admin/facilities':{items:[],total:0},'/admin/facility-services':{services:[],counties:[]},'/admin/system-errors':{items:[]},'/admin/overview':{},
       '/admin/command/telemetry':{active_specialists:0,completed_today:0,active_sessions_count:0,active_streams:[]}};
     return ok(path in answers?answers[path]:[]);
@@ -77,14 +75,14 @@ test('a Content Admin gets the number cards and the content pages, and asks for 
   const menu=v.root.findAll(n=>n.type==='button'&&/^adminNav-/.test(String(n.props.id))).map(n=>String(n.props.id).slice(9));
   assert.deepEqual(menu.sort(),['blogs','command','facilities','quizzes','topics','videos']);
   assert.ok(words(v.root).includes('Content Admin'));
-  assert.ok(words(v.root).includes('Peer navigation')&&words(v.root).includes('Doctor consultations'));
-  for(const gone of ['Custom','Referrals by Peer Navigator','Download'])assert.ok(!words(v.root).includes(gone),gone);
+  assert.ok(words(v.root).includes('People reached172')&&words(v.root).includes('Waiting time'));
+  for(const gone of ['Custom','Referrals by Peer Navigator','Excel'])assert.ok(!words(v.root).includes(gone),gone);
   assert.equal(v.root.findAllByProps({id:'adminGlobalSearchInput'}).length,0);
 
   for(const page of ['blogs','videos','quizzes','topics','facilities'])await click(v.root.findByProps({id:`adminNav-${page}`}));
   await click(v.root.findByProps({className:'admin-user-pill'}));
   assert.ok(words(v.root).includes('My profile'));
-  const allowed=/^\/(api\/alive|admin\/(me|me\/photo|programme-kpis|articles|article-categories|facilities|facility-services))$/;
+  const allowed=/^\/(api\/alive|admin\/(me|me\/photo|programme-results|articles|article-categories|facilities|facility-services))$/;
   assert.deepEqual([...new Set(s.asked)].filter(path=>!allowed.test(path)),[]);
 
   const marks=words(v.root.findByProps({className:'admin-watermark'}));

@@ -40,7 +40,7 @@ fn paths_in(source: &str, prefix: &str) -> Vec<String> {
 /// The server's own throughput limits (an in-process token bucket per lane)
 /// answer 429 when ~650 requests arrive back to back. Wait and retry like a
 /// client would, so the final status is the authorisation decision itself.
-async fn settled<F, Fut>(send: F) -> StatusCode
+pub(super) async fn settled<F, Fut>(send: F) -> StatusCode
 where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = axum::http::Response<Body>>,
@@ -65,7 +65,7 @@ where
     send().await
 }
 
-async fn clear_rate_limits(redis: &deadpool_redis::Pool) {
+pub(super) async fn clear_rate_limits(redis: &deadpool_redis::Pool) {
     let mut conn = redis.get().await.unwrap();
     let _: i64 = deadpool_redis::redis::cmd("EVAL")
         .arg("local n=0 for _,k in ipairs(redis.call('KEYS','ratelimit:*')) do redis.call('DEL',k) n=n+1 end return n")
@@ -95,7 +95,7 @@ async fn a_content_admin_reads_only_the_numbers_and_the_content(pool: PgPool) {
     ];
     let open = |path: &str| {
         let path = path.trim_start_matches("/api/v1/admin/");
-        ["overview", "programme-kpis", "me"].contains(&path)
+        ["overview", "programme-results", "me"].contains(&path)
             || content.iter().any(|start| path.starts_with(start))
     };
 

@@ -113,9 +113,16 @@ Future<void> _settle() async {
 
 /// Every request is answered here; past consultations as configured.
 class _HomeApi extends ApiClient {
-  _HomeApi({required bool bookedBefore, String? upcoming, Future<void>? answer})
+  _HomeApi(
+      {required bool bookedBefore,
+      String? upcoming,
+      Future<void>? answer,
+      Map<String, Object?> self = _self,
+      List<Object?>? changes,
+      bool refuse = false})
       : super(
-            dio: _dio(bookedBefore, upcoming, answer),
+            dio: _dio(bookedBefore, upcoming, answer, {...self}, changes ?? [],
+                refuse),
             tokenStore: _NoopStore());
   static const _self = {
     'id': 'p1',
@@ -124,7 +131,8 @@ class _HomeApi extends ApiClient {
     'date_of_birth': '2000-01-01',
     'gender': 'FEMALE',
   };
-  static Dio _dio(bool bookedBefore, String? upcoming, Future<void>? answer) =>
+  static Dio _dio(bool bookedBefore, String? upcoming, Future<void>? answer,
+          Map<String, Object?> self, List<Object?> changes, bool refuse) =>
       Dio(BaseOptions(baseUrl: 'https://example.test'))
         ..interceptors.add(InterceptorsWrapper(onRequest: (o, handler) async {
           if (answer != null && o.uri.path.endsWith('/appointments')) {
@@ -143,9 +151,19 @@ class _HomeApi extends ApiClient {
                 response: Response(requestOptions: o, statusCode: 404)));
             return;
           }
+          if (o.method == 'PATCH') {
+            changes.add(o.data);
+            if (refuse) {
+              handler.reject(DioException(
+                  requestOptions: o,
+                  response: Response(requestOptions: o, statusCode: 503)));
+              return;
+            }
+            self.addAll(Map<String, Object?>.from(o.data as Map));
+          }
           final past = o.uri.queryParameters['status'] == 'past';
           final Object data = switch (o.uri.path) {
-            '/patients/me' => _self,
+            '/patients/me' => self,
             '/patients/me/profiles' => [_self],
             '/patients/me/appointments' => past && bookedBefore
                 ? const [
@@ -190,12 +208,20 @@ Future<void> _pumpHome(WidgetTester tester,
     bool offline = false,
     TokenStore? store,
     String? upcoming,
-    Future<void>? answer}) async {
+    Future<void>? answer,
+    Map<String, Object?> self = _HomeApi._self,
+    List<Object?>? changes,
+    bool refuse = false}) async {
   tester.view.physicalSize = const Size(1080, 2400);
   tester.view.devicePixelRatio = 2.625;
   addTearDown(tester.view.reset);
-  final api =
-      _HomeApi(bookedBefore: bookedBefore, upcoming: upcoming, answer: answer);
+  final api = _HomeApi(
+      bookedBefore: bookedBefore,
+      upcoming: upcoming,
+      answer: answer,
+      self: self,
+      changes: changes,
+      refuse: refuse);
   addTearDown(api.dispose);
   final connectivity = offline ? ConnectivityService(_NoConnection()) : null;
   final home = HomeCubit(HomeRepository(api, connectivity: connectivity),
@@ -515,6 +541,55 @@ void main() {
       // Booking needs a connection: never offered offline.
       expect(find.text('Book your first consultation'), findsNothing);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('the county, for an account from before the question', () {
+    const older = {..._HomeApi._self, 'county': null};
+    const question = 'Which county do you live in?';
+    final kisumu = find.byKey(const ValueKey('home-county-Kisumu'));
+
+    testWidgets('one tap answers it and it does not come back', (tester) async {
+      final changes = <Object?>[];
+      await _pumpHome(tester,
+          bookedBefore: true, self: older, changes: changes);
+      expect(find.text(question), findsOneWidget);
+      await tester.tap(kisumu);
+      await tester.pumpAndSettle();
+      expect(changes, [
+        {'county': 'Kisumu'}
+      ]);
+      expect(find.text(question), findsNothing);
+    });
+
+    testWidgets('put away, it is not asked again on this phone',
+        (tester) async {
+      final store = _MemoryStore();
+      await _pumpHome(tester, bookedBefore: true, self: older, store: store);
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text(question), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await _pumpHome(tester, bookedBefore: true, self: older, store: store);
+      expect(find.text(question), findsNothing);
+    });
+
+    testWidgets('a failed save says so and the question stays', (tester) async {
+      await _pumpHome(tester, bookedBefore: true, self: older, refuse: true);
+      await tester.tap(kisumu);
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.text(question), findsOneWidget);
+    });
+
+    testWidgets('whoever answered, or has an older server, is not asked',
+        (tester) async {
+      await _pumpHome(tester,
+          bookedBefore: true, self: {...older, 'county': 'Nairobi'});
+      expect(find.text(question), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await _pumpHome(tester, bookedBefore: true);
+      expect(find.text(question), findsNothing);
     });
   });
 }

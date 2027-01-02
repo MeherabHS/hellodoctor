@@ -42,7 +42,7 @@ Future<void> preparePeerPages(PeerRepository repo,
     () => repo.slots(today, today.add(const Duration(days: 1))),
     () => repo.questions('OPEN'),
     () => repo.questions('ANSWERED'),
-    repo.referralDoctors,
+    () => repo.referralDoctorPart('', null, 25, 0),
     () => NotificationRepository(repo.api).list(limit: 50),
     () async {
       final people = {

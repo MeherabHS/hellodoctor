@@ -11,6 +11,7 @@ use crate::repository::{doctor_repo, prescription_repo, AppState};
 use crate::services::audit_service::{AuditLogEntry, AuditService};
 use crate::services::name_change::{self, Person};
 use crate::services::qna::{self, QnaChannel};
+use crate::services::shared_lists;
 use crate::services::slot_hold::{self, Hold};
 use axum::{
     extract::{Path, Query, State},
@@ -49,17 +50,29 @@ pub async fn list_doctors(
             ));
         }
     }
+    let too_long = |text: &Option<String>| text.as_ref().is_some_and(|t| t.chars().count() > 80);
+    if too_long(&query.search) || too_long(&query.specialty) {
+        return Err(AppError::Validation(
+            "Search is limited to 80 characters.".into(),
+        ));
+    }
     // Consultations are free: every verified doctor offers both VIDEO and
     // CHAT, so `modality` is validated but never filters the directory.
     // Google Play review accounts and real users only see their own group.
     let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
-    let list = sqlx::query_as::<_, doctor_repo::PublicDoctorProfile>("SELECT * FROM doctor_public_directory WHERE professional_verification_status='VERIFIED' AND review_account=$3 AND ($1::text IS NULL OR lower(primary_specialty)=lower($1)) AND ($2::text IS NULL OR full_name ILIKE '%' || $2 || '%' OR current_hospital ILIKE '%' || $2 || '%') ORDER BY full_name")
-        .bind(query.specialty).bind(query.search).bind(review).fetch_all(&state.db).await?;
-
-    Ok(Json(ApiResponse {
+    let doctors = shared_lists::doctors_to_book(&state, review).await?;
+    let specialty = query.specialty.map(|s| s.to_lowercase());
+    let search = query.search.unwrap_or_default().to_lowercase();
+    let has = |text: &str| text.to_lowercase().contains(&search);
+    let list = doctors.iter().filter(|d| {
+        let other = |s: &String| d.primary_specialty.to_lowercase() != *s;
+        !specialty.as_ref().is_some_and(other) && (has(&d.full_name) || has(&d.current_hospital))
+    });
+    let answer = ApiResponse {
         success: true,
-        data: list,
-    }))
+        data: list.collect::<Vec<_>>(),
+    };
+    Ok(Json(answer).into_response())
 }
 
 pub async fn get_doctor(

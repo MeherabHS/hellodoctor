@@ -3557,5 +3557,22 @@
   "@peerExpiredBody": {
     "placeholders": {"name": {"type": "String"}}
   },
-  "peerChooseAgain": "Choose another time"
+  "peerChooseAgain": "Choose another time",
+  "authErrGenderRequired": "Choose your gender.",
+  "authErrCountyRequired": "Choose your county.",
+  "profileCounty": "County",
+  "countyAskHeading": "One quick question",
+  "countyAskTitle": "Which county do you live in?",
+  "countyAskBody": "You will see Peer Navigators near you first.",
+  "peerYourCounty": "{county}, your county",
+  "@peerYourCounty": {
+    "placeholders": {
+      "county": {
+        "type": "String"
+      }
+    }
+  },
+  "peerSearchHint": "Search by name",
+  "peerNobodyTitle": "Nobody has this name",
+  "peerNobodyBody": "Try another name."
 }

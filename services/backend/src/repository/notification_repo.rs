@@ -206,22 +206,6 @@ async fn mark_owned_read<'e, E: PgExecutor<'e>>(
     ).bind(user_id).bind(id).execute(executor).await?.rows_affected())
 }
 
-/// True only if a `CREATED`/`DUE` (i.e. not yet delivered/read) reminder
-/// already exists for this exact dedup key — used by the scheduler to decide
-/// whether it still needs to act, distinct from `insert_if_new`'s own
-/// conflict check, for call sites that want to check-without-writing.
-pub async fn exists_with_dedup_key<'e, E: PgExecutor<'e>>(
-    executor: E,
-    dedup_key: &str,
-) -> Result<bool, sqlx::Error> {
-    let (exists,): (bool,) =
-        sqlx::query_as("SELECT EXISTS(SELECT 1 FROM notifications WHERE dedup_key = $1)")
-            .bind(dedup_key)
-            .fetch_one(executor)
-            .await?;
-    Ok(exists)
-}
-
 /// Deletes any still-pending (`CREATED`/`DUE` — i.e. never actually
 /// delivered/read) T-15 reminder for a specific appointment, keyed by the
 /// dedup-key prefix `consultation-reminder-15m:{appointment_id}:`. Called

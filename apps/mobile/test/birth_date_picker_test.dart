@@ -217,7 +217,7 @@ void main() {
       Future<void> send(WidgetTester tester) async {
         final fields = find.byType(TextField);
         for (final (i, text) in (peer
-                ? ['Siaya Hospital']
+                ? ['Mbagathi Hospital']
                 : [
                     'A12345',
                     'HIV Care',
@@ -231,7 +231,7 @@ void main() {
         }
         await tester.tap(find.byType(DropdownButtonFormField<String>));
         await tester.pumpAndSettle();
-        await tester.tap(find.text(peer ? 'Siaya' : 'Nairobi').last);
+        await tester.tap(find.text('Nairobi').last);
         await tester.pumpAndSettle();
         await tester.tap(find.byType(Checkbox));
         await tester.pump();

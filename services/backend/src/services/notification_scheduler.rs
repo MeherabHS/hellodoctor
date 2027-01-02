@@ -1265,8 +1265,11 @@ pub async fn run_daily_summary_pass(
     let doctors: Vec<VerifiedDoctor> = sqlx::query_as(
         "SELECT d.id AS profile_id, d.user_id FROM doctor_profiles d \
          JOIN users u ON u.id = d.user_id \
-         WHERE d.professional_verification_status = 'VERIFIED' AND u.is_active = TRUE AND u.deleted_at IS NULL",
+         WHERE d.professional_verification_status = 'VERIFIED' AND u.is_active = TRUE AND u.deleted_at IS NULL \
+           AND NOT EXISTS (SELECT 1 FROM notifications n \
+                            WHERE n.dedup_key = 'daily-consultation-summary:' || d.id::text || ':' || $1)",
     )
+    .bind(today.to_string())
     .fetch_all(&state.system_db)
     .await?;
 
@@ -1283,10 +1286,6 @@ pub async fn run_daily_summary_pass(
 
     for doctor in doctors {
         let dedup_key = format!("daily-consultation-summary:{}:{today}", doctor.profile_id);
-        if notification_repo::exists_with_dedup_key(&state.system_db, &dedup_key).await? {
-            continue;
-        }
-
         let (count,): (i64,) = sqlx::query_as(
             "SELECT COUNT(*) FROM appointments a JOIN doctor_schedule_slots s ON s.id = a.slot_id \
              WHERE a.doctor_id = $1 AND s.start_time >= $2 AND s.start_time < $3 \
@@ -2107,11 +2106,15 @@ pub async fn run_birthday_pass(state: &AppState, now: DateTime<Utc>) -> Result<(
             AND NOT (p.full_name = 'Patient User' AND p.date_of_birth = DATE '1995-01-01' \
                      AND p.gender = 'OTHER') \
             AND COALESCE(p.user_id, g.user_id) IS NOT NULL \
-            AND COALESCE(pu.id, gu.id) IS NOT NULL",
+            AND COALESCE(pu.id, gu.id) IS NOT NULL \
+            AND NOT EXISTS (SELECT 1 FROM notifications n \
+                             WHERE n.dedup_key = 'birthday:' || p.id::text || ':' || $4)",
     )
     .bind(today.month() as i32)
     .bind(today.day() as i32)
     .bind(leap_day_today)
+    // Once greeted, they are not looked at again every minute of the day.
+    .bind(today.year().to_string())
     .fetch_all(&state.system_db)
     .await?;
 

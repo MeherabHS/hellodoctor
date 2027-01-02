@@ -52,3 +52,4 @@ pub use upload_security_service::UploadSecurityService;
 pub mod document_storage_service;
 
 pub mod consultation_trace;
+pub mod shared_lists;

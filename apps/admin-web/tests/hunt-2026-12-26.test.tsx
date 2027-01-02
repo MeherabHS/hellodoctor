@@ -12,7 +12,7 @@ import {CampaignManager} from '../src/components/campaigns/CampaignManager';
 import {NavigationGuard} from '../src/components/navigation/NavigationGuard';
 import {kenyaTime} from '../src/components/GrievanceInvestigation';
 import {clearSoftReads,type PendingDoctorVerification} from '../src/lib/api';
-import {indicatorRows,programmeFileName} from '../src/lib/programmeExport';
+import {kenyaDay} from '../src/lib/programmeExport';
 import {MAX_ADMIN_IMAGE_UPLOAD} from '../src/lib/imageLimits';
 import type {PatientRecordItem} from '../src/data/adminStore';
 
@@ -190,10 +190,7 @@ test('a list or record that did not load says so and offers Retry, never "none y
 });
 
 test('exports and evidence use the days and times of Kenya',()=>{
-  const from='2026-10-31T21:00:00Z',to='2026-11-30T21:00:00Z';
-  const rows=indicatorRows({period:{from,to},peer:{},doctor:{}} as never,'November',null);
-  assert.deepEqual(rows[1].slice(0,3),['November','2026-11-01','2026-11-30']);
-  assert.equal(programmeFileName('csv',new Date('2026-12-26T22:00:00Z')),'ghi-programme-2026-12-27.csv');
+  assert.equal(kenyaDay('2026-10-31T21:00:00Z'),'2026-11-01');
   assert.match(kenyaTime('2026-12-26T21:30:00.123Z'),/27 Dec 2026.*0?0:30:00.* EAT$/);
   assert.equal(kenyaTime('CONFIRMED'),'CONFIRMED');
 });

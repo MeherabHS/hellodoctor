@@ -230,23 +230,27 @@ Map<String, Object> _storeAnswers() => {
               'end_time': _kenya(day, h, m + 10),
             }
       ],
-      '/peers': [
-        for (final (i, (name, county, bio, hour)) in const [
-          ('Wanjiku M.', 'Nairobi', 'I listen first. No judgement.', 11),
-          ('Otieno K.', 'Kisumu', 'Ask me about testing and PrEP.', 14),
-          ('Amani S.', 'Mombasa', 'Here for the everyday questions.', 15),
-          ('Chebet R.', 'Nakuru', 'Let us talk it through together.', 16),
-          ('Baraka N.', 'Kisii', 'I have time for you.', 17),
-          ('Zawadi T.', 'Mombasa', 'Every question is welcome.', 18),
-        ].indexed)
-          {
-            'id': 'peer-$i',
-            'full_name': name,
-            'county': county,
-            'bio': bio,
-            'next_available': _kenya(1, hour),
-          }
-      ],
+      '/peers': {
+        'total': 6,
+        'county': null,
+        'peers': [
+          for (final (i, (name, county, bio, hour)) in const [
+            ('Wanjiku M.', 'Nairobi', 'I listen first. No judgement.', 11),
+            ('Otieno K.', 'Kisumu', 'Ask me about testing and PrEP.', 14),
+            ('Amani S.', 'Mombasa', 'Here for the everyday questions.', 15),
+            ('Chebet R.', 'Nakuru', 'Let us talk it through together.', 16),
+            ('Baraka N.', 'Kisii', 'I have time for you.', 17),
+            ('Zawadi T.', 'Mombasa', 'Every question is welcome.', 18),
+          ].indexed)
+            {
+              'id': 'peer-$i',
+              'full_name': name,
+              'county': county,
+              'bio': bio,
+              'next_available': _kenya(1, hour),
+            }
+        ]
+      },
       '/facilities': [
         _facility('00000000-0000-4000-8000-000000000001',
             'Jacaranda Youth Clinic', 'Nairobi', 'Kilimani', '17:00'),

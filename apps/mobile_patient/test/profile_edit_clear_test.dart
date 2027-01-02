@@ -112,6 +112,19 @@ void main() {
     expect(sent.single['blood_group'], 'O+');
   });
 
+  testWidgets('the county is sent when it was chosen here', (tester) async {
+    final sent = await saveAfter(tester, () async {
+      await tester.tap(find.byKey(const ValueKey('profile-county')));
+      await tester.pumpAndSettle();
+      expect(find.text('Nairobi'), findsOneWidget);
+      await tester.tap(find.text('Kisumu').last);
+      await tester.pumpAndSettle();
+    });
+    expect(sent.single['county'], 'Kisumu');
+    final same = await saveAfter(tester, () async {});
+    expect(same.single.containsKey('county'), isFalse);
+  });
+
   testWidgets('a name with a number is not sent', (tester) async {
     final sent = await saveAfter(
         tester,

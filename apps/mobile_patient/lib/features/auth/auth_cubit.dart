@@ -114,6 +114,8 @@ enum AuthProblem {
   phoneRequired,
   emailRequired,
   dateOfBirthRequired,
+  genderRequired,
+  countyRequired,
   addressRequired,
   addressLength,
   passwordRequired,
@@ -145,6 +147,8 @@ const authProblemEnglish = <AuthProblem, String>{
   AuthProblem.phoneRequired: 'Phone number is required.',
   AuthProblem.emailRequired: 'Email address is required.',
   AuthProblem.dateOfBirthRequired: 'Date of birth is required.',
+  AuthProblem.genderRequired: 'Choose your gender.',
+  AuthProblem.countyRequired: 'Choose your county.',
   AuthProblem.addressRequired: 'Address is required.',
   AuthProblem.addressLength: 'Enter your address (3 to 300 characters).',
   AuthProblem.passwordRequired: 'Password is required.',
@@ -422,6 +426,7 @@ class AuthCubit extends Cubit<AuthState> {
       {required String fullName,
       required String dateOfBirth,
       required String gender,
+      required String county,
       required String residentialAddress,
       required List<Map<String, String>> acceptedDocuments}) async {
     if (_busy) return;
@@ -451,12 +456,14 @@ class AuthCubit extends Cubit<AuthState> {
           fullName: fullName,
           dateOfBirth: dateOfBirth,
           gender: gender,
+          county: county,
           residentialAddress: residentialAddress.trim());
       _codeSentAt = DateTime.now();
       _askAgain = () => requestPatientRegistration(email, phone, password,
           fullName: fullName,
           dateOfBirth: dateOfBirth,
           gender: gender,
+          county: county,
           residentialAddress: residentialAddress,
           acceptedDocuments: acceptedDocuments);
       _keep(CodeStep(

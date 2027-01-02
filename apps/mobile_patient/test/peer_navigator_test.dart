@@ -68,7 +68,20 @@ class _Repo extends PatientPeerRepository {
   final sent = <String>[];
 
   @override
-  Future<List<PeerNavigatorDto>> peers() async => peerList;
+  Future<(List<PeerNavigatorDto>, int)> peerPart(
+      String search, int limit, int offset) async {
+    parts.add((search, limit, offset));
+    homeCounty = myCounty;
+    final found = [
+      for (final p in peerList)
+        if (p.fullName.toLowerCase().contains(search.toLowerCase())) p
+    ];
+    return (found.skip(offset).take(limit).toList(), found.length);
+  }
+
+  final parts = <(String, int, int)>[];
+  String? myCounty;
+
   @override
   Future<List<PeerOpenSlotDto>> openSlots(String peerId) async {
     if (slotsError != null) throw slotsError!;
@@ -360,6 +373,48 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('peer-p1')));
     await tester.pumpAndSettle();
     expect(find.text('Book Peer Support'), findsOneWidget);
+  });
+
+  testWidgets('a hundred peers: own county first, more while scrolling, search',
+      (tester) async {
+    final repo = _Repo(peerList: [
+      for (var i = 0; i < 100; i++)
+        PeerNavigatorDto(
+            id: 'p$i',
+            fullName: 'Peer $i',
+            county: i < 40 ? 'Nairobi' : 'Kisumu'),
+    ])
+      ..myCounty = 'Nairobi';
+    await tester.pumpWidget(_host(PeerNavigatorListPage(
+        repo: repo, bookingRepo: BookingRepository(_api()), nav: _nav)));
+    await tester.pumpAndSettle();
+    expect(find.text('Nairobi, your county'), findsOneWidget);
+    expect(repo.parts, [('', 25, 0)], reason: 'one part, not everybody');
+
+    final last = find.byKey(const ValueKey('peer-p99'));
+    for (var i = 0; i < 60 && last.evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(Scrollable).last, const Offset(0, -600));
+      await tester.pumpAndSettle();
+    }
+    expect(last, findsOneWidget, reason: 'the last peer can be reached');
+    expect(repo.parts, hasLength(4));
+  });
+
+  testWidgets('a search waits until the typing stops and says who is missing',
+      (tester) async {
+    final repo = _Repo();
+    await tester.pumpWidget(_host(PeerNavigatorListPage(
+        repo: repo, bookingRepo: BookingRepository(_api()), nav: _nav)));
+    await tester.pumpAndSettle();
+    repo.parts.clear();
+    for (final typed in ['z', 'zz', 'zzz']) {
+      await tester.enterText(find.byType(TextField), typed);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(repo.parts, [('zzz', 25, 0)], reason: 'one request, not three');
+    expect(find.text('Nobody has this name'), findsOneWidget);
   });
 
   testWidgets('a pending request can be cancelled; an accepted one opens chat',

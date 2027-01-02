@@ -86,7 +86,7 @@ async fn part(app: &axum::Router, asked: &str) -> axum::response::Response {
     get(app, &format!("/api/v1/admin/{asked}"), Some(&admin)).await
 }
 
-async fn shown(app: &axum::Router, asked: &str) -> Value {
+pub(super) async fn shown(app: &axum::Router, asked: &str) -> Value {
     let answer = part(app, asked).await;
     assert_eq!(answer.status(), StatusCode::OK, "{asked}");
     json_body(answer).await["data"].clone()
@@ -96,8 +96,8 @@ async fn directory(app: &axum::Router, query: &str) -> Value {
     shown(app, &format!("patient-directory{query}")).await
 }
 
-fn names(answer: &Value) -> Vec<&str> {
-    let list = ["patients", "doctors", "peers"]
+pub(super) fn names(answer: &Value) -> Vec<&str> {
+    let list = ["patients", "doctors", "peers", "people"]
         .iter()
         .find_map(|people| answer[people].as_array());
     let people = list.unwrap();
@@ -221,7 +221,7 @@ async fn a_directory_is_read_by_letters_for_its_pdf(pool: PgPool) {
 }
 
 /// Accounts with a doctor or Peer Navigator profile each: "Staff 01 Zed" ...
-async fn add_staff(pool: &PgPool, role: &str, number: i32) {
+pub(super) async fn add_staff(pool: &PgPool, role: &str, number: i32) {
     let profile = if role == "DOCTOR" {
         "INSERT INTO doctor_profiles(user_id,full_name,license_number,license_authority, \
                 license_country,primary_specialty,experience_years,current_hospital, \

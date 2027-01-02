@@ -140,6 +140,7 @@ class ProfileCubit extends Cubit<ProfileState> {
     String? emergencyContactPhone,
     String? emergencyContactRelation,
     String? residentialAddress,
+    String? county,
     List<String> clear = const [],
   }) async {
     if (state.saving) return false;
@@ -154,6 +155,7 @@ class ProfileCubit extends Cubit<ProfileState> {
         emergencyContactPhone: emergencyContactPhone,
         emergencyContactRelation: emergencyContactRelation,
         residentialAddress: residentialAddress,
+        county: county,
         clear: clear,
       );
     } catch (e) {

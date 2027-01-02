@@ -236,10 +236,29 @@ class PatientPeerRepository {
     }
   }
 
-  Future<List<PeerNavigatorDto>> peers() => _run(
-      'peers',
-      () async =>
-          _list(await _keep('/peers')).map(PeerNavigatorDto.fromJson).toList());
+  /// One part of the peers, the patient's own county first. The first
+  /// part is kept, to show while the page loads again.
+  Future<(List<PeerNavigatorDto>, int)> peerPart(
+          String search, int limit, int offset) =>
+      _run('peers', () async {
+        final raw = _data(await api.get('/peers', query: {
+          'limit': limit,
+          'offset': offset,
+          if (search.isNotEmpty) 'search': search,
+        })) as Map;
+        homeCounty = raw['county']?.toString();
+        if (search.isEmpty && offset == 0) {
+          SavedContent.write('/peers', raw['peers']);
+        }
+        return (
+          _list(raw['peers']).map(PeerNavigatorDto.fromJson).toList(),
+          (raw['total'] as num).toInt()
+        );
+      });
+
+  /// The signed-in patient's county, as the server sorted the peers by it.
+  String? homeCounty;
+
   List<PeerNavigatorDto>? get savedPeers =>
       SavedContent.list('/peers', PeerNavigatorDto.fromJson);
 

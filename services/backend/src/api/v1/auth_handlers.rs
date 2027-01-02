@@ -1105,6 +1105,7 @@ mod remediation_e4_debug_redaction_tests {
                 date_of_birth: chrono::NaiveDate::from_ymd_opt(1990, 1, 1).unwrap(),
                 gender: crate::domain::models::Gender::Female,
                 residential_address: "Kilimani, Nairobi".into(),
+                county: Some("Nairobi".into()),
             },
             email: "jane@example.com".into(),
             phone_number: "+254700000000".into(),

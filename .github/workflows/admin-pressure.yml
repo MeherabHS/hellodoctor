@@ -1,0 +1,53 @@
+name: Admin pressure (live server's limits, invented people)
+
+# 20 Admins at once on a programme with 500 Peer Navigators, 10,000 patients,
+# 100,000 visits and 50,000 referrals, within the processor and memory limits
+# of the live server (deploy/single-vm/admin-pressure). It counts what every
+# situation costs the database and the server: opening the dashboard,
+# searching, turning pages, leaving a page open. No secrets, read-only token,
+# and nothing here reaches the live server.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "deploy/single-vm/admin-pressure/**"
+      - "deploy/single-vm/compose.digitalocean.yml"
+      - "services/backend/src/api/v1/admin_handlers.rs"
+      - "services/backend/src/api/v1/peer_handlers.rs"
+      - "services/backend/src/shared_answers.rs"
+      - "services/backend/src/repository/**"
+      - "services/backend/migrations/**"
+      - ".github/workflows/admin-pressure.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: admin-pressure-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pressure:
+    name: 20 Admins within the live server's limits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      OUT: ${{ github.workspace }}/pressure-out
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Build the server image from this commit
+        run: docker build -t hellodoctor-backend:pressure services/backend
+
+      - name: Play every situation
+        env:
+          BACKEND_IMAGE: hellodoctor-backend:pressure
+        run: bash deploy/single-vm/admin-pressure/run.sh
+
+      - name: Report
+        if: always()
+        run: |
+          cat "$OUT/report.md" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          docker logs --tail 40 hellodoctor-vm-backend-1 2>&1 || true

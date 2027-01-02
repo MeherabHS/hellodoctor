@@ -45,7 +45,7 @@ Future<void> prepareFirstPages(HomeRepository home,
     doctors.search,
     () => doctors.search(modality: 'VIDEO'),
     () => doctors.search(modality: 'CHAT'),
-    peers.peers,
+    () => peers.peerPart('', 25, 0),
     peers.myRequests,
     peers.chats,
     for (final channel in QnaChannel.values)

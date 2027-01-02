@@ -13,12 +13,14 @@ use crate::auth_context::AuthContext;
 use crate::error::AppError;
 use crate::repository::AppState;
 use crate::services::audit_service::{AuditLogEntry, AuditService};
+use crate::shared_answers::{Answer, Area};
 use axum::{
     extract::{Path, Query, State},
     response::IntoResponse,
     Json,
 };
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Debug, Serialize)]
@@ -56,6 +58,56 @@ fn status_filter(raw: Option<&str>) -> Result<&'static str, AppError> {
     }
 }
 
+/// The answers that match, the newest first, and how many there are of each
+/// status.
+struct FoundAnswers {
+    ids: Vec<Uuid>,
+    counts: Vec<(String, i64)>,
+}
+
+/// A word is looked for in every question and answer, which is slow when there
+/// are many: so once for all Admins who look for it, and for all its pages.
+async fn find_answers(
+    state: &AppState,
+    ctx: &AuthContext,
+    status: &'static str,
+    search: &str,
+) -> Result<Arc<Answer<FoundAnswers>>, AppError> {
+    let pattern = format!(
+        "%{}%",
+        search
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    );
+    let question = format!("{status} {}", search.to_lowercase());
+    let (db, ctx) = (state.clone(), ctx.clone());
+    let read = move || async move {
+        let mut tx = db.begin_authed(&ctx).await?;
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT a.id FROM health_answers a JOIN health_questions q ON q.id=a.question_id \
+             LEFT JOIN doctor_profiles d ON d.id=a.doctor_id \
+             LEFT JOIN peer_profiles p ON p.id=a.peer_id \
+             WHERE ($1='ALL' OR a.audit_status=$1) \
+               AND ($2='%%' OR q.question_text ILIKE $2 OR a.answer_text ILIKE $2 OR d.full_name ILIKE $2 OR p.full_name ILIKE $2) \
+             ORDER BY a.created_at DESC, a.id",
+        )
+        .bind(status)
+        .bind(&pattern)
+        .fetch_all(&mut *tx)
+        .await?;
+        let counts: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT audit_status, COUNT(*) FROM health_answers GROUP BY audit_status",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok::<_, AppError>(FoundAnswers { ids, counts })
+    };
+    let shared = &state.shared_answers;
+    shared.get(Area::Answers, question, read).await
+}
+
 /// GET /api/v1/admin/qna/answers
 pub async fn list_answers(
     State(state): State<AppState>,
@@ -72,13 +124,17 @@ pub async fn list_answers(
             "Search is limited to 160 characters.".into(),
         ));
     }
-    let pattern = format!(
-        "%{}%",
-        search
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_")
-    );
+    // PostgreSQL cannot hold this character. Refused before the shared search,
+    // which would report it as a failure of the server.
+    if search.contains('\0') {
+        return Err(AppError::Validation(
+            "Search contains a character that cannot be used.".into(),
+        ));
+    }
+    let found = find_answers(&state, &ctx, status, search).await?;
+    let first = usize::try_from(offset).unwrap_or(usize::MAX);
+    let page = found.ids.iter().skip(first).take(limit as usize);
+    let page: Vec<Uuid> = page.copied().collect();
     let mut tx = state.begin_authed(&ctx).await?;
     let rows: Vec<(serde_json::Value,)> = sqlx::query_as(
         "SELECT jsonb_build_object(\
@@ -93,32 +149,13 @@ pub async fn list_answers(
          FROM health_answers a JOIN health_questions q ON q.id=a.question_id \
          LEFT JOIN doctor_profiles d ON d.id=a.doctor_id \
          LEFT JOIN peer_profiles p ON p.id=a.peer_id \
-         WHERE ($1='ALL' OR a.audit_status=$1) \
-           AND ($2='%%' OR q.question_text ILIKE $2 OR a.answer_text ILIKE $2 OR d.full_name ILIKE $2 OR p.full_name ILIKE $2) \
-         ORDER BY a.created_at DESC, a.id LIMIT $3 OFFSET $4",
+         WHERE a.id = ANY($1) ORDER BY a.created_at DESC, a.id",
     )
-    .bind(status)
-    .bind(&pattern)
-    .bind(limit)
-    .bind(offset)
+    .bind(&page)
     .fetch_all(&mut *tx)
     .await?;
-    let total: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM health_answers a JOIN health_questions q ON q.id=a.question_id \
-         LEFT JOIN doctor_profiles d ON d.id=a.doctor_id \
-         LEFT JOIN peer_profiles p ON p.id=a.peer_id \
-         WHERE ($1='ALL' OR a.audit_status=$1) \
-           AND ($2='%%' OR q.question_text ILIKE $2 OR a.answer_text ILIKE $2 OR d.full_name ILIKE $2 OR p.full_name ILIKE $2)",
-    )
-    .bind(status)
-    .bind(&pattern)
-    .fetch_one(&mut *tx)
-    .await?;
-    let counts: Vec<(String, i64)> =
-        sqlx::query_as("SELECT audit_status, COUNT(*) FROM health_answers GROUP BY audit_status")
-            .fetch_all(&mut *tx)
-            .await?;
     tx.commit().await?;
+    let counts = &found.counts;
     let count = |s: &str| {
         counts
             .iter()
@@ -130,7 +167,7 @@ pub async fn list_answers(
         success: true,
         data: serde_json::json!({
             "items": rows.into_iter().map(|(v,)| v).collect::<Vec<_>>(),
-            "total": total,
+            "total": found.ids.len(),
             "limit": limit,
             "offset": offset,
             "counts": {

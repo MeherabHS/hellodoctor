@@ -12,6 +12,7 @@ use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
 use crate::error::AppError;
 use crate::repository::AppState;
+use crate::shared_answers::Area;
 use axum::{
     extract::{Query, State},
     response::IntoResponse,
@@ -125,35 +126,58 @@ pub async fn list_activity(
             "Search by action name: letters, digits, spaces and _ only.".into(),
         ));
     }
-    let pattern = format!("%{}%", search.replace(' ', "_"));
+    // The Admin screens call system errors "incidents"; searching for that
+    // word finds their resolve/acknowledge entries too.
+    let incidents = search.to_ascii_lowercase().contains("incident");
 
     let mut tx = state.begin_authed(&ctx).await?;
+    // The word is looked up among the names of the actions first, one step in
+    // the index for each name. So a word that is nowhere, or only far back,
+    // does not read the whole log.
+    let mut actions: Vec<String> = Vec::new();
+    if !search.is_empty() {
+        actions = sqlx::query_scalar(
+            "WITH RECURSIVE names AS ( \
+                 (SELECT action::text FROM audit_events ORDER BY action LIMIT 1) \
+                 UNION ALL \
+                 SELECT (SELECT e.action::text FROM audit_events e \
+                          WHERE e.action > names.action ORDER BY e.action LIMIT 1) \
+                   FROM names WHERE names.action IS NOT NULL) \
+             SELECT action FROM names WHERE strpos(lower(action), lower($1)) > 0",
+        )
+        .bind(search.replace(' ', "_"))
+        .fetch_all(&mut *tx)
+        .await?;
+        // They say a doctor's verification was "withdrawn", not revoked.
+        if search.to_ascii_lowercase().contains("withdr") {
+            actions.push("DOCTOR_PROFESSIONAL_REVOKE".into());
+        }
+    }
     let rows: Vec<EventRow> = sqlx::query_as(
         "SELECT id, created_at, actor_id, actor_role::text, action, resource_type, resource_id, result, \
                 CASE WHEN action LIKE '%\\_DIRECTORY\\_EXPORTED' THEN after_data END \
          FROM audit_events \
          WHERE ($1::timestamptz IS NULL OR created_at < $1) \
            AND (cardinality($2::text[]) = 0 OR resource_type = ANY($2)) \
-           AND ($3 = '%%' OR action ILIKE $3 \
-                OR ($6 AND resource_type IN ('SYSTEM_ERROR', 'SYSTEM_ERROR_LOG')) \
-                OR ($7 AND action = 'DOCTOR_PROFESSIONAL_REVOKE')) \
+           AND ($3 OR action = ANY($6) \
+                OR ($7 AND resource_type IN ('SYSTEM_ERROR', 'SYSTEM_ERROR_LOG'))) \
            AND ($4::uuid IS NULL OR actor_id = $4) \
          ORDER BY created_at DESC, id DESC LIMIT $5",
     )
     .bind(q.before)
     .bind(&resources)
-    .bind(&pattern)
+    .bind(search.is_empty())
     .bind(if q.mine == Some(true) {
         Some(ctx.user_id.into_inner())
     } else {
         q.actor_id
     })
     .bind(limit)
-    // The Admin screens call system errors "incidents"; searching for that
-    // word finds their resolve/acknowledge entries too.
-    .bind(search.to_ascii_lowercase().contains("incident"))
-    // And they say a doctor's verification was "withdrawn", not revoked.
-    .bind(search.to_ascii_lowercase().contains("withdr"))
+    .bind(&actions)
+    .bind(incidents)
+    // Planned for these very values: a rare action is best read by its name,
+    // everything else by time.
+    .persistent(false)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -229,15 +253,32 @@ const ATTENTION_ACTIONS: &[&str] = &[
     "CONCURRENT_LIVE_PARTICIPATION_DETECTED",
 ];
 
-type NoticeRow = (
-    Uuid,
-    DateTime<Utc>,
-    String,
-    String,
-    String,
-    String,
-    Option<Uuid>,
-);
+#[derive(sqlx::FromRow)]
+struct EventNotice {
+    id: Uuid,
+    created_at: DateTime<Utc>,
+    actor_role: String,
+    action: String,
+    resource_type: String,
+    result: String,
+    actor_id: Option<Uuid>,
+}
+
+/// A notice, when it happened, and the Admin whose own action it is.
+struct Notice {
+    at: DateTime<Utc>,
+    by: Option<Uuid>,
+    shown: serde_json::Value,
+}
+
+/// The notices of the last day, or of the last 7 for somebody who was away
+/// longer, read once for every Admin.
+struct Notices {
+    /// Taken before reading: whoever asks again from here misses nothing.
+    read_at: DateTime<Utc>,
+    items: Vec<Notice>,
+    open_data_requests: i64,
+}
 
 /// GET /api/v1/admin/notifications — pop-up notifications for every Admin
 /// (product owner, 2026-11-14): other Admins' actions, new doctor
@@ -252,28 +293,59 @@ pub async fn notifications(
     Query(q): Query<NotificationQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ViewLogs)?;
-    let now = Utc::now();
-    let since = q
-        .since
-        .filter(|s| *s <= now)
-        .map(|s| s.max(now - chrono::Duration::days(7)))
-        .unwrap_or(now - chrono::Duration::hours(24));
-    let me = ctx.user_id.into_inner();
+    let day = chrono::Duration::days(1);
+    let asked = q.since.filter(|s| *s <= Utc::now());
+    let long_away = asked.is_some_and(|s| s < Utc::now() - day);
+    let (span, question) = if long_away {
+        (day * 7, "week")
+    } else {
+        (day, "day")
+    };
+    let (db, me) = (state.clone(), ctx.clone());
+    let read = move || read_notices(db, me, span);
+    let shared = &state.shared_answers;
+    let notices = shared.get(Area::Notices, question, read).await?;
+    let first = notices.read_at - span;
+    let since = asked.map_or(first, |s| s.max(first));
+    // Nobody is told of what they did themselves.
+    let me = Some(ctx.user_id.into_inner());
+    let new = notices.items.iter().filter(|n| n.at > since && n.by != me);
+    let items: Vec<&serde_json::Value> = new.take(60).map(|n| &n.shown).collect();
+    Ok(Json(ApiResponse {
+        success: true,
+        data: serde_json::json!({
+            "items": items,
+            "open_data_requests": notices.open_data_requests,
+            "server_time": notices.read_at,
+        }),
+    }))
+}
+
+async fn read_notices(
+    state: AppState,
+    ctx: AuthContext,
+    span: chrono::Duration,
+) -> Result<Notices, AppError> {
+    let read_at = Utc::now();
+    let since = read_at - span;
     let attention: Vec<String> = ATTENTION_ACTIONS.iter().map(|s| s.to_string()).collect();
 
     let mut tx = state.begin_authed(&ctx).await?;
-    let events: Vec<NoticeRow> = sqlx::query_as(
-        "SELECT id, created_at, actor_role::text, action, resource_type, result, actor_id \
-         FROM audit_events \
-         WHERE created_at > $1 AND actor_id IS DISTINCT FROM $2 \
-           AND ((actor_role = 'ADMIN' AND actor_id IS NOT NULL \
-                 AND action <> 'ADMIN_SIGNED_IN' AND right(action, 7) <> '_VIEWED' \
-                 AND result = 'SUCCESS') \
-                OR action = ANY($3)) \
-         ORDER BY created_at DESC, id DESC LIMIT 50",
+    // The newest of each person: whoever asks does not see their own, and
+    // still gets the newest of everybody else.
+    let events: Vec<EventNotice> = sqlx::query_as(
+        "SELECT id, created_at, actor_role, action, resource_type, result, actor_id \
+         FROM (SELECT id, created_at, actor_role::text, action, resource_type, result, actor_id, \
+                      row_number() OVER (PARTITION BY actor_id ORDER BY created_at DESC, id DESC) AS nth \
+                 FROM audit_events \
+                WHERE created_at > $1 \
+                  AND ((actor_role = 'ADMIN' AND actor_id IS NOT NULL \
+                        AND action <> 'ADMIN_SIGNED_IN' AND right(action, 7) <> '_VIEWED' \
+                        AND result = 'SUCCESS') \
+                       OR action = ANY($2))) e \
+         WHERE nth <= 50 ORDER BY created_at DESC, id DESC LIMIT 1000",
     )
     .bind(since)
-    .bind(me)
     .bind(&attention)
     .fetch_all(&mut *tx)
     .await?;
@@ -305,7 +377,7 @@ pub async fn notifications(
     .await?;
     tx.commit().await?;
 
-    let admin_ids: Vec<Uuid> = events.iter().filter_map(|e| e.6).collect();
+    let admin_ids: Vec<Uuid> = events.iter().filter_map(|e| e.actor_id).collect();
     let emails: HashMap<Uuid, String> = if admin_ids.is_empty() {
         HashMap::new()
     } else {
@@ -320,41 +392,44 @@ pub async fn notifications(
         .collect()
     };
 
-    let mut items: Vec<(DateTime<Utc>, serde_json::Value)> = Vec::new();
-    for (id, at, role, action, resource_type, result, actor) in events {
-        items.push((
-            at,
-            serde_json::json!({
-                "id": id, "kind": "activity", "at": at, "action": action,
-                "resource_type": resource_type, "result": result, "actor_role": role,
-                "actor_email": actor.and_then(|a| emails.get(&a).cloned()),
+    let mut items: Vec<Notice> = Vec::new();
+    for e in events {
+        items.push(Notice {
+            at: e.created_at,
+            by: e.actor_id,
+            shown: serde_json::json!({
+                "id": e.id, "kind": "activity", "at": e.created_at, "action": e.action,
+                "resource_type": e.resource_type, "result": e.result, "actor_role": e.actor_role,
+                "actor_email": e.actor_id.and_then(|a| emails.get(&a).cloned()),
             }),
-        ));
+        });
     }
     for (id, at, number) in grievances {
-        items.push((
+        let shown = serde_json::json!({
+            "id": id, "kind": "grievance", "at": at, "grievance_number": number,
+        });
+        items.push(Notice {
             at,
-            serde_json::json!({
-                "id": id, "kind": "grievance", "at": at, "grievance_number": number,
-            }),
-        ));
+            by: None,
+            shown,
+        });
     }
     for (id, at, severity, component) in incidents {
-        items.push((at, serde_json::json!({
+        let shown = serde_json::json!({
             "id": id, "kind": "incident", "at": at, "severity": severity, "component": component,
-        })));
+        });
+        items.push(Notice {
+            at,
+            by: None,
+            shown,
+        });
     }
-    items.sort_by_key(|item| std::cmp::Reverse(item.0));
-    items.truncate(60);
-    let items: Vec<serde_json::Value> = items.into_iter().map(|(_, v)| v).collect();
-    Ok(Json(ApiResponse {
-        success: true,
-        data: serde_json::json!({
-            "items": items,
-            "open_data_requests": open_data_requests,
-            "server_time": now,
-        }),
-    }))
+    items.sort_by_key(|notice| std::cmp::Reverse(notice.at));
+    Ok(Notices {
+        read_at,
+        items,
+        open_data_requests,
+    })
 }
 
 /// Records that an Admin opened a record the console already had loaded

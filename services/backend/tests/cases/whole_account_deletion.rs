@@ -100,6 +100,11 @@ async fn a_patients_family_and_address_go_with_the_account(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::query("UPDATE patient_profiles SET county='Kisumu' WHERE id=$1")
+        .bind(guardian)
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE users SET email=$2 WHERE id=$1")
         .bind(uid(PATIENT_USER_ID))
         .bind(ADDRESS)
@@ -121,6 +126,8 @@ async fn a_patients_family_and_address_go_with_the_account(pool: PgPool) {
         assert!(name.starts_with("Deleted Patient "), "{name}");
         assert_eq!(born, "1900-01-01");
     }
+    let county = "SELECT count(*) FROM patient_profiles WHERE county IS NOT NULL";
+    assert_eq!(count(&pool, county).await, 0);
     for photo in [child_photo, parent_photo] {
         assert!(!photo_exists(&state, &photo).await);
     }

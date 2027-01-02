@@ -37,7 +37,7 @@ function serve(t:TestContext,doctorStatus='VERIFIED'){
   const urls:string[]=[];const waiting=new Map<string,(r:Response)=>void>();
   const doctors=[doctor('a1','Dr. Achieng One',doctorStatus),doctor('b2','Dr. Barasa Two',doctorStatus)];
   const peers=[peer('a1','Achieng One'),peer('b2','Barasa Two')];
-  const body=(path:string,url:string):unknown=>path==='/admin/doctors'?doctors:path==='/admin/peers'?peers
+  const body=(path:string,url:string):unknown=>path==='/admin/doctors'?doctors:path==='/admin/peers/page'?directoryPart(url,'people',peers,{all:2,pending:2,approved:0,rejected:0,suspended:0})
     :path==='/admin/doctor-directory'?directoryPart(url,'doctors',doctors):path==='/admin/peer-directory/page'?directoryPart(url,'peers',peers)
     :path==='/admin/system-errors'?{items:[]}:path==='/admin/command/telemetry'?{active_specialists:0,completed_today:0,active_sessions_count:0,active_streams:[]}:path==='/admin/overview'?{}:path==='/admin/me'?{email:'admin@example.test',created_at:'2026-01-01T00:00:00Z'}:[];
   t.mock.method(globalThis,'fetch',async(input:string,init?:RequestInit)=>{

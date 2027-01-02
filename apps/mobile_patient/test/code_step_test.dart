@@ -148,6 +148,7 @@ Future<void> _signUp(AuthCubit auth) =>
         fullName: 'Amina W',
         dateOfBirth: '2000-01-01',
         gender: 'OTHER',
+        county: 'Nairobi',
         residentialAddress: 'Nairobi',
         acceptedDocuments: _documents);
 

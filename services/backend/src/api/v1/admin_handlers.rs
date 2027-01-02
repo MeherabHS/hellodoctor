@@ -3,21 +3,29 @@
 use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
 use crate::domain::ids::{DoctorProfileId, PatientProfileId, UserId};
+use crate::domain::kenya_time::{age_on, kenya_midnight, kenya_today};
 use crate::domain::models::*;
 use crate::error::AppError;
+use crate::repository::patient_repo::AdminPatient;
 use crate::repository::{
     audit_repo, consultation_repo, directory_search, doctor_repo, grievance_repo, patient_repo,
     prescription_repo, system_error_repo, AppState, DbRole,
 };
-use crate::services::{data_rights_service, AuditLogEntry, AuditService, ConsultationService};
+use crate::services::{
+    data_rights_service, shared_lists, AuditLogEntry, AuditService, ConsultationService,
+};
+use crate::shared_answers::Area;
 use axum::{
+    body::Bytes,
     extract::{Path, Query, State},
-    response::IntoResponse,
+    http::header,
+    response::{IntoResponse, Response},
     Json,
 };
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::future::Future;
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
@@ -240,12 +248,41 @@ async fn change_doctor_standing(
     }))
 }
 
+/// What the Admin website asks again and again while it is open: read and
+/// written out once for all Admins. The caller has checked the Admin's rights.
+pub(super) async fn read_once<F>(
+    state: &AppState,
+    ctx: &AuthContext,
+    question: impl Into<String>,
+    read: impl FnOnce(AppState, AuthContext) -> F + Send + 'static,
+) -> Result<Response, AppError>
+where
+    F: Future<Output = Result<serde_json::Value, AppError>> + Send + 'static,
+{
+    let (db, me) = (state.clone(), ctx.clone());
+    let write = move || async move {
+        let success = true;
+        let data = read(db, me).await?;
+        let written = serde_json::to_vec(&ApiResponse { success, data });
+        let written = written.map_err(|e| AppError::internal(e.to_string()))?;
+        Ok::<_, AppError>(Bytes::from(written))
+    };
+    let shared = &state.shared_answers;
+    let answer = shared.get(Area::Now, question, write).await?;
+    let json = [(header::CONTENT_TYPE, "application/json")];
+    Ok((json, answer.value.clone()).into_response())
+}
+
 /// GET /api/v1/admin/overview
 pub async fn get_admin_overview(
     State(state): State<AppState>,
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ViewAdminOverview)?;
+    read_once(&state, &ctx, "overview", read_overview).await
+}
+
+async fn read_overview(state: AppState, ctx: AuthContext) -> Result<serde_json::Value, AppError> {
     let mut tx = state.begin_authed(&ctx).await?;
 
     // Counted by the database: these lists grow with every patient and visit.
@@ -266,33 +303,41 @@ pub async fn get_admin_overview(
         )
         .fetch_one(&mut *tx)
         .await?;
-    let unresolved_traces = audit_repo::count_unresolved(&mut *tx).await?;
-    let active_users = crate::repository::user_repo::count_active(&mut *tx).await?;
-    // Booking counts by modality (consultations are free: no revenue).
-    let (video_count, chat_count): (i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*) FILTER(WHERE a.modality='VIDEO'),COUNT(*) FILTER(WHERE a.modality='CHAT')
-         FROM appointments a JOIN doctor_profiles d ON d.id=a.doctor_id WHERE d.deleted_at IS NULL",
+    // What waits for an Admin, and for how many hours the oldest of it.
+    let (pending_peers, oldest_approval_hours, oldest_complaint_hours): (
+        i64,
+        Option<f64>,
+        Option<f64>,
+    ) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM peer_profiles WHERE approval_status='PENDING'), \
+                date_part('epoch', now() - LEAST( \
+                    (SELECT MIN(created_at) FROM peer_profiles WHERE approval_status='PENDING'), \
+                    (SELECT MIN(created_at) FROM doctor_public_directory \
+                      WHERE professional_verification_status='PENDING'))) / 3600, \
+                date_part('epoch', now() - (SELECT MIN(created_at) FROM grievance_reports \
+                                             WHERE status='PENDING_REVIEW')) / 3600",
     )
     .fetch_one(&mut *tx)
     .await?;
+    let unresolved_traces = audit_repo::count_unresolved(&mut *tx).await?;
+    let active_users = crate::repository::user_repo::count_active(&mut *tx).await?;
     tx.commit().await?;
 
-    Ok(Json(ApiResponse {
-        success: true,
-        data: serde_json::json!({
-            "modality_split":{"videoCount":video_count,"chatCount":chat_count},
-            "total_doctors": total_doctors,
-            "on_duty_doctors": on_duty_doctors,
-            "pending_professional_verification": pending_professional_verification,
-            "active_consultations": active_consultations,
-            "total_patients": total_patients,
-            "pending_grievances": pending_grievances,
-            "unresolved_traces": unresolved_traces,
-            "system_health": if unresolved_traces > 5 { "DEGRADED" } else { "OPTIMAL" },
-            "active_users": active_users,
-            "max_active_users": state.config.max_active_users,
-            "capacity_used_percent": (active_users as f64 / state.config.max_active_users as f64 * 100.0).round(),
-        }),
+    Ok(serde_json::json!({
+        "total_doctors": total_doctors,
+        "on_duty_doctors": on_duty_doctors,
+        "pending_professional_verification": pending_professional_verification,
+        "active_consultations": active_consultations,
+        "total_patients": total_patients,
+        "pending_grievances": pending_grievances,
+        "pending_peers": pending_peers,
+        "oldest_approval_hours": oldest_approval_hours.map(f64::floor),
+        "oldest_complaint_hours": oldest_complaint_hours.map(f64::floor),
+        "unresolved_traces": unresolved_traces,
+        "system_health": if unresolved_traces > 5 { "DEGRADED" } else { "OPTIMAL" },
+        "active_users": active_users,
+        "max_active_users": state.config.max_active_users,
+        "capacity_used_percent": (active_users as f64 / state.config.max_active_users as f64 * 100.0).round(),
     }))
 }
 
@@ -307,360 +352,6 @@ pub struct ProgrammeKpiQuery {
     pub to: Option<NaiveDate>,
 }
 
-/// Which period the GHI dashboard shows (product owner, 2026-12-04: the last
-/// N days, all history from the first record onwards, or any date range).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProgrammePeriod {
-    Days(i64),
-    All,
-    /// Inclusive Kenya calendar days.
-    Range(NaiveDate, NaiveDate),
-}
-
-/// The longest custom range: ten years.
-const PROGRAMME_MAX_RANGE_DAYS: i64 = 3660;
-
-fn programme_period(q: &ProgrammeKpiQuery, today: NaiveDate) -> Result<ProgrammePeriod, AppError> {
-    let invalid = |m: &str| Err(AppError::Validation(m.into()));
-    match (q.days, q.period.as_deref(), q.from, q.to) {
-        (None, Some("all"), None, None) => Ok(ProgrammePeriod::All),
-        (None, Some(_), _, _) => invalid("period must be \"all\"."),
-        (None, None, Some(from), Some(to)) => {
-            if from > to {
-                return invalid("from must be on or before to.");
-            }
-            if to > today {
-                return invalid("to cannot be in the future.");
-            }
-            if (to - from).num_days() + 1 > PROGRAMME_MAX_RANGE_DAYS {
-                return invalid("A custom range can be at most ten years.");
-            }
-            Ok(ProgrammePeriod::Range(from, to))
-        }
-        (None, None, None, None) => Ok(ProgrammePeriod::Days(30)),
-        (Some(d @ 1..=365), None, None, None) => Ok(ProgrammePeriod::Days(d)),
-        (Some(_), None, None, None) => invalid("days must be between 1 and 365."),
-        _ => invalid("Use one of: days, period=all, or from and to."),
-    }
-}
-
-/// Kenya is UTC+3 all year (no daylight saving).
-fn kenya_midnight(day: NaiveDate) -> DateTime<Utc> {
-    day.and_hms_opt(0, 0, 0).expect("midnight exists").and_utc() - chrono::Duration::hours(3)
-}
-
-fn kenya_today(now: DateTime<Utc>) -> NaiveDate {
-    (now + chrono::Duration::hours(3)).date_naive()
-}
-
-#[derive(Debug, Serialize, sqlx::FromRow)]
-struct ProgrammeKpiRow {
-    peer_contacts: i64,
-    peer_sessions_held: i64,
-    peer_sessions_missed: i64,
-    peer_patients_reached: i64,
-    peer_referrals: i64,
-    peer_referrals_booked: i64,
-    peer_referrals_held: i64,
-    peer_retention_cohort: i64,
-    peer_retention_returned: i64,
-    doctor_consultations_booked: i64,
-    doctor_consultations_attended: i64,
-    doctor_consultations_missed: i64,
-    doctor_consultations_cancelled: i64,
-    doctor_patients_reached: i64,
-    doctor_retention_cohort: i64,
-    doctor_retention_returned: i64,
-    doctors_active: i64,
-}
-
-/// Share of `part` in `whole` as a whole percentage; `None` when there is
-/// nothing to divide (shown as "—", never as a misleading 0 %).
-fn percent(part: i64, whole: i64) -> Option<i64> {
-    (whole > 0).then(|| ((part as f64 / whole as f64) * 100.0).round() as i64)
-}
-
-async fn programme_kpis(
-    tx: &mut sqlx::PgConnection,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
-) -> Result<ProgrammeKpiRow, AppError> {
-    // Missed sessions are the ones the scheduler recorded (missed_at).
-    Ok(
-        sqlx::query_as("SELECT * FROM fn_admin_programme_kpis($1, $2)")
-            .bind(from)
-            .bind(to)
-            .fetch_one(tx)
-            .await?,
-    )
-}
-
-async fn programme_first_activity(
-    tx: &mut sqlx::PgConnection,
-) -> Result<Option<DateTime<Utc>>, AppError> {
-    Ok(
-        sqlx::query_scalar("SELECT fn_admin_programme_first_activity()")
-            .fetch_one(tx)
-            .await?,
-    )
-}
-
-fn peer_kpi_json(k: &ProgrammeKpiRow) -> serde_json::Value {
-    serde_json::json!({
-        "contacts": k.peer_contacts,
-        "sessions_held": k.peer_sessions_held,
-        "missed": k.peer_sessions_missed,
-        "attendance_percent": percent(k.peer_sessions_held, k.peer_sessions_held + k.peer_sessions_missed),
-        "patients_reached": k.peer_patients_reached,
-        "referrals": k.peer_referrals,
-        "referrals_booked": k.peer_referrals_booked,
-        "referrals_held": k.peer_referrals_held,
-        "referrals_held_percent": percent(k.peer_referrals_held, k.peer_referrals),
-        "retention_cohort": k.peer_retention_cohort,
-        "retention_returned": k.peer_retention_returned,
-        "retention_percent": percent(k.peer_retention_returned, k.peer_retention_cohort),
-    })
-}
-
-fn doctor_kpi_json(k: &ProgrammeKpiRow) -> serde_json::Value {
-    serde_json::json!({
-        "booked": k.doctor_consultations_booked,
-        "attended": k.doctor_consultations_attended,
-        "missed": k.doctor_consultations_missed,
-        "cancelled": k.doctor_consultations_cancelled,
-        "attendance_percent": percent(
-            k.doctor_consultations_attended,
-            k.doctor_consultations_attended + k.doctor_consultations_missed),
-        "patients_reached": k.doctor_patients_reached,
-        "doctors_active": k.doctors_active,
-        "retention_cohort": k.doctor_retention_cohort,
-        "retention_returned": k.doctor_retention_returned,
-        "retention_percent": percent(k.doctor_retention_returned, k.doctor_retention_cohort),
-    })
-}
-
-/// GET /api/v1/admin/programme-kpis?days=30 | ?period=all |
-/// ?from=YYYY-MM-DD&to=YYYY-MM-DD — GHI Programme Dashboard. Anonymised: the
-/// database functions return counts only (Peer Navigators, who are staff,
-/// are named in the referral table).
-pub async fn get_programme_kpis(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-    Query(query): Query<ProgrammeKpiQuery>,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ViewAdminOverview)?;
-    let now = Utc::now();
-    let period = programme_period(&query, kenya_today(now))?;
-    let mut tx = state.begin_authed(&ctx).await?;
-    let (from, to, first_activity) = match period {
-        ProgrammePeriod::Days(d) => (now - chrono::Duration::days(d), now, None),
-        ProgrammePeriod::Range(a, b) => (
-            kenya_midnight(a),
-            kenya_midnight(b + chrono::Duration::days(1)).min(now),
-            None,
-        ),
-        ProgrammePeriod::All => {
-            let first = programme_first_activity(&mut tx).await?;
-            // Nothing recorded yet: an empty day ending now.
-            (
-                first
-                    .unwrap_or(now - chrono::Duration::days(1))
-                    .min(now - chrono::Duration::minutes(1)),
-                now,
-                first,
-            )
-        }
-    };
-    let k = programme_kpis(&mut tx, from, to).await?;
-    // Referrals per Peer Navigator: staff names and counts only. A Content
-    // Admin sees the numbers, not the people.
-    let by_peer: Vec<(Uuid, String, i64, i64, i64)> = if ctx.is_founding_admin() {
-        sqlx::query_as("SELECT * FROM fn_admin_peer_referrals($1, $2)")
-            .bind(from)
-            .bind(to)
-            .fetch_all(&mut *tx)
-            .await?
-    } else {
-        Vec::new()
-    };
-    tx.commit().await?;
-    let referrals_by_peer: Vec<serde_json::Value> = by_peer
-        .into_iter()
-        .map(|(peer_id, peer_name, referrals, booked, held)| {
-            serde_json::json!({
-                "peer_id": peer_id, "peer_name": peer_name, "referrals": referrals,
-                "booked": booked, "held": held, "held_percent": percent(held, referrals),
-            })
-        })
-        .collect();
-    let mut peer = peer_kpi_json(&k);
-    peer["referrals_by_peer"] = serde_json::Value::Array(referrals_by_peer);
-    let kind = match period {
-        ProgrammePeriod::Days(_) => "days",
-        ProgrammePeriod::All => "all",
-        ProgrammePeriod::Range(..) => "range",
-    };
-    Ok(Json(ApiResponse {
-        success: true,
-        data: serde_json::json!({
-            "period": {
-                "kind": kind,
-                "days": if let ProgrammePeriod::Days(d) = period { Some(d) } else { None },
-                "from": from, "to": to,
-                "first_activity": first_activity,
-            },
-            "peer": peer,
-            "doctor": doctor_kpi_json(&k),
-        }),
-    }))
-}
-
-/// At most ten years of months in one history.
-const PROGRAMME_MAX_MONTHS: usize = 120;
-
-/// The first day of each Kenya calendar month from `first`'s month to
-/// `today`'s month, inclusive, newest last.
-fn programme_months(first: NaiveDate, today: NaiveDate) -> Vec<NaiveDate> {
-    let mut month = NaiveDate::from_ymd_opt(first.year(), first.month(), 1).expect("valid month");
-    let last = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).expect("valid month");
-    let mut months = Vec::new();
-    while month <= last {
-        months.push(month);
-        month = month
-            .checked_add_months(chrono::Months::new(1))
-            .expect("month in range");
-    }
-    // Keep the most recent months if the programme is older than the cap.
-    let skip = months.len().saturating_sub(PROGRAMME_MAX_MONTHS);
-    months.split_off(skip)
-}
-
-/// GET /api/v1/admin/programme-kpis/history — one row per Kenya calendar
-/// month, from the month of the first recorded programme activity to the
-/// current month (which grows until it ends). Counts only, like the
-/// dashboard; retention compares each month with the one before.
-pub async fn get_programme_history(
-    State(state): State<AppState>,
-    ctx: AuthContext,
-) -> Result<impl IntoResponse, AppError> {
-    abac::authorize(&ctx, Action::ExportProgrammeReport)?;
-    let now = Utc::now();
-    let today = kenya_today(now);
-    let mut tx = state.begin_authed(&ctx).await?;
-    let first = programme_first_activity(&mut tx).await?;
-    let mut rows = Vec::new();
-    if let Some(first) = first {
-        for month in programme_months(kenya_today(first), today) {
-            let next = month
-                .checked_add_months(chrono::Months::new(1))
-                .expect("month in range");
-            let (from, to) = (kenya_midnight(month), kenya_midnight(next).min(now));
-            let k = programme_kpis(&mut tx, from, to).await?;
-            rows.push(serde_json::json!({
-                "month": month.format("%Y-%m").to_string(),
-                "from": from, "to": to,
-                "in_progress": kenya_midnight(next) > now,
-                "peer": peer_kpi_json(&k),
-                "doctor": doctor_kpi_json(&k),
-            }));
-        }
-    }
-    tx.commit().await?;
-    rows.reverse(); // newest first
-    Ok(Json(ApiResponse {
-        success: true,
-        data: serde_json::json!({ "first_activity": first, "months": rows }),
-    }))
-}
-
-#[cfg(test)]
-mod programme_kpi_tests {
-    use super::*;
-
-    fn q(
-        days: Option<i64>,
-        period: Option<&str>,
-        from: Option<&str>,
-        to: Option<&str>,
-    ) -> ProgrammeKpiQuery {
-        ProgrammeKpiQuery {
-            days,
-            period: period.map(str::to_owned),
-            from: from.map(|d| d.parse().unwrap()),
-            to: to.map(|d| d.parse().unwrap()),
-        }
-    }
-
-    #[test]
-    fn period_is_days_all_or_a_valid_range() {
-        let today: NaiveDate = "2026-12-04".parse().unwrap();
-        let p = |query: ProgrammeKpiQuery| programme_period(&query, today);
-        assert_eq!(
-            p(q(None, None, None, None)).unwrap(),
-            ProgrammePeriod::Days(30)
-        );
-        assert_eq!(
-            p(q(Some(7), None, None, None)).unwrap(),
-            ProgrammePeriod::Days(7)
-        );
-        assert_eq!(
-            p(q(Some(365), None, None, None)).unwrap(),
-            ProgrammePeriod::Days(365)
-        );
-        assert_eq!(
-            p(q(None, Some("all"), None, None)).unwrap(),
-            ProgrammePeriod::All
-        );
-        assert_eq!(
-            p(q(None, None, Some("2026-01-01"), Some("2026-12-04"))).unwrap(),
-            ProgrammePeriod::Range("2026-01-01".parse().unwrap(), "2026-12-04".parse().unwrap())
-        );
-        for bad in [
-            q(Some(0), None, None, None),
-            q(Some(366), None, None, None),
-            q(None, Some("ever"), None, None),
-            q(Some(7), Some("all"), None, None),
-            q(None, None, Some("2026-12-04"), None),
-            q(None, None, Some("2026-12-05"), Some("2026-12-04")),
-            q(None, None, Some("2026-12-01"), Some("2026-12-05")),
-            q(None, None, Some("2010-01-01"), Some("2026-12-04")),
-            q(Some(7), None, Some("2026-12-01"), Some("2026-12-04")),
-        ] {
-            assert!(p(bad).is_err());
-        }
-    }
-
-    #[test]
-    fn kenya_days_start_at_21_00_utc() {
-        let day: NaiveDate = "2026-12-04".parse().unwrap();
-        assert_eq!(
-            kenya_midnight(day).to_rfc3339(),
-            "2026-12-03T21:00:00+00:00"
-        );
-        let late_utc: DateTime<Utc> = "2026-12-04T22:30:00Z".parse().unwrap();
-        assert_eq!(kenya_today(late_utc).to_string(), "2026-12-05");
-    }
-
-    #[test]
-    fn months_run_from_the_first_activity_to_this_month() {
-        let d = |s: &str| s.parse::<NaiveDate>().unwrap();
-        let months = programme_months(d("2026-10-17"), d("2026-12-04"));
-        assert_eq!(months, [d("2026-10-01"), d("2026-11-01"), d("2026-12-01")]);
-        assert_eq!(programme_months(d("2026-12-01"), d("2026-12-04")).len(), 1);
-        let long = programme_months(d("2000-01-15"), d("2026-12-04"));
-        assert_eq!(long.len(), PROGRAMME_MAX_MONTHS);
-        assert_eq!(*long.last().unwrap(), d("2026-12-01"));
-    }
-
-    #[test]
-    fn percent_is_absent_without_a_denominator() {
-        assert_eq!(percent(0, 0), None);
-        assert_eq!(percent(3, 4), Some(75));
-        assert_eq!(percent(2, 3), Some(67));
-        assert_eq!(percent(0, 5), Some(0));
-    }
-}
-
 /// GET /api/v1/admin/doctors
 pub async fn list_admin_doctors(
     State(state): State<AppState>,
@@ -668,60 +359,13 @@ pub async fn list_admin_doctors(
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ManageDoctorCredentialing)?;
 
-    let mut tx = state.begin_authed(&ctx).await?;
-
-    let docs = doctor_repo::list(&mut *tx).await?;
-    let list = admin_doctor_rows(&mut tx, docs).await?;
-    tx.commit().await?;
+    let doctors = shared_lists::doctors(&state, &ctx).await?;
+    let list: Vec<_> = doctors.all().collect();
 
     Ok(Json(ApiResponse {
         success: true,
-        data: list,
+        data: serde_json::json!(list),
     }))
-}
-
-/// Doctors as the Admin's lists show them, each with their visits counted.
-async fn admin_doctor_rows(
-    conn: &mut sqlx::PgConnection,
-    docs: Vec<DoctorProfile>,
-) -> Result<Vec<serde_json::Value>, sqlx::Error> {
-    // M8-G-20: was `appointment_repo::list_all()` + three
-    // `Vec::iter().filter().count()` passes per doctor — measured at ~147ms
-    // just to deserialize 10,000 appointment rows before any counting began.
-    // A single `GROUP BY doctor_id` aggregate (one row per doctor) measured
-    // ~2.6ms for the identical result. See
-    // docs/archive/MILESTONE_8_G20_ADMIN_QUERY_VERIFICATION.md.
-    let ids: Vec<DoctorProfileId> = docs.iter().map(|d| d.id).collect();
-    let appt_counts_by_doctor = doctor_repo::count_appointments_by_doctor(conn, &ids).await?;
-    let mut list = Vec::new();
-    for doc in docs {
-        let (completed_count, video_count, chat_count) = appt_counts_by_doctor
-            .get(&doc.id)
-            .copied()
-            .unwrap_or((0, 0, 0));
-
-        list.push(serde_json::json!({
-            "id": doc.id,
-            "user_id": doc.user_id,
-            "full_name": doc.full_name,
-            "license_number": doc.license_number,
-            "license_authority": doc.license_authority,
-            "license_country": doc.license_country,
-            "primary_specialty": doc.primary_specialty,
-            "experience_years": doc.experience_years,
-            "current_hospital": doc.current_hospital,
-            "residential_address": doc.residential_address,
-            "verified_phone": doc.verified_phone,
-            "qualifications": doc.qualifications,
-            "is_on_duty": doc.is_on_duty,
-            "is_verified": doc.is_professionally_verified(),
-            "professional_verification_status": doc.professional_verification_status,
-            "consultations_count": completed_count,
-            "video_count": video_count,
-            "chat_count": chat_count,
-        }));
-    }
-    Ok(list)
 }
 
 /// Which part of a directory is asked for: at most 1,000 people at a time.
@@ -740,8 +384,8 @@ pub(super) fn directory_part(
     Ok(directory_search::Part {
         names: letters_asked(names_from, names_to)?,
         by_name: order == Some(DirectoryOrder::Name),
-        limit,
-        offset,
+        limit: limit as usize,
+        offset: offset as usize,
     })
 }
 
@@ -749,12 +393,10 @@ pub(super) fn directory_part(
 pub(super) fn letters_asked(
     from: Option<char>,
     to: Option<char>,
-) -> Result<Option<(String, String)>, AppError> {
+) -> Result<Option<(char, char)>, AppError> {
     match (from, to) {
         (None, None) => Ok(None),
-        (Some(from @ 'A'..='Z'), Some(to @ 'A'..='Z')) if from <= to => {
-            Ok(Some((from.into(), to.into())))
-        }
+        (Some(from @ 'A'..='Z'), Some(to @ 'A'..='Z')) if from <= to => Ok(Some((from, to))),
         _ => Err(no_such_part()),
     }
 }
@@ -773,11 +415,6 @@ pub enum DirectoryOrder {
 pub enum DirectoryOnly {
     Letters,
     People,
-}
-
-pub(super) fn letters(counts: Vec<(String, i64)>) -> serde_json::Value {
-    let counts: std::collections::BTreeMap<String, i64> = counts.into_iter().collect();
-    serde_json::json!({ "letters": counts })
 }
 
 pub(super) fn no_such_part() -> AppError {
@@ -812,19 +449,16 @@ pub async fn get_doctor_directory(
         (q.names_from, q.names_to),
         q.order,
     )?;
-    let mut tx = state.begin_authed(&ctx).await?;
-    let data = if q.only == Some(DirectoryOnly::Letters) {
-        letters(doctor_repo::directory_letters(&mut *tx, &q.q).await?)
-    } else {
-        let docs = doctor_repo::directory_page(&mut *tx, &q.q, &part).await?;
-        let mut data = serde_json::json!({ "doctors": admin_doctor_rows(&mut tx, docs).await? });
-        if q.only.is_none() {
-            let (all, matching) = doctor_repo::directory_totals(&mut *tx, &q.q).await?;
-            data["totals"] = serde_json::json!({ "doctors": all, "matching": matching });
-        }
-        data
+    let doctors = shared_lists::doctors(&state, &ctx).await?;
+    let found = doctors.find(&q.q, |_| true);
+    let data = match q.only {
+        Some(DirectoryOnly::Letters) => serde_json::json!({ "letters": found.letters() }),
+        Some(DirectoryOnly::People) => serde_json::json!({ "doctors": found.part(&part) }),
+        None => serde_json::json!({
+            "totals": { "doctors": doctors.all().count(), "matching": found.matching() },
+            "doctors": found.part(&part),
+        }),
     };
-    tx.commit().await?;
 
     Ok(Json(ApiResponse {
         success: true,
@@ -1082,6 +716,13 @@ pub async fn get_command_telemetry(
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ViewCommandTelemetry)?;
+    read_once(&state, &ctx, "telemetry", read_command_telemetry).await
+}
+
+async fn read_command_telemetry(
+    state: AppState,
+    ctx: AuthContext,
+) -> Result<serde_json::Value, AppError> {
     let mut tx = state.begin_authed(&ctx).await?;
 
     let docs = doctor_repo::list_public(&mut *tx).await?;
@@ -1233,8 +874,8 @@ pub async fn get_command_telemetry(
     let completed_today: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM appointments
           WHERE status = 'COMPLETED'::appointment_status_enum
-            AND (completed_at AT TIME ZONE 'Africa/Nairobi')::date
-                = (clock_timestamp() AT TIME ZONE 'Africa/Nairobi')::date",
+            AND completed_at >= date_trunc('day', now(), 'Africa/Nairobi')
+            AND completed_at < date_trunc('day', now(), 'Africa/Nairobi') + interval '1 day'",
     )
     .fetch_one(&mut *tx)
     .await?;
@@ -1290,18 +931,15 @@ pub async fn get_command_telemetry(
         )
         .collect();
 
-    Ok(Json(ApiResponse {
-        success: true,
-        data: serde_json::json!({
-            "active_specialists": active_specialists,
-            "completed_today": completed_today,
-            "active_sessions_count": active_count,
-            "needs_review_count": active_streams.iter().filter(|s| s["needs_review"] == true).count(),
-            "active_streams": active_streams,
-            "peer_ongoing_count": peer_ongoing,
-            "peer_sessions": peer_sessions,
-            "rx_follow_ups": rx_follow_ups,
-        }),
+    Ok(serde_json::json!({
+        "active_specialists": active_specialists,
+        "completed_today": completed_today,
+        "active_sessions_count": active_count,
+        "needs_review_count": active_streams.iter().filter(|s| s["needs_review"] == true).count(),
+        "active_streams": active_streams,
+        "peer_ongoing_count": peer_ongoing,
+        "peer_sessions": peer_sessions,
+        "rx_follow_ups": rx_follow_ups,
     }))
 }
 
@@ -1457,19 +1095,12 @@ pub async fn list_admin_patients(
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ViewPatientDirectory)?;
-    let mut tx = state.begin_authed(&ctx).await?;
-
-    let everyone = patient_repo::PatientDirectoryFilter::default();
-    let part = directory_search::Part {
-        limit: i64::MAX,
-        ..Default::default()
-    };
-    let list = patient_repo::directory_page(&mut *tx, &everyone, &part).await?;
-    tx.commit().await?;
+    let patients = shared_lists::patients(&state, &ctx).await?;
+    let list: Vec<_> = patients.all().collect();
 
     Ok(Json(ApiResponse {
         success: true,
-        data: list,
+        data: serde_json::json!(list),
     }))
 }
 
@@ -1513,26 +1144,42 @@ pub async fn get_patient_directory(
     ) {
         return Err(no_such_part());
     }
-    let filter = patient_repo::PatientDirectoryFilter {
-        search: q.q,
-        gender: q.gender,
-        age_from: q.age_from,
-        age_to: q.age_to,
-        activity: q.activity,
-    };
-    let mut tx = state.begin_authed(&ctx).await?;
-    let data = if q.only == Some(DirectoryOnly::Letters) {
-        letters(patient_repo::directory_letters(&mut *tx, &filter).await?)
-    } else {
-        let patients = patient_repo::directory_page(&mut *tx, &filter, &part).await?;
-        let mut data = serde_json::json!({ "patients": patients });
-        if q.only.is_none() {
-            let totals = patient_repo::directory_totals(&mut *tx, &filter).await?;
-            data["totals"] = serde_json::json!(totals);
+    let now = Utc::now();
+    let (today, month_ago) = (kenya_today(now), now - chrono::Duration::days(30));
+    let active = |p: &AdminPatient| p.last_consult_at.is_some_and(|last| last >= month_ago);
+    let patients = shared_lists::patients(&state, &ctx).await?;
+    let found = patients.find(&q.q, |p| {
+        let age = age_on(p.date_of_birth, today);
+        q.gender.is_none_or(|gender| p.gender == gender)
+            && q.age_from.is_none_or(|from| age >= from)
+            && q.age_to.is_none_or(|to| age <= to)
+            && match q.activity.as_deref() {
+                Some("active") => active(p),
+                Some("inactive") => p.last_consult_at.is_some() && !active(p),
+                Some(_) => p.last_consult_at.is_none(),
+                None => true,
+            }
+    });
+    let data = match q.only {
+        Some(DirectoryOnly::Letters) => serde_json::json!({ "letters": found.letters() }),
+        Some(DirectoryOnly::People) => serde_json::json!({ "patients": found.part(&part) }),
+        // The numbers above the list count everybody, whatever is searched for.
+        None => {
+            let genders = [Gender::Female, Gender::Male, Gender::Other];
+            let is_there = |gender: &Gender| patients.all().any(|p| p.gender == *gender);
+            serde_json::json!({
+                "totals": {
+                    "patients": patients.all().count(),
+                    "active": patients.all().filter(|p| active(p)).count(),
+                    "video": patients.all().map(|p| p.video_count).sum::<i64>(),
+                    "chat": patients.all().map(|p| p.chat_count).sum::<i64>(),
+                    "genders": genders.into_iter().filter(is_there).collect::<Vec<_>>(),
+                    "matching": found.matching(),
+                },
+                "patients": found.part(&part),
+            })
         }
-        data
     };
-    tx.commit().await?;
 
     Ok(Json(ApiResponse {
         success: true,
@@ -1734,13 +1381,23 @@ pub async fn list_pending_doctor_verifications(
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ManageProfessionalVerification)?;
+    read_once(
+        &state,
+        &ctx,
+        "doctors to verify",
+        read_pending_doctor_verifications,
+    )
+    .await
+}
+
+async fn read_pending_doctor_verifications(
+    state: AppState,
+    ctx: AuthContext,
+) -> Result<serde_json::Value, AppError> {
     let mut tx = state.begin_authed(&ctx).await?;
     let queue = doctor_repo::list_pending_verifications(&mut *tx).await?;
     tx.commit().await?;
-    Ok(Json(ApiResponse {
-        success: true,
-        data: queue,
-    }))
+    Ok(serde_json::json!(queue))
 }
 
 /// POST /api/v1/admin/doctors/:id/verify
@@ -1910,44 +1567,30 @@ pub async fn get_compliance_alerts(
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ViewComplianceAlerts)?;
+    read_once(&state, &ctx, "compliance", read_compliance_alerts).await
+}
+
+async fn read_compliance_alerts(
+    state: AppState,
+    ctx: AuthContext,
+) -> Result<serde_json::Value, AppError> {
     let mut tx = state.begin_authed(&ctx).await?;
-
-    let prescriptions = prescription_repo::list_all_prescriptions(&mut *tx).await?;
-
-    let mut alerts = Vec::new();
-    for rx in &prescriptions {
-        if let Some(notes) = &rx.doctor_notes {
-            let lower = notes.to_lowercase();
-            if lower.contains("morphine")
-                || lower.contains("pethidine")
-                || lower.contains("schedule h")
-            {
-                let doc_name = doctor_repo::find_by_id(&mut *tx, rx.doctor_id)
-                    .await?
-                    .map(|d| d.full_name)
-                    .unwrap_or_else(|| "Doctor".into());
-
-                // Never the patient's name or the doctor's clinical notes:
-                // Admin sees that a prescription was flagged, not its
-                // content (bug audit backend 1).
-                alerts.push(serde_json::json!({
-                    "id": rx.id,
-                    "rx_number": rx.rx_number,
-                    "doctor_name": doc_name,
-                    "category": "Schedule H / Narcotics Dispensation",
-                    "flag_reason": "Contains controlled substance keywords requiring DGDA counter-signature",
-                    "created_at": rx.created_at,
-                    "status": "FLAGGED",
-                }));
-            }
-        }
-    }
+    let flagged = prescription_repo::with_controlled_substances(&mut *tx).await?;
     tx.commit().await?;
-
-    Ok(Json(ApiResponse {
-        success: true,
-        data: alerts,
-    }))
+    // Never the patient's name or the doctor's clinical notes: Admin sees
+    // that a prescription was flagged, not its content (bug audit backend 1).
+    let alert = |(id, rx_number, doctor, created_at): (Uuid, String, String, DateTime<Utc>)| {
+        serde_json::json!({
+            "id": id,
+            "rx_number": rx_number,
+            "doctor_name": doctor,
+            "category": "Schedule H / Narcotics Dispensation",
+            "flag_reason": "Contains controlled substance keywords requiring DGDA counter-signature",
+            "created_at": created_at,
+            "status": "FLAGGED",
+        })
+    };
+    Ok(flagged.into_iter().map(alert).collect())
 }
 
 /// GET /api/v1/admin/logs
@@ -2034,6 +1677,16 @@ pub async fn list_system_errors(
     axum::extract::Query(q): axum::extract::Query<ListSystemErrorsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ViewSystemErrors)?;
+    let question = format!("{q:?}");
+    let read = move |state, ctx| read_system_errors(state, ctx, q);
+    read_once(&state, &ctx, question, read).await
+}
+
+async fn read_system_errors(
+    state: AppState,
+    ctx: AuthContext,
+    q: ListSystemErrorsQuery,
+) -> Result<serde_json::Value, AppError> {
     let mut tx = state.begin_authed(&ctx).await?;
 
     let page_size = q.page_size.unwrap_or(50).clamp(1, 200);
@@ -2060,18 +1713,15 @@ pub async fn list_system_errors(
     let summary = system_error_repo::summary(&mut *tx).await?;
     tx.commit().await?;
 
-    Ok(Json(ApiResponse {
-        success: true,
-        data: serde_json::json!({
-            "items": items,
-            "page": page,
-            "page_size": page_size,
-            "total": total,
-            "open_count": open_count,
-            "open_critical_count": open_critical_count,
-            "summary": summary,
-            "impacted_accounts": accounts,
-        }),
+    Ok(serde_json::json!({
+        "items": items,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "open_count": open_count,
+        "open_critical_count": open_critical_count,
+        "summary": summary,
+        "impacted_accounts": accounts,
     }))
 }
 
@@ -2360,6 +2010,10 @@ pub async fn list_admin_grievances(
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ViewGrievanceQueue)?;
+    read_once(&state, &ctx, "grievances", read_grievances).await
+}
+
+async fn read_grievances(state: AppState, ctx: AuthContext) -> Result<serde_json::Value, AppError> {
     let mut tx = state.begin_authed(&ctx).await?;
 
     let grievances = grievance_repo::list_all(&mut *tx).await?;
@@ -2456,10 +2110,7 @@ pub async fn list_admin_grievances(
     }
     tx.commit().await?;
 
-    Ok(Json(ApiResponse {
-        success: true,
-        data: list,
-    }))
+    Ok(serde_json::json!(list))
 }
 
 /// GET /api/v1/admin/consultations/:session_id/timeline — detailed call

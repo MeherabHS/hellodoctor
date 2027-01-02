@@ -2,11 +2,11 @@
 
 'use client';
 import { tr, type MessageKey } from '@/lib/i18n';
-import {useEffect,useMemo,useState,type ReactNode} from 'react';
+import {useEffect,useState,type ReactNode} from 'react';
 import {ArrowLeft,BadgeCheck,Ban,CalendarCheck,Clock,Eye,MapPin,RotateCcw,UserCheck,Users,XCircle} from 'lucide-react';
-import {decideAdminPeer,getAdminPeerHistory,getAdminPeers,recordAdminView,type AdminPeer,type PeerApprovalStatus,type PeerDecision} from '../../lib/api';
+import {decideAdminPeer,getAdminPeerHistory,getPeerApplications,recordAdminView,type AdminPeer,type PeerApprovalStatus,type PeerDecision} from '../../lib/api';
 import {blogErrorMessage} from '../../lib/blogErrors';
-import {buildSearchIndex,searchIndex} from '../../lib/searchIndex';
+import {DIRECTORY_PAGE,useDirectory} from '../../lib/useDirectory';
 import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,eatDate,type ChipTone} from '../ui/afya';
 import {NameChanges} from './NameChanges';
 import {initialsOf} from './PatientsDirectory';
@@ -24,7 +24,6 @@ type TabId=PeerApprovalStatus|'ALL';
 const STATUS:Record<PeerApprovalStatus,{tone:ChipTone;label:string}>={
   PENDING:{tone:'warn',get label(){return tr('ui.pendingReview')}},APPROVED:{tone:'success',get label(){return tr('ui.approved')}},
   REJECTED:{tone:'danger',get label(){return tr('ui.rejected')}},SUSPENDED:{tone:'neutral',get label(){return tr('ui.suspended')}}};
-const PAGE=20;
 const NOTE_MAX=500;
 /** Which decisions each status allows, mirroring `admin_decide` in the backend. */
 export const PEER_ACTIONS:Record<PeerApprovalStatus,PeerDecision[]>={PENDING:['reject','approve'],APPROVED:['suspend'],REJECTED:['approve'],SUSPENDED:['reinstate']};
@@ -34,53 +33,48 @@ const ACTION_LABEL:Record<PeerDecision,string>={get approve(){return tr('ui2.app
 function Field({label,children}:{label:string;children:ReactNode}){return <div><dt>{label}</dt><dd>{children||'—'}</dd></div>;}
 
 export function PeerNavigators({onChanged}:{onChanged?:(pending:number)=>void}){
-  const [peers,setPeers]=useState<AdminPeer[]|null>(null);const [loadError,setLoadError]=useState(false);const [revision,setRevision]=useState(0);
-  const [tab,setTab]=useState<TabId>('PENDING');const [search,setSearch]=useState('');const [offset,setOffset]=useState(0);
-  const [openId,setOpenId]=useState<string|null>(null);
-  useEffect(()=>{let active=true;getAdminPeers().then(p=>{if(active){setPeers(p);setLoadError(false);onChanged?.(p.filter(x=>x.approval_status==='PENDING').length);}}).catch(()=>{if(active)setLoadError(true);});return()=>{active=false;};},[revision,onChanged]);
+  const [revision,setRevision]=useState(0);
+  const [tab,setTab]=useState<TabId>('PENDING');const [search,setSearch]=useState('');
+  const [open,setOpen]=useState<AdminPeer|null>(null);
+  // The server searches and cuts the page; who has waited longest comes first.
+  const list=useDirectory(getPeerApplications,{q:search.trim(),status:tab==='ALL'?'':tab},revision);
+  const {totals}=list;const pending=totals?.pending;
+  useEffect(()=>{if(pending!==undefined)onChanged?.(pending);},[pending,onChanged]);
 
-  const rows=useMemo(()=>peers??[],[peers]);
-  const count=(s:PeerApprovalStatus)=>rows.filter(r=>r.approval_status===s).length;
-  const index=useMemo(()=>buildSearchIndex(rows,r=>[r.full_name,r.county,r.organization,r.email,r.phone_number]),[rows]);
-  const filtered=searchIndex(index,search).filter(r=>tab==='ALL'||r.approval_status===tab);
-  const open=rows.find(r=>r.id===openId)??null;
-  // The last row of a page can leave the list while that page is open.
-  const start=offset<filtered.length?offset:0;
+  if(open)return <PeerDetail peer={open} onBack={()=>setOpen(null)} onDecided={()=>{setOpen(null);setRevision(v=>v+1);}}/>;
 
-  if(open)return <PeerDetail peer={open} onBack={()=>setOpenId(null)} onDecided={()=>{setOpenId(null);setRevision(v=>v+1);}}/>;
-
-  const value=(n:number)=>peers?n:'—';
+  const value=(n:number|undefined)=>n??'—';
   return <div className="afya-stack">
-    <PageHead title={tr('tpl.peersPending', { count: peers?count('PENDING'):'—' })} subtitle={tr('ui4.approvePeerNavigatorsBeforePatientsCan')}/>
+    <PageHead title={tr('tpl.peersPending', { count: value(pending) })} subtitle={tr('ui4.approvePeerNavigatorsBeforePatientsCan')}/>
     <div className="afya-stat-grid">
-      <StatTile icon={Users} tone="blue" value={value(rows.length)} label={tr('ui.totalApplications')}/>
-      <StatTile icon={Clock} tone="amber" value={value(count('PENDING'))} label={tr('ui.pendingReview')}/>
-      <StatTile icon={BadgeCheck} tone="green" value={value(count('APPROVED'))} label={tr('ui.approved')}/>
-      <StatTile icon={XCircle} tone="red" value={value(count('REJECTED')+count('SUSPENDED'))} label={tr('ui.rejectedOrSuspended')}/>
+      <StatTile icon={Users} tone="blue" value={value(totals?.all)} label={tr('ui.totalApplications')}/>
+      <StatTile icon={Clock} tone="amber" value={value(pending)} label={tr('ui.pendingReview')}/>
+      <StatTile icon={BadgeCheck} tone="green" value={value(totals?.approved)} label={tr('ui.approved')}/>
+      <StatTile icon={XCircle} tone="red" value={value(totals?totals.rejected+totals.suspended:undefined)} label={tr('ui.rejectedOrSuspended')}/>
     </div>
     <NameChanges role="PEER" onDecided={()=>setRevision(v=>v+1)}/>
     <section className="admin-card">
-      <Tabs label={tr('ui.peerStatus')} value={tab} onChange={v=>{setTab(v);setOffset(0);}} items={[
-        {id:'PENDING',label:tr('ui.pendingReview'),count:peers?count('PENDING'):undefined},{id:'APPROVED',label:tr('ui.approved'),count:peers?count('APPROVED'):undefined},
-        {id:'REJECTED',label:tr('ui.rejected'),count:peers?count('REJECTED'):undefined},{id:'SUSPENDED',label:tr('ui.suspended'),count:peers?count('SUSPENDED'):undefined},
-        {id:'ALL',label:tr('ui.all'),count:peers?rows.length:undefined}]}/>
-      <div className="afya-filter-bar"><SearchField label={tr('ui.searchPeerNavigators')} placeholder={tr('ui.searchByNameCountyOrganisationOr')} value={search} onChange={v=>{setSearch(v);setOffset(0);}}/></div>
-      {loadError&&<div className="afya-login-error" role="alert" style={{marginBottom:12}}>{tr('ui.peerNavigatorsCouldNotBeLoaded')} <button type="button" className="afya-btn-secondary" onClick={()=>setRevision(v=>v+1)}>{tr('ui.retry')}</button></div>}
+      <Tabs label={tr('ui.peerStatus')} value={tab} onChange={setTab} items={[
+        {id:'PENDING',label:tr('ui.pendingReview'),count:pending},{id:'APPROVED',label:tr('ui.approved'),count:totals?.approved},
+        {id:'REJECTED',label:tr('ui.rejected'),count:totals?.rejected},{id:'SUSPENDED',label:tr('ui.suspended'),count:totals?.suspended},
+        {id:'ALL',label:tr('ui.all'),count:totals?.all}]}/>
+      <div className="afya-filter-bar"><SearchField label={tr('ui.searchPeerNavigators')} placeholder={tr('ui.searchByNameCountyOrganisationOr')} value={search} onChange={setSearch}/></div>
+      {list.failed&&<div className="afya-login-error" role="alert" style={{marginBottom:12}}>{tr('ui.peerNavigatorsCouldNotBeLoaded')} <button type="button" className="afya-btn-secondary" onClick={list.retry}>{tr('ui.retry')}</button></div>}
       <div className="afya-table-wrap">
         <table className="admin-table">
           <thead><tr><th>{tr('ui.applicant')}</th><th>{tr('ui.county2')}</th><th>{tr('ui.organisation')}</th><th>{tr('ui.applied')}</th><th>{tr('ui.status')}</th><th style={{textAlign:'right'}}>{tr('ui.actions')}</th></tr></thead>
-          <tbody>{filtered.slice(start,start+PAGE).map(r=><tr key={r.id} className="admin-clickable-row" onClick={()=>{setOpenId(r.id);void recordAdminView('PEER_NAVIGATOR',r.id);}}>
+          <tbody>{list.people.map(r=><tr key={r.id} className="admin-clickable-row" onClick={()=>{setOpen(r);void recordAdminView('PEER_NAVIGATOR',r.id);}}>
             <td><div style={{display:'flex',alignItems:'center',gap:10}}><span className="afya-avatar" aria-hidden>{initialsOf(r.full_name)}</span><span style={{fontWeight:700}}>{r.full_name}</span></div></td>
             <td>{r.county}</td><td>{r.organization||'—'}</td>
             <td style={{whiteSpace:'nowrap'}}>{eatDate(r.created_at)}</td>
             <td><Chip tone={STATUS[r.approval_status].tone}>{STATUS[r.approval_status].label}</Chip></td>
-            <td style={{textAlign:'right'}}><button type="button" className="afya-btn-secondary" onClick={e=>{e.stopPropagation();setOpenId(r.id);void recordAdminView('PEER_NAVIGATOR',r.id);}}><Eye size={15} aria-hidden/>{r.approval_status==='PENDING'?tr('ui2.review'):tr('ui2.view')}</button></td>
+            <td style={{textAlign:'right'}}><button type="button" className="afya-btn-secondary" onClick={e=>{e.stopPropagation();setOpen(r);void recordAdminView('PEER_NAVIGATOR',r.id);}}><Eye size={15} aria-hidden/>{r.approval_status==='PENDING'?tr('ui2.review'):tr('ui2.view')}</button></td>
           </tr>)}</tbody>
         </table>
-        {peers&&!filtered.length&&<EmptyState title={tab==='PENDING'?tr('ui2.noApplicationsAwaitingReview'):tr('ui2.noPeerNavigatorsHere')}>{tab==='PENDING'?tr('ui2.newPeerNavigatorSignUpsFrom'):tr('ui2.tryAnotherTabOrSearch')}</EmptyState>}
-        {!peers&&!loadError&&<EmptyState title={tr('ui.loading')}/>}
+        {totals&&!list.people.length&&<EmptyState title={tab==='PENDING'?tr('ui2.noApplicationsAwaitingReview'):tr('ui2.noPeerNavigatorsHere')}>{tab==='PENDING'?tr('ui2.newPeerNavigatorSignUpsFrom'):tr('ui2.tryAnotherTabOrSearch')}</EmptyState>}
+        {!totals&&!list.failed&&<EmptyState title={tr('ui.loading')}/>}
       </div>
-      <Pagination offset={start} pageSize={PAGE} total={filtered.length} onChange={setOffset}/>
+      <Pagination offset={list.offset} pageSize={DIRECTORY_PAGE} total={totals?.matching??0} busy={list.busy} onChange={list.show}/>
     </section>
   </div>;
 }
