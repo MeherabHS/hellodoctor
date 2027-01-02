@@ -255,6 +255,16 @@ class AfyaFormError extends StatefulWidget {
 class _AfyaFormErrorState extends State<AfyaFormError> {
   Timer? _tick;
 
+  /// The message takes the place of the button that was tapped, which may be at
+  /// the edge of the screen: the page moves up by what is missing of both.
+  void _bringIntoView() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final box = context.findRenderObject()! as RenderBox;
+        if (!box.hasSize) return; // on a page that lies under another one
+        box.showOnScreen(
+            rect: Rect.fromLTWH(0, 0, box.size.width, box.size.height + 84));
+      });
+
   int get _left {
     final until = widget.waitUntil;
     if (until == null) return 0;
@@ -275,12 +285,14 @@ class _AfyaFormErrorState extends State<AfyaFormError> {
   void initState() {
     super.initState();
     _count();
+    _bringIntoView();
   }
 
   @override
   void didUpdateWidget(AfyaFormError old) {
     super.didUpdateWidget(old);
     if (old.waitUntil != widget.waitUntil) _count();
+    if (old.message != widget.message) _bringIntoView();
   }
 
   @override
