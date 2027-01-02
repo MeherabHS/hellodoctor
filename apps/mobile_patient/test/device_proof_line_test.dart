@@ -75,4 +75,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(next, 'proof:/next');
   });
+
+  test('an iPhone proves its sign-in too', () {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    expect(DeviceProofSigner().enabled, isTrue);
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    expect(DeviceProofSigner().enabled, isFalse);
+  });
 }

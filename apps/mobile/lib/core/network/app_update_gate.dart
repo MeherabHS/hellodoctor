@@ -1,5 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -43,17 +44,27 @@ class AppUpdateRequiredDialog extends StatelessWidget {
   static final _web = Uri.parse(
       'https://play.google.com/store/apps/details?id=app.afyamkononi.doctor');
 
+  /// The number Apple gives the app; part of every App Store build.
+  static const _appStoreId = String.fromEnvironment('APP_STORE_ID');
+  static final _appStore =
+      Uri.parse('https://apps.apple.com/app/id$_appStoreId');
+
+  static bool get _iPhone => defaultTargetPlatform == TargetPlatform.iOS;
+
   @override
   Widget build(BuildContext context) => PopScope(
       canPop: false,
       child: AlertDialog(
           title: const Text('Update required'),
-          content: const Text(
-              'This version of the app is no longer supported. Update it from Google Play to keep sending prescriptions and seeing patients.'),
+          content: Text(
+              'This version of the app is no longer supported. Update it from ${_iPhone ? 'the App Store' : 'Google Play'} to keep sending prescriptions and seeing patients.'),
           actions: [
             FilledButton(
                 onPressed: () async {
-                  if (!await launchUrl(_store,
+                  if (_iPhone) {
+                    await launchUrl(_appStore,
+                        mode: LaunchMode.externalApplication);
+                  } else if (!await launchUrl(_store,
                       mode: LaunchMode.externalApplication)) {
                     await launchUrl(_web, mode: LaunchMode.externalApplication);
                   }

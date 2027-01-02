@@ -1,0 +1,138 @@
+# Apple's iPhone simulator, used from a browser on any computer (2027-01-02).
+#
+# Starts when somebody with write access pushes to the branch `ios-live`. It
+# opens the Patient, Doctor and Peer Navigator apps on their invented preview
+# data: no server, no sign-in, nobody's real information.
+#
+# The page in the browser comes from flutter-remote (MIT), at one fixed commit.
+# Its own job passes the access key as an input, which GitHub prints into the
+# public log of this repository; here the key is the secret IOS_SIMULATOR_KEY,
+# made anew for each session. Without it every request is refused. The address
+# of the tunnel is in the log and opens nothing by itself.
+#
+# To end a session: cancel the run.
+name: iPhone simulator, live
+
+on:
+  push:
+    branches: [ios-live]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-simulator-live
+  cancel-in-progress: true
+
+env:
+  SESSION_MINUTES: "290"
+  GATE_PORT: "3199"
+  PREVIEW_PORT: "3200"
+
+jobs:
+  live:
+    runs-on: macos-26
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: AbdAlftahSalem/flutter_remote
+          ref: d514d3e77338d4b56d340aeabbda049a869b447d
+          path: .live
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: "3.47.6"
+          cache: true
+
+      - name: Start the simulator
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available | grep -E '^ +iPhone' | grep -F 'iPhone 17 (' | head -1 | grep -Eo '[0-9A-F-]{36}' || true)
+          [ -n "$UDID" ] || UDID=$(xcrun simctl list devices available | grep -E '^ +iPhone' | tail -1 | grep -Eo '[0-9A-F-]{36}')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+
+      - name: Build the three apps
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/apps"
+          build() { # folder, name of the result, more arguments
+            (cd "apps/$1" && flutter pub get >/dev/null && flutter build ios --simulator --debug -t lib/dev/design_preview_main.dart "${@:3}")
+            cp -R "$(find "apps/$1/build/ios/iphonesimulator" -maxdepth 1 -name '*.app' | head -1)" "$RUNNER_TEMP/apps/$2.app"
+          }
+          build mobile_patient patient
+          build mobile doctor
+          build mobile peer --dart-define=PREVIEW_ROLE=PEER
+          # Doctor and Peer Navigator are one app. To stand next to each other
+          # here, the second gets a name and number of its own.
+          plist="$RUNNER_TEMP/apps/peer.app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier app.afyamkononi.doctor.peer' -c 'Set :CFBundleDisplayName AfyaMkononi Peer' "$plist"
+          codesign --force --sign - "$RUNNER_TEMP/apps/peer.app"
+
+      - name: Put them on the iPhone
+        run: |
+          set -euo pipefail
+          xcrun simctl bootstatus "$UDID" -b
+          for app in doctor peer patient; do xcrun simctl install "$UDID" "$RUNNER_TEMP/apps/$app.app"; done
+          xcrun simctl launch "$UDID" app.afyamkononi.patient
+
+      - name: Show the iPhone on this machine
+        run: |
+          set -euo pipefail
+          npm install --silent -g ffmpeg-static@5.3.0
+          npx --yes serve-sim@0.1.51 --detach --quiet --fit --panes none --port "$PREVIEW_PORT" --codec mjpeg "$UDID"
+          for _ in $(seq 1 60); do nc -z 127.0.0.1 "$PREVIEW_PORT" && break; sleep 0.5; done
+          nc -z 127.0.0.1 "$PREVIEW_PORT"
+
+      - name: Lock it with the key
+        env:
+          FLUTTER_REMOTE_GATE_TOKEN: ${{ secrets.IOS_SIMULATOR_KEY }}
+          FLUTTER_REMOTE_GATE_PORT: ${{ env.GATE_PORT }}
+          FLUTTER_REMOTE_TARGET_PORT: ${{ env.PREVIEW_PORT }}
+        run: |
+          set -euo pipefail
+          [ "${#FLUTTER_REMOTE_GATE_TOKEN}" -ge 32 ] || { echo "::error::The secret IOS_SIMULATOR_KEY is missing or too short."; exit 1; }
+          export NODE_PATH="$(npm root -g)"
+          nohup node .live/src/runner/flutter-remote/gate.cjs > gate.log 2>&1 &
+          for _ in $(seq 1 30); do curl -fsS -o /dev/null "http://127.0.0.1:$GATE_PORT/healthz" && break; sleep 0.5; done
+          # Nobody gets in without the key, and the right key opens the page.
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$GATE_PORT/")" = 403 ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$GATE_PORT/?k=wrong")" = 403 ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $FLUTTER_REMOTE_GATE_TOKEN" "http://127.0.0.1:$GATE_PORT/")" = 200 ]
+
+      - name: Open the way in
+        run: |
+          set -euo pipefail
+          curl -fsSL -o cloudflared.tgz https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-darwin-arm64.tgz
+          echo "9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3  cloudflared.tgz" | shasum -a 256 -c -
+          tar -xzf cloudflared.tgz
+          nohup ./cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$GATE_PORT" --logfile cloudflared.log > /dev/null 2>&1 &
+          for _ in $(seq 1 60); do
+            URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' cloudflared.log 2>/dev/null | head -1 || true)
+            [ -n "$URL" ] && break; sleep 2
+          done
+          [ -n "${URL:-}" ] || { cat cloudflared.log; exit 1; }
+          echo "LIVE $URL"
+          xcrun simctl io "$UDID" screenshot start.png
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: live-start
+          path: start.png
+          retention-days: 1
+
+      - name: Stay open
+        run: |
+          end=$((SECONDS + SESSION_MINUTES * 60))
+          while [ "$SECONDS" -lt "$end" ]; do
+            curl -fsS -o /dev/null "http://127.0.0.1:$GATE_PORT/healthz" || { echo "::error::The page stopped."; tail -20 gate.log; exit 1; }
+            sleep 30
+          done

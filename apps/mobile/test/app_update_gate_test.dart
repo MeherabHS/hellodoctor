@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hellodoctor_mobile/core/network/app_update_gate.dart';
@@ -11,6 +12,13 @@ void main() {
     expect(appUpdateRequired(41, 0), isFalse);
     expect(appUpdateRequired(0, 42), isFalse);
   });
+
+  testWidgets('an iPhone is sent to the App Store, not to Google Play',
+      (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: AppUpdateRequiredDialog()));
+    expect(find.textContaining('the App Store'), findsOneWidget);
+    expect(find.textContaining('Google Play'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('the update dialog cannot be dismissed with Back',
       (tester) async {
