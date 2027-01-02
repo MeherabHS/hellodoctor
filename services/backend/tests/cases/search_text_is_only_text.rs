@@ -64,7 +64,10 @@ async fn no_search_field_obeys_what_is_typed(pool: PgPool) {
         for text in HOSTILE {
             let answer = status(text.into()).await;
             let refused = answer == StatusCode::BAD_REQUEST;
-            assert!(answer == StatusCode::OK || refused, "{field}{text}: {answer}");
+            assert!(
+                answer == StatusCode::OK || refused,
+                "{field}{text}: {answer}"
+            );
         }
         // Nobody types this much; it is refused before any list is looked at.
         let long = status("a".repeat(2000)).await;
