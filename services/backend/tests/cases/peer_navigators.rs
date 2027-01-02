@@ -2009,11 +2009,12 @@ async fn admin_dashboard_tracks_peer_sessions_without_content(pool: PgPool) {
                     (SELECT count(*) FROM (SELECT * FROM {before} EXCEPT SELECT * FROM {now}) x), \
                     (SELECT count(*) FROM (SELECT * FROM {now} EXCEPT SELECT * FROM {before}) x)"
         );
-        let compared: (i64, i64, i64) = sqlx::query_as(&compared)
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap();
-        assert!(compared.0 > 0 && (compared.1, compared.2) == (0, 0), "{now}");
+        let compared: (i64, i64, i64) =
+            sqlx::query_as(&compared).fetch_one(&mut *tx).await.unwrap();
+        assert!(
+            compared.0 > 0 && (compared.1, compared.2) == (0, 0),
+            "{now}"
+        );
     }
     tx.rollback().await.unwrap();
 

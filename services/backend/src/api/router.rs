@@ -508,8 +508,8 @@ fn public_routes() -> Router<AppState> {
 /// each handler via `abac::authorize` and `AuthContext`.
 /// Clears the soft content cache (`content_cache.rs`) after any successful
 /// change to articles or facilities, so patients see Admin edits at once, and
-/// what is counted once for everybody (`shared_answers.rs`) after any change
-/// by an Admin.
+/// the lists read once for everybody (`shared_answers.rs`) after an Admin's
+/// change to something they show.
 async fn content_cache_invalidation(
     State(state): State<AppState>,
     request: axum::extract::Request,
@@ -523,12 +523,8 @@ async fn content_cache_invalidation(
     let response = next.run(request).await;
     if changes && response.status().is_success() {
         let rest = path.strip_prefix("/api/v1").unwrap_or(&path);
-        // Reading a notice and repeating the password change nothing in them.
-        let by_an_admin = rest.starts_with("/admin")
-            && !rest.starts_with("/admin/notifications")
-            && rest != "/admin/reauth";
-        if by_an_admin {
-            state.shared_answers.clear();
+        if crate::shared_answers::changes_the_lists(&path) {
+            state.shared_answers.renew_lists();
         }
         if [
             "/admin/articles",

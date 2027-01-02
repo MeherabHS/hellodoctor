@@ -690,7 +690,8 @@ pub async fn list_own_documents(
                             AND q.security_status = 'CLEAN' AND q.rx_image_object_key IS NOT NULL \
                             AND btrim(q.doctor_notes) <> '' GROUP BY 1) w) AS advice \
          FROM prescriptions p \
-         JOIN doctor_public_directory d ON d.id = p.doctor_id \
+         JOIN LATERAL (SELECT * FROM doctor_public_directory x \
+                        WHERE x.id = p.doctor_id LIMIT 1) d ON true \
          JOIN appointments a ON a.id = p.appointment_id \
          JOIN doctor_schedule_slots s ON s.id = a.slot_id \
          WHERE p.patient_id = $1 AND p.security_status = 'CLEAN' \
@@ -708,7 +709,8 @@ pub async fn list_own_documents(
          FROM prescription_intake_documents i \
          JOIN appointments a ON a.id = i.appointment_id \
          JOIN doctor_schedule_slots s ON s.id = a.slot_id \
-         JOIN doctor_public_directory d ON d.id = a.doctor_id \
+         JOIN LATERAL (SELECT * FROM doctor_public_directory x \
+                        WHERE x.id = a.doctor_id LIMIT 1) d ON true \
          WHERE i.patient_id = $1 AND i.security_status = 'CLEAN' \
          ORDER BY i.created_at DESC LIMIT $2",
     )

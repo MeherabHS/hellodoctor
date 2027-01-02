@@ -18511,11 +18511,10 @@ async fn test_traffic_admin_aggregate_summaries_match_existing_appointment_value
     let overview = get(&app, "/api/v1/admin/overview", Some(&admin)).await;
     assert_eq!(overview.status(), StatusCode::OK);
     let overview = json_body(overview).await;
-    assert_eq!(overview["data"]["modality_split"]["videoCount"], 1);
-    assert_eq!(overview["data"]["modality_split"]["chatCount"], 0);
-    assert!(overview["data"]["modality_split"]
-        .get("videoRevenue")
-        .is_none());
+    // No page shows the totals by video and chat since 2027-01-02, so the
+    // overview no longer reads every visit for them.
+    assert!(overview["data"].get("modality_split").is_none());
+    assert!(overview["data"]["total_patients"].as_i64().unwrap() > 0);
     let doctors = json_body(get(&app, "/api/v1/admin/doctors", Some(&admin)).await).await;
     let row = doctors["data"]
         .as_array()

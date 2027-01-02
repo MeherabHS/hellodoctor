@@ -11,8 +11,11 @@
 //!   questions cannot fill the database, and a quick list does not wait for a
 //!   long count.
 //! - A count whose turn comes when nobody waits for it any more is left out.
-//! - A change by an Admin calls [`SharedAnswers::clear`]. A count that began
-//!   before it is given to those who waited for it, but not kept.
+//! - A change by an Admin to people, visits, complaints or incidents
+//!   ([`changes_the_lists`]) calls [`SharedAnswers::renew_lists`]; the results
+//!   of a period stay for their minute. An erasure calls
+//!   [`SharedAnswers::clear`]. A count that began before it is given to those
+//!   who waited for it, but not kept.
 //! - A count that failed is not kept either.
 //! - The caller checks the person's rights before asking. Whatever makes an
 //!   answer different for somebody has to be part of the question.
@@ -61,6 +64,30 @@ impl Area {
             Area::Directory | Area::AppList => 30,
         })
     }
+}
+
+/// What an Admin does that no shared list shows: looking at a person (which
+/// writes to the audit log), signing in again, texts, campaigns, the team.
+const NOT_IN_THE_LISTS: [&str; 12] = [
+    "notifications",
+    "reauth",
+    "audit/",
+    "me/",
+    "articles",
+    "article-categories",
+    "facilities",
+    "facility-services",
+    "campaigns",
+    "qna/",
+    "team/",
+    "compliance/",
+];
+
+/// Whether the lists have to be read anew after this request, which an Admin
+/// used to write something.
+pub fn changes_the_lists(path: &str) -> bool {
+    let what = path.strip_prefix("/api/v1/admin/");
+    what.is_some_and(|what| !NOT_IN_THE_LISTS.iter().any(|no| what.starts_with(no)))
 }
 
 /// What was counted, and when.
@@ -289,7 +316,17 @@ impl SharedAnswers {
         (turn, wanted)
     }
 
-    /// After a change: the next question is counted anew.
+    /// After a change: who asks next for a list, or for what goes on now, gets
+    /// it read anew.
+    pub fn renew_lists(&self) {
+        let mut inner = self.inner.lock();
+        inner.kept.retain(|(area, _), _| *area == Area::Programme);
+        inner
+            .running
+            .retain(|(area, _), _| *area == Area::Programme);
+    }
+
+    /// After an erasure: every question is counted anew.
     pub fn clear(&self) {
         let mut inner = self.inner.lock();
         inner.kept.clear();
@@ -335,8 +372,12 @@ mod tests {
         }
 
         async fn ask(&self, shared: &SharedAnswers, question: &str) -> usize {
+            self.about(Area::Now, shared, question).await
+        }
+
+        async fn about(&self, area: Area, shared: &SharedAnswers, question: &str) -> usize {
             let me = self.clone();
-            let answer = shared.get(Area::Now, question, move || me.count()).await;
+            let answer = shared.get(area, question, move || me.count()).await;
             answer.unwrap().value
         }
     }
@@ -376,6 +417,47 @@ mod tests {
         assert_eq!(before, 3);
         assert_eq!(counter.ask(&shared, "q").await, 4);
         assert_eq!(counter.ask(&shared, "q").await, 4);
+    }
+
+    #[tokio::test]
+    async fn a_change_renews_the_lists_and_an_erasure_everything() {
+        let (shared, counter) = (SharedAnswers::default(), Counter::default());
+        let (list, results) = (Area::Directory, Area::Programme);
+        assert_eq!(counter.about(list, &shared, "q").await, 1);
+        assert_eq!(counter.about(results, &shared, "q").await, 2);
+        shared.renew_lists();
+        assert_eq!(counter.about(list, &shared, "q").await, 3);
+        assert_eq!(counter.about(results, &shared, "q").await, 2);
+        shared.clear();
+        assert_eq!(counter.about(list, &shared, "q").await, 4);
+        assert_eq!(counter.about(results, &shared, "q").await, 5);
+    }
+
+    #[test]
+    fn only_what_the_lists_show_renews_them() {
+        for path in [
+            "peers/x/approve",
+            "accounts/x/deactivate",
+            "doctors",
+            "grievances/x/warn",
+            "appointments/x/cancel",
+            "system-errors/x/resolve",
+        ] {
+            let path = format!("/api/v1/admin/{path}");
+            assert!(changes_the_lists(&path), "{path}");
+        }
+        for path in [
+            "audit/views",
+            "audit/exports",
+            "reauth",
+            "me/photo",
+            "campaigns/x/approve",
+            "articles/x/publish",
+        ] {
+            let path = format!("/api/v1/admin/{path}");
+            assert!(!changes_the_lists(&path), "{path}");
+        }
+        assert!(!changes_the_lists("/api/v1/appointments/book"));
     }
 
     #[tokio::test]

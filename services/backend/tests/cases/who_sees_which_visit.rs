@@ -49,11 +49,12 @@ async fn who_sees_which_visit_has_not_changed(pool: PgPool) {
     let (_app, pool) = test_app(pool).await;
     let owner = uid(PATIENT_PROFILE_ID);
     let stranger = fresh_patient_profile_id(&pool).await;
-    let stranger_user: Uuid = sqlx::query_scalar("SELECT user_id FROM patient_profiles WHERE id=$1")
-        .bind(stranger)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let stranger_user: Uuid =
+        sqlx::query_scalar("SELECT user_id FROM patient_profiles WHERE id=$1")
+            .bind(stranger)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     // A family member of each of the two.
     let mut people = vec![owner, stranger];
     for guardian in [owner, stranger] {
@@ -75,7 +76,8 @@ async fn who_sees_which_visit_has_not_changed(pool: PgPool) {
     for (i, patient) in people.iter().enumerate() {
         for (j, doctor) in [DOCTOR1_PROFILE_ID, DOCTOR2_PROFILE_ID].iter().enumerate() {
             let at = start + chrono::Duration::hours((i * 2 + j) as i64);
-            let (_, visit) = insert_confirmed_appointment_for(&pool, uid(doctor), *patient, at).await;
+            let (_, visit) =
+                insert_confirmed_appointment_for(&pool, uid(doctor), *patient, at).await;
             for made in [
                 "INSERT INTO chat_conversations (appointment_id, patient_id, doctor_id, expires_at) \
                  SELECT id, patient_id, doctor_id, now() + interval '9 days' FROM appointments \

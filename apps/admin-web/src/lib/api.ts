@@ -24,7 +24,6 @@ export interface ApiResponse<T> {
 }
 
 export interface AdminOverview {
-  modality_split?:{videoCount:number;chatCount:number};
   total_doctors: number;
   on_duty_doctors: number;
   pending_professional_verification: number;

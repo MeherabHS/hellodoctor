@@ -238,7 +238,8 @@ async fn referral_cards(
                 d.primary_specialty, \
                 d.profile_picture_updated_at, p.full_name AS peer_name \
          FROM peer_referrals f \
-         JOIN doctor_public_directory d ON d.id = f.doctor_id \
+         JOIN LATERAL (SELECT * FROM doctor_public_directory x \
+                        WHERE x.id = f.doctor_id LIMIT 1) d ON true \
          LEFT JOIN peer_profiles p ON p.id = f.peer_id \
          WHERE f.id = ANY($1)",
     )

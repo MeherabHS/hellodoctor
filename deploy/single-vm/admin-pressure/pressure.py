@@ -48,14 +48,15 @@ class Person:
     def __init__(self, user, role):
         self.user, self.role, self.made = user, role, 0.0
 
-    def ask(self, path, tries=6):
+    def ask(self, path, tries=6, change=None):
         """One answer, asked for as the website does it: a read that was turned away, or came too late, is asked again."""
         began, refused = time.time(), 0
         while True:
             c = HTTPConnection(PROXY, 80, timeout=60)
             try:
-                c.request("GET", "/api/v1" + path, headers={"Host": "api.localhost", "Authorization": "Bearer " + self.token,
-                                                            "X-Client-Type": "ADMIN_WEB" if self.role == "ADMIN" else "PATIENT_APP"})
+                c.request("POST" if change else "GET", "/api/v1" + path, json.dumps(change) if change else None,
+                          {"Host": "api.localhost", "Authorization": "Bearer " + self.token, "Content-Type": "application/json",
+                           "X-Client-Type": "ADMIN_WEB" if self.role == "ADMIN" else "PATIENT_APP"})
                 r = c.getresponse()
                 status, body = r.status, r.read()
             except OSError as e:
@@ -73,7 +74,8 @@ class Person:
 
 
 def people(role, count):
-    return [Person(u, role) for u in sql(f"SELECT u.id FROM users u WHERE u.role = '{role}' AND is_active ORDER BY phone_number LIMIT {count}").split()]
+    return [Person(u, role) for u in sql(f"SELECT u.id FROM users u WHERE u.role = '{role}' AND is_active AND NOT EXISTS (SELECT 1 FROM peer_profiles p "
+                                         f"WHERE p.user_id = u.id AND p.approval_status <> 'APPROVED') ORDER BY phone_number LIMIT {count}").split()]
 
 
 def cpu(container):
@@ -85,7 +87,7 @@ ROWS, TOP = [], []
 
 
 def play(name, plans, still=False):
-    """plans: one list of (seconds after the start, path) for each person. Each request starts on time, answered or not."""
+    """plans: one list of (seconds after the start, path[, what is written]) for each person. Each request starts on time, answered or not."""
     who = {p for p, _ in plans}
     for p in who:
         p.ready()
@@ -93,15 +95,15 @@ def play(name, plans, still=False):
     sql("SELECT pg_stat_statements_reset()")
     db, api, began, lock, got = cpu(POSTGRES), cpu(BACKEND), time.time(), threading.Lock(), []
 
-    def one(person, at, path):
+    def one(person, at, path, change=None):
         time.sleep(max(0, began + at - time.time()))
-        answer = person.ask(path)
+        answer = person.ask(path, 1, change) if change else person.ask(path)
         with lock:
             got.append(answer[:3])
         if answer[0] >= 400 and answer[0] not in (429, 503):
             print("unexpected", answer[0], path, answer[3][:200])
 
-    jobs = [(p, at, path) for p, plan in plans for at, path in plan]
+    jobs = [(p, *step) for p, plan in plans for step in plan]
     with ThreadPoolExecutor(len(jobs)) as pool:
         list(pool.map(lambda j: one(*j), jobs))
     took = time.time() - began
@@ -162,6 +164,19 @@ def main():
     play("Patients: 20 Admins open the last page", [(a, [(0, page(p, 499))]) for a in admins])
     play("Patients: 5 Admins make the PDF of all", [(a, [(0, q(p, q="", only="letters")), (1, q(p, q="", limit=5001, offset=0, order="name", names_from="A", names_to="K", only="people"))]) for a in admins[:5]])
     play("Approvals: 20 Admins open them at once", [(a, [(0, approvals)]) for a in admins])
+    if new:
+        everybody = "/admin/programme-peers"
+        play("All peers: 20 Admins open, sort and search them", [(a, [(0, q(everybody, days=30, limit=20, offset=0)), (1, q(everybody, days=30, limit=20, offset=0, sort="name"))]
+             + [(2 + at, q(everybody, days=30, q=NAMES[i % 10][:n + 1], limit=20, offset=0)) for n, at in enumerate(x * .35 for x in range(8))]) for i, a in enumerate(admins)])
+        # Everybody has a list and the dashboard open; the list is read again every 5 seconds.
+        watch = lambda i: [(at + i * .25, x) for at in range(0, 30, 5) for x in (page(n if i % 2 else p, 0), q(results, days=30))]
+        someone = sql("SELECT id FROM peer_profiles WHERE approval_status = 'APPROVED' ORDER BY id DESC LIMIT 20").split()
+        play("20 Admins with a list open, nobody changes anything", [(a, watch(i)) for i, a in enumerate(admins)])
+        play("The same, and every second somebody is opened", [(a, watch(i) + [(i + .5, "/admin/audit/views", {"resource_type": "PEER_NAVIGATOR", "resource_id": someone[i]})]) for i, a in enumerate(admins)])
+        incidents = sql("INSERT INTO system_error_logs (trace_id, subsystem, component, severity, action_attempted, error_message, error_code, fingerprint, "
+                        "occurrence_count, first_seen_at, last_seen_at, status) SELECT 'pressure-' || n, 'TEST', 'pressure', 'WARNING', 'pressure', 'Invented', "
+                        "'PRESSURE', 'pressure-' || n, 1, now(), now(), 'OPEN' FROM generate_series(1, 20) n RETURNING id").split()
+        play("The same, and every second an incident is taken on", [(a, watch(i) + [(i + .5, f"/admin/system-errors/{incidents[i]}/acknowledge", {"by": "me"})]) for i, a in enumerate(admins)])
     play("Patients app: 200 people open the list of peers", [(x, [(i % 10 / 2, "/peers?limit=25&offset=0" if new else "/peers")]) for i, x in enumerate(patients)])
     play("Peer app: 50 peers search for a doctor", [(x, [(i * .5, q("/peer/referral-doctors", search="wanjiku"[:i + 1], **({"limit": 25} if new else {}))) for i in range(7)]) for x in peers])
     visits = [(x, [(i % 20 + .05 * (i // 20), "/patients/me/appointments")]) for i, x in enumerate(patients)]

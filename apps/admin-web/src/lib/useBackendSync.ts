@@ -118,11 +118,6 @@ export function backendSystemErrorToStoreItem(log: SystemErrorLog, accounts?: Re
   };
 }
 
-export interface ModalitySplit {
-  videoCount: number;
-  chatCount: number;
-}
-
 // ─── Main Hook ──────────────────────────────────────────────────────────────
 
 /** The lists whose pages say so when they could not be loaded. */
@@ -141,7 +136,6 @@ interface BackendSyncCallbacks {
   onOverviewUpdate: (overview: AdminOverview) => void;
   onCommandTelemetryUpdate: (telemetry: CommandTelemetry) => void;
   onVerificationQueueUpdate: (doctors: PendingDoctorVerification[]) => void;
-  onModalitySplitUpdate: (split: ModalitySplit) => void;
   onComplianceAlertsUpdate: (alerts: ComplianceAlert[]) => void;
   onListState: (list: SyncedList, failed: boolean) => void;
   /** Whether that record is there. */
@@ -170,7 +164,6 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
   if(['doctors','command'].includes(activePage))jobs.push(async()=>{
    const overview=await getAdminOverview();if(!current())return;
    cbRef.current.onOverviewUpdate(overview);
-   if(overview.modality_split)cbRef.current.onModalitySplitUpdate({videoCount:overview.modality_split.videoCount,chatCount:overview.modality_split.chatCount});
   });
   // Unconditional, not gated by activePage: the sidebar's unresolved-error
   // badge (adminLogsNavBadge) is always rendered regardless of which page is

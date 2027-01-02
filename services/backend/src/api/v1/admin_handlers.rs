@@ -321,17 +321,9 @@ async fn read_overview(state: AppState, ctx: AuthContext) -> Result<serde_json::
     .await?;
     let unresolved_traces = audit_repo::count_unresolved(&mut *tx).await?;
     let active_users = crate::repository::user_repo::count_active(&mut *tx).await?;
-    // Booking counts by modality (consultations are free: no revenue).
-    let (video_count, chat_count): (i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*) FILTER(WHERE a.modality='VIDEO'),COUNT(*) FILTER(WHERE a.modality='CHAT')
-         FROM appointments a JOIN doctor_profiles d ON d.id=a.doctor_id WHERE d.deleted_at IS NULL",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
     tx.commit().await?;
 
     Ok(serde_json::json!({
-        "modality_split":{"videoCount":video_count,"chatCount":chat_count},
         "total_doctors": total_doctors,
         "on_duty_doctors": on_duty_doctors,
         "pending_professional_verification": pending_professional_verification,

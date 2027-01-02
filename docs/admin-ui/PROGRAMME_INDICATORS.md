@@ -81,8 +81,8 @@ who came in two months is counted in both, so the months do not add up to
 ## How fresh a figure is
 
 Every figure is counted once and shown to every Admin (`shared_answers.rs`).
-It is kept for at most 60 seconds, and the page says when it was counted. An
-approval or another change by an Admin is seen at once.
+It is kept for at most 60 seconds, and the page says when it was counted. The
+lists and "right now" show an approval or another change by an Admin at once.
 
 ## What the figures cannot say
 

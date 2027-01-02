@@ -44,7 +44,7 @@ import { AdminSidebar, type AdminPageId } from '@/components/shell/AdminSidebar'
 import { ArrowLeft, Search } from 'lucide-react';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useBackendSync, type LoadState, type ModalitySplit, type SyncedList } from '@/lib/useBackendSync';
+import { useBackendSync, type LoadState, type SyncedList } from '@/lib/useBackendSync';
 import { EmptyState, LoadFailed } from '@/components/ui/afya';
 import { useSlotSync } from '@/lib/useSlotSync';
 import { scheduleDay, scheduleLabel } from '@/lib/schedule';
@@ -142,7 +142,6 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
     }
   }
   const [verificationQueue, setVerificationQueue] = useState<PendingDoctorVerification[]>([]);
-  const [modalitySplit, setModalitySplit] = useState<ModalitySplit>({ videoCount: 0, chatCount: 0 });
   const [adminSlots, setAdminSlots] = useState<AdminSlot[]>([]);
   const slotToday = scheduleDay(new Date().toISOString());
   const [slotDate, setSlotDate] = useState(slotToday);
@@ -202,7 +201,6 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
     onVerificationQueueUpdate: (doctors) => {
       setVerificationQueue(doctors);
     },
-    onModalitySplitUpdate: setModalitySplit,
     onComplianceAlertsUpdate: setComplianceAlerts,
     onListState: (list, failed) => setFailedLists((prev) => (Boolean(prev[list]) === failed ? prev : { ...prev, [list]: failed })),
     onRecordState: (record, state) => setRecordState((prev) => ({ ...prev, [record]: state })),

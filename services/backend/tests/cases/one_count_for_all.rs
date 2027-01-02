@@ -71,14 +71,21 @@ async fn twenty_admins_get_one_count_until_something_changes(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
+    // Opening somebody is written down, but changes nothing in the lists.
     let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let opened = json!({"resource_type": "PEER_NAVIGATOR", "resource_id": peer});
+    let opened = post(&app, "/api/v1/admin/audit/views", Some(&admin), &opened).await;
+    assert!(opened.status().is_success());
+    assert_eq!(shown(&app, waiting).await["totals"]["pending"], 1);
     let approve = format!("/api/v1/admin/peers/{peer}/approve");
     let approved = post(&app, &approve, Some(&admin), &json!({})).await;
     assert_eq!(approved.status(), StatusCode::OK);
     let now = shown(&app, waiting).await;
     assert_eq!(names(&now), ["Staff 13 Zed"]);
+    // The results of a period stay for their minute; they say when they were
+    // counted.
     let results = shown(&app, "programme-results?days=30").await;
-    assert_ne!(results["counted_at"], *counted);
+    assert_eq!(results["counted_at"], *counted);
 
     // Kept answers are for those who may see them, each time.
     let content = "UPDATE users SET admin_level='CONTENT' WHERE id=$1";
@@ -143,7 +150,10 @@ async fn the_bell_is_read_once_for_all_admins(pool: PgPool) {
     did(other, 0).execute(&pool).await.unwrap();
     let read_at: DateTime<Utc> = mine["server_time"].as_str().unwrap().parse().unwrap();
     let kept = bell(me, Some(read_at)).await;
-    assert_eq!((many(&kept), &kept["server_time"]), (0, &mine["server_time"]));
+    assert_eq!(
+        (many(&kept), &kept["server_time"]),
+        (0, &mine["server_time"])
+    );
     assert_eq!(many(&bell(me, Some(Utc::now())).await), 0);
     let change = json!({"note": "Not complete"});
     let token = make_token(me, "ADMIN");
