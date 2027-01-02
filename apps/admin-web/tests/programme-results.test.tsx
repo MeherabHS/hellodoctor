@@ -3,6 +3,7 @@ import test,{type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {act,create,type ReactTestInstance,type ReactTestRenderer} from 'react-test-renderer';
 import {ResultsDashboard,kenyaToday,waiting} from '../src/components/operations/ResultsDashboard';
+import {Waiting} from '../src/components/ui/afya';
 import {ProgrammePeers} from '../src/components/operations/ProgrammePeers';
 import {indicatorRows,peerRows,percent,programmeFile,programmeSheets,success} from '../src/lib/programmeExport';
 import {clearSoftReads} from '../src/lib/api';
@@ -62,17 +63,47 @@ test('small groups are never shown alone, and too few visits get no percentage',
 
 test('a county and a period ask the server once each; a range waits for Apply',async t=>{
   const asked=serve(t);const v=await show(t,<ResultsDashboard onAllPeers={()=>{}}/>);
-  await press(button(v,'Nairobi'));await press(button(v,'All time'));
+  const choose=async(label:string)=>{await press(button(v,label));await act(typingPause);};
+  await choose('Nairobi');await choose('All time');
   assert.deepEqual(asked.slice(1),['programme-results?days=30&county=Nairobi','programme-results?period=all&county=Nairobi']);
   assert.equal(v.root.findAllByProps({'aria-label':'By county'}).length,0);
-  await press(button(v,'Custom'));
-  assert.equal(asked.length,3);assert.ok(!words(v.root).includes('People reached'),'no older figures under another label');
+  await choose('Custom');
+  assert.equal(asked.length,3);assert.ok(!words(v.root).includes('Counting'),'nothing is asked before Apply');assert.ok(!words(v.root).includes('People reached'),'no older figures under another label');
   const [from,to]=v.root.findAllByType('input');assert.equal(button(v,'Apply').props.disabled,true);
   await act(async()=>{from.props.onChange({target:{value:'2026-11-01'}});});await act(async()=>{to.props.onChange({target:{value:'2026-11-30'}});});
-  await act(async()=>{v.root.findByType('form').props.onSubmit({preventDefault(){}});});
+  await act(async()=>{v.root.findByType('form').props.onSubmit({preventDefault(){}});});await act(typingPause);
   assert.equal(asked[3],'programme-results?from=2026-11-01&to=2026-11-30&county=Nairobi');
   // 22:30 in UTC is already the next day in Nairobi.
   assert.equal(kenyaToday(new Date('2026-12-04T22:30:00Z')),'2026-12-05');
+});
+
+test('while the server counts the page says so, and only the last period chosen is asked for',async t=>{
+  let busy=true;const asked=serve(t,path=>busy&&path.includes('days=90')?new Response('{}',{status:408}):results);
+  const v=await show(t,<ResultsDashboard onAllPeers={()=>{}}/>);
+  const spins=()=>v.root.findAllByProps({className:'afya-spinner'}).length;
+  assert.equal(spins(),0);
+  await press(button(v,'7 days'));await press(button(v,'All time'));await press(button(v,'90 days'));
+  assert.equal(spins(),1);assert.ok(words(v.root).includes('Counting the results…'));assert.ok(!words(v.root).includes('People reached'));
+  await act(typingPause);
+  assert.deepEqual(asked.slice(1),['programme-results?days=90'],'one request for three clicks');
+  // Later than the service lets anybody wait: it is asked for again, more often than other reads.
+  for(let i=0;i<30&&asked.length<5;i++)await act(()=>new Promise(r=>setTimeout(r,250)));
+  assert.ok(asked.length>=5&&spins()===1);assert.ok(!words(v.root).includes('could not be loaded'));
+  // Another period is chosen: nobody asks for the old one any more.
+  await press(button(v,'7 days'));await act(typingPause);
+  for(let i=0;i<40&&spins();i++)await act(()=>new Promise(r=>setTimeout(r,50)));
+  assert.equal(spins(),0);assert.ok(words(v.root).includes('People reached172'));
+  const old=asked.filter(a=>a.includes('days=90')).length;busy=false;
+  await act(()=>new Promise(r=>setTimeout(r,2100)));
+  assert.equal(asked.filter(a=>a.includes('days=90')).length,old);
+});
+
+test('a long count says why it takes time',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const v=await show(t,<Waiting title="Counting" longer="Still counting"/>);
+  assert.equal(words(v.root),'Counting');
+  await act(async()=>{t.mock.timers.tick(5000);});
+  assert.equal(words(v.root),'CountingStill counting');
 });
 
 test('a failed count says so and can be tried again',async t=>{

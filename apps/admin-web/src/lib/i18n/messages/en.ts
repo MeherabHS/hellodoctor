@@ -1687,6 +1687,8 @@ export const en = {
     daysCompared: "The last {days} days, compared with the {days} days before.",
     rangeCompared: "{from} to {to}, compared with the same number of days before.",
     pickRange: "Pick the first and last day, then Apply.",
+    counting: "Counting the results…",
+    countingLonger: "Still counting. The server takes one request after the other, so that the apps stay fast. Your results come by themselves; please do not reload the page.",
     countedAt: "Counted at {time}, the same for every Admin.",
     county: "County",
     bothCounties: "Both counties",

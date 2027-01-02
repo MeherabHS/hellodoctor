@@ -112,6 +112,7 @@ async fn the_bell_is_read_once_for_all_admins(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    fixture_session(&pool, other).await;
     let did = |who: Uuid, hours: i32| {
         sqlx::query(
             "INSERT INTO audit_events(actor_id,actor_role,action,resource_type,result,created_at) \

@@ -1686,6 +1686,8 @@ export const sw: Messages = {
     daysCompared: "Siku {days} zilizopita, zikilinganishwa na siku {days} za kabla yake.",
     rangeCompared: "{from} hadi {to}, ikilinganishwa na idadi sawa ya siku za kabla yake.",
     pickRange: "Chagua siku ya kwanza na ya mwisho, kisha Tumia.",
+    counting: "Tunahesabu matokeo…",
+    countingLonger: "Bado tunahesabu. Seva hushughulikia ombi moja baada ya lingine ili programu ziendelee kuwa na kasi. Matokeo yatakuja yenyewe; tafadhali usipakie ukurasa upya.",
     countedAt: "Imehesabiwa saa {time}, sawa kwa kila Msimamizi.",
     county: "Kaunti",
     bothCounties: "Kaunti zote mbili",

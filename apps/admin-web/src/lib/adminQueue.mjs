@@ -5,7 +5,8 @@
 // here instead of racing into that ceiling. Reads rejected with 503 are
 // retried a couple of times with a short back-off; writes are never retried.
 // So are reads that waited longer than the service allows (408): what it was
-// counting for them is usually ready by then, for every Admin.
+// counting for them is usually ready by then, for every Admin. A page that
+// shows that it waits (`wanted`) asks again for about two minutes.
 // Plain .mjs (like inflight.mjs) so Node's test runner can load it directly.
 import { signedFetch } from './session-key.ts';
 
@@ -49,23 +50,34 @@ export function timeLimited(init, limitMs = REQUEST_LIMIT_MS) {
 /** @param {number} ms */
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+const LATE_RETRIES_WHILE_WANTED = 12;
+
 /**
  * Fetch through the admin slots. A GET/HEAD answered 503 (admission full) or
- * 408 (not ready in time) is retried up to `retries` times; anything else is returned as is.
+ * 408 (not ready in time) is retried up to `retries` times; anything else is
+ * returned as is. With `init.wanted` a late answer is asked for again as long
+ * as it says yes. What is on its way is never cancelled: the answer may bring
+ * a renewed session.
  * @param {string} input
- * @param {RequestInit} [init]
+ * @param {RequestInit & {wanted?: () => boolean}} [init]
  * @param {number} [retries]
  * @param {number} [backoffMs]
  * @returns {Promise<Response>}
  */
-export async function adminFetch(input, init = {}, retries = 2, backoffMs = 400) {
+export async function adminFetch(input, { wanted, ...init } = {}, retries = 2, backoffMs = 400) {
   const method = (init.method ?? 'GET').toUpperCase();
   const idempotent = method === 'GET' || method === 'HEAD';
-  for (let attempt = 0; ; attempt++) {
-    const response = await withAdminSlot(() => signedFetch(input, timeLimited(init)));
-    const later = response.status === 503 || response.status === 408;
-    if (!later || !idempotent || attempt >= retries) return response;
-    await pause(backoffMs * (attempt + 1));
+  let refused = 0;
+  let late = 0;
+  for (;;) {
+    const response = await withAdminSlot(() => {
+      if (wanted && !wanted()) throw new DOMException('Nobody waits for this any more.', 'AbortError');
+      return signedFetch(input, timeLimited(init));
+    });
+    const again = response.status === 503 ? refused++ < retries
+      : response.status === 408 && late++ < (wanted ? LATE_RETRIES_WHILE_WANTED : retries);
+    if (!again || !idempotent) return response;
+    await pause(Math.min(backoffMs * (refused + late), 2000));
   }
 }
 

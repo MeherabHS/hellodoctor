@@ -49,6 +49,16 @@ test('reads turned away with 503 are retried; writes and other errors are not', 
     assert.equal((await adminFetch('/api/proxy/admin/x', {method: 'POST'}, 2, 1)).status, 408);
     assert.equal(calls, 1, 'a late write is never sent twice');
 
+    // A page that shows that it waits asks on, until nobody waits any more.
+    calls = 0;
+    const wanted = () => calls < 6;
+    await assert.rejects(adminFetch('/api/proxy/admin/x', {wanted}, 2, 1), {name: 'AbortError'});
+    assert.equal(calls, 6);
+    calls = 0;
+    assert.equal((await adminFetch('/api/proxy/admin/x', {wanted: () => true}, 2, 1)).status, 408);
+    assert.equal(calls, 13, 'not for ever');
+    assert.deepEqual(adminQueueState(), {active: 0, waiting: 0});
+
     calls = 0;
     globalThis.fetch = async () => { calls++; return new Response('', {status: 503}); };
     assert.equal((await adminFetch('/api/proxy/admin/x', {}, 2, 1)).status, 503);

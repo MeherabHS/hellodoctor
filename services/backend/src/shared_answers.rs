@@ -11,6 +11,9 @@
 //!   questions cannot fill the database, and a quick list does not wait for a
 //!   long count.
 //! - A count whose turn comes when nobody waits for it any more is left out.
+//! - When many wait for results, each count is followed by a rest as long as
+//!   the count itself, so that patients and doctors find the database free at
+//!   least half of the time. The Admin website shows that it is counting.
 //! - A change by an Admin to people, visits, complaints or incidents
 //!   ([`changes_the_lists`]) calls [`SharedAnswers::renew_lists`]; the results
 //!   of a period stay for their minute. An erasure calls
@@ -39,6 +42,13 @@ const MOST: usize = 64;
 
 /// Its statements end after 8 seconds each (`repository::with_request_limits`).
 const LONGEST_COUNT: Duration = Duration::from_secs(25);
+
+/// From so many counts of results in the line on, each is followed by a rest.
+/// One Admin who opens the dashboard never has to wait for one.
+const MANY: usize = 4;
+
+/// The rest is as long as the count, but not longer than this.
+const LONGEST_REST: Duration = Duration::from_millis(500);
 
 /// What is asked about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -184,6 +194,21 @@ impl Running {
     }
 }
 
+impl Running {
+    /// How long the line stays closed after a count that took so long.
+    fn rest_after(&self, took: Duration) -> Duration {
+        if self.key.0 != Area::Programme {
+            return Duration::ZERO;
+        }
+        let inner = self.inner.lock();
+        let line = inner.running.keys();
+        if line.filter(|(area, _)| *area == Area::Programme).count() < MANY {
+            return Duration::ZERO;
+        }
+        took.min(LONGEST_REST)
+    }
+}
+
 impl Drop for Running {
     fn drop(&mut self) {
         let mut inner = self.inner.lock();
@@ -284,14 +309,21 @@ impl SharedAnswers {
         let wanted = Arc::new(());
         let someone = Arc::downgrade(&wanted);
         let task = tokio::spawn(async move {
-            let _one_at_a_time = line.acquire_owned().await;
+            let one_at_a_time = line.acquire_owned().await;
             let Some(_wanted) = someone.upgrade() else {
                 return Err(AppError::database_busy());
             };
             let (began, counted_at) = (Instant::now(), Utc::now());
-            let value = tokio::time::timeout(LONGEST_COUNT, count())
-                .await
-                .map_err(|_| AppError::database_busy())??;
+            let value = tokio::time::timeout(LONGEST_COUNT, count()).await;
+            let rest = running.rest_after(began.elapsed());
+            if !rest.is_zero() {
+                // Who waited for this count has it at once; the next one rests.
+                tokio::spawn(async move {
+                    tokio::time::sleep(rest).await;
+                    drop(one_at_a_time);
+                });
+            }
+            let value = value.map_err(|_| AppError::database_busy())??;
             metrics::histogram!("shared_answers_count_seconds")
                 .record(began.elapsed().as_secs_f64());
             let answer: AnyAnswer = Arc::new(Answer { counted_at, value });
@@ -399,6 +431,46 @@ mod tests {
         futures_util::future::join_all(all).await;
         assert_eq!(counter.counts.load(SeqCst), 10);
         assert_eq!(counter.most.load(SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn many_different_results_leave_the_database_time_to_breathe() {
+        let (shared, counter) = (SharedAnswers::default(), Counter::default());
+        let days: Vec<String> = (0..10).map(|n| n.to_string()).collect();
+        let began = Instant::now();
+        let all = days
+            .iter()
+            .map(|day| counter.about(Area::Programme, &shared, day));
+        futures_util::future::join_all(all).await;
+        // 10 counts of 20 ms; while 4 or more are in the line, 20 ms of rest.
+        assert!(began.elapsed() >= Duration::from_millis(330));
+        assert_eq!(counter.most.load(SeqCst), 1);
+        // Who opens the dashboard alone, and the lists, never wait for a rest.
+        let rests = |area: Area, others: usize| {
+            let mut inner = shared.inner.lock();
+            inner.running.clear();
+            for n in 0..others {
+                let underway = Underway {
+                    number: 0,
+                    turn: futures_util::future::pending().boxed().shared(),
+                    wanted: Weak::new(),
+                };
+                inner.running.insert((area, n.to_string()), underway);
+            }
+            drop(inner);
+            let inner = shared.inner.clone();
+            let key = (area, "0".to_string());
+            let running = Running {
+                inner,
+                key,
+                number: 1,
+            };
+            running.rest_after(Duration::from_secs(8))
+        };
+        assert_eq!(rests(Area::Programme, 3), Duration::ZERO);
+        assert_eq!(rests(Area::Programme, 4), LONGEST_REST);
+        assert_eq!(rests(Area::Directory, 20), Duration::ZERO);
+        shared.clear();
     }
 
     #[tokio::test]

@@ -1,13 +1,14 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 'use client';
-import {useEffect,useState,type ReactNode} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {CalendarCheck,Clock,Download,Repeat,Send,UserPlus,Users} from 'lucide-react';
 import {tr,type MessageKey} from '@/lib/i18n';
 import {getProgrammeMonths,getProgrammePeers,getProgrammeResults,type ProgrammeResults,type ResultsQuery,type VisitGroups} from '../../lib/api';
 import {kenyaDay,percent,programmeFile,success,type FileKind} from '../../lib/programmeExport';
 import {downloadFile} from '../../lib/xlsx';
-import {Card,Notice,Tabs,dateLocale} from '../ui/afya';
+import {TYPING_PAUSE_MS} from '../../lib/useDirectory';
+import {Card,Notice,Tabs,Waiting,dateLocale} from '../ui/afya';
 
 /**
  * Programme results (product owner, 2027-01-02): the first thing an Admin sees.
@@ -91,11 +92,16 @@ export function ResultsDashboard({children,onAllPeers,cardsOnly=false}:{children
   // Results are tagged with what they were loaded for, so another period never
   // shows them under its own label (bug audit AW-9). A new day asks again.
   const key=`${today} ${JSON.stringify(query)}`;
+  const before=useRef(key);
   useEffect(()=>{
     if(!query)return;
     let live=true;
-    getProgrammeResults(query).then(data=>{if(live)setLoaded({key,data});}).catch(()=>{if(live)setLoaded({key,data:null});});
-    return()=>{live=false;};
+    const read=()=>{getProgrammeResults(query,()=>live).then(data=>{if(live)setLoaded({key,data});}).catch(()=>{if(live)setLoaded({key,data:null});});};
+    const clicked=before.current!==key;before.current=key;
+    if(!clicked){read();return()=>{live=false;};}
+    // Somebody who clicks through the periods asks only for the last one.
+    const timer=setTimeout(read,TYPING_PAUSE_MS);
+    return()=>{live=false;clearTimeout(timer);};
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[key,attempt]);
   const data=loaded?.key===key?loaded.data:undefined;
@@ -138,6 +144,7 @@ export function ResultsDashboard({children,onAllPeers,cardsOnly=false}:{children
       <label>{tr('results.to')}<input type="date" className="admin-input" value={range.to} min={range.from||undefined} max={today} onChange={e=>setRange(r=>({...r,to:e.target.value}))}/></label>
       <button type="submit" className="afya-btn-primary" disabled={!rangeValid}>{tr('results.apply')}</button>
     </form>}
+    {query&&data===undefined&&<Waiting key={key} title={tr('results.counting')} longer={tr('results.countingLonger')}/>}
     {data===null&&<Notice title={tr('results.failed')}><button type="button" className="afya-btn-secondary" onClick={()=>{setLoaded(null);setAttempt(x=>x+1);}}>{tr('results.tryAgain')}</button></Notice>}
     {c&&<div className="res-grid">
       <Result icon={Users} tone="green" label={tr('results.reached')} value={n(c.reached)} change={<Change now={c.reached} before={b?.reached}/>}>

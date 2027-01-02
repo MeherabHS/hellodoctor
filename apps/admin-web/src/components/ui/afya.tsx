@@ -129,6 +129,19 @@ export function LoadFailed({children, onRetry}: {children: ReactNode; onRetry?: 
   );
 }
 
+/** Turns while the server works. `longer` is added when it takes more than 5 seconds. */
+export function Waiting({title, longer}: {title: string; longer: string}) {
+  const [late, setLate] = useState(false);
+  useEffect(() => { const timer = setTimeout(() => setLate(true), 5000); return () => clearTimeout(timer); }, []);
+  return (
+    <div className="afya-waiting" role="status">
+      <span className="afya-spinner" aria-hidden />
+      <strong>{title}</strong>
+      {late && <p>{longer}</p>}
+    </div>
+  );
+}
+
 export function Notice({tone = 'warn', title, children}: {tone?: 'warn' | 'info'; title: string; children?: ReactNode}) {
   return (
     <div className={`afya-notice ${tone === 'info' ? 'info' : ''}`} role="status">

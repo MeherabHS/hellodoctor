@@ -51,6 +51,8 @@ class Person:
     def ask(self, path, tries=6, change=None):
         """One answer, asked for as the website does it: a read that was turned away, or came too late, is asked again."""
         began, refused = time.time(), 0
+        if path.startswith("/admin/programme-results"):
+            tries = 13  # The page shows that it waits.
         while True:
             c = HTTPConnection(PROXY, 80, timeout=60)
             try:
@@ -66,7 +68,7 @@ class Person:
             if status not in (408, 429, 503) or tries == 1 or self.role != "ADMIN":
                 return status, time.time() - began, refused + (status in (408, 429, 503)), body
             refused, tries = refused + 1, tries - 1
-            time.sleep(0.4 * refused)
+            time.sleep(min(0.4 * refused, 2))
 
     def ready(self):
         if time.time() - self.made > 600:
@@ -182,6 +184,7 @@ def main():
     visits = [(x, [(i % 20 + .05 * (i // 20), "/patients/me/appointments")]) for i, x in enumerate(patients)]
     play("200 patients open their visits, no Admin at work", visits)
     play("200 patients open their visits, 20 Admins search meanwhile", visits + [(a, [(s + at, x) for s in (0, 7, 14) for at, x in typed(p, NAMES[i % 10])]) for i, a in enumerate(admins)])
+    play("200 patients open their visits, 20 Admins choose 20 different periods", visits + [(a, [(0, q(results, days=70 + i))]) for i, a in enumerate(admins)])
 
     with open(REPORT, "w", encoding="utf-8") as f:
         print("| Situation | Requests | Database statements | Database time | Database CPU | Server CPU | 95 % answered in | Turned away | Failed |\n|---|--:|--:|--:|--:|--:|--:|--:|--:|", file=f)

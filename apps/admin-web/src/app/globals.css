@@ -981,11 +981,20 @@ button.admin-user-pill:focus-visible { outline: 2px solid var(--afya-green); out
 
 /* ── Programme results ── */
 .res-bar { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; justify-content: space-between; }
+.res-bar > div:first-child { flex: 1 0 100%; }
 .res-bar h2 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.3px; }
 .res-bar p { margin: 4px 0 0; font-size: 13px; color: var(--afya-muted); }
 .res-filters { display: flex; flex-wrap: wrap; gap: 8px 28px; }
 .res-filters .afya-tabs { margin-bottom: 0; }
 .res-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+/* As high as the results that take its place, so the page does not jump. */
+.afya-waiting { min-height: 425px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center;
+  background: var(--afya-card); border: 1px solid var(--afya-line); border-radius: var(--afya-radius-card); animation: afya-waiting-in 0s 0.3s both; }
+.afya-waiting p { margin: 0; max-width: 46ch; font-size: 13.5px; color: var(--afya-muted); }
+.afya-spinner { width: 40px; height: 40px; border-radius: 50%; border: 4px solid var(--afya-line); border-top-color: var(--afya-green); animation: afya-spin 0.9s linear infinite; }
+@keyframes afya-waiting-in { from { visibility: hidden; } to { visibility: visible; } }
+@keyframes afya-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .afya-spinner { animation-duration: 3s; } }
 .res-tile { background: var(--afya-card); border: 1px solid var(--afya-line); border-radius: var(--afya-radius-card); box-shadow: var(--afya-shadow-card); padding: 18px 20px; display: flex; flex-direction: column; }
 .res-tile-head { display: flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 700; color: var(--afya-ink-2); }
 .res-tile-head .afya-stat-icon { width: 34px; height: 34px; border-radius: 10px; }

@@ -301,9 +301,11 @@ const inflightReads=createSoftReads(SOFT_READ_TTL_MS);
 export function clearAdminRuntime(){runtimeGeneration++;inflightReads.clear();}
 /** For writes that go around request() (media uploads). */
 export function clearSoftReads(){inflightReads.clear();}
-export function request<T>(path:string,options?:RequestInit):Promise<T>{
+/** `wanted`: asks again while the service is still counting and the page waits. */
+type Options=RequestInit&{wanted?:()=>boolean};
+export function request<T>(path:string,options?:Options):Promise<T>{
  if((options?.method??'GET').toUpperCase()==='GET'){
-  return !options?.signal&&!options?.headers
+  return !options?.signal&&!options?.headers&&!options?.wanted
    ? inflightReads.run(`${runtimeGeneration}:${path}`,()=>performRequest<T>(path,options)) : performRequest<T>(path,options);
  }
  inflightReads.clear();
@@ -313,7 +315,7 @@ export function request<T>(path:string,options?:RequestInit):Promise<T>{
 export function confirmAdminPassword(currentPassword: string): Promise<{ valid_for_seconds?: number }> {
   return performRequest('/admin/reauth', {method: 'POST', body: JSON.stringify({current_password: currentPassword})}, true);
 }
-async function performRequest<T>(path: string, options?: RequestInit, steppedUp = false): Promise<T> {
+async function performRequest<T>(path: string, options?: Options, steppedUp = false): Promise<T> {
   const generation=runtimeGeneration;
   const url = `${API_BASE}${path}`;
   // Admin routes share the backend's two-request admission lane: queue them
@@ -410,8 +412,8 @@ export interface ProgrammeResults {
   peers?: { all: number; without: number; top: PeerReferrals[]; others: ReferralSums & { count: number } };
 }
 export type ResultsQuery = { days?: number; period?: 'all'; from?: string; to?: string; county?: string };
-export async function getProgrammeResults(q: ResultsQuery): Promise<ProgrammeResults> {
-  return request<ProgrammeResults>(`/admin/programme-results?${new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)]))}`);
+export async function getProgrammeResults(q: ResultsQuery, wanted: () => boolean): Promise<ProgrammeResults> {
+  return request<ProgrammeResults>(`/admin/programme-results?${new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)]))}`, { wanted });
 }
 /** Every month since the first visit, for a file. */
 export async function getProgrammeMonths(): Promise<ProgrammeMonth[]> {
