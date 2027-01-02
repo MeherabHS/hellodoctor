@@ -117,10 +117,10 @@ def play(name, plans, still=False):
     # Why requests were turned away, as the server notes it for the Admins.
     why = sql(f"SELECT error_message FROM system_error_logs WHERE last_seen_at > to_timestamp({began}) AND error_message LIKE '%admission: %'")
     reasons = sorted({line.split("admission: ")[1].rstrip("]") for line in why.split("\n") if "admission: " in line})
-    times = sorted(t for s, t, _ in got if s == 200)
+    times = sorted(t for s, t, _ in got if s in (200, 201))
     row = {"name": name, "requests": len(jobs), "statements": int(calls), "db_ms": float(ms), "db_cpu": round(db, 2), "api_cpu": round(api, 2),
            "slow": round(times[int(len(times) * .95)], 2) if times else None, "refused": sum(r for _, _, r in got),
-           "failed": sum(s != 200 for s, _, _ in got), "seconds": round(took, 1), "why": reasons}
+           "failed": sum(s not in (200, 201) for s, _, _ in got), "seconds": round(took, 1), "why": reasons}
     ROWS.append(row)
     TOP.append((name, top))
     print(json.dumps(row), flush=True)
@@ -166,6 +166,10 @@ def main():
     play("Patients: 20 Admins open the last page", [(a, [(0, page(p, 499))]) for a in admins])
     play("Patients: 5 Admins make the PDF of all", [(a, [(0, q(p, q="", only="letters")), (1, q(p, q="", limit=5001, offset=0, order="name", names_from="A", names_to="K", only="people"))]) for a in admins[:5]])
     play("Approvals: 20 Admins open them at once", [(a, [(0, approvals)]) for a in admins])
+    log, answers = "/admin/activity", "/admin/qna/answers"
+    play("Activity Log: 20 Admins open it", [(a, [(0, q(log, limit=50))]) for a in admins])
+    play("Activity Log: 20 Admins search for what is hardly there or nowhere", [(a, [(n * .5, q(log, limit=50, search=t)) for n, t in enumerate(("rare", "nowhere", f"none {i}"))]) for i, a in enumerate(admins)])
+    play("Answers: 20 Admins type a word slowly", [(a, [(n * .35, q(answers, status="ALL", limit=20, search="nowhere"[:n + 1])) for n in range(7)]) for a in admins])
     if new:
         everybody = "/admin/programme-peers"
         play("All peers: 20 Admins open, sort and search them", [(a, [(0, q(everybody, days=30, limit=20, offset=0)), (1, q(everybody, days=30, limit=20, offset=0, sort="name"))]
@@ -181,11 +185,21 @@ def main():
         play("The same, and every second an incident is taken on", [(a, watch(i) + [(i + .5, f"/admin/system-errors/{incidents[i]}/acknowledge", {"by": "me"})]) for i, a in enumerate(admins)])
     play("Patients app: 200 people open the list of peers", [(x, [(i % 10 / 2, "/peers?limit=25&offset=0" if new else "/peers")]) for i, x in enumerate(patients)])
     play("Peer app: 50 peers search for a doctor", [(x, [(i * .5, q("/peer/referral-doctors", search="wanjiku"[:i + 1], **({"limit": 25} if new else {}))) for i in range(7)]) for x in peers])
+    play("Patients app: 200 people open the list of doctors", [(x, [(i % 10 / 2, "/doctors")]) for i, x in enumerate(patients)])
+    # One session of each peer, without a referral so far.
+    ids = ",".join(x.user for x in peers)
+    chats = dict(line.split("\t") for line in sql("SELECT DISTINCT ON (c.peer_user_id) c.peer_user_id, c.id FROM peer_conversations c JOIN peer_requests r ON r.id = c.request_id "
+                 f"WHERE r.status = 'COMPLETED' AND c.peer_user_id = ANY('{{{ids}}}') AND NOT EXISTS (SELECT 1 FROM peer_referrals f WHERE f.request_id = r.id)").strip().split("\n"))
+    doctor = sql("SELECT id FROM doctor_public_directory WHERE professional_verification_status = 'VERIFIED' AND account_active AND NOT review_account ORDER BY id LIMIT 1").strip()
+    play("50 peers send a referral within 5 seconds, 20 Admins watch the dashboard", [(x, [(i * .1, f"/peer-chats/{chats[x.user]}/referrals", {"doctor_id": doctor, "reason": "Invented reason for a test."})])
+         for i, x in enumerate(peers) if x.user in chats] + [(a, [(at, q(results, days=30)) for at in range(6)]) for a in admins])
     visits = [(x, [(i % 20 + .05 * (i // 20), "/patients/me/appointments")]) for i, x in enumerate(patients)]
     play("200 patients open their visits, no Admin at work", visits)
     play("200 patients open their visits, 20 Admins search meanwhile", visits + [(a, [(s + at, x) for s in (0, 7, 14) for at, x in typed(p, NAMES[i % 10])]) for i, a in enumerate(admins)])
     play("200 patients open their visits, 20 Admins choose 20 different periods", visits + [(a, [(0, q(results, days=70 + i))]) for i, a in enumerate(admins)])
 
+    print("\n== Tables read from end to end: how often, lines read, lines in the table")
+    print(sql("SELECT relname, seq_scan, seq_tup_read, n_live_tup FROM pg_stat_user_tables WHERE n_live_tup > 1000 AND seq_scan > 0 ORDER BY seq_tup_read DESC LIMIT 15"))
     with open(REPORT, "w", encoding="utf-8") as f:
         print("| Situation | Requests | Database statements | Database time | Database CPU | Server CPU | 95 % answered in | Turned away | Failed |\n|---|--:|--:|--:|--:|--:|--:|--:|--:|", file=f)
         for r in ROWS:

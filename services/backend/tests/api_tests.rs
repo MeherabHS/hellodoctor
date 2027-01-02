@@ -150,6 +150,8 @@ mod remediation_a;
 mod repeated_actions;
 #[path = "cases/security_retention.rs"]
 mod security_retention;
+#[path = "cases/search_text_is_only_text.rs"]
+mod search_text_is_only_text;
 #[path = "cases/who_sees_which_visit.rs"]
 mod who_sees_which_visit;
 #[path = "cases/without_redis.rs"]

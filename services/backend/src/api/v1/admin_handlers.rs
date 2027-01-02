@@ -874,8 +874,8 @@ async fn read_command_telemetry(
     let completed_today: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM appointments
           WHERE status = 'COMPLETED'::appointment_status_enum
-            AND (completed_at AT TIME ZONE 'Africa/Nairobi')::date
-                = (clock_timestamp() AT TIME ZONE 'Africa/Nairobi')::date",
+            AND completed_at >= date_trunc('day', now(), 'Africa/Nairobi')
+            AND completed_at < date_trunc('day', now(), 'Africa/Nairobi') + interval '1 day'",
     )
     .fetch_one(&mut *tx)
     .await?;

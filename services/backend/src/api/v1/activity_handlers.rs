@@ -126,35 +126,58 @@ pub async fn list_activity(
             "Search by action name: letters, digits, spaces and _ only.".into(),
         ));
     }
-    let pattern = format!("%{}%", search.replace(' ', "_"));
+    // The Admin screens call system errors "incidents"; searching for that
+    // word finds their resolve/acknowledge entries too.
+    let incidents = search.to_ascii_lowercase().contains("incident");
 
     let mut tx = state.begin_authed(&ctx).await?;
+    // The word is looked up among the names of the actions first, one step in
+    // the index for each name. So a word that is nowhere, or only far back,
+    // does not read the whole log.
+    let mut actions: Vec<String> = Vec::new();
+    if !search.is_empty() {
+        actions = sqlx::query_scalar(
+            "WITH RECURSIVE names AS ( \
+                 (SELECT action::text FROM audit_events ORDER BY action LIMIT 1) \
+                 UNION ALL \
+                 SELECT (SELECT e.action::text FROM audit_events e \
+                          WHERE e.action > names.action ORDER BY e.action LIMIT 1) \
+                   FROM names WHERE names.action IS NOT NULL) \
+             SELECT action FROM names WHERE strpos(lower(action), lower($1)) > 0",
+        )
+        .bind(search.replace(' ', "_"))
+        .fetch_all(&mut *tx)
+        .await?;
+        // They say a doctor's verification was "withdrawn", not revoked.
+        if search.to_ascii_lowercase().contains("withdr") {
+            actions.push("DOCTOR_PROFESSIONAL_REVOKE".into());
+        }
+    }
     let rows: Vec<EventRow> = sqlx::query_as(
         "SELECT id, created_at, actor_id, actor_role::text, action, resource_type, resource_id, result, \
                 CASE WHEN action LIKE '%\\_DIRECTORY\\_EXPORTED' THEN after_data END \
          FROM audit_events \
          WHERE ($1::timestamptz IS NULL OR created_at < $1) \
            AND (cardinality($2::text[]) = 0 OR resource_type = ANY($2)) \
-           AND ($3 = '%%' OR action ILIKE $3 \
-                OR ($6 AND resource_type IN ('SYSTEM_ERROR', 'SYSTEM_ERROR_LOG')) \
-                OR ($7 AND action = 'DOCTOR_PROFESSIONAL_REVOKE')) \
+           AND ($3 OR action = ANY($6) \
+                OR ($7 AND resource_type IN ('SYSTEM_ERROR', 'SYSTEM_ERROR_LOG'))) \
            AND ($4::uuid IS NULL OR actor_id = $4) \
          ORDER BY created_at DESC, id DESC LIMIT $5",
     )
     .bind(q.before)
     .bind(&resources)
-    .bind(&pattern)
+    .bind(search.is_empty())
     .bind(if q.mine == Some(true) {
         Some(ctx.user_id.into_inner())
     } else {
         q.actor_id
     })
     .bind(limit)
-    // The Admin screens call system errors "incidents"; searching for that
-    // word finds their resolve/acknowledge entries too.
-    .bind(search.to_ascii_lowercase().contains("incident"))
-    // And they say a doctor's verification was "withdrawn", not revoked.
-    .bind(search.to_ascii_lowercase().contains("withdr"))
+    .bind(&actions)
+    .bind(incidents)
+    // Planned for these very values: a rare action is best read by its name,
+    // everything else by time.
+    .persistent(false)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;

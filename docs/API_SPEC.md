@@ -194,7 +194,7 @@ All authenticated endpoints employ Attribute-Based Access Control (ABAC) in addi
 - **Query Parameters:**
   - `modality`: `all` | `video` | `chat` (Default: `all`)
   - `specialty`: String (e.g., `Internal Medicine`, `Cardiology`)
-  - `search`: String (Doctor name or hospital)
+  - `search`: String (Doctor name or hospital; at most 80 characters, like `specialty`; `%` and `_` stand for themselves)
   - `page`: Integer (Default: 1)
   - `limit`: Integer (Default: 20)
 - **Response:** `200 OK`
@@ -572,7 +572,7 @@ and `/verify-otp` has one refusal for a wrong, expired or used-up code and for a
 Admins use the same protected flow as patients and doctors (`POST /api/v1/auth/password-reset/request` → `/verify-otp` → `/complete`), gated by `PASSWORD_RESET_ENABLED`. The request answers identically whether or not the email has an account; the 6-digit code is single use; the reset authorization is single use and short lived; completing signs out every session. The same completion sent again within 10 minutes (same authorization, same password), after its answer got lost, is answered as done and changes nothing. Admin Web: `/forgot-password`, BFF routes `/api/password-reset/{request,verify,complete}` (Turnstile action `admin_password_reset` on request; input shape checked before forwarding).
 
 ### Activity log (2026-11-14)
-`GET /api/v1/admin/activity?limit=&before=&area=&search=&actor_id=&mine=` (Admin, `ViewLogs`). Newest first from `audit_events`; `limit` 1–100 (default 50); `before` is the cursor (`next_before` in the response). `area` = `content`, `people`, `operations`, `campaigns`, `finance`, `security` or `team`. `search` matches the action name (letters, digits, spaces, `_`). `mine=true` limits to the caller. Each item: `id, at, actor_role, actor_email` (Admins only; patients and doctors by role), `is_you, action, resource_type, resource_id, result`. Before/after data, reasons, IP hashes and request ids are never returned. Admin sign-ins are recorded as `ADMIN_SIGNED_IN`. Admin Web shows it as **Admin Team → Activity Log**, refreshed every 10 s.
+`GET /api/v1/admin/activity?limit=&before=&area=&search=&actor_id=&mine=` (Admin, `ViewLogs`). Newest first from `audit_events`; `limit` 1–100 (default 50); `before` is the cursor (`next_before` in the response). `area` = `content`, `people`, `operations`, `campaigns`, `finance`, `security` or `team`. `search` matches the action name (letters, digits, spaces, `_`). `mine=true` limits to the caller. Each item: `id, at, actor_role, actor_email` (Admins only; patients and doctors by role), `is_you, action, resource_type, resource_id, result`. Before/after data, reasons, IP hashes and request ids are never returned. Admin sign-ins are recorded as `ADMIN_SIGNED_IN`. Admin Web shows it as **Admin Team → Activity Log**, refreshed every 10 s. The word is looked up among the names of the actions first, so a word that is nowhere does not read the whole log.
 
 ### Programme results (2027-01-02)
 

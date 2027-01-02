@@ -40,3 +40,27 @@ SELECT count(*) AS peers FROM fn_admin_peer_sessions(30);
 \echo == The job that marks missed sessions
 SELECT * FROM fn_mark_missed_sessions(make_interval(mins => 60));
 ROLLBACK;
+
+-- The Activity Log as the server reads it, with the rules for an Admin.
+SELECT id AS admin FROM users WHERE role = 'ADMIN' AND is_active ORDER BY phone_number LIMIT 1 \gset
+BEGIN;
+SELECT set_config('app.current_user_id', :'admin', true), set_config('app.current_role', 'ADMIN', true) \g /dev/null
+SET LOCAL ROLE hellodoctor_api;
+\echo == The names of all actions in the Activity Log
+EXPLAIN (ANALYZE, BUFFERS)
+WITH RECURSIVE names AS (
+    (SELECT action::text FROM audit_events ORDER BY action LIMIT 1)
+    UNION ALL
+    SELECT (SELECT e.action::text FROM audit_events e WHERE e.action > names.action ORDER BY e.action LIMIT 1)
+      FROM names WHERE names.action IS NOT NULL)
+SELECT action FROM names WHERE strpos(lower(action), 'rare') > 0;
+\echo == The newest lines of the Activity Log
+EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM audit_events ORDER BY created_at DESC, id DESC LIMIT 50;
+\echo == A rare action in the Activity Log
+EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM audit_events WHERE action = ANY('{PRESSURE_RARE}') ORDER BY created_at DESC, id DESC LIMIT 50;
+\echo == The visits completed today
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT count(*) FROM appointments WHERE status = 'COMPLETED'::appointment_status_enum
+   AND completed_at >= date_trunc('day', now(), 'Africa/Nairobi')
+   AND completed_at < date_trunc('day', now(), 'Africa/Nairobi') + interval '1 day';
+ROLLBACK;

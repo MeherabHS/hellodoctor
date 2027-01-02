@@ -1,7 +1,7 @@
 -- Ten months of an invented programme on top of services/backend/scripts/
 -- seed_capacity_*.sql: 500 Peer Navigators, about 300 doctors, 100,000 doctor
--- visits, 80,000 peer sessions and about 50,000 referrals. Every person is
--- invented. For GitHub's throwaway machine only (run.sh).
+-- visits, 80,000 peer sessions, about 50,000 referrals, 300,000 lines in the
+-- Activity Log and 20,000 answered questions. Every person is invented. For GitHub's throwaway machine only (run.sh).
 BEGIN;
 -- History is written as it is, without the rules for new bookings.
 SET LOCAL session_replication_role = replica;
@@ -101,6 +101,20 @@ SELECT s.id, s.peer_id, s.peer_user_id, s.patient_id, s.patient_user_id,
   LEFT JOIN LATERAL (SELECT doctor_id FROM visits v WHERE v.patient_id = s.patient_id AND v.asked >= s.start_time + interval '8 minutes'
                       ORDER BY v.asked LIMIT 1) v ON true
  WHERE s.r < 64;
+
+-- The Activity Log, with one action that is hardly ever there.
+INSERT INTO audit_events (actor_id, actor_role, action, resource_type, resource_id, created_at)
+SELECT p.user_id, 'PATIENT', CASE WHEN n % 60000 = 0 THEN 'PRESSURE_RARE' ELSE 'PRESSURE_' || (ARRAY['SIGN_IN','VISIT_BOOKED','RECORD_VIEWED','CHAT_OPENED','FILE_ADDED'])[1 + n % 5] END,
+       (ARRAY['USER','APPOINTMENT','PATIENT_PROFILE'])[1 + n % 3], p.id, now() - n * interval '80 seconds'
+  FROM generate_series(1, 300000) AS n JOIN patients p ON p.n = (n::bigint * 7919) % (SELECT count(*) FROM patients);
+
+CREATE TEMP TABLE questions AS
+SELECT gen_random_uuid() AS id, n, now() - n * interval '20 minutes' AS at FROM generate_series(1, 20000) AS n;
+INSERT INTO health_questions (id, question_text, category, status, created_at, updated_at)
+SELECT id, 'Synthetic question ' || n || ' ' || repeat('about staying healthy ', 8), 'General', 'ANSWERED', at, at FROM questions;
+INSERT INTO health_answers (id, question_id, doctor_id, answer_text, created_at, updated_at)
+SELECT gen_random_uuid(), q.id, d.id, 'Synthetic answer ' || q.n || ' ' || repeat('drink water and rest ', 20), q.at, q.at
+  FROM questions q JOIN (SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM doctor_profiles) d ON d.n = q.n % 200;
 
 -- Signed in, without the sign-in itself.
 INSERT INTO auth_sessions (id, user_id, token_family_id, refresh_token_hash, created_at, last_used_at, expires_at)

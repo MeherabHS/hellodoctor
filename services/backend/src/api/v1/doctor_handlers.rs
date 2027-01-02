@@ -49,11 +49,17 @@ pub async fn list_doctors(
             ));
         }
     }
+    let too_long = |text: &Option<String>| text.as_ref().is_some_and(|t| t.chars().count() > 80);
+    if too_long(&query.search) || too_long(&query.specialty) {
+        return Err(AppError::Validation(
+            "Search is limited to 80 characters.".into(),
+        ));
+    }
     // Consultations are free: every verified doctor offers both VIDEO and
     // CHAT, so `modality` is validated but never filters the directory.
     // Google Play review accounts and real users only see their own group.
     let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
-    let list = sqlx::query_as::<_, doctor_repo::PublicDoctorProfile>("SELECT * FROM doctor_public_directory WHERE professional_verification_status='VERIFIED' AND review_account=$3 AND ($1::text IS NULL OR lower(primary_specialty)=lower($1)) AND ($2::text IS NULL OR full_name ILIKE '%' || $2 || '%' OR current_hospital ILIKE '%' || $2 || '%') ORDER BY full_name")
+    let list = sqlx::query_as::<_, doctor_repo::PublicDoctorProfile>("SELECT * FROM doctor_public_directory WHERE professional_verification_status='VERIFIED' AND review_account=$3 AND ($1::text IS NULL OR lower(primary_specialty)=lower($1)) AND ($2::text IS NULL OR strpos(lower(full_name),lower($2))>0 OR strpos(lower(current_hospital),lower($2))>0) ORDER BY full_name")
         .bind(query.specialty).bind(query.search).bind(review).fetch_all(&state.db).await?;
 
     Ok(Json(ApiResponse {
