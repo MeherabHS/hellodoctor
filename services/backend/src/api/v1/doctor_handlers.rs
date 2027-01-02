@@ -68,12 +68,11 @@ pub async fn list_doctors(
         let other = |s: &String| d.primary_specialty.to_lowercase() != *s;
         !specialty.as_ref().is_some_and(other) && (has(&d.full_name) || has(&d.current_hospital))
     });
-    let list: Vec<&doctor_repo::PublicDoctorProfile> = list.collect();
-
-    Ok(Json(ApiResponse {
+    let answer = ApiResponse {
         success: true,
-        data: list,
-    }))
+        data: list.collect::<Vec<_>>(),
+    };
+    Ok(Json(answer).into_response())
 }
 
 pub async fn get_doctor(
