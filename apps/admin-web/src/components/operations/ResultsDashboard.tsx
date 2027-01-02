@@ -6,7 +6,9 @@ import {CalendarCheck,Clock,Download,Repeat,Send,UserPlus,Users} from 'lucide-re
 import {tr,type MessageKey} from '@/lib/i18n';
 import {getProgrammeMonths,getProgrammePeers,getProgrammeResults,type ProgrammeResults,type ResultsQuery,type VisitGroups} from '../../lib/api';
 import {kenyaDay,percent,programmeFile,success,type FileKind} from '../../lib/programmeExport';
-import {downloadFile} from '../../lib/xlsx';
+import {buildProgrammePdf} from '../../lib/programmePdf';
+import {loadLogo} from '../../lib/pdfLogo';
+import {downloadFile,type Cell} from '../../lib/xlsx';
 import {TYPING_PAUSE_MS} from '../../lib/useDirectory';
 import {Card,Notice,Tabs,Waiting,dateLocale} from '../ui/afya';
 
@@ -76,7 +78,7 @@ function VisitRow({name,v,strong,groups}:{name:string;v:VisitGroups;strong?:bool
   </tr>;
 }
 
-export function ResultsDashboard({children,onAllPeers,cardsOnly=false}:{children?:ReactNode;onAllPeers?:(query:ResultsQuery,label:string)=>void;cardsOnly?:boolean}){
+export function ResultsDashboard({children,rightNow,onAllPeers,cardsOnly=false}:{children?:ReactNode;rightNow?:()=>Cell[][];onAllPeers?:(query:ResultsQuery,label:string)=>void;cardsOnly?:boolean}){
   const today=kenyaToday();
   const [range,setRange]=useState({from:'',to:today});
   const [applied,setApplied]=useState<{from:string;to:string}|null>(null);
@@ -121,12 +123,14 @@ export function ResultsDashboard({children,onAllPeers,cardsOnly=false}:{children
   const tooFew=tr('results.tooFew',{few:10});
 
   // The months and the names of all peers are only read for a file.
-  async function download(kind:FileKind){
+  async function download(kind:FileKind|'pdf'){
     if(!data||!query)return;
     setMaking(true);setNoFile(false);
     try{
       const [months,peers]=await Promise.all([getProgrammeMonths(),getProgrammePeers({...query,sort:'name',limit:5000,offset:0})]);
-      downloadFile(...programmeFile(kind,{label,results:data,months,peers:peers.people}));
+      const report={label,results:data,months,peers:peers.people,rightNow:rightNow?.()};const at=new Date();
+      if(kind==='pdf')downloadFile(`programme-results-${kenyaDay(at)}.pdf`,buildProgrammePdf(report,{at,logo:await loadLogo()}),'application/pdf');
+      else downloadFile(...programmeFile(kind,report,at));
     }catch{setNoFile(true);}finally{setMaking(false);}
   }
 
@@ -226,7 +230,7 @@ export function ResultsDashboard({children,onAllPeers,cardsOnly=false}:{children
       </Card>}
 
       <div className="res-files"><p className="afya-stat-note">{tr('results.counts')}</p><span>
-        {(['xlsx','csv','json'] as const).map(kind=><button key={kind} type="button" className="afya-btn-secondary" disabled={making} onClick={()=>void download(kind)}><Download size={15} aria-hidden/>{kind==='xlsx'?'Excel':kind.toUpperCase()}</button>)}</span></div>
+        {(['pdf','xlsx','csv','json'] as const).map(kind=><button key={kind} type="button" className="afya-btn-secondary" disabled={making} onClick={()=>void download(kind)}><Download size={15} aria-hidden/>{kind==='xlsx'?'Excel':kind.toUpperCase()}</button>)}</span></div>
       {noFile&&<div className="afya-login-error" role="alert">{tr('results.fileFailed')}</div>}
     </>}
   </div>;

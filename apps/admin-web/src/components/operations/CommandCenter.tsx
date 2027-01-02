@@ -9,6 +9,7 @@ import {PeerSessionTimeline} from './PeerSessionTimeline';
 import {ProgrammePeers} from './ProgrammePeers';
 import {ResultsDashboard,waiting} from './ResultsDashboard';
 import type {ResultsQuery,AdminOverview,CommandTelemetry,PeerTrackingRow,RxFollowUpRow} from '../../lib/api';
+import {rightNowRows} from '../../lib/programmeExport';
 import {Card,Chip,EmptyState,Notice,PageHead,StatTile,Tabs} from '../ui/afya';
 
 /**
@@ -76,7 +77,7 @@ export function CommandCenter({telemetry,overview,needsReviewOnly,setNeedsReview
   {allPeers&&<ProgrammePeers query={allPeers.query} label={allPeers.label} onBack={back}/>}
   <div className="afya-stack" style={allPeers?{display:'none'}:undefined}>
     {/* First thing an Admin sees after signing in (product owner, 2026-12-04). */}
-    <ResultsDashboard onAllPeers={(query,label)=>{setAllPeers({query,label,from:scroller()?.scrollTop??0});scroller()?.scrollTo(0,0);}}>
+    <ResultsDashboard rightNow={()=>rightNowRows(overview,telemetry)} onAllPeers={(query,label)=>{setAllPeers({query,label,from:scroller()?.scrollTop??0});scroller()?.scrollTo(0,0);}}>
       <h3 className="res-now"><span className="afya-live-dot" aria-hidden/>{tr('results.rightNow')} <small>{tr('results.inBoth')}</small></h3>
     <div className="afya-stat-grid">
       <StatTile icon={Stethoscope} tone="green" value={overview?`${overview.on_duty_doctors} / ${overview.total_doctors}`:'—'} label={tr('results.onDuty')} note={tr('results.onDutyNote')}/>

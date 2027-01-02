@@ -1,6 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-import type { PeerReferrals, ProgrammeMonth, ProgrammeResults, ReferralSums, ResultCounts } from './api';
+import type { AdminOverview, CommandTelemetry, PeerReferrals, ProgrammeMonth, ProgrammeResults, ReferralSums, ResultCounts } from './api';
 import { buildXlsx, toCsv, type Cell, type Sheet } from './xlsx';
 
 /**
@@ -10,7 +10,7 @@ import { buildXlsx, toCsv, type Cell, type Sheet } from './xlsx';
  * named. The files are in English in both languages.
  */
 export type FileKind = 'xlsx' | 'csv' | 'json';
-export interface Report { label: string; results: ProgrammeResults; months: ProgrammeMonth[]; peers: PeerReferrals[] }
+export interface Report { label: string; results: ProgrammeResults; months: ProgrammeMonth[]; peers: PeerReferrals[]; rightNow?: Cell[][] }
 
 /** The day in Kenya (UTC+3 all year) of a moment the server sent in UTC. */
 export const kenyaDay = (at: string | Date): string => new Date(new Date(at).getTime() + 3 * 3600_000).toISOString().slice(0, 10);
@@ -54,6 +54,25 @@ export function indicatorRows({ label, results }: Pick<Report, 'label' | 'result
   ];
 }
 
+/** What goes on at this moment, in both counties; what has not been loaded is left out. */
+export function rightNowRows(o: AdminOverview | null, t: CommandTelemetry | null): Cell[][] {
+  return [
+    ['Right now, in both counties', 'Number', 'What it means'],
+    ...(o ? [
+      ['Doctors on duty', o.on_duty_doctors, `Online now, of ${o.total_doctors} doctors.`],
+      ['Approvals waiting, doctors', o.pending_professional_verification, 'Applications nobody has decided yet.'],
+      ['Approvals waiting, Peer Navigators', o.pending_peers ?? 0, 'The same, for Peer Navigators.'],
+      ['Oldest approval, hours', o.oldest_approval_hours ?? null, 'How long the oldest application has waited.'],
+      ['Complaints open', o.pending_grievances, 'Complaints that are not closed yet.'],
+      ['Oldest complaint, hours', o.oldest_complaint_hours ?? null, 'How long the oldest open complaint has waited.'],
+    ] : []),
+    ...(t ? [
+      ['Visits going on with a doctor', t.active_sessions_count, 'Visits that are open at this moment.'],
+      ['Visits going on with a Peer Navigator', t.peer_ongoing_count ?? 0, 'The same, for Peer Navigators.'],
+    ] : []),
+  ];
+}
+
 const visitRows = ({ visits }: ResultCounts): Cell[][] => [
   ['Service', 'Held', 'Going on now', 'Cancelled', 'Not accepted by the peer', 'Missed', 'Total'],
   ...([['Doctor', visits.doctor], ['Peer Navigator', visits.peer]] as const)
@@ -69,11 +88,11 @@ function ageRows({ ages }: ProgrammeResults): Cell[][] {
   if (!ages) return [];
   const shown = (n: number | null) => n ?? 'small group, not shown';
   return [
-    ['Age', 'Women', 'Men'],
-    ...ages.bands.map(b => [b.band, shown(b.female), shown(b.male)]),
-    ['Other', shown(ages.other)],
-    [`All groups with fewer than ${ages.fewer_than} people or hidden to protect one`, ages.small_groups],
-    ['Everybody', ages.total],
+    ['Age', 'Women', 'Men', 'Together'],
+    ...ages.bands.map(b => [b.band, shown(b.female), shown(b.male), shown(b.female == null || b.male == null ? null : b.female + b.male)]),
+    ['Other', null, null, shown(ages.other)],
+    [`All groups with fewer than ${ages.fewer_than} people or hidden to protect one`, null, null, ages.small_groups],
+    ['Everybody', null, null, ages.total],
   ];
 }
 
@@ -90,6 +109,7 @@ export const peerRows = (peers: PeerReferrals[]): Cell[][] => [
 export function programmeSheets(report: Report): Sheet[] {
   return [
     { name: 'Results', rows: indicatorRows(report) },
+    { name: 'Right now', rows: report.rightNow ?? [] },
     { name: 'Visits', rows: visitRows(report.results.now) },
     { name: 'By county', rows: countyRows(report.results) },
     { name: 'Age and sex', rows: ageRows(report.results) },
@@ -110,6 +130,7 @@ export function programmeFile(kind: FileKind, report: Report, now = new Date()):
       : JSON.stringify({
         note: 'Programme results. Counts only: no patient name or identifier.',
         period: report.label, ...report.results, months: report.months, peers: report.peers,
+        ...(report.rightNow && { right_now: Object.fromEntries(report.rightNow.slice(1).map(([name, value]) => [name, value])) }),
       }, null, 2);
   return [`programme-results-${kenyaDay(now)}.${kind}`, content, TYPES[kind]];
 }

@@ -122,13 +122,13 @@ export const directoryFileName = (directory: Directory, now = new Date()) =>
   `afyamkononi-${FILE[directory]}-directory-${new Date(now.getTime() + 3 * 3600_000).toISOString().slice(0, 10)}.pdf`;
 
 /* The page: A4 landscape, in points. */
-const WIDTH = 841.89, HEIGHT = 595.28, MARGIN = 30, RIGHT = WIDTH - MARGIN, INNER = WIDTH - 2 * MARGIN;
-const BOTTOM = HEIGHT - 42; // the table ends above the footer
+export const WIDTH = 841.89, HEIGHT = 595.28, MARGIN = 30, RIGHT = WIDTH - MARGIN, INNER = WIDTH - 2 * MARGIN;
+export const BOTTOM = HEIGHT - 42; // the table ends above the footer
 const SIZE = 9, LEADING = 11.5, PAD_X = 5, PAD_Y = 5, HEAD_SIZE = 8, HEAD_LEADING = 10;
 const AFTER_NUMBER = 14; // between a number and the text column after it
 
-const INK: PdfColor = [16, 36, 58], MUTED: PdfColor = [82, 98, 113], LINE: PdfColor = [220, 229, 225];
-const GREEN: PdfColor = [10, 138, 74], HEAD: PdfColor = [234, 244, 239], TILE: PdfColor = [238, 246, 242];
+export const INK: PdfColor = [16, 36, 58], MUTED: PdfColor = [82, 98, 113], LINE: PdfColor = [220, 229, 225];
+export const GREEN: PdfColor = [10, 138, 74], HEAD: PdfColor = [234, 244, 239], TILE: PdfColor = [238, 246, 242];
 const TONE: Partial<Record<ChipTone, PdfColor>> = { success: [7, 107, 57], warn: [140, 84, 4], danger: [176, 32, 37] };
 
 /**

@@ -105,3 +105,13 @@ lists and "right now" show an approval or another change by an Admin at once.
 The limits of 10 and of 30 days, and leaving cancelled visits out of the
 attendance, are decisions of this programme. None of the sources above
 prescribes them.
+
+## Files
+
+PDF, Excel, CSV and JSON are made in the Admin's browser from the results
+already on the screen; only the months and the peers' names are read for them,
+in one request each. All hold the same tables, and also what goes on right now
+in both counties. The PDF starts with the six results, adds a sum under the
+visits, the counties and the referrals, and gives the peers without a referral
+one line together; the other files name every peer. No file names a patient. A
+Content Admin gets no files.

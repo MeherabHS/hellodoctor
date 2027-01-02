@@ -5,8 +5,10 @@ import {act,create,type ReactTestInstance,type ReactTestRenderer} from 'react-te
 import {ResultsDashboard,kenyaToday,waiting} from '../src/components/operations/ResultsDashboard';
 import {Waiting} from '../src/components/ui/afya';
 import {ProgrammePeers} from '../src/components/operations/ProgrammePeers';
-import {indicatorRows,peerRows,percent,programmeFile,programmeSheets,success} from '../src/lib/programmeExport';
-import {clearSoftReads} from '../src/lib/api';
+import {indicatorRows,peerRows,percent,programmeFile,programmeSheets,rightNowRows,success} from '../src/lib/programmeExport';
+import {buildProgrammePdf} from '../src/lib/programmePdf';
+import {allText,readPdf} from './pdf-reader';
+import {clearSoftReads,type AdminOverview,type CommandTelemetry} from '../src/lib/api';
 import {setCurrentLocale} from '../src/lib/i18n/core';
 import {typingPause} from './directory-server';
 import {counted,months,results} from './results-fixture';
@@ -144,6 +146,38 @@ test('all Peer Navigators: one page at a time, searched and sorted by the server
   await act(async()=>{v.root.findByProps({'aria-label':'Order'}).props.onChange({target:{value:'fewest'}});});await act(typingPause);
   assert.match(asked[2],/sort=fewest/);
   await press(button(v,'Back to the dashboard'));assert.equal(back,1);
+});
+
+test('the PDF holds every number of the other files, its tables add up, and the page makes it',async t=>{
+  const overview={total_doctors:160,on_duty_doctors:61,pending_professional_verification:2,pending_peers:32,pending_grievances:4,oldest_approval_hours:217,oldest_complaint_hours:75} as AdminOverview;
+  const report={label:'Both counties, the last 30 days',results,months,peers:people,rightNow:rightNowRows(overview,{active_sessions_count:2,peer_ongoing_count:1} as CommandTelemetry)};
+  const pdf=readPdf(buildProgrammePdf(report,{at:new Date('2027-01-02T06:00:00Z')}));const text=allText(pdf);
+  for(const shown of ['Programme results','Both counties, the last 30 days. Counted on 2 January 2027','22 more (150 before)','20 of 43 (47%)','1 day 18 h','8 h less (2 days 2 h before)','small group, not shown','2026-11'])assert.ok(text.includes(shown),shown);
+  // Every cell of every sheet is printed; long ones may be wrapped.
+  const printed=text.replace(/\s/g,'');
+  for(const sheet of programmeSheets(report)){assert.ok(text.includes(sheet.name),sheet.name);
+    for(const cell of sheet.rows.flat())if(cell!=null)assert.ok(printed.includes((typeof cell==='number'?cell.toLocaleString('en-KE'):String(cell)).replace(/\s/g,'')),`${sheet.name}: ${cell}`);}
+  const lines=pdf.pages.flatMap(p=>[...new Set(p.map(x=>x.y))].map(y=>p.filter(x=>x.y===y).map(x=>x.text).join('|')));
+  for(const sum of ['Together|247|2|29|3|30|311','Together|172|41|247|30|89'])assert.ok(lines.includes(sum),sum);
+  for(const p of pdf.pages)for(const x of p)assert.ok(x.x>=29&&x.y>=15&&x.y<=575,x.text);
+  // A short table is never cut, a full stop never doubled, and peers without a referral share one line.
+  for(const head of ['How it is counted','What it means','Total','County of the patient','Women','Month','County'])assert.equal(pdf.pages.filter(p=>p.some(x=>x.text===head)).length,1,head);
+  assert.ok(pdf.pages[0].some(x=>x.text==='Doctors on duty'));assert.ok(!text.includes('…'));
+  assert.deepEqual(pdf.pages.map((p,i)=>p.some(x=>x.text==='This period')?i+1:0).filter(Boolean),[2]);
+  const idle=allText(readPdf(buildProgrammePdf({...report,label:'The last 30 days.',peers:[...people,...[1,2,3].map(i=>({...people[0],id:`q${i}`,peer_name:`Idle ${i}`,referrals:0,held:0,open:0,not:0}))]},{at:new Date()})));
+  assert.ok(idle.includes('3 others made no referral')&&!idle.includes('Idle')&&!idle.includes('..'));
+  // 500 peers: the head is on every page, and nobody is lost.
+  const many=readPdf(buildProgrammePdf({...report,peers:Array.from({length:500},(_,i)=>({...people[0],id:`p${i}`,peer_name:`Peer number ${i}`}))},{at:new Date()}));
+  assert.equal(allText(many).match(/Peer number/g)!.length,500);
+  assert.ok(many.pages.slice(-5).every(p=>p.some(x=>x.text==='Visit booked')));
+  // The button reads the months and the names once, like the other files.
+  const asked=serve(t);const saved:string[]=[];
+  t.mock.method(URL,'createObjectURL',()=>'blob:x');t.mock.method(URL,'revokeObjectURL',()=>{});
+  const link={click(){saved.push(link.download);},download:'',href:'',remove(){},style:{}};
+  const old=globalThis.document;Object.assign(globalThis,{document:{createElement:()=>link,body:{appendChild(){},append(){}}}});t.after(()=>{Object.assign(globalThis,{document:old});});
+  const v=await show(t,<ResultsDashboard onAllPeers={()=>{}}/>);
+  await press(button(v,'PDF'));for(let i=0;i<20&&!saved.length;i++)await act(()=>new Promise(r=>setTimeout(r,20)));
+  assert.match(saved[0],/^programme-results-\d{4}-\d\d-\d\d\.pdf$/);assert.equal(asked.length,3);
 });
 
 test('the files hold the same numbers, every month, every peer and how each number is counted',()=>{
