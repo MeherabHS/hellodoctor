@@ -2,13 +2,14 @@
 
 'use client';
 import { currentLocale, tr } from '@/lib/i18n';
+import {type SmartIcon} from './smartIcons';
 
 /** Date locale for the current language; English output is unchanged. */
 export const dateLocale = () => (currentLocale() === 'sw' ? 'sw-KE' : 'en-US');
 import {useEffect, useState, type CSSProperties, type ReactNode} from 'react';
 import {adminFetch} from '../../lib/adminQueue.mjs';
 import type {LucideIcon} from 'lucide-react';
-import {Search} from 'lucide-react';
+import {ChevronDown, Search} from 'lucide-react';
 
 /** Shared building blocks for the AfyaMkononi Admin design (docs/admin-ui/ADMIN_REDESIGN_PLAN.md). */
 
@@ -27,10 +28,10 @@ export function PageHead({title, subtitle, actions}: {title: string; subtitle?: 
   );
 }
 
-export function StatTile({icon: Icon, tone, value, label, note}: {icon: LucideIcon; tone: Tone; value: ReactNode; label: string; note?: ReactNode}) {
+export function StatTile({icon: Icon, tone, value, label, note}: {icon: SmartIcon; tone: Tone; value: ReactNode; label: string; note?: ReactNode}) {
   return (
     <div className="afya-stat">
-      <div className={`afya-stat-icon afya-tone-${tone}`}><Icon size={22} aria-hidden /></div>
+      <div className={`afya-stat-icon afya-tone-${tone}`}><Icon size={36} /></div>
       <div style={{minWidth: 0}}>
         <div className="afya-stat-value">{value}</div>
         <div className="afya-stat-label">{label}</div>
@@ -80,6 +81,25 @@ export function Tabs<T extends string>({items, value, onChange, label}: {items: 
       ))}
     </div>
   );
+}
+
+/** A few choices side by side, all in view at once: for what a page counts. `Tabs` are for the parts of a page. */
+export function Segments<T extends string>({items, value, onChange, label}: {items: {id: T; label: string}[]; value: T; onChange: (id: T) => void; label: string}) {
+  return <div className="afya-segments" role="group" aria-label={label}>
+    {items.map(item => <button key={item.id} type="button" aria-pressed={value === item.id} onClick={() => onChange(item.id)}>{item.label}</button>)}
+  </div>;
+}
+
+export interface MenuItem<T extends string> { id: T; label: string; note: string }
+/** A button that opens a short list. It closes with a choice, Escape or a click elsewhere. */
+export function MenuButton<T extends string>({icon: Icon, label, items, onChoose, busy = false, disabled = false}: {icon: LucideIcon; label: string; items: MenuItem<T>[]; onChoose: (id: T) => void; busy?: boolean; disabled?: boolean}) {
+  const [open, setOpen] = useState(false);
+  return <div className="afya-menu" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }} onKeyDown={e => { if (e.key === 'Escape') setOpen(false); }}>
+    <button type="button" className="afya-btn-primary" aria-expanded={open} aria-busy={busy} disabled={disabled || busy} onClick={() => setOpen(o => !o)}><Icon size={16} aria-hidden /> {label} <ChevronDown size={15} aria-hidden /></button>
+    {open && <div className="afya-menu-list" role="group" aria-label={label}>
+      {items.map(item => <button key={item.id} type="button" onClick={() => { setOpen(false); onChoose(item.id); }}><b>{item.label}</b><span>{item.note}</span></button>)}
+    </div>}
+  </div>;
 }
 
 export function SearchField({value, onChange, placeholder, label, maxLength = 160}: {value: string; onChange: (v: string) => void; placeholder: string; label: string; maxLength?: number}) {

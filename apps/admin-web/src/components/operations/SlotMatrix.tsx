@@ -2,8 +2,9 @@
 
 'use client';
 import { tr } from '@/lib/i18n';
+import {BlockedIcon, FreeTimeIcon, PlannedIcon} from '@/components/ui/smartIcons';
 import {useMemo,useState} from 'react';
-import {Ban,CalendarCheck,CalendarClock,RefreshCw} from 'lucide-react';
+import {RefreshCw} from 'lucide-react';
 import type {AdminSlot} from '../../lib/api';
 import {scheduleLabel} from '../../lib/schedule';
 import {Card,EmptyState,PageHead,StatTile,dateLocale} from '../ui/afya';
@@ -32,9 +33,9 @@ export function SlotMatrix({slots,date,setDate,loading,error,updatedAt,busyId,on
   return <div className="afya-stack">
     <PageHead title={tr('ui.slotMatrixLocks')} subtitle={tr('ui4.doctorScheduleSlotsAndBlocks')}/>
     <div className="afya-stat-grid">
-      <StatTile icon={CalendarCheck} tone="green" value={count('AVAILABLE')} label={tr('ui.available')}/>
-      <StatTile icon={Ban} tone="neutral" value={count('BLOCKED')} label={tr('ui.blocked')}/>
-      <StatTile icon={CalendarClock} tone="blue" value={count('BOOKED')} label={tr('ui.booked')}/>
+      <StatTile icon={FreeTimeIcon} tone="green" value={count('AVAILABLE')} label={tr('ui.available')}/>
+      <StatTile icon={BlockedIcon} tone="neutral" value={count('BLOCKED')} label={tr('ui.blocked')}/>
+      <StatTile icon={PlannedIcon} tone="blue" value={count('BOOKED')} label={tr('ui.booked')}/>
     </div>
     <Card title={`${tr('tpl.scheduleSlots')}${date?` — ${new Date(`${date}T12:00:00+03:00`).toLocaleDateString(dateLocale(),{timeZone:'Africa/Nairobi',weekday:'short',month:'short',day:'numeric',year:'numeric'})} (EAT)`:tr('tpl.allDates')}`}
       subtitle={tr('ui4.clickAnAvailableSlotToBlock')}

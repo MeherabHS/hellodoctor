@@ -46,7 +46,7 @@ export function DoctorsDirectory({ search, onSearch, onOpen, madeBy, round }: { 
               placeholder={tr('ui.searchDoctorProfessionalRegistrationSpec')}
               value={search}
               onChange={(e) => onSearch(e.target.value)}
-              style={{ width: '100%', padding: '7px 12px', border: '1px solid #CBD5E1', borderRadius: '8px', fontSize: '11.5px', background: '#fff', outline: 'none' }}
+              style={{ width: '100%', padding: '7px 12px', border: '1px solid var(--afya-line)', borderRadius: '8px', fontSize: '11.5px', background: 'var(--afya-card)', color: 'inherit', outline: 'none' }}
             />
           </div>
         </div>
@@ -71,8 +71,8 @@ export function DoctorsDirectory({ search, onSearch, onOpen, madeBy, round }: { 
                         {doc.avatar}
                       </div>
                       <div>
-                        <strong style={{ color: '#0F172A', fontSize: '13px' }}>{doc.name}</strong>
-                        <div style={{ fontSize: '10.5px', color: '#64748B' }}>{doc.meta.split('•')[0]} • {doc.residence.split('(')[0]}</div>
+                        <strong style={{ color: 'var(--afya-ink)', fontSize: '13px' }}>{doc.name}</strong>
+                        <div style={{ fontSize: '10.5px', color: 'var(--afya-muted)' }}>{doc.meta.split('•')[0]} • {doc.residence.split('(')[0]}</div>
                         <div style={{ fontSize: '11px', color: 'var(--afya-muted)', marginTop: '1px' }}>{doc.phone}</div>
                       </div>
                     </div>

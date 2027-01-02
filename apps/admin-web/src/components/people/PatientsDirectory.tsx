@@ -2,8 +2,9 @@
 
 'use client';
 import { tr, currentLocale } from '@/lib/i18n';
+import {ActiveIcon, ChatIcon, CrowdIcon, VideoCallIcon} from '@/components/ui/smartIcons';
 import {useState} from 'react';
-import {Activity,Eye,MessageSquare,Users,Video} from 'lucide-react';
+import {Activity,Eye} from 'lucide-react';
 import type {PatientRecordItem} from '../../data/adminStore';
 import {backendPatientToStoreItem} from '../../lib/adminProjection';
 import {getPatientDirectory,patientFile,type AdminPatient} from '../../lib/api';
@@ -69,10 +70,10 @@ export function PatientsDirectory({onOpen,topSearch='',madeBy,round}:{onOpen:(pa
   return <div className="afya-stack">
     <PageHead title={tr('ui.patientsDirectory')} subtitle={tr('ui4.findPatientsAndReviewTheirVisit')} actions={<DirectoryPdfButton count={totals?.matching??0} madeBy={madeBy} pdf={pdf}/>}/>
     <div className="afya-stat-grid">
-      <StatTile icon={Users} tone="green" value={value(totals?.patients)} label={tr('ui.totalPatients')}/>
-      <StatTile icon={Activity} tone="green" value={value(totals?.active)} label={tr('tpl.activeLastDays', { days: ACTIVE_WINDOW_DAYS })}/>
-      <StatTile icon={Video} tone="blue" value={value(totals?.video)} label={tr('ui.videoConsultations')}/>
-      <StatTile icon={MessageSquare} tone="purple" value={value(totals?.chat)} label={tr('ui.chatConsultations')}/>
+      <StatTile icon={CrowdIcon} tone="green" value={value(totals?.patients)} label={tr('ui.totalPatients')}/>
+      <StatTile icon={ActiveIcon} tone="green" value={value(totals?.active)} label={tr('tpl.activeLastDays', { days: ACTIVE_WINDOW_DAYS })}/>
+      <StatTile icon={VideoCallIcon} tone="blue" value={value(totals?.video)} label={tr('ui.videoConsultations')}/>
+      <StatTile icon={ChatIcon} tone="purple" value={value(totals?.chat)} label={tr('ui.chatConsultations')}/>
     </div>
     <section className="admin-card">
       <div className="afya-filter-bar">

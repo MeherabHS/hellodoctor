@@ -10,6 +10,8 @@ import {forgetSessionKey} from '@/lib/session-key';
 import {useAdminNavigation} from '@/components/navigation/NavigationGuard';
 import {initialsOf} from '@/components/team/AdminProfilePage';
 import {pageTrail, type AdminPageId} from './AdminSidebar';
+import {ThemeSwitch} from './ThemeSwitch';
+import {roleOf} from '@/lib/adminTitle';
 
 /** The signed-in Admin's photo for the account pill, and a way to load it again. */
 export function useMyPhoto(): [string | null, () => void] {
@@ -57,6 +59,7 @@ export function TopBar({active, title, hint, me, photo, menuOpen, onOpenMenu, me
       <div className="admin-topbar-right">
         {search}
         <LanguageSwitch />
+        <ThemeSwitch />
         {notices}
         <button
           type="button"
@@ -72,7 +75,7 @@ export function TopBar({active, title, hint, me, photo, menuOpen, onOpenMenu, me
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
             <span className="admin-user-name">{me.email ?? tr('ui.adminAccount')}</span>
-            <span className="admin-user-role">{tr(me.level === 'CONTENT' ? 'team.content' : 'team.founding')}</span>
+            <span className="admin-user-role">{roleOf(me)}</span>
           </div>
         </button>
 

@@ -2,8 +2,9 @@
 
 'use client';
 import { tr } from '@/lib/i18n';
+import {AnswerIcon, DoneIcon, FlagIcon, PillIcon} from '@/components/ui/smartIcons';
 import {useEffect,useState} from 'react';
-import {CheckCircle2,Flag,MessageSquareText,Pill,X} from 'lucide-react';
+import {CheckCircle2,Flag,X} from 'lucide-react';
 import type {ComplianceAlert} from '../../lib/api';
 import {listQnaAnswers,listQnaReviews,reviewQnaAnswer,type AuditStatus,type QnaAnswer,type QnaAnswerPage,type QnaReview} from '../../lib/reviewApi';
 import {Card,Chip,EmptyState,PageHead,Pagination,SearchField,StatTile,Tabs,eatDate,type ChipTone} from '../ui/afya';
@@ -37,10 +38,10 @@ export function AuditPage({alerts}:{alerts:ComplianceAlert[]}){
   return <div className="afya-stack">
     <PageHead title={tr('ui.rxQAAudit')} subtitle={tr('ui4.auditFlaggedPrescriptionsAndReviewDoctors')}/>
     <div className="afya-stat-grid">
-      <StatTile icon={Pill} tone="red" value={alerts.length} label={tr('ui.flaggedPrescriptions')}/>
-      <StatTile icon={MessageSquareText} tone="amber" value={counts?.UNREVIEWED??'—'} label={tr('ui.answersAwaitingReview')}/>
-      <StatTile icon={Flag} tone="red" value={counts?.FLAGGED??'—'} label={tr('ui.flaggedAnswersHidden')}/>
-      <StatTile icon={CheckCircle2} tone="green" value={counts?.APPROVED??'—'} label={tr('ui.approvedAnswers')}/>
+      <StatTile icon={PillIcon} tone="red" value={alerts.length} label={tr('ui.flaggedPrescriptions')}/>
+      <StatTile icon={AnswerIcon} tone="amber" value={counts?.UNREVIEWED??'—'} label={tr('ui.answersAwaitingReview')}/>
+      <StatTile icon={FlagIcon} tone="red" value={counts?.FLAGGED??'—'} label={tr('ui.flaggedAnswersHidden')}/>
+      <StatTile icon={DoneIcon} tone="green" value={counts?.APPROVED??'—'} label={tr('ui.approvedAnswers')}/>
     </div>
     <Card>
       <Tabs label={tr('ui.audit')} value={tab} onChange={setTab} items={[{id:'qna',label:tr('ui.qAAnswers'),count:counts?.ALL},{id:'rx',label:tr('ui.prescriptions'),count:alerts.length}]}/>

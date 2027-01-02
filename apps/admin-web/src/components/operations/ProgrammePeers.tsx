@@ -4,7 +4,7 @@
 import {useState} from 'react';
 import {tr,type MessageKey} from '@/lib/i18n';
 import {ArrowLeft} from 'lucide-react';
-import {getProgrammePeers,type PeerSort,type ResultsQuery} from '../../lib/api';
+import {getProgrammePeers,recordReportExport,type PeerSort,type ResultsQuery} from '../../lib/api';
 import {peerRows,percent,success} from '../../lib/programmeExport';
 import {buildXlsx,downloadFile,toCsv} from '../../lib/xlsx';
 import {DIRECTORY_PAGE,useDirectory} from '../../lib/useDirectory';
@@ -32,6 +32,7 @@ export function ProgrammePeers({query,label,onBack}:{query:ResultsQuery;label:st
     setMaking(true);setNoFile(false);
     try{
       const {people}=await getProgrammePeers({...asked,limit:5000,offset:0});
+      await recordReportExport('REFERRALS_BY_PEER',kind,{...query,rows:people.length});
       const rows=peerRows(people);
       if(kind==='csv')downloadFile('referrals-by-peer.csv',toCsv(rows),'text/csv;charset=utf-8');
       else downloadFile('referrals-by-peer.xlsx',buildXlsx([{name:'Referrals by peer',rows}]),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

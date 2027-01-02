@@ -30,8 +30,8 @@ async function page(){
   const nothing=()=>{};let blob:Blob|null=null;
   URL.createObjectURL=b=>{blob=b as Blob;return 'blob:test';};URL.revokeObjectURL=nothing;
   Object.defineProperty(navigator,'onLine',{value:true,configurable:true});
-  g.window={addEventListener:nothing,removeEventListener:nothing,setTimeout,clearTimeout,location:{origin:'http://admin.test',href:'http://admin.test/',assign:nothing},localStorage:{getItem:()=>null,setItem:nothing},history:{length:1}};
-  g.document={visibilityState:'visible',documentElement:{},addEventListener:nothing,removeEventListener:nothing,body:{appendChild:nothing},createElement:()=>({href:'',download:'',click(){saved.push({name:this.download,blob:blob!});},remove:nothing})};
+  g.window={addEventListener:nothing,removeEventListener:nothing,setTimeout,clearTimeout,location:{origin:'http://admin.test',href:'http://admin.test/',assign:nothing},localStorage:{getItem:()=>null,setItem:nothing},history:{length:1},matchMedia:()=>({matches:false,addEventListener:nothing,removeEventListener:nothing})};
+  g.document={visibilityState:'visible',documentElement:{dataset:{}},addEventListener:nothing,removeEventListener:nothing,body:{appendChild:nothing},createElement:()=>({href:'',download:'',click(){saved.push({name:this.download,blob:blob!});},remove:nothing})};
   globalThis.fetch=async(url,init)=>{
     const path=String(url).replace('/api/proxy','');const method=init?.method??'GET';
     requests.push({method,path,body:init?.body?JSON.parse(String(init.body)):null});

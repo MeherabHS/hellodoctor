@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {act,create,type ReactTestRenderer} from 'react-test-renderer';
 import {IncidentsPage} from '../src/components/operations/IncidentsPage';
 import {backendSystemErrorToStoreItem} from '../src/lib/useBackendSync';
-import type {IncidentSummary} from '../src/lib/incidentSummary';
+import {incidentFile,type IncidentSummary} from '../src/lib/incidentSummary';
 
 // AW-6 (bug audit 2026-12-22): the tiles counted every incident while the
 // list held only the newest 200, with nothing saying so.
@@ -24,4 +24,13 @@ test('a cut-short incident list says how many of the total it shows',async()=>{
     const whole=await render(2);
     assert.ok(!whole.includes('Showing the newest'),'no note when every incident is listed');
   }finally{globalThis.fetch=previous;}
+});
+
+// The saved file goes around by email; the log itself may name the person on the page.
+test('the incident file has the role, but not the name',()=>{
+  const log=row('a');log.user={...log.user,name:'Wanjiku Kamau',role:'Patient',phone:'+254700000101'};
+  const file=incidentFile([log]);
+  assert.ok(!file.includes('Wanjiku')&&!file.includes('+254'),file);
+  assert.deepEqual(JSON.parse(file)[0].user,{id:log.user.id,role:'Patient',device:log.user.device,appVersion:log.user.appVersion});
+  assert.equal(JSON.parse(file)[0].errorMessage,log.errorMessage);
 });

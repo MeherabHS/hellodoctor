@@ -2,11 +2,12 @@
 
 'use client';
 import { tr } from '@/lib/i18n';
+import {AllIcon, LiveIcon, SafetyIcon, WaitingIcon} from '@/components/ui/smartIcons';
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {Activity,Clock,Radio,ShieldCheck} from 'lucide-react';
+import {Activity} from 'lucide-react';
 import {getActivity,humanize,SEARCH_PATTERN,type ActivityArea,type ActivityItem} from '../../lib/activityApi';
 import {carryIntoOlder} from '../../lib/activityQuery';
-import {fileText} from '../../lib/directoryFile';
+import {pageOf,savedFileText} from '../../lib/activityText';
 import {Card,Chip,EmptyState,PageHead,SearchField,StatTile,Tabs,type ChipTone} from '../ui/afya';
 
 /**
@@ -45,6 +46,14 @@ const ACTION_LABEL: Record<string, string> = {
   get PEER_DIRECTORY_EXPORTED(){return tr('directoryPdf.peersDownloaded')},
   get PATIENT_RECORD_EXPORTED(){return tr('directoryPdf.patientRecordDownloaded')},
   get DOCTOR_RECORD_EXPORTED(){return tr('directoryPdf.doctorRecordDownloaded')},
+  get PROGRAMME_RESULTS_EXPORTED(){return tr('activity.resultsDownloaded')},
+  get REFERRALS_BY_PEER_EXPORTED(){return tr('activity.referralsDownloaded')},
+  get INCIDENT_LOG_EXPORTED(){return tr('activity.incidentsDownloaded')},
+  get ADMIN_PHOTO_CHANGED(){return tr('activity.photoChanged')},
+  get ADMIN_PHOTO_REMOVED(){return tr('activity.photoRemoved')},
+  get ADMIN_DETAILS_CHANGED(){return tr('activity.detailsChanged')},
+  get SESSION_REVOKED(){return tr('activity.signedOut')},
+  get PLAY_REVIEW_FIXED_CODE(){return tr('activity.reviewSignIn')},
   get DOCTOR_PROFESSIONAL_VERIFY(){return tr('activity.doctorVerified')},
   get DOCTOR_PROFESSIONAL_REJECT(){return tr('activity.doctorRejected')},
   get DOCTOR_PROFESSIONAL_REVOKE(){return tr('activity.doctorWithdrawn')},
@@ -63,6 +72,9 @@ const ACTION_LABEL: Record<string, string> = {
 const RESOURCE_LABEL: Record<string, string> = {
   get SYSTEM_ERROR_LOG(){return tr('activity.incident')},
   get SYSTEM_ERROR(){return tr('activity.incident')},
+  get PROGRAMME_REPORT(){return tr('results.title')},
+  get AUTH_SESSION(){return tr('activity.session')},
+  get ADMIN_PROFILE(){return tr('profile.title')},
 };
 const RESULT_TONE: Record<string, ChipTone> = {SUCCESS: 'success', FAILURE: 'danger', DENIED: 'danger'};
 
@@ -138,10 +150,10 @@ export function ActivityLogPage(){
   return <div className="afya-stack">
     <PageHead title={tr('ui.activityLog')} subtitle={tr('ui4.whoDidWhatAndWhenAcross')}/>
     <div className="afya-stat-grid">
-      <StatTile icon={Activity} tone="green" value={loading?'—':rows.length} label={tr('ui.eventsShown')}/>
-      <StatTile icon={Clock} tone="amber" value={loading?'—':lastHour} label={tr('ui.inTheLastHour')}/>
-      <StatTile icon={ShieldCheck} tone="blue" value={loading?'—':adminsActive} label={tr('ui.adminsInView')}/>
-      <StatTile icon={Radio} tone="green" value={tr('ui4.live')} label={tr('ui.refreshesEvery10S')} note={updatedAt?tr('tpl.updatedAt', { time: updatedAt.toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi',hour12:false}) }):undefined}/>
+      <StatTile icon={AllIcon} tone="green" value={loading?'—':rows.length} label={tr('ui.eventsShown')}/>
+      <StatTile icon={WaitingIcon} tone="amber" value={loading?'—':lastHour} label={tr('ui.inTheLastHour')}/>
+      <StatTile icon={SafetyIcon} tone="blue" value={loading?'—':adminsActive} label={tr('ui.adminsInView')}/>
+      <StatTile icon={LiveIcon} tone="green" value={tr('ui4.live')} label={tr('ui.refreshesEvery10S')} note={updatedAt?tr('tpl.updatedAt', { time: updatedAt.toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi',hour12:false}) }):undefined}/>
     </div>
 
     <Card>
@@ -159,7 +171,7 @@ export function ActivityLogPage(){
 
     <Card title={tr('ui.events')} subtitle={tr('ui4.newestFirstTimesAreEastAfrica')} padded={false}>
       <div className="afya-table-wrap"><table className="admin-table">
-        <thead><tr><th>{tr('ui.time')}</th><th>{tr('ui.who')}</th><th>{tr('ui.action')}</th><th>{tr('ui.record')}</th><th>{tr('ui.result')}</th></tr></thead>
+        <thead><tr><th>{tr('ui.time')}</th><th>{tr('ui.who')}</th><th>{tr('ui.action')}</th><th>{tr('activity.where')}</th><th>{tr('ui.record')}</th><th>{tr('ui.result')}</th></tr></thead>
         <tbody>{rows.map(i=><tr key={i.id}>
           <td style={{whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums'}}>{eatTime(i.at)}</td>
           <td><div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
@@ -167,7 +179,8 @@ export function ActivityLogPage(){
             {i.is_you&&<Chip tone="info">{tr('ui.you')}</Chip>}
             {i.actor_email&&<Chip tone="outlined">{tr('ui.admin')}</Chip>}
           </div></td>
-          <td>{ACTION_LABEL[i.action]??humanize(i.action)}{i.file&&<div className="afya-stat-note">{fileText(i.file.rows,i.file.names)}</div>}</td>
+          <td>{ACTION_LABEL[i.action]??humanize(i.action)}{i.file&&<div className="afya-stat-note">{savedFileText(i.file)}</div>}</td>
+          <td>{pageOf(i)}</td>
           <td><div>{RESOURCE_LABEL[i.resource_type]??humanize(i.resource_type)}</div>{i.resource_id&&<div className="afya-stat-note afya-mono" title={i.resource_id}>{i.resource_id.slice(0,8)}</div>}</td>
           <td><Chip tone={RESULT_TONE[i.result]??'neutral'}>{humanize(i.result)}</Chip></td>
         </tr>)}</tbody>

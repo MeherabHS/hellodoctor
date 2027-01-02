@@ -45,7 +45,7 @@ export function NameChanges({role,registration,onDecided}:{role:WaitingName['rol
         <thead><tr><th>{tr('names.now')}</th><th>{tr('names.next')}</th>{doctor&&<th>{tr('ui.kmpdcReg')}</th>}<th>{tr('names.asked')}</th><th style={{textAlign:'right'}}>{tr('ui.actions')}</th></tr></thead>
         <tbody>{names.map(n=><tr key={n.id}>
           <td><div style={{display:'flex',alignItems:'center',gap:10}}><span className="afya-avatar" aria-hidden>{initialsOf(n.old_name.replace(/^Dr\.?\s*/i,''))}</span><span style={{fontWeight:700}}>{n.old_name}</span></div></td>
-          <td style={{fontWeight:700,color:'var(--afya-green)'}}>{n.new_name}</td>
+          <td style={{fontWeight:700,color:'var(--afya-green-ink)'}}>{n.new_name}</td>
           {doctor&&<td>{(n.profile_id&&registration?.(n.profile_id))||'—'}</td>}
           <td style={{whiteSpace:'nowrap'}}>{eatDate(n.created_at)}</td>
           <td><div style={{display:'flex',justifyContent:'flex-end',gap:8,flexWrap:'wrap'}}>

@@ -467,8 +467,10 @@ mod tests {
         for path in [
             "audit/views",
             "audit/exports",
+            "audit/report-exports",
             "reauth",
             "me/photo",
+            "me/details",
             "campaigns/x/approve",
             "articles/x/publish",
         ] {

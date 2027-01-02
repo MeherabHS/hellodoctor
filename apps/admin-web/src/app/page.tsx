@@ -13,9 +13,11 @@ import { TopicsPage } from '@/components/blogs/CategoryManager';
 import { AdminTeamPage } from '@/components/team/AdminTeamPage';
 import { ActivityLogPage } from '@/components/team/ActivityLogPage';
 import { AdminProfilePage } from '@/components/team/AdminProfilePage';
-import { getMe, type AdminMe } from '@/lib/profileApi';
+import { getMe, type AdminMe, type MyDetails } from '@/lib/profileApi';
 import { ContentAdminPortal } from '@/components/shell/ContentAdminPortal';
 import { TopBar, useMyPhoto } from '@/components/shell/TopBar';
+import { ThemeSwitch } from '@/components/shell/ThemeSwitch';
+import { signedBy } from '@/lib/adminTitle';
 import { SessionTime } from '@/components/shell/SessionTime';
 import { NotificationCenter } from '@/components/shell/NotificationCenter';
 import { StepUpDialog, StepUpTimer } from '@/components/shell/StepUpDialog';
@@ -31,7 +33,7 @@ import { PeerNavigators } from '@/components/people/PeerNavigators';
 import { CommandCenter } from '@/components/operations/CommandCenter';
 import { SlotMatrix } from '@/components/operations/SlotMatrix';
 import { IncidentsPage } from '@/components/operations/IncidentsPage';
-import { incidentCounts, type IncidentSummary } from '@/lib/incidentSummary';
+import { incidentCounts, incidentFile, type IncidentSummary } from '@/lib/incidentSummary';
 import { AuditPage } from '@/components/operations/AuditPage';
 import { GrievancesPage } from '@/components/operations/GrievancesPage';
 import { DataRequestsPage } from '@/components/operations/DataRequestsPage';
@@ -58,6 +60,7 @@ import {
   getPatientDossier,
   getDoctorDossier,
   recordPersonExport,
+  recordReportExport,
   executePatientDataRights,
   executeDoctorDataRights,
   AdminOverview,
@@ -99,14 +102,15 @@ export default function AdminPortalPage() {
     return () => { active = false; };
   }, [attempt]);
   if (!me) return failed ? <main style={{ padding: 24 }}><LoadFailed onRetry={() => { setFailed(false); setAttempt(n => n + 1); }}>{tr('profile.loadFailed')}</LoadFailed></main> : null;
-  return <NavigationGuard>{me.level === 'CONTENT' ? <ContentAdminPortal me={me} /> : <AdminPortalContent me={me} />}</NavigationGuard>;
+  return <NavigationGuard>{me.level === 'CONTENT' ? <ContentAdminPortal me={me} /> : <AdminPortalContent me={me} onDetailsChanged={details => setMe(m => m && { ...m, ...details })} />}</NavigationGuard>;
 }
 
-function AdminPortalContent({ me }: { me: AdminMe }) {
+function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsChanged: (details: MyDetails) => void }) {
   useT(); // re-render this screen when the language changes
   // Navigation State
   const [activeAdminPage, setActiveAdminPage] = useState<AdminPageId>('command');
   const myEmail = me.email ?? null;
+  const madeBy = signedBy(me);
   const [myPhoto, reloadMyPhoto] = useMyPhoto();
   const {requestNavigation}=useAdminNavigation();
   // The menu of a phone; a wide screen always shows the sidebar.
@@ -259,13 +263,20 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
     profile: { title: tr('profile.title'), breadcrumb: tr('profile.subtitle') },
   };
 
-  // Real client-side export of the currently-loaded incident feed.
-  function handleExportLogs() {
+  // The loaded incidents as a file, once the Activity Log has it. The people in
+  // it are only a role and a record number.
+  async function handleExportLogs() {
     if (errorLogs.length === 0) {
       showToast(tr('ui.nothingToExport'), 'There are no incidents currently loaded to export.', 'ℹ️', 'info');
       return;
     }
-    const blob = new Blob([JSON.stringify(errorLogs, null, 2)], { type: 'application/json' });
+    try {
+      await recordReportExport('INCIDENT_LOG', 'json', { rows: errorLogs.length });
+    } catch {
+      showToast(tr('ui.exportFailed'), tr('results.fileFailed'), '⚠️', 'warning');
+      return;
+    }
+    const blob = new Blob([incidentFile(errorLogs)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -568,7 +579,7 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
         onNavigate={(page) => { setMenuOpen(false); navigateAdmin(page); }}
         menuOpen={menuOpen}
         onCloseMenu={() => setMenuOpen(false)}
-        footer={<LanguageSwitch />}
+        footer={<><LanguageSwitch /><ThemeSwitch /></>}
         badges={{
           verification: verificationQueue.length > 0 ? { label: String(verificationQueue.length), tone: 'blue' } : undefined,
           logs: unresolvedLogsCount > 0 ? { label: tr('ui4.newCount', { count: unresolvedLogsCount }), tone: 'red' } : undefined,
@@ -619,13 +630,13 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
           {/* DOCTORS DIRECTORY */}
           {activeAdminPage === 'doctors' && (
             <div className="admin-page-view active" id="adminPage_doctors">
-              <DoctorsDirectory search={doctorSearchQuery} onSearch={setDoctorSearchQuery} onOpen={setOpenedDoctor} madeBy={myEmail} round={round} />
+              <DoctorsDirectory search={doctorSearchQuery} onSearch={setDoctorSearchQuery} onOpen={setOpenedDoctor} madeBy={madeBy} round={round} />
             </div>
           )}
           {/* PAGE 2: OPERATIONS & LIVE COMMAND CENTER — Operations board, panel 1 */}
           {activeAdminPage === 'command' && (
             <div className="admin-page-view active" id="adminPage_command">
-              <CommandCenter telemetry={commandTelemetry} overview={overview} needsReviewOnly={commandNeedsReviewOnly} setNeedsReviewOnly={setCommandNeedsReviewOnly} busyId={recoveryResolutionBusy} onRecordDecision={(id) => void handleRecoveryResolution(id)} apiBase={API_BASE} />
+              <CommandCenter madeBy={madeBy} telemetry={commandTelemetry} overview={overview} needsReviewOnly={commandNeedsReviewOnly} setNeedsReviewOnly={setCommandNeedsReviewOnly} busyId={recoveryResolutionBusy} onRecordDecision={(id) => void handleRecoveryResolution(id)} apiBase={API_BASE} />
             </div>
           )}
 
@@ -656,7 +667,7 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
                   {recordState.patient === 'failed' ? <LoadFailed onRetry={retryRecord}>{tr('ui.recordCouldNotBeLoaded')}</LoadFailed> : <EmptyState title={tr('ui.loading')} />}
                 </div>
               ) : (
-                <PatientsDirectory onOpen={(record) => setOpenedPatient({ key: record.key, record })} topSearch={patientSearchQuery} madeBy={myEmail} round={round} />
+                <PatientsDirectory onOpen={(record) => setOpenedPatient({ key: record.key, record })} topSearch={patientSearchQuery} madeBy={madeBy} round={round} />
               )}
             </div>
           )}
@@ -689,7 +700,7 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
                 busyId={logActionBusy}
                 onInspect={setSelectedLogId}
                 onResolve={(id) => void handleResolveLog(id)}
-                onExport={handleExportLogs}
+                onExport={() => void handleExportLogs()}
                 onRefresh={() => { void refreshBackend().then(ok => ok
                   ? showToast(tr('extra.incidentsRefreshedTitle'), tr('extra.incidentsRefreshedBody'), '🔄', 'info')
                   : showToast(tr('extra.refreshFailedTitle'), tr('extra.refreshFailedBody'), '⚠️', 'warning')); }}
@@ -719,9 +730,9 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
           {activeAdminPage === 'topics' && <div className="admin-page-view active" id="adminPage_topics"><TopicsPage /></div>}
           {activeAdminPage === 'team' && <div className="admin-page-view active" id="adminPage_team"><AdminTeamPage /></div>}
           {activeAdminPage === 'peers' && <div className="admin-page-view active" id="adminPage_peers"><PeerNavigators /></div>}
-          {activeAdminPage === 'peerDirectory' && <div className="admin-page-view active" id="adminPage_peerDirectory"><PeerDirectory madeBy={myEmail} onOpenPatient={openPatientRecord} busyId={dataRightsBusy} onErase={(id, name) => handleEraseStaffData('Peer', id, name)} /></div>}
+          {activeAdminPage === 'peerDirectory' && <div className="admin-page-view active" id="adminPage_peerDirectory"><PeerDirectory madeBy={madeBy} onOpenPatient={openPatientRecord} busyId={dataRightsBusy} onErase={(id, name) => handleEraseStaffData('Peer', id, name)} /></div>}
           {activeAdminPage === 'activity' && <div className="admin-page-view active" id="adminPage_activity"><ActivityLogPage /></div>}
-          {activeAdminPage === 'profile' && <div className="admin-page-view active" id="adminPage_profile"><AdminProfilePage email={myEmail} photo={myPhoto} onPhotoChanged={reloadMyPhoto} /></div>}
+          {activeAdminPage === 'profile' && <div className="admin-page-view active" id="adminPage_profile"><AdminProfilePage email={myEmail} photo={myPhoto} onPhotoChanged={reloadMyPhoto} onDetailsChanged={onDetailsChanged} /></div>}
           {activeAdminPage === 'campaigns' && (
             <div className="admin-page-view active" id="adminPage_campaigns">
               <CampaignManager />
@@ -776,22 +787,22 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
               <button aria-label={tr('common.close')} onClick={() => setOpenedDoctor(null)} style={{ background: 'transparent', border: 'none', color: '#CFE6DC', fontSize: '20px', cursor: 'pointer' }}>✕</button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '1px', background: '#E2E8F0', borderBottom: '1px solid #E2E8F0' }}>
-              <div style={{ background: '#fff', padding: '12px 16px', textAlign: 'center' }}>
-                <div style={{ fontSize: '10.5px', color: '#64748B' }}>{tr('ui.lifetimeConsultations')}</div>
-                <div style={{ fontSize: '18px', fontWeight: 800, color: '#0F172A', marginTop: '2px' }}>{selectedDocObj.kpiVisits}</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '1px', background: 'var(--afya-line)', borderBottom: '1px solid var(--afya-line)' }}>
+              <div style={{ background: 'var(--afya-card)', padding: '12px 16px', textAlign: 'center' }}>
+                <div style={{ fontSize: '10.5px', color: 'var(--afya-muted)' }}>{tr('ui.lifetimeConsultations')}</div>
+                <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--afya-ink)', marginTop: '2px' }}>{selectedDocObj.kpiVisits}</div>
               </div>
-              <div style={{ background: '#fff', padding: '12px 16px', textAlign: 'center' }}>
-                <div style={{ fontSize: '10.5px', color: '#64748B' }}>{tr('ui.n24hChatSessions')}</div>
-                <div style={{ fontSize: '18px', fontWeight: 800, color: '#2563EB', marginTop: '2px' }}>{selectedDocObj.kpiChats}</div>
+              <div style={{ background: 'var(--afya-card)', padding: '12px 16px', textAlign: 'center' }}>
+                <div style={{ fontSize: '10.5px', color: 'var(--afya-muted)' }}>{tr('ui.n24hChatSessions')}</div>
+                <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--afya-info-fg)', marginTop: '2px' }}>{selectedDocObj.kpiChats}</div>
               </div>
             </div>
 
             <div style={{ padding: '18px 22px', overflowY: 'auto', flex: 1 }}>
               {recordState.doctor === 'failed' && <LoadFailed onRetry={retryRecord}>{tr('ui.recordCouldNotBeLoaded')}</LoadFailed>}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                <strong style={{ fontSize: '13.5px', color: '#0F172A' }}>{tr('ui.recentConsultationEncountersIssuedPrescr')}</strong>
-                <span style={{ fontSize: '11px', color: '#64748B' }}>{tr('ui.archivedAcrossAllPatientEncounters')}</span>
+                <strong style={{ fontSize: '13.5px', color: 'var(--afya-ink)' }}>{tr('ui.recentConsultationEncountersIssuedPrescr')}</strong>
+                <span style={{ fontSize: '11px', color: 'var(--afya-muted)' }}>{tr('ui.archivedAcrossAllPatientEncounters')}</span>
               </div>
 
               <table className="admin-table">
@@ -819,8 +830,8 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
 
             </div>
 
-            <div className="admin-modal-foot" style={{ padding: '14px 22px', background: '#F8FAFC', borderTop: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '11px', color: '#64748B' }}>{selectedDocObj.professionalVerificationStatus === 'VERIFIED' ? tr('ui.professionalRegistrationVerifiedCredenti') : ''}</span>
+            <div className="admin-modal-foot" style={{ padding: '14px 22px', background: 'var(--afya-head)', borderTop: '1px solid var(--afya-line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '11px', color: 'var(--afya-muted)' }}>{selectedDocObj.professionalVerificationStatus === 'VERIFIED' ? tr('ui.professionalRegistrationVerifiedCredenti') : ''}</span>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button
                   className="admin-btn-sec"
@@ -831,7 +842,7 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
                 </button>
                 <button
                   className="admin-btn-sec"
-                  style={{ color: '#DC2626', borderColor: '#FCA5A5' }}
+                  style={{ color: 'var(--afya-danger-fg)', borderColor: 'var(--afya-danger-line)' }}
                   disabled={dataRightsBusy === selectedDoctorKey}
                   onClick={() => selectedDoctorKey && void handleEraseStaffData('Doctor', selectedDoctorKey, selectedDocObj?.name || 'this doctor')}
                 >
@@ -868,8 +879,8 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <span style={{ fontSize: '16px', fontWeight: 800, letterSpacing: '0.5px', fontFamily: 'monospace' }}>{selectedLogObj.traceId}</span>
-                    <span className="badge" style={{ background: '#FEE2E2', color: '#991B1B', fontWeight: 800 }}>{selectedLogObj.severity}</span>
-                    <span className="badge" style={{ background: selectedLogObj.status === 'RESOLVED' ? '#DCFCE7' : '#FEF3C7', color: selectedLogObj.status === 'RESOLVED' ? '#166534' : '#D97706', fontWeight: 800 }}>
+                    <span className="badge" style={{ background: 'var(--afya-danger-bg)', color: 'var(--afya-danger-fg)', fontWeight: 800 }}>{selectedLogObj.severity}</span>
+                    <span className="badge" style={{ background: selectedLogObj.status === 'RESOLVED' ? 'var(--afya-success-bg)' : 'var(--afya-warn-bg)', color: selectedLogObj.status === 'RESOLVED' ? 'var(--afya-success-fg)' : 'var(--afya-warn-fg)', fontWeight: 800 }}>
                       {selectedLogObj.status}
                     </span>
                   </div>
@@ -880,8 +891,8 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
             </div>
 
             <div style={{ padding: '22px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '18px' }}>
-              <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '16px' }}>
-                <div style={{ fontSize: '11px', fontWeight: 800, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '12px', display: 'flex', justifyContent: 'space-between' }}>
+              <div style={{ background: 'var(--afya-head)', border: '1px solid var(--afya-line)', borderRadius: '14px', padding: '16px' }}>
+                <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--afya-ink-2)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '12px', display: 'flex', justifyContent: 'space-between' }}>
                   <span>{tr('extra.impactedUser')}</span>
                   <span className="badge badge-green">{tr('extra.roleAccount', { role: selectedLogObj.user.role })}</span>
                 </div>
@@ -891,47 +902,47 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
                       {selectedLogObj.user.avatar}
                     </div>
                     <div>
-                      <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>{selectedLogObj.user.name} ({selectedLogObj.user.ageGender})</div>
-                      <div style={{ fontSize: '11px', color: '#64748B' }}>{tr('extra.idLabel')}: {selectedLogObj.user.id} • {selectedLogObj.user.phone}</div>
+                      <div style={{ fontSize: '14px', fontWeight: 800, color: 'var(--afya-ink)' }}>{selectedLogObj.user.name} ({selectedLogObj.user.ageGender})</div>
+                      <div style={{ fontSize: '11px', color: 'var(--afya-muted)' }}>{tr('extra.idLabel')}: {selectedLogObj.user.id} • {selectedLogObj.user.phone}</div>
                     </div>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '11.5px' }}>
-                    <div><b style={{ color: '#475569' }}>{tr('extra.deviceLabel')}</b> <span style={{ color: '#0F172A' }}>{selectedLogObj.user.device}</span></div>
-                    <div><b style={{ color: '#475569' }}>{tr('extra.appBuildLabel')}</b> <span style={{ color: '#0F172A' }}>{selectedLogObj.user.appVersion}</span></div>
-                    <div><b style={{ color: '#475569' }}>{tr('extra.networkLabel')}</b> <span style={{ color: '#0F172A' }}>{selectedLogObj.user.network}</span></div>
+                    <div><b style={{ color: 'var(--afya-ink-2)' }}>{tr('extra.deviceLabel')}</b> <span style={{ color: 'var(--afya-ink)' }}>{selectedLogObj.user.device}</span></div>
+                    <div><b style={{ color: 'var(--afya-ink-2)' }}>{tr('extra.appBuildLabel')}</b> <span style={{ color: 'var(--afya-ink)' }}>{selectedLogObj.user.appVersion}</span></div>
+                    <div><b style={{ color: 'var(--afya-ink-2)' }}>{tr('extra.networkLabel')}</b> <span style={{ color: 'var(--afya-ink)' }}>{selectedLogObj.user.network}</span></div>
                   </div>
                 </div>
               </div>
 
-              <div style={{ background: '#FFF1F2', border: '1px solid #FECDD3', borderRadius: '14px', padding: '16px' }}>
-                <div style={{ fontSize: '11px', fontWeight: 800, color: '#9F1239', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '10px' }}>
+              <div style={{ background: 'var(--afya-danger-bg)', border: '1px solid var(--afya-danger-line)', borderRadius: '14px', padding: '16px' }}>
+                <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--afya-danger-fg)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '10px' }}>
                   {tr('extra.rootCause')}
                 </div>
                 <div className="admin-modal-cols" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
                   <div>
-                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>{tr('extra.subsystemCodename')}</div>
-                    <div style={{ fontSize: '13px', fontWeight: 800, color: '#9F1239', marginTop: '2px', fontFamily: 'monospace' }}>{selectedLogObj.subsystem}</div>
+                    <div style={{ fontSize: '10.5px', color: 'var(--afya-danger-fg)', fontWeight: 700 }}>{tr('extra.subsystemCodename')}</div>
+                    <div style={{ fontSize: '13px', fontWeight: 800, color: 'var(--afya-danger-fg)', marginTop: '2px', fontFamily: 'monospace' }}>{selectedLogObj.subsystem}</div>
                   </div>
                   <div>
-                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>{tr('extra.componentCodename')}</div>
-                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: '#9F1239', marginTop: '2px' }}>{selectedLogObj.component}</div>
+                    <div style={{ fontSize: '10.5px', color: 'var(--afya-danger-fg)', fontWeight: 700 }}>{tr('extra.componentCodename')}</div>
+                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: 'var(--afya-danger-fg)', marginTop: '2px' }}>{selectedLogObj.component}</div>
                   </div>
                   <div>
-                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>{tr('extra.errorCodeHttp')}</div>
-                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: '#9F1239', marginTop: '2px' }}>{selectedLogObj.errorCode}{selectedLogObj.httpStatus ? ` (HTTP ${selectedLogObj.httpStatus})` : ''}</div>
+                    <div style={{ fontSize: '10.5px', color: 'var(--afya-danger-fg)', fontWeight: 700 }}>{tr('extra.errorCodeHttp')}</div>
+                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: 'var(--afya-danger-fg)', marginTop: '2px' }}>{selectedLogObj.errorCode}{selectedLogObj.httpStatus ? ` (HTTP ${selectedLogObj.httpStatus})` : ''}</div>
                   </div>
                   <div>
-                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>{tr('extra.endpointOccurrences')}</div>
-                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: '#9F1239', marginTop: '2px', wordBreak: 'break-all' }}>{selectedLogObj.endpoint || '—'} • {tr('extra.seenTimes', { count: selectedLogObj.occurrenceCount })}</div>
+                    <div style={{ fontSize: '10.5px', color: 'var(--afya-danger-fg)', fontWeight: 700 }}>{tr('extra.endpointOccurrences')}</div>
+                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: 'var(--afya-danger-fg)', marginTop: '2px', wordBreak: 'break-all' }}>{selectedLogObj.endpoint || '—'} • {tr('extra.seenTimes', { count: selectedLogObj.occurrenceCount })}</div>
                   </div>
                   <div>
-                    <div style={{ fontSize: '10.5px', color: '#881337', fontWeight: 700 }}>{tr('extra.screenOperation')}</div>
-                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: '#9F1239', marginTop: '2px' }}>{selectedLogObj.failedPart}</div>
+                    <div style={{ fontSize: '10.5px', color: 'var(--afya-danger-fg)', fontWeight: 700 }}>{tr('extra.screenOperation')}</div>
+                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: 'var(--afya-danger-fg)', marginTop: '2px' }}>{selectedLogObj.failedPart}</div>
                   </div>
                 </div>
-                <div style={{ background: '#fff', border: '1px solid #FDA4AF', borderRadius: '10px', padding: '12px' }}>
-                  <div style={{ fontSize: '10.5px', color: '#64748B', fontWeight: 700 }}>{tr('extra.errorSummary')}</div>
-                  <div style={{ fontSize: '12px', color: '#9F1239', marginTop: '2px', lineHeight: 1.45 }}>{selectedLogObj.errorMessage}</div>
+                <div style={{ background: 'var(--afya-card)', border: '1px solid var(--afya-danger-line)', borderRadius: '10px', padding: '12px' }}>
+                  <div style={{ fontSize: '10.5px', color: 'var(--afya-muted)', fontWeight: 700 }}>{tr('extra.errorSummary')}</div>
+                  <div style={{ fontSize: '12px', color: 'var(--afya-danger-fg)', marginTop: '2px', lineHeight: 1.45 }}>{selectedLogObj.errorMessage}</div>
                 </div>
               </div>
 
@@ -945,11 +956,11 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
               </div>
             </div>
 
-            <div className="admin-modal-foot" style={{ padding: '14px 22px', background: '#F8FAFC', borderTop: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="admin-modal-foot" style={{ padding: '14px 22px', background: 'var(--afya-head)', borderTop: '1px solid var(--afya-line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <button className="admin-btn-sec" onClick={() => setSelectedLogId(null)}>{tr('ui.closeDossier')}</button>
               <div style={{ display: 'flex', gap: '8px' }}>
                 {selectedLogObj.status === 'UNRESOLVED' && (
-                  <button disabled={logActionBusy === selectedLogObj.id} className="slot-subtle-btn" style={{ background: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE', padding: '8px 14px', borderRadius: '8px', fontSize: '11.5px', fontWeight: 750, cursor: 'pointer' }} onClick={() => handleAcknowledgeLog(selectedLogObj.id)}>
+                  <button disabled={logActionBusy === selectedLogObj.id} className="slot-subtle-btn" style={{ background: 'var(--afya-info-bg)', color: 'var(--afya-info-fg)', border: '1px solid var(--afya-info-line)', padding: '8px 14px', borderRadius: '8px', fontSize: '11.5px', fontWeight: 750, cursor: 'pointer' }} onClick={() => handleAcknowledgeLog(selectedLogObj.id)}>
                     {tr('extra.acknowledgeBtn')}
                   </button>
                 )}
@@ -970,16 +981,16 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
       {selectedGrvObj && (
         <div className="admin-modal-backdrop" id="adminGrievanceDetailModal" style={{ display: 'flex' }} onClick={(e) => { if (e.target === e.currentTarget) setSelectedGrievanceId(null); }}>
           <div className="admin-modal-card" style={{ maxWidth: '840px', width: '95%' }}>
-            <div style={{ padding: '16px 20px', borderBottom: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#FAFAFA' }}>
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--afya-line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--afya-head)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{ width: '36px', height: '36px', flexShrink: 0, borderRadius: '10px', background: '#FEE2E2', color: '#DC2626', display: 'grid', placeItems: 'center', fontSize: '18px' }}>⚖️</div>
+                <div style={{ width: '36px', height: '36px', flexShrink: 0, borderRadius: '10px', background: 'var(--afya-danger-bg)', color: 'var(--afya-danger-fg)', display: 'grid', placeItems: 'center', fontSize: '18px' }}>⚖️</div>
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>{selectedGrvObj.id}</span>
+                    <span style={{ fontSize: '16px', fontWeight: 800, color: 'var(--afya-ink)' }}>{selectedGrvObj.id}</span>
                     <span className={`badge ${selectedGrvObj.target === 'DOCTOR' ? 'badge-rose' : 'badge-blue'}`}>{selectedGrvObj.target === 'DOCTOR' ? tr('ui2.againstDoctor') : tr('ui2.againstSystem')}</span>
                     <span className="badge badge-amber">{selectedGrvObj.status.replace(/_/g, ' ')}</span>
                   </div>
-                  <div style={{ fontSize: '11px', color: '#64748B', marginTop: '2px' }}>{tr('mix.filedRef', { time: selectedGrvObj.timeFormatted, ref: selectedGrvObj.consultationId })}</div>
+                  <div style={{ fontSize: '11px', color: 'var(--afya-muted)', marginTop: '2px' }}>{tr('mix.filedRef', { time: selectedGrvObj.timeFormatted, ref: selectedGrvObj.consultationId })}</div>
                 </div>
               </div>
               <button aria-label={tr('common.close')} onClick={() => setSelectedGrievanceId(null)} style={{ background: 'transparent', border: 'none', color: '#94A3B8', fontSize: '20px', cursor: 'pointer' }}>✕</button>
@@ -987,40 +998,40 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
 
             <div style={{ padding: '20px', maxHeight: 'calc(85vh - 130px)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div className="admin-modal-cols" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
-                <div style={{ border: '1px solid #E2E8F0', borderRadius: '10px', padding: '12px 14px', background: '#F8FAFC' }}>
-                  <div style={{ fontSize: '10.5px', fontWeight: 750, color: '#475569', textTransform: 'uppercase', marginBottom: '6px' }}>{tr('ui.complainantPatient')}</div>
-                  <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>{selectedGrvObj.patient.name} ({selectedGrvObj.patient.ageGender})</div>
-                  <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '2px' }}>{tr('mix.phonePrefix')}{selectedGrvObj.patient.phone}</div>
+                <div style={{ border: '1px solid var(--afya-line)', borderRadius: '10px', padding: '12px 14px', background: 'var(--afya-head)' }}>
+                  <div style={{ fontSize: '10.5px', fontWeight: 750, color: 'var(--afya-ink-2)', textTransform: 'uppercase', marginBottom: '6px' }}>{tr('ui.complainantPatient')}</div>
+                  <div style={{ fontSize: '14px', fontWeight: 800, color: 'var(--afya-ink)' }}>{selectedGrvObj.patient.name} ({selectedGrvObj.patient.ageGender})</div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--afya-muted)', marginTop: '2px' }}>{tr('mix.phonePrefix')}{selectedGrvObj.patient.phone}</div>
                 </div>
 
-                <div style={{ border: '1px solid #E2E8F0', borderRadius: '10px', padding: '12px 14px', background: '#F8FAFC' }}>
-                  <div style={{ fontSize: '10.5px', fontWeight: 750, color: '#475569', textTransform: 'uppercase', marginBottom: '6px' }}>{tr('ui.treatingDoctor')}</div>
-                  <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>{selectedGrvObj.doctor.name}</div>
-                  <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '2px' }}>{selectedGrvObj.doctor.registrationNumber}</div>
+                <div style={{ border: '1px solid var(--afya-line)', borderRadius: '10px', padding: '12px 14px', background: 'var(--afya-head)' }}>
+                  <div style={{ fontSize: '10.5px', fontWeight: 750, color: 'var(--afya-ink-2)', textTransform: 'uppercase', marginBottom: '6px' }}>{tr('ui.treatingDoctor')}</div>
+                  <div style={{ fontSize: '14px', fontWeight: 800, color: 'var(--afya-ink)' }}>{selectedGrvObj.doctor.name}</div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--afya-muted)', marginTop: '2px' }}>{selectedGrvObj.doctor.registrationNumber}</div>
                 </div>
               </div>
 
-              <div style={{ border: '1.5px solid #FCA5A5', borderRadius: '12px', background: '#FFF5F5', padding: '14px 16px' }}>
-                <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#991B1B' }}>{selectedGrvObj.category}</div>
-                <div style={{ fontSize: '12px', lineHeight: 1.5, color: '#450A0A', background: '#FFFFFF', border: '1px solid #FECACA', borderRadius: '8px', padding: '10px 12px', fontStyle: 'italic', marginTop: '6px' }}>
+              <div style={{ border: '1.5px solid var(--afya-danger-line)', borderRadius: '12px', background: 'var(--afya-danger-bg)', padding: '14px 16px' }}>
+                <div style={{ fontSize: '12.5px', fontWeight: 800, color: 'var(--afya-danger-fg)' }}>{selectedGrvObj.category}</div>
+                <div style={{ fontSize: '12px', lineHeight: 1.5, color: 'var(--afya-ink)', background: 'var(--afya-card)', border: '1px solid var(--afya-danger-line)', borderRadius: '8px', padding: '10px 12px', fontStyle: 'italic', marginTop: '6px' }}>
                   &quot;{selectedGrvObj.patientStatement}&quot;
                 </div>
               </div>
 
-              <div style={{ border: '1px solid #CBD5E1', borderRadius: '10px', padding: '14px 16px', background: '#F8FAFC' }}>
-                <div style={{ fontSize: '11px', fontWeight: 800, color: '#1E293B', textTransform: 'uppercase', marginBottom: '10px' }}>{tr('ui.forensicTelemetrySystemAudit')}</div>
+              <div style={{ border: '1px solid var(--afya-line-strong)', borderRadius: '10px', padding: '14px 16px', background: 'var(--afya-head)' }}>
+                <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--afya-ink-2)', textTransform: 'uppercase', marginBottom: '10px' }}>{tr('ui.forensicTelemetrySystemAudit')}</div>
                 <div className="admin-modal-cols" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', marginBottom: '12px' }}>
-                  <div style={{ background: '#fff', border: '1px solid #E2E8F0', padding: '8px 10px', borderRadius: '8px', textAlign: 'center' }}>
-                    <div style={{ fontSize: '10px', color: '#64748B' }}>{tr('ui.callDuration')}</div>
-                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#DC2626' }}>{selectedGrvObj.telemetryEvidence.callDuration}</div>
+                  <div style={{ background: 'var(--afya-card)', border: '1px solid var(--afya-line)', padding: '8px 10px', borderRadius: '8px', textAlign: 'center' }}>
+                    <div style={{ fontSize: '10px', color: 'var(--afya-muted)' }}>{tr('ui.callDuration')}</div>
+                    <div style={{ fontSize: '12px', fontWeight: 800, color: 'var(--afya-danger-fg)' }}>{selectedGrvObj.telemetryEvidence.callDuration}</div>
                   </div>
-                  <div style={{ background: '#fff', border: '1px solid #E2E8F0', padding: '8px 10px', borderRadius: '8px', textAlign: 'center' }}>
-                    <div style={{ fontSize: '10px', color: '#64748B' }}>{tr('ui.webrtcAudioVideo')}</div>
-                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#059669' }}>{selectedGrvObj.telemetryEvidence.connectionStatus}</div>
+                  <div style={{ background: 'var(--afya-card)', border: '1px solid var(--afya-line)', padding: '8px 10px', borderRadius: '8px', textAlign: 'center' }}>
+                    <div style={{ fontSize: '10px', color: 'var(--afya-muted)' }}>{tr('ui.webrtcAudioVideo')}</div>
+                    <div style={{ fontSize: '12px', fontWeight: 800, color: 'var(--afya-success-fg)' }}>{selectedGrvObj.telemetryEvidence.connectionStatus}</div>
                   </div>
-                  <div style={{ background: '#fff', border: '1px solid #E2E8F0', padding: '8px 10px', borderRadius: '8px', textAlign: 'center' }}>
-                    <div style={{ fontSize: '10px', color: '#64748B' }}>{tr('ui.ePrescription')}</div>
-                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#DC2626' }}>{selectedGrvObj.telemetryEvidence.rxIssued}</div>
+                  <div style={{ background: 'var(--afya-card)', border: '1px solid var(--afya-line)', padding: '8px 10px', borderRadius: '8px', textAlign: 'center' }}>
+                    <div style={{ fontSize: '10px', color: 'var(--afya-muted)' }}>{tr('ui.ePrescription')}</div>
+                    <div style={{ fontSize: '12px', fontWeight: 800, color: 'var(--afya-danger-fg)' }}>{selectedGrvObj.telemetryEvidence.rxIssued}</div>
                   </div>
                 </div>
               </div>
@@ -1032,14 +1043,14 @@ function AdminPortalContent({ me }: { me: AdminMe }) {
               </label>
 
               {selectedGrvObj.adjudication && (
-                <div style={{ border: '1px solid #86EFAC', borderRadius: '10px', padding: '12px 14px', background: '#F0FDF4' }}>
-                  <div style={{ fontSize: '11px', fontWeight: 750, color: '#166534', textTransform: 'uppercase', marginBottom: '4px' }}>{tr('ui.adjudicationDecisionRecorded')}</div>
-                  <div style={{ fontSize: '12px', color: '#14532D' }}>{selectedGrvObj.adjudication.notes}</div>
+                <div style={{ border: '1px solid var(--afya-green-line)', borderRadius: '10px', padding: '12px 14px', background: 'var(--afya-success-bg)' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 750, color: 'var(--afya-success-fg)', textTransform: 'uppercase', marginBottom: '4px' }}>{tr('ui.adjudicationDecisionRecorded')}</div>
+                  <div style={{ fontSize: '12px', color: 'var(--afya-success-fg)' }}>{selectedGrvObj.adjudication.notes}</div>
                 </div>
               )}
             </div>
 
-            <div className="admin-modal-foot" style={{ padding: '14px 20px', background: '#F8FAFC', borderTop: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="admin-modal-foot" style={{ padding: '14px 20px', background: 'var(--afya-head)', borderTop: '1px solid var(--afya-line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <button className="admin-btn-sec" onClick={() => setSelectedGrievanceId(null)}>{tr('ui.close')}</button>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button disabled={adjudicationBusy || !selectedGrvObj.backendId || adjudicationNotes.trim().length < 8} className="admin-btn-pri" onClick={() => handleAdjudicateGrievance(selectedGrvObj.backendId!, 'WARN')} style={{ background: '#DC2626', borderColor: '#DC2626' }}>

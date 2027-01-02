@@ -36,6 +36,9 @@ const nextConfig = {
           ...(process.env.NODE_ENV === 'production' ? [{ key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' }] : []),
         ],
       },
+      // The font and the logo: kept by the browser for 30 days, so opening a page
+      // asks the server for neither. A changed file needs a new name.
+      ...['/fonts/:path*', '/brand/:path*'].map(source => ({ source, headers: [{ key: 'Cache-Control', value: 'public, max-age=2592000' }] })),
     ];
   },
 };

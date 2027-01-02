@@ -2,8 +2,9 @@
 
 'use client';
 import { tr } from '@/lib/i18n';
+import {ApprovedIcon, CrowdIcon, PersonYesIcon, RefusedIcon, WaitingIcon} from '@/components/ui/smartIcons';
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
-import {ArrowLeft,BadgeCheck,Ban,Building2,Clock,Eye,FileText,MapPin,RotateCcw,Stethoscope,UserCheck,Users,XCircle} from 'lucide-react';
+import {ArrowLeft,Ban,Building2,Eye,FileText,MapPin,RotateCcw,Stethoscope,UserCheck,XCircle} from 'lucide-react';
 import {getAdminDoctors,getDoctorDossier,getVerificationSubmissions,type AdminDoctor,type OpenBooking,type PendingDoctorVerification,type VerificationSubmission} from '../../lib/api';
 import {buildSearchIndex,searchIndex} from '../../lib/searchIndex';
 import {signedAddress} from '../../lib/session-key';
@@ -73,10 +74,10 @@ export function DoctorVerification({queue,busy,failed=false,onRetry,onDecide,foc
   return <div className="afya-stack">
     <PageHead title={tr('tpl.verificationQueue', { count: queue.length })} subtitle={tr('ui4.reviewKmpdcProfessionalRegistrationsBeforeDoctors')}/>
     <div className="afya-stat-grid">
-      <StatTile icon={Users} tone="blue" value={doctors?rows.length:'—'} label={tr('ui.totalApplications')}/>
-      <StatTile icon={Clock} tone="amber" value={queue.length} label={tr('ui.pendingReview')}/>
-      <StatTile icon={BadgeCheck} tone="green" value={doctors?count('VERIFIED'):'—'} label={tr('ui.verified')}/>
-      <StatTile icon={XCircle} tone="red" value={doctors?count('REJECTED'):'—'} label={tr('ui.rejected')}/>
+      <StatTile icon={CrowdIcon} tone="blue" value={doctors?rows.length:'—'} label={tr('ui.totalApplications')}/>
+      <StatTile icon={WaitingIcon} tone="amber" value={queue.length} label={tr('ui.pendingReview')}/>
+      <StatTile icon={ApprovedIcon} tone="green" value={doctors?count('VERIFIED'):'—'} label={tr('ui.verified')}/>
+      <StatTile icon={RefusedIcon} tone="red" value={doctors?count('REJECTED'):'—'} label={tr('ui.rejected')}/>
     </div>
     <NameChanges role="DOCTOR" registration={id=>rows.find(r=>r.id===id)?.license} onDecided={()=>{setRevision(v=>v+1);onStandingChanged?.();}}/>
     <section className="admin-card">
@@ -162,8 +163,8 @@ function ClinicianDetail({row,onBack,onOpenPatient,onChanged}:{row:Row;onBack:()
     <section className="admin-card">
       <Tabs label={tr('ui.clinician')} value={tab} onChange={setTab} items={[{id:'overview',label:tr('ui.overview')},{id:'history',label:tr('ui.consultationHistory'),count:history?.length}]}/>
       {tab==='overview'&&<><div className="afya-stat-grid" style={{marginBottom:16}}>
-          <StatTile icon={Users} tone="green" value={d?.consultations_count??'—'} label={tr('ui.completedConsultations')}/>
-          <StatTile icon={UserCheck} tone={d?.is_on_duty?'green':'neutral'} value={d?.is_on_duty?tr('ui2.onDuty'):tr('ui2.offDuty')} label={tr('ui.availabilityNow')}/>
+          <StatTile icon={CrowdIcon} tone="green" value={d?.consultations_count??'—'} label={tr('ui.completedConsultations')}/>
+          <StatTile icon={PersonYesIcon} tone={d?.is_on_duty?'green':'neutral'} value={d?.is_on_duty?tr('ui2.onDuty'):tr('ui2.offDuty')} label={tr('ui.availabilityNow')}/>
         </div><RegistrationCards row={row} dob={dob}/><div style={{marginTop:16}}><SubmittedDocuments doctorId={row.id}/></div></>}
       {tab==='history'&&(failed?<EmptyState title={tr('ui.consultationHistoryCouldNotBeLoaded')}/>:!history?<EmptyState title={tr('ui.loading')}/>:history.length?<ol className="afya-timeline">{history.map(e=><li key={e.appointment_id}>
         <div className="afya-timeline-head"><strong>{eatDate(e.created_at)} · {e.modality==='VIDEO'?tr('ui2.videoConsultation'):'24h chat consultation'}</strong><Chip tone={e.status==='COMPLETED'?'success':'neutral'}>{title(e.status)}</Chip></div>

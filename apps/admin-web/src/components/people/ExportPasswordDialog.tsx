@@ -75,7 +75,7 @@ export function ExportPasswordDialog({request,onClose}:{request:ExportRequest;on
     <section role="dialog" aria-modal="true" aria-labelledby="export-password-title" aria-describedby="export-password-what" className="admin-modal-card" style={{maxWidth:460,padding:0}}>
       <form onSubmit={submit} noValidate>
         <div className="afya-modal-head" style={{justifyContent:'flex-start'}}>
-          <span aria-hidden style={{display:'grid',placeItems:'center',width:36,height:36,borderRadius:10,background:'var(--afya-green-soft)',color:'var(--afya-green)',flexShrink:0}}><Icon size={20}/></span>
+          <span aria-hidden style={{display:'grid',placeItems:'center',width:36,height:36,borderRadius:10,background:'var(--afya-green-soft)',color:'var(--afya-green-ink)',flexShrink:0}}><Icon size={20}/></span>
           <div style={{minWidth:0}}>
             <div id="export-password-title" role="heading" aria-level={2} className="afya-modal-title">{request.title}</div>
             <div id="export-password-what" className="afya-modal-sub" style={{overflowWrap:'anywhere'}}>{request.what}</div>

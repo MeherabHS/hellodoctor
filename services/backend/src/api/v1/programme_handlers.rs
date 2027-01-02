@@ -465,6 +465,25 @@ fn period(
     }
 }
 
+/// The period and the county of a saved file, checked like the dashboard's own
+/// question, as the Activity Log keeps them.
+pub(super) fn covered(
+    days: Option<i64>,
+    named: Option<&str>,
+    dates: (Option<NaiveDate>, Option<NaiveDate>),
+    county: Option<&str>,
+) -> Result<serde_json::Value, AppError> {
+    let mut file = match period(days, named, dates, kenya_today(Utc::now()))? {
+        Period::Days(days) => json!({ "days": days }),
+        Period::All => json!({ "period": "all" }),
+        Period::Range(from, to) => json!({ "from": from, "to": to }),
+    };
+    if let Place::County(name) = Place::asked(county)? {
+        file["county"] = json!(name);
+    }
+    Ok(file)
+}
+
 type Span = (DateTime<Utc>, DateTime<Utc>);
 
 /// Whole Kenyan days up to now, and as many days right before them up to the

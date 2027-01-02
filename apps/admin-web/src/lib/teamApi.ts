@@ -1,12 +1,13 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import {request} from './api';
+import type {AdminTitle} from './adminTitle';
 
 /** What an Admin may do (backend domain::models::AdminLevel). */
 export type AdminLevel = 'FOUNDING' | 'CONTENT';
 
 /** Admin Team (backend admin_team_handlers.rs). */
-export interface TeamAdmin { id: string; level: AdminLevel; email: string | null; phone: string; is_active: boolean; created_at: string; is_you: boolean; /** Email of the Admin whose invitation this account accepted; null for founding Admins. */ invited_by: string | null; invited_at: string | null }
+export interface TeamAdmin { id: string; level: AdminLevel; /** Both absent from older backends. */ full_name?: string | null; title?: AdminTitle | null; email: string | null; phone: string; is_active: boolean; created_at: string; is_you: boolean; /** Email of the Admin whose invitation this account accepted; null for founding Admins. */ invited_by: string | null; invited_at: string | null }
 export type InvitationStatus = 'PENDING' | 'ACCEPTED' | 'REVOKED' | 'EXPIRED';
 export interface TeamInvitation { id: string; level: AdminLevel; email: string; invited_by: string | null; created_at: string; expires_at: string; accepted_at: string | null; revoked_at: string | null; status: InvitationStatus }
 export interface CreatedInvitation { invitation: {id: string; email: string; expires_at: string}; email_sent: boolean; /** Development only. */ dev_invite_url: string | null }

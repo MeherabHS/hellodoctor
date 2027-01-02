@@ -1,7 +1,9 @@
 //! Saving the Patients, Doctors or Peer Navigators directory as a PDF in
 //! Admin Web (product owner, 2026-12-26): every file needs the Admin's own
 //! password and leaves an audit row (`POST /admin/audit/exports`). So does one
-//! person's full record (`POST /admin/audit/record-exports`).
+//! person's full record (`POST /admin/audit/record-exports`). A page saved as
+//! a file (`POST /admin/audit/report-exports`) needs no password, but is on
+//! record with what it covers (product owner, 2027-01-02).
 
 use super::*;
 use serde_json::json;
@@ -266,4 +268,89 @@ async fn one_persons_record_is_refused_to_others_and_for_nobody(pool: PgPool) {
         StatusCode::UNPROCESSABLE_ENTITY
     );
     assert!(recorded_people(&pool).await.is_empty());
+}
+
+const REPORTS: &str = "/api/v1/admin/audit/report-exports";
+
+/// The dashboard, "all peers" and the incidents: which page was saved, as what
+/// and for which days and county. One word finds all files in the Activity Log.
+#[sqlx::test(migrations = "./migrations")]
+async fn every_page_saved_as_a_file_is_on_record(pool: PgPool) {
+    let (app, _) = test_app(pool).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let range = json!({"from": "2026-11-01", "to": "2026-11-30"});
+    let saved = [
+        (
+            json!({"report": "PROGRAMME_RESULTS", "kind": "PDF", "days": 30}),
+            "PROGRAMME_RESULTS_EXPORTED",
+            json!({"kind": "PDF", "days": 30}),
+        ),
+        (
+            json!({"report": "PROGRAMME_RESULTS", "kind": "XLSX", "period": "all", "county": "Kisumu"}),
+            "PROGRAMME_RESULTS_EXPORTED",
+            json!({"kind": "XLSX", "period": "all", "county": "Kisumu"}),
+        ),
+        (
+            json!({"report": "REFERRALS_BY_PEER", "kind": "CSV", "rows": 12, "from": range["from"], "to": range["to"]}),
+            "REFERRALS_BY_PEER_EXPORTED",
+            json!({"kind": "CSV", "rows": 12, "from": range["from"], "to": range["to"]}),
+        ),
+        (
+            json!({"report": "INCIDENT_LOG", "kind": "JSON", "rows": 13}),
+            "INCIDENT_LOG_EXPORTED",
+            json!({"kind": "JSON", "rows": 13}),
+        ),
+    ];
+    for (ask, _, _) in &saved {
+        let answer = post(&app, REPORTS, Some(&admin), ask).await;
+        assert_eq!(answer.status(), StatusCode::OK, "{ask}");
+    }
+    let directory = file("DOCTORS", SEED_ADMIN_PASSWORD);
+    assert_eq!(export(&app, Some(&admin), directory).await, StatusCode::OK);
+
+    for (search, files) in [("download", 5), ("PDF", 5), ("incident log", 1)] {
+        let search = search.replace(' ', "%20");
+        let log = format!("/api/v1/admin/activity?search={search}");
+        let log = json_body(get(&app, &log, Some(&admin)).await).await;
+        let items = log["data"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), files, "{search}");
+    }
+    let log = "/api/v1/admin/activity?area=operations";
+    let log = json_body(get(&app, log, Some(&admin)).await).await;
+    let items = log["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), saved.len());
+    for (item, (_, action, covers)) in items.iter().rev().zip(&saved) {
+        assert_eq!(item["action"], *action);
+        assert_eq!(item["file"], *covers);
+        assert!(item["actor_email"].as_str().unwrap().contains('@'));
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_page_is_not_put_on_record_wrongly_or_by_others(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    for wrong in [
+        json!({"report": "PATIENTS", "kind": "PDF"}),
+        json!({"report": "PROGRAMME_RESULTS", "kind": "DOCX", "days": 30}),
+        json!({"report": "PROGRAMME_RESULTS", "kind": "PDF", "days": 0}),
+        json!({"report": "PROGRAMME_RESULTS", "kind": "PDF", "days": 30, "period": "all"}),
+        json!({"report": "PROGRAMME_RESULTS", "kind": "PDF", "days": 30, "county": "Mombasa"}),
+        json!({"report": "INCIDENT_LOG", "kind": "JSON", "rows": -1}),
+        json!({"report": "INCIDENT_LOG", "kind": "JSON", "note": "x"}),
+    ] {
+        let status = post(&app, REPORTS, Some(&admin), &wrong).await.status();
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
+    }
+    let right = json!({"report": "PROGRAMME_RESULTS", "kind": "PDF", "days": 30});
+    let status = post(&app, REPORTS, None, &right).await.status();
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    for (user, role) in [(PATIENT_USER_ID, "PATIENT"), (DOCTOR1_USER_ID, "DOCTOR")] {
+        let token = make_token(uid(user), role);
+        let status = post(&app, REPORTS, Some(&token), &right).await.status();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{role}");
+    }
+    let sql = "SELECT count(*) FROM audit_events WHERE action LIKE '%_EXPORTED'";
+    let recorded: i64 = sqlx::query_scalar(sql).fetch_one(&pool).await.unwrap();
+    assert_eq!(recorded, 0);
 }

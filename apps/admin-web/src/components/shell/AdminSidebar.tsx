@@ -2,9 +2,10 @@
 
 'use client';
 import {useEffect, useRef, useState, type ReactNode} from 'react';
-import type {LucideIcon} from 'lucide-react';
-import {ChevronDown, FileText, LayoutDashboard, Megaphone, ShieldCheck, UserCog, Users, X} from 'lucide-react';
+import {BookIcon, CampaignIcon, CareIcon, ResultsIcon, SafetyIcon, type SmartIcon, TeamIcon} from '@/components/ui/smartIcons';
+import {ChevronDown, Users, X} from 'lucide-react';
 import {tr, useT, type MessageKey} from '@/lib/i18n';
+import type {Tone} from '@/components/ui/afya';
 
 /** Every page the Admin shell can show. Ids are unchanged from the old shell. */
 export type AdminPageId =
@@ -34,18 +35,18 @@ export type NavBadgeTone = 'amber' | 'blue' | 'red' | 'green' | 'muted';
 export interface NavBadge { label: string; tone: NavBadgeTone; title?: string }
 
 interface NavLeaf { id: AdminPageId; label: MessageKey }
-interface NavGroup { key: string; label: MessageKey; icon: LucideIcon; pages: NavLeaf[] }
+interface NavGroup { key: string; label: MessageKey; icon: SmartIcon; tone: Tone; pages: NavLeaf[] }
 
 /**
  * Merged navigation from the five Admin boards (docs/admin-ui/ADMIN_REDESIGN_PLAN.md).
  * Users, Reports and Resources are not listed: no pages exist behind them.
  */
 export const ADMIN_NAV: NavGroup[] = [
-  {key: 'dashboard', label: 'nav.dashboard', icon: LayoutDashboard, pages: [{id: 'command', label: 'nav.dashboard'}]},
+  {key: 'dashboard', label: 'nav.dashboard', icon: ResultsIcon, tone: 'teal', pages: [{id: 'command', label: 'nav.dashboard'}]},
   {
     key: 'people',
     label: 'nav.people',
-    icon: Users,
+    icon: CareIcon, tone: 'purple',
     pages: [
       {id: 'patients', label: 'nav.patients'},
       {id: 'doctors', label: 'nav.doctors'},
@@ -57,7 +58,7 @@ export const ADMIN_NAV: NavGroup[] = [
   {
     key: 'operations',
     label: 'nav.operations',
-    icon: ShieldCheck,
+    icon: SafetyIcon, tone: 'blue',
     pages: [
       {id: 'slots', label: 'nav.slots'},
       {id: 'logs', label: 'nav.logs'},
@@ -69,7 +70,7 @@ export const ADMIN_NAV: NavGroup[] = [
   {
     key: 'content',
     label: 'nav.content',
-    icon: FileText,
+    icon: BookIcon, tone: 'amber',
     pages: [
       {id: 'blogs', label: 'nav.blogs'},
       {id: 'videos', label: 'nav.videos'},
@@ -78,8 +79,8 @@ export const ADMIN_NAV: NavGroup[] = [
       {id: 'facilities', label: 'nav.facilities'},
     ],
   },
-  {key: 'campaigns', label: 'nav.campaigns', icon: Megaphone, pages: [{id: 'campaigns', label: 'nav.campaigns'}]},
-  {key: 'team', label: 'nav.team', icon: UserCog, pages: [{id: 'team', label: 'nav.admins'}, {id: 'activity', label: 'nav.activity'}]},
+  {key: 'campaigns', label: 'nav.campaigns', icon: CampaignIcon, tone: 'red', pages: [{id: 'campaigns', label: 'nav.campaigns'}]},
+  {key: 'team', label: 'nav.team', icon: TeamIcon, tone: 'neutral', pages: [{id: 'team', label: 'nav.admins'}, {id: 'activity', label: 'nav.activity'}]},
 ];
 
 /** The groups a Content Admin sees (product owner, 2026-12-28), open from the start. */
@@ -176,7 +177,7 @@ export function AdminSidebar({
                 aria-current={active === page.id ? 'page' : undefined}
                 onClick={() => onNavigate(page.id)}
               >
-                <Icon size={18} aria-hidden />
+                <span className={`afya-stat-icon afya-tone-${group.tone}`}><Icon size={23} /></span>
                 <span>{t(group.label)}</span>
                 {badge && <span className={`admin-nav-badge ${badge.tone}`} title={badge.title}>{badge.label}</span>}
               </button>
@@ -193,7 +194,7 @@ export function AdminSidebar({
                 aria-controls={`adminNavGroup-${group.key}`}
                 onClick={() => setOpen(prev => ({...prev, [group.key]: !isOpen(group.key)}))}
               >
-                <Icon size={18} aria-hidden />
+                <span className={`afya-stat-icon afya-tone-${group.tone}`}><Icon size={23} /></span>
                 <span>{t(group.label)}</span>
                 {groupBadge && !expanded && <span className={`admin-nav-badge ${groupBadge.tone}`} title={groupBadge.title}>{groupBadge.label}</span>}
                 <ChevronDown size={16} className="admin-nav-chevron" aria-hidden style={groupBadge && !expanded ? {marginLeft: 6} : undefined} />

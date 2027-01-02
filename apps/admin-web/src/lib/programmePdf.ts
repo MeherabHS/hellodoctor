@@ -1,6 +1,6 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
-import { BOTTOM, GREEN, HEAD, HEIGHT, INK, INNER, LINE, MARGIN, MUTED, RIGHT, TILE, WIDTH } from './directoryPdf';
+import { BOTTOM, GREEN, HEAD, HEIGHT, INK, INNER, LINE, MARGIN, MUTED, RIGHT, TILE, WIDTH, type MadeBy } from './directoryPdf';
 import { PdfDocument, textWidth, wrapText, type PdfImage } from './pdf';
 import { programmeSheets, type Report } from './programmeExport';
 import type { Cell, Sheet } from './xlsx';
@@ -53,7 +53,7 @@ function sumRow({ name, rows }: Sheet, { results: { now } }: Report): Cell[] | n
   });
 }
 
-export function buildProgrammePdf(asked: Report, { at, logo }: { at: Date; logo?: PdfImage | null }): Uint8Array<ArrayBuffer> {
+export function buildProgrammePdf(asked: Report, { at, by, logo }: MadeBy): Uint8Array<ArrayBuffer> {
   // Everybody who made a referral has a line; the others share one. The Excel file names them all.
   const report = { ...asked, label: asked.label.replace(/\.$/, ''), peers: asked.peers.filter(p => p.referrals) };
   const none = asked.peers.length - report.peers.length;
@@ -63,12 +63,14 @@ export function buildProgrammePdf(asked: Report, { at, logo }: { at: Date; logo?
   // What goes on right now fits under the results, on the first page.
   sheets.sort((a, b) => Number(b.name === 'Right now') - Number(a.name === 'Right now'));
   const pdf = new PdfDocument({ width: WIDTH, height: HEIGHT, title: 'Programme results - AfyaMkononi', lang: 'en', madeAt: at, image: logo });
-  const made = `Made on ${kenya(at)}, Kenya time`;
+  // When and by whom, on every page.
+  const made = [`Made on ${kenya(at)}, Kenya time`, ...(by ? wrapText(`Downloaded by ${by}`, INNER / 2, 9, 'regular', 1) : [])];
+  const top = by ? 50 : 44;
 
   let page = pdf.addPage();
   if (logo) page.image(MARGIN, 24, 34, 34);
   page.text(MARGIN + (logo ? 42 : 0), 46, 'AfyaMkononi', { size: 16, font: 'bold', color: INK });
-  page.text(RIGHT, 45, made, { size: 9, color: MUTED, align: 'right' });
+  made.forEach((line, i) => page.text(RIGHT, (by ? 38 : 45) + i * 13, line, { size: 9, color: MUTED, align: 'right' }));
   page.line(MARGIN, 66, RIGHT, 66, GREEN, 1.5);
   page.text(MARGIN, 95, 'Programme results', { size: 21, font: 'bold', color: INK });
   page.text(MARGIN, 111, `${report.label}. Counted on ${kenya(report.results.counted_at)}.`, { size: 10, color: MUTED });
@@ -76,12 +78,12 @@ export function buildProgrammePdf(asked: Report, { at, logo }: { at: Date; logo?
 
   const gap = 10, wide = (INNER - 2 * gap) / 3, tall = 74;
   tiles(report).forEach((tile, i) => {
-    const left = MARGIN + (i % 3) * (wide + gap), top = y + Math.floor(i / 3) * (tall + gap);
-    page.box(left, top, wide, tall, TILE);
-    page.text(left + 12, top + 16, tile.label, { size: 9, font: 'bold', color: MUTED });
-    page.text(left + 12, top + 36, tile.value, { size: 17, font: 'bold', color: INK });
-    page.text(left + 12, top + 49, tile.change, { size: 8, color: INK });
-    wrapText(tile.parts, wide - 20, 8, 'regular', 1).forEach(line => page.text(left + 12, top + 63, line, { size: 8, color: MUTED }));
+    const left = MARGIN + (i % 3) * (wide + gap), at = y + Math.floor(i / 3) * (tall + gap);
+    page.box(left, at, wide, tall, TILE);
+    page.text(left + 12, at + 16, tile.label, { size: 9, font: 'bold', color: MUTED });
+    page.text(left + 12, at + 36, tile.value, { size: 17, font: 'bold', color: INK });
+    page.text(left + 12, at + 49, tile.change, { size: 8, color: INK });
+    wrapText(tile.parts, wide - 20, 8, 'regular', 1).forEach(line => page.text(left + 12, at + 63, line, { size: 8, color: MUTED }));
   });
   y += 2 * tall + gap;
 
@@ -89,8 +91,8 @@ export function buildProgrammePdf(asked: Report, { at, logo }: { at: Date; logo?
     page = pdf.addPage();
     page.text(MARGIN, 34, 'AfyaMkononi', { size: 9, font: 'bold', color: GREEN });
     page.text(MARGIN + textWidth('AfyaMkononi', 9, 'bold') + 8, 34, `Programme results · ${report.label}`, { size: 9, color: MUTED });
-    page.text(RIGHT, 34, made, { size: 9, color: MUTED, align: 'right' });
-    y = 44;
+    made.forEach((line, i) => page.text(RIGHT, (by ? 27 : 34) + i * 12, line, { size: 9, color: MUTED, align: 'right' }));
+    y = top;
   };
 
   for (const sheet of sheets) {
@@ -106,8 +108,6 @@ export function buildProgrammePdf(asked: Report, { at, logo }: { at: Date; logo?
       return column;
     });
     const end = x;
-    const months = sheet.name === 'By month';
-    const most = months ? Math.max(1, ...rows.map(r => Number(r[1]))) : 1;
 
     const height = (cells: string[][]) => Math.max(1, ...cells.map(c => c.length)) * LEADING + 2 * PAD;
     const draw = (cells: string[][], bold: (i: number) => boolean) => cells.forEach((lines, i) => lines.forEach((line, at) =>
@@ -116,11 +116,10 @@ export function buildProgrammePdf(asked: Report, { at, logo }: { at: Date; logo?
     const all = () => true;
     const headCells = lay(head, all), headHeight = height(headCells);
     const tableHead = () => {
-      page.box(MARGIN, y, months ? INNER : end - MARGIN, headHeight, HEAD);
+      page.box(MARGIN, y, end - MARGIN, headHeight, HEAD);
       draw(headCells, all);
-      if (months) page.text(end + 20, y + PAD + 8.5, 'People reached, as a bar', { size: SIZE, font: 'bold', color: INK });
       y += headHeight;
-      page.line(MARGIN, y, months ? RIGHT : end, y, GREEN, 1);
+      page.line(MARGIN, y, end, y, GREEN, 1);
     };
 
     const sum = sumRow(sheet, report);
@@ -131,7 +130,7 @@ export function buildProgrammePdf(asked: Report, { at, logo }: { at: Date; logo?
     });
     // A table that fits on one page is not cut; of a longer one, some lines stay with its title.
     const whole = 34 + headHeight + lines.reduce((all, line) => all + line.high, 0);
-    const needed = whole <= BOTTOM - 44 ? whole : 34 + headHeight + 3 * (LEADING + 2 * PAD);
+    const needed = whole <= BOTTOM - top ? whole : 34 + headHeight + 3 * (LEADING + 2 * PAD);
     if (y + needed > BOTTOM) nextPage();
     page.text(MARGIN, y + 25, sheet.name, { size: 13, font: 'bold', color: INK });
     y += 34;
@@ -139,9 +138,8 @@ export function buildProgrammePdf(asked: Report, { at, logo }: { at: Date; logo?
     for (const { row, bold, cells, high } of lines) {
       if (y + high > BOTTOM) { nextPage(); tableHead(); }
       draw(cells, bold);
-      if (months) page.box(end + 20, y + 5, Math.max(1, ((RIGHT - end - 20) * Number(row[1])) / most), 11, GREEN);
       y += high;
-      page.line(MARGIN, y, months ? RIGHT : end, y, LINE);
+      page.line(MARGIN, y, end, y, LINE);
     }
   }
 

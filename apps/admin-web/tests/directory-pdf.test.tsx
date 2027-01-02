@@ -329,6 +329,23 @@ test('the Activity Log names each download in both languages',async()=>{
   }finally{b.restore();setCurrentLocale('en');}
 });
 
+test('the Activity Log says what was saved, and from which page',async()=>{
+  const row=(action:string,resource_type:string,file:unknown=null,actor_role='ADMIN')=>({id:action,at:'2027-01-02T08:00:00Z',actor_role,actor_email:actor_role==='ADMIN'?'a@example.test':null,is_you:false,action,resource_type,resource_id:null,result:'SUCCESS',file});
+  const items=[row('PROGRAMME_RESULTS_EXPORTED','PROGRAMME_REPORT',{kind:'PDF',days:30}),row('REFERRALS_BY_PEER_EXPORTED','PROGRAMME_REPORT',{kind:'XLSX',from:'2026-11-01',to:'2026-11-30',county:'Kisumu',rows:12}),
+    row('INCIDENT_LOG_EXPORTED','SYSTEM_ERROR_LOG',{kind:'JSON',rows:13}),row('PATIENT_DIRECTORY_EXPORTED','PATIENT',{rows:48,names:['A','F']}),row('SESSION_REVOKED','AUTH_SESSION'),row('PLAY_REVIEW_FIXED_CODE','USER',null,'DOCTOR')];
+  const b=browser(recorded,()=>({items,next_before:null}));
+  try{
+    for(const [locale,expected] of [['en',[
+      ['Downloaded the programme resultsPDF, last 30 days, Both counties','Dashboard'],['Downloaded the referrals by peerExcel, 2026-11-01 to 2026-11-30, Kisumu, 12 rows','Dashboard, all peers'],
+      ['Downloaded the incident logJSON, 13 rows','App Errors & Incidents'],['Downloaded the patients directory48 people, names A to F','Patients Directory'],['Signed out','Sign-in page'],['Signed in with the store review code','—']]],
+      ['sw',[['Alipakua matokeo ya programuPDF, siku 30 zilizopita, Kaunti zote mbili','Dashibodi']]]] as [string,string[][]][]){
+      setCurrentLocale(locale as 'en'|'sw');const v=await render(<ActivityLogPage/>);
+      const shown=v.root.findByType('tbody').findAllByType('tr').map(r=>r.findAllByType('td').slice(2,4).map(c=>words(c as unknown as Node)));await act(async()=>v.unmount());
+      assert.deepEqual(shown.slice(0,expected.length),expected);
+    }
+  }finally{b.restore();setCurrentLocale('en');}
+});
+
 test('5,000 people are laid out quickly',()=>{
   const rows=Array.from({length:5000},(_,i)=>({name:`Person number ${i}`,id:'#PT-00001',age:30,gender:'Female',consultations:3,video:1,chat:2,lastVisit:'Dec 26, 2026',active:true,status:{label:'Active',tone:'success' as const}}));
   const start=performance.now();const file=buildDirectoryPdf(patientsReport(rows,[],30),{at});const took=performance.now()-start;

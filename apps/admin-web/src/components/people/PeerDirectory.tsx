@@ -2,8 +2,9 @@
 
 'use client';
 import { tr } from '@/lib/i18n';
+import {ChatIcon, CrowdIcon, DoneIcon, InboxIcon, OnlineVisitIcon, PersonNoIcon, PersonYesIcon, RefusedIcon} from '@/components/ui/smartIcons';
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
-import {Activity,ArrowLeft,CheckCircle2,Eye,Inbox,MapPin,MessageSquare,Phone,ShieldAlert,UserCheck,UserX,Users,XCircle} from 'lucide-react';
+import {ArrowLeft,Eye,MapPin,MessageSquare,Phone,ShieldAlert} from 'lucide-react';
 import {getAdminPeerHistory,getPeerDirectory,peerFile,type AdminPeerDirectoryRow,type AdminPeerHistory,type AdminPeerSession,type OpenBooking,type PeerApprovalStatus} from '../../lib/api';
 import {cancelPeerSession} from '../../lib/peopleApi';
 import {DIRECTORY_PAGE,useDirectory} from '../../lib/useDirectory';
@@ -84,10 +85,10 @@ export function PeerDirectory({onOpenPatient,madeBy,onErase,busyId}:{onOpenPatie
   return <div className="afya-stack">
     <PageHead title={tr('ui.peerDirectory')} subtitle={tr('ui4.everyPeerNavigatorWhoTheyHave')} actions={<DirectoryPdfButton count={totals?.matching??0} madeBy={madeBy} pdf={pdf}/>}/>
     <div className="afya-stat-grid">
-      <StatTile icon={Users} tone="blue" value={value(totals?.peers)} label={tr('ui.peerNavigators')}/>
-      <StatTile icon={UserCheck} tone="green" value={value(totals?.approved)} label={tr('ui.approvedAndActive')}/>
-      <StatTile icon={Activity} tone="green" value={value(totals?.sessions_completed)} label={tr('ui.sessionsCompleted')}/>
-      <StatTile icon={MessageSquare} tone="purple" value={value(totals?.patients_supported)} label={tr('ui.patientsSupported')} note={tr('ui4.countedOncePerPeer')}/>
+      <StatTile icon={CrowdIcon} tone="blue" value={value(totals?.peers)} label={tr('ui.peerNavigators')}/>
+      <StatTile icon={PersonYesIcon} tone="green" value={value(totals?.approved)} label={tr('ui.approvedAndActive')}/>
+      <StatTile icon={OnlineVisitIcon} tone="green" value={value(totals?.sessions_completed)} label={tr('ui.sessionsCompleted')}/>
+      <StatTile icon={ChatIcon} tone="purple" value={value(totals?.patients_supported)} label={tr('ui.patientsSupported')} note={tr('ui4.countedOncePerPeer')}/>
     </div>
     <section className="admin-card">
       <div className="afya-filter-bar">
@@ -175,11 +176,11 @@ export function PeerRecord({peer,onBack,onOpenPatient,onErase,busy=false,load=ge
     </Card>}
     {cancelling&&<CancelBooking booking={cancelling} who={cancelling.patient_name} told={tr('withdrawal.sessionsTold')} cancel={cancelPeerSession} onClose={()=>setCancelling(null)} onCancelled={id=>{setCancelled(list=>[...list,id]);setRevision(v=>v+1);}}/>}
     <div className="afya-stat-grid" aria-label={tr('peerStats.label')}>
-      <StatTile icon={Inbox} tone="blue" value={history?outcomes.received:'—'} label={tr('peerStats.received')} note={history&&outcomes.waiting?tr('peerStats.waiting',{count:outcomes.waiting}):undefined}/>
-      <StatTile icon={UserCheck} tone="green" value={history?outcomes.accepted:'—'} label={tr('peerStats.accepted')} note={history?tr('peerStats.chatCall',{chat:outcomes.chat,call:outcomes.call}):undefined}/>
-      <StatTile icon={UserX} tone="red" value={history?outcomes.declined:'—'} label={tr('peerStats.declined')}/>
-      <StatTile icon={XCircle} tone="amber" value={history?outcomes.cancelled:'—'} label={tr('peerStats.cancelled')}/>
-      <StatTile icon={CheckCircle2} tone="purple" value={history?outcomes.completed:'—'} label={tr('peerStats.completed')}/>
+      <StatTile icon={InboxIcon} tone="blue" value={history?outcomes.received:'—'} label={tr('peerStats.received')} note={history&&outcomes.waiting?tr('peerStats.waiting',{count:outcomes.waiting}):undefined}/>
+      <StatTile icon={PersonYesIcon} tone="green" value={history?outcomes.accepted:'—'} label={tr('peerStats.accepted')} note={history?tr('peerStats.chatCall',{chat:outcomes.chat,call:outcomes.call}):undefined}/>
+      <StatTile icon={PersonNoIcon} tone="red" value={history?outcomes.declined:'—'} label={tr('peerStats.declined')}/>
+      <StatTile icon={RefusedIcon} tone="amber" value={history?outcomes.cancelled:'—'} label={tr('peerStats.cancelled')}/>
+      <StatTile icon={DoneIcon} tone="purple" value={history?outcomes.completed:'—'} label={tr('peerStats.completed')}/>
     </div>
     <div className="afya-two-col afya-record">
       <Card title={tr('ui.peerSummary')}>

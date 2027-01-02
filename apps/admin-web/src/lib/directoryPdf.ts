@@ -154,6 +154,7 @@ function columnWidths(report: DirectoryReport, padding: (i: number) => number): 
   }
 }
 
+/** `by`: the name and email of the Admin (`signedBy`). */
 export interface MadeBy { at: Date; by?: string | null; logo?: PdfImage | null }
 
 export function buildDirectoryPdf(report: DirectoryReport, { at, by, logo }: MadeBy): Uint8Array<ArrayBuffer> {
@@ -162,7 +163,7 @@ export function buildDirectoryPdf(report: DirectoryReport, { at, by, logo }: Mad
   const madeOn = tr('directoryPdf.madeOn', {
     time: at.toLocaleString(lang === 'sw' ? 'sw-KE' : 'en-GB', { timeZone: 'Africa/Nairobi', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }),
   });
-  const downloadedBy = by ? wrapText(tr('directoryPdf.downloadedBy', { email: by }), INNER / 2, 9, 'regular', 1)[0] : null;
+  const downloadedBy = by ? wrapText(tr('directoryPdf.downloadedBy', { who: by }), INNER / 2, 9, 'regular', 1)[0] : null;
   const after = (i: number) => report.columns[i].align === 'right' && report.columns[i + 1]?.align !== 'right' ? AFTER_NUMBER : PAD_X;
   const widths = columnWidths(report, i => PAD_X + after(i));
   let x = MARGIN;
