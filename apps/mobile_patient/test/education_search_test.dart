@@ -219,6 +219,13 @@ void main() {
     expect(find.byType(TextField), findsNothing);
   });
 
+  /// Waits for what is expected, not for a fixed time: a busy computer is late.
+  Future<void> until(bool Function() done) async {
+    for (var i = 0; i < 200 && !done(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+  }
+
   test('one request for a word, and a late answer never replaces a newer one',
       () async {
     final repo = _Repo();
@@ -231,11 +238,11 @@ void main() {
     expect(feed.loading, isTrue);
     expect(feed.items, isEmpty);
     repo.hold['con'] = Completer();
-    await Future<void>.delayed(const Duration(milliseconds: 350));
+    await until(() => repo.asked.length > 1);
     expect(repo.asked, [('article', ''), ('article', 'con')]);
 
     feed.search('prep', language: 'en');
-    await Future<void>.delayed(const Duration(milliseconds: 350));
+    await until(() => feed.items.isNotEmpty);
     expect(feed.items.length, 2);
     repo.hold['con']!.complete();
     await Future<void>.delayed(Duration.zero);

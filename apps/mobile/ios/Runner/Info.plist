@@ -3,15 +3,15 @@
 <plist version="1.0">
 <dict>
 	<key>NSCameraUsageDescription</key>
-	<string>AfyaMkononi needs camera access for prescription capture and consultation video.</string>
+	<string>AfyaMkononi Care uses the camera for video consultations, for photos of prescriptions and for your profile picture.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>AfyaMkononi needs microphone access for consultation audio.</string>
+	<string>AfyaMkononi Care uses the microphone so that you and the other person can hear each other in a consultation.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>AfyaMkononi</string>
+	<string>AfyaMkononi Care</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -69,6 +69,17 @@
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>AfyaMkononi Care opens your photos only when you choose a profile picture or a photo of documents and prescriptions to send.</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>sw</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
 	</array>
 </dict>
 </plist>

@@ -86,6 +86,8 @@ void main() {
     });
 
     await area(tester, 'notifications', () async {
+      // The bell is on Home only.
+      await tapTooltip(tester, 'Home');
       await tapTooltip(tester, 'Notifications');
       await pumpUntil(tester, find.text('Notifications'));
       await shot(tester, '620_notifications_with_items');

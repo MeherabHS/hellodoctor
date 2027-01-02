@@ -1,0 +1,166 @@
+# The iPhone versions of the two apps, built on GitHub's Mac (2027-01-02).
+#
+# - "Simulator": builds each app, opens it in Apple's simulator on its
+#   invented preview data (no server, no sign-in) and keeps pictures of it.
+# - "iPhone": the release build against the production address, without a
+#   signature. It proves that the app compiles for a real iPhone; it cannot be
+#   installed or published. Signing is a later, separate step.
+#
+# No secret is used here, so it also runs for pull requests.
+name: iPhone apps
+
+on:
+  pull_request:
+    paths:
+      - "apps/mobile/**"
+      - "apps/mobile_patient/**"
+      - ".github/workflows/ios-apps.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-apps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    name: Simulator (${{ matrix.app }})
+    runs-on: macos-26
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [mobile, mobile_patient]
+    defaults:
+      run:
+        working-directory: apps/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: "3.47.6"
+          cache: true
+      - run: flutter pub get
+
+      - name: Start the simulator
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          UDID=$(xcrun simctl list devices available | grep -E '^ +iPhone' | grep -F 'iPhone 17 (' | head -1 | grep -Eo '[0-9A-F-]{36}' || true)
+          [ -n "$UDID" ] || UDID=$(xcrun simctl list devices available | grep -E '^ +iPhone' | tail -1 | grep -Eo '[0-9A-F-]{36}')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+
+      - name: Build the app on its preview data
+        run: flutter build ios --simulator --debug -t lib/dev/design_preview_main.dart
+
+      - name: Open it and take a picture
+        run: |
+          set -euo pipefail
+          mkdir -p build/ios-pictures
+          xcrun simctl bootstatus "$UDID" -b
+          APP=$(find build/ios/iphonesimulator -maxdepth 1 -name '*.app' | head -1)
+          ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" "$ID"
+          # The first start of a debug build is slow on a fresh simulator.
+          for second in 10 30 60; do
+            sleep $((second == 10 ? 10 : second / 2))
+            xcrun simctl io "$UDID" screenshot "build/ios-pictures/start-$second.png"
+          done
+          # Still running: a crash at the start would pass unnoticed otherwise.
+          xcrun simctl spawn "$UDID" launchctl list | grep -F "$ID"
+
+      # Apple's own simulator window: the phone with the app on it.
+      - name: Pictures of the phone itself
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/phone.sh" <<'SH'
+          id=$("$RUNNER_TEMP/window" | head -1)
+          [ -n "$id" ] && screencapture -x -o -l"$id" "$1" || echo "::warning::No picture of the phone: $1"
+          SH
+          cat > "$RUNNER_TEMP/window.swift" <<'SWIFT'
+          import CoreGraphics
+          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+          for w in windows where (w["kCGWindowOwnerName"] as? String) == "Simulator" && (w["kCGWindowLayer"] as? Int) == 0 {
+            print(w["kCGWindowNumber"] as? Int ?? 0)
+          }
+          SWIFT
+          swiftc -o "$RUNNER_TEMP/window" "$RUNNER_TEMP/window.swift"
+          mkdir -p build/ios-pictures/phone
+          open -a Simulator --args -CurrentDeviceUDID "$UDID"
+          sleep 25
+          bash "$RUNNER_TEMP/phone.sh" build/ios-pictures/phone/app.png
+          screencapture -x build/ios-pictures/phone/mac.png
+          ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$(find build/ios/iphonesimulator -maxdepth 1 -name '*.app' | head -1)/Info.plist")
+          xcrun simctl terminate "$UDID" "$ID"
+          sleep 4
+          bash "$RUNNER_TEMP/phone.sh" build/ios-pictures/phone/icons.png
+          xcrun simctl launch "$UDID" "$ID"
+          ls -la build/ios-pictures/phone
+
+      - name: Walk through the screens
+        if: matrix.app == 'mobile_patient'
+        env:
+          E2E_SHOTS: build/ios-pictures/screens
+        run: |
+          # The phone itself every few seconds, while the walk goes on.
+          (n=100; while sleep 3; do n=$((n + 1)); bash "$RUNNER_TEMP/phone.sh" "build/ios-pictures/phone/walk-$n.png" || true; done) &
+          pictures=$!
+          flutter drive -d "$UDID" \
+            --driver=test_driver/integration_test.dart \
+            --target=integration_test/e2e_preview_screens_test.dart && walked=0 || walked=$?
+          kill "$pictures"
+          exit "$walked"
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-pictures-${{ matrix.app }}
+          path: apps/${{ matrix.app }}/build/ios-pictures
+          if-no-files-found: warn
+          retention-days: 14
+
+  iphone:
+    name: iPhone, unsigned (${{ matrix.app }})
+    runs-on: macos-26
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [mobile, mobile_patient]
+    defaults:
+      run:
+        working-directory: apps/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: "3.47.6"
+          cache: true
+      - run: flutter pub get
+      - name: Release build without a signature
+        run: >-
+          flutter build ios --release --no-codesign
+          --dart-define=API_BASE_URL=https://api.hellodoctor.asia/api/v1
+          --dart-define=ENVIRONMENT=production
+      - name: What is inside
+        run: |
+          set -euo pipefail
+          APP=$(find build/ios/iphoneos -maxdepth 1 -name '*.app' | head -1)
+          du -sh "$APP"
+          for key in CFBundleIdentifier CFBundleDisplayName MinimumOSVersion DTSDKName; do
+            echo "$key: $(/usr/libexec/PlistBuddy -c "Print :$key" "$APP/Info.plist")"
+          done
+          du -sh "$APP"/Frameworks/* | sort -h | tail -12
+          echo "Privacy files:"; find "$APP" -name 'PrivacyInfo.xcprivacy' | sed "s#$APP/##"
+          # Without these a notice is silent, and Apple refuses the upload.
+          for file in afya_notify_quick.wav afya_reminder_urgent.wav PrivacyInfo.xcprivacy; do
+            test -s "$APP/$file" || { echo "::error::$file is not in the app"; exit 1; }
+          done
+          plutil -lint "$APP/PrivacyInfo.xcprivacy" ios/Runner/Runner.entitlements

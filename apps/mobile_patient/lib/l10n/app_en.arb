@@ -3399,6 +3399,8 @@
   "profileNotLoadedYet": "Your account details haven't loaded yet. Check your connection and try again.",
   "reminderUpcomingChannel": "Upcoming reminders",
   "reminderUpcomingTitle": "Upcoming reminder",
+  "reminderPrivateTitle": "Your reminder",
+  "reminderPrivateNote": "Open AfyaMkononi to see it.",
   "reminderUpcomingBody": "Rings at {time}",
   "@reminderUpcomingBody": {
     "placeholders": {

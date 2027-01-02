@@ -1150,4 +1150,6 @@ ReminderAlertText reminderAlertText(AppLocalizations l) => ReminderAlertText(
     upcomingChannelName: l.reminderUpcomingChannel,
     upcomingTitle: l.reminderUpcomingTitle,
     ringsAtTemplate: l.reminderUpcomingBody('{time}'),
+    privateTitle: l.reminderPrivateTitle,
+    privateNote: l.reminderPrivateNote,
     locale: l.localeName);

@@ -7,13 +7,15 @@ import 'package:flutter/services.dart';
 
 import '../time/server_clock.dart';
 
-/// Native implementation signs with a nonexportable Android Keystore P-256 key.
+/// Native implementation signs with a nonexportable P-256 key: Android Keystore
+/// (DeviceProof.kt) or the iPhone's Secure Enclave (DeviceProof.swift).
 /// This is path-bound HelloDoctor proof, not a generic RFC 9449 implementation.
 class DeviceProofSigner {
   DeviceProofSigner({bool enabled = true})
       : enabled = enabled &&
             !kIsWeb &&
-            defaultTargetPlatform == TargetPlatform.android;
+            (defaultTargetPlatform == TargetPlatform.android ||
+                defaultTargetPlatform == TargetPlatform.iOS);
   final bool enabled;
   static const _channel = MethodChannel('hellodoctor/device_proof');
 

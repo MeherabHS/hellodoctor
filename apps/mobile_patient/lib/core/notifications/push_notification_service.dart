@@ -74,11 +74,12 @@ class PushNotificationService {
       if (initial != null) await handleOpenedMessage(initial.data);
       if (_disposed) return;
       try {
+        // Not "provisional": an iPhone would then never ask, and put every
+        // notice silently in its list instead of showing it.
         await messaging.requestPermission(
           alert: true,
           badge: true,
           sound: true,
-          provisional: true,
         );
       } catch (_) {
         // Home may be showing the same dialog at this moment, and Android

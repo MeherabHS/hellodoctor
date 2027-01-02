@@ -3,6 +3,7 @@
 import 'notification_taps.dart';
 import '../../l10n/app_localizations.dart';
 import 'reminder_alarm.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -212,12 +213,8 @@ class LocalNotificationService {
     tzdata.initializeTimeZones();
     tz.setLocalLocation(tz.getLocation(_nairobiLocationName));
     const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const initSettings = InitializationSettings(
-        android: androidInit,
-        iOS: DarwinInitializationSettings(
-            requestAlertPermission: false,
-            requestBadgePermission: false,
-            requestSoundPermission: false));
+    final initSettings = InitializationSettings(
+        android: androidInit, iOS: ReminderAlarm.iPhoneSettings());
     await _plugin.initialize(initSettings,
         onDidReceiveNotificationResponse: (response) {
       // Personal reminder alarms are local and never routed to the
@@ -273,6 +270,12 @@ class LocalNotificationService {
   /// see them (bug audit B18). Best effort; reminders are kept.
   static Future<void> clearShownServerNotifications() async {
     try {
+      if (_iPhone != null) {
+        // The plugin knows only its own notices there, not the pushes.
+        await const MethodChannel('hellodoctor/shown_notices')
+            .invokeMethod<void>('clear');
+        return;
+      }
       final androidImpl = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
       final shown = await androidImpl?.getActiveNotifications() ??
@@ -307,8 +310,12 @@ class LocalNotificationService {
   static Future<bool> requestPermission() async {
     final androidImpl = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
-    final granted = await androidImpl?.requestNotificationsPermission() ?? true;
-    return granted;
+    if (androidImpl != null) {
+      return await androidImpl.requestNotificationsPermission() ?? true;
+    }
+    return await _iPhone?.requestPermissions(
+            alert: true, badge: true, sound: true) ??
+        true;
   }
 
   /// Whether exact alarm-clock scheduling is allowed; asks once (Android 12+
@@ -321,10 +328,17 @@ class LocalNotificationService {
     return ReminderAlarm.exactAlarmsAllowed(_plugin);
   }
 
+  static IOSFlutterLocalNotificationsPlugin? get _iPhone =>
+      _plugin.resolvePlatformSpecificImplementation<
+          IOSFlutterLocalNotificationsPlugin>();
+
   static Future<bool> areNotificationsEnabled() async {
     final androidImpl = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
-    return await androidImpl?.areNotificationsEnabled() ?? true;
+    if (androidImpl != null) {
+      return await androidImpl.areNotificationsEnabled() ?? true;
+    }
+    return (await _iPhone?.checkPermissions())?.isEnabled ?? true;
   }
 
   /// Displays an immediate device notification. [id] must be one of the
@@ -360,6 +374,12 @@ class LocalNotificationService {
           // sounds once.
           onlyAlertOnce: true,
         ),
+        // An iPhone plays the file of this name inside the app.
+        iOS: DarwinNotificationDetails(
+            sound: switch (channel.sound) {
+          RawResourceAndroidNotificationSound(:final sound) => '$sound.wav',
+          _ => null,
+        }),
       ),
       payload: payload,
     );
