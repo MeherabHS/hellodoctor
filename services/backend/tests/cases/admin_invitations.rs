@@ -552,6 +552,42 @@ async fn test_activity_log_and_invited_by(pool: PgPool) {
     assert!(mine.iter().all(|i| i["is_you"] == true));
 }
 
+/// The Activity Log is read in pages. What happened at the same instant stays
+/// on one page, so nothing falls between two, and the last page says it is.
+#[sqlx::test(migrations = "./migrations")]
+async fn activity_pages_lose_no_event(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    sqlx::query(
+        "INSERT INTO audit_events (actor_role, action, resource_type, created_at) \
+         SELECT 'ADMIN', 'PAGE_TEST_EVENT', 'USER', \
+                '2027-01-01T08:00:00Z'::timestamptz + (n / 3) * interval '1 second' \
+         FROM generate_series(0, 8) n",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for limit in [1, 2, 3, 4, 9] {
+        let (mut seen, mut before) = (std::collections::HashSet::new(), String::new());
+        loop {
+            let uri = format!("/api/v1/admin/activity?search=page_test&limit={limit}{before}");
+            let page = json_body(get(&app, &uri, Some(&admin)).await).await;
+            let items = page["data"]["items"].as_array().unwrap();
+            assert!(!items.is_empty() && items.len() <= limit, "{page}");
+            for item in items {
+                assert!(seen.insert(item["id"].to_string()), "twice: {item}");
+            }
+            let Some(next) = page["data"]["next_before"].as_str() else {
+                break;
+            };
+            before = format!("&before={next}");
+        }
+        // More at one instant than a page holds: the page holds what it can.
+        let expected = if limit < 3 { 3 * limit } else { 9 };
+        assert_eq!(seen.len(), expected, "{limit} on a page");
+    }
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn test_inviting_requires_the_admins_current_password(pool: PgPool) {
     let (app, pool) = test_app(pool).await;

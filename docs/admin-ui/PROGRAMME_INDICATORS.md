@@ -84,6 +84,11 @@ Every figure is counted once and shown to every Admin (`shared_answers.rs`).
 It is kept for at most 60 seconds, and the page says when it was counted. The
 lists and "right now" show an approval or another change by an Admin at once.
 
+An Admin who goes back to a county or a period within 5 minutes sees the same
+count again, without a question to the server: the browser keeps it in memory.
+It is dropped by anything this Admin changes, a new day in Kenya, reloading the
+page and signing out.
+
 ## What the figures cannot say
 
 - Nobody's HIV status, test results or use of PrEP: the system does not record

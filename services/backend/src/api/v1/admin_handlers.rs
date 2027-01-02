@@ -1667,6 +1667,8 @@ pub struct ListSystemErrorsQuery {
     pub severity: Option<String>,
     pub status: Option<String>,
     pub subsystem: Option<String>,
+    /// A word in the incident or in the name of the account it was for.
+    pub search: Option<String>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
 }
@@ -1674,9 +1676,16 @@ pub struct ListSystemErrorsQuery {
 pub async fn list_system_errors(
     State(state): State<AppState>,
     ctx: AuthContext,
-    axum::extract::Query(q): axum::extract::Query<ListSystemErrorsQuery>,
+    axum::extract::Query(mut q): axum::extract::Query<ListSystemErrorsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ViewSystemErrors)?;
+    let word = q.search.take().map(|word| word.trim().to_string());
+    q.search = word.filter(|word| !word.is_empty());
+    if q.search.as_ref().is_some_and(|w| w.chars().count() > 150) {
+        return Err(AppError::Validation(
+            "Search for at most 150 characters.".into(),
+        ));
+    }
     let question = format!("{q:?}");
     let read = move |state, ctx| read_system_errors(state, ctx, q);
     read_once(&state, &ctx, question, read).await
@@ -1697,6 +1706,7 @@ async fn read_system_errors(
         severity: q.severity,
         status: q.status,
         subsystem: q.subsystem,
+        search: q.search,
     };
     let items = system_error_repo::list(&mut *tx, &filter, page_size, offset).await?;
     // Which account each incident was for (product owner, 2026-12-23).

@@ -33,6 +33,7 @@ import { PeerNavigators } from '@/components/people/PeerNavigators';
 import { CommandCenter } from '@/components/operations/CommandCenter';
 import { SlotMatrix } from '@/components/operations/SlotMatrix';
 import { IncidentsPage } from '@/components/operations/IncidentsPage';
+import { getIncidentPage } from '@/lib/incidentPage';
 import { incidentCounts, incidentFile, type IncidentSummary } from '@/lib/incidentSummary';
 import { AuditPage } from '@/components/operations/AuditPage';
 import { GrievancesPage } from '@/components/operations/GrievancesPage';
@@ -120,7 +121,6 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
   function navigateAdmin(page:AdminPageId){if(page!==activeAdminPage)requestNavigation(()=>setActiveAdminPage(page));}
 
   // Interactive Data Stores
-  const [errorLogs, setErrorLogs] = useState<AppErrorLogItem[]>([]);
   const [incidentSummary, setIncidentSummary] = useState<IncidentSummary | null>(null);
   const [grievances, setGrievances] = useState<GrievanceItem[]>([]);
   // Patients' account and data requests still waiting for an answer.
@@ -176,7 +176,7 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
   const selectedDoctorKey = selectedDocObj?.key ?? null;
   const selectedPatientKey = openedPatient?.key ?? null;
   const selectedPatObj = openedPatient?.record ?? null;
-  const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
+  const [openedLog, setOpenedLog] = useState<AppErrorLogItem | null>(null);
   const [selectedGrievanceId, setSelectedGrievanceId] = useState<string | null>(null);
 
   // Lists and records that did not load: their pages say so instead of looking empty.
@@ -193,10 +193,7 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
     onDoctorRecord: (doctor) => setOpenedDoctor((opened) => (opened?.key === doctor.key ? doctor : opened)),
     onPatientRecord: (record) => setOpenedPatient((opened) => (opened?.key === record.key ? { key: record.key, record } : opened)),
     onRound: () => setRound((n) => n + 1),
-    onLogsUpdate: (backendLogs, summary) => {
-      setErrorLogs(backendLogs);
-      setIncidentSummary(summary);
-    },
+    onIncidents: setIncidentSummary,
     onGrievancesUpdate: (backendGrvs) => {
       setGrievances(backendGrvs);
     },
@@ -216,7 +213,6 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
   // Filter States
   const [doctorSearchQuery, setDoctorSearchQuery] = useState('');
   const [patientSearchQuery, setPatientSearchQuery] = useState('');
-  const [logQuickFilter, setLogQuickFilter] = useState<'all' | 'critical' | 'webrtc' | 'offline' | 'unresolved'>('all');
   const [logSearchQuery, setLogSearchQuery] = useState('');
   const [logSeverityFilter, setLogSeverityFilter] = useState('ALL');
   const [logSubsystemFilter, setLogSubsystemFilter] = useState('ALL');
@@ -263,20 +259,22 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
     profile: { title: tr('profile.title'), breadcrumb: tr('profile.subtitle') },
   };
 
-  // The loaded incidents as a file, once the Activity Log has it. The people in
-  // it are only a role and a record number.
+  // The newest 200 incidents as a file, once the Activity Log has it. The people
+  // in it are only a role and a record number.
   async function handleExportLogs() {
-    if (errorLogs.length === 0) {
-      showToast(tr('ui.nothingToExport'), 'There are no incidents currently loaded to export.', 'ℹ️', 'info');
-      return;
-    }
+    let logs: AppErrorLogItem[];
     try {
-      await recordReportExport('INCIDENT_LOG', 'json', { rows: errorLogs.length });
+      logs = (await getIncidentPage({ search: '', severity: 'ALL', subsystem: 'ALL', status: 'ALL', limit: 200, offset: 0 })).people;
+      if (logs.length === 0) {
+        showToast(tr('ui.nothingToExport'), 'There are no incidents to export.', 'ℹ️', 'info');
+        return;
+      }
+      await recordReportExport('INCIDENT_LOG', 'json', { rows: logs.length });
     } catch {
       showToast(tr('ui.exportFailed'), tr('results.fileFailed'), '⚠️', 'warning');
       return;
     }
-    const blob = new Blob([incidentFile(errorLogs)], { type: 'application/json' });
+    const blob = new Blob([incidentFile(logs)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -285,7 +283,7 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast(tr('extra.logsExportedTitle'), tr('extra.logsExportedBody', { count: errorLogs.length }), '📥', 'success');
+    showToast(tr('extra.logsExportedTitle'), tr('extra.logsExportedBody', { count: logs.length }), '📥', 'success');
   }
 
   // 2. Professional registration Approval — of exactly the application on screen (`id`), never
@@ -475,6 +473,7 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
     setLogActionBusy(logId);
     try {
       await acknowledgeSystemError(logId);
+      setOpenedLog((log) => (log?.id === logId ? { ...log, status: 'INVESTIGATING' } : log));
       await refreshBackend();
       showToast(tr('extra.incidentAcknowledgedTitle'), tr('extra.incidentAcknowledgedBody'), '🔍', 'info');
     } catch (e) {
@@ -488,7 +487,9 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
     if (logActionBusy) return;
     setLogActionBusy(logId);
     try {
-      await resolveSystemError(logId, 'Administrative resolution requested by the authenticated Admin account.');
+      const note = 'Administrative resolution requested by the authenticated Admin account.';
+      await resolveSystemError(logId, note);
+      setOpenedLog((log) => (log?.id === logId ? { ...log, status: 'RESOLVED', resolutionNote: note } : log));
       await refreshBackend();
       showToast(tr('extra.incidentResolvedTitle'), tr('extra.incidentResolvedBody'), '✓', 'success');
     } catch (e) {
@@ -501,29 +502,11 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
   // Counters
   // Badges show actionable incidents only (unresolved ERROR/CRITICAL, whole
   // table, IGNORED excluded): see lib/incidentSummary.ts.
-  const unresolvedLogsCount = incidentCounts(incidentSummary, errorLogs).actionable;
+  const unresolvedLogsCount = incidentCounts(incidentSummary, []).actionable;
   const pendingGrievancesCount = grievances.filter((g) => g.status === 'PENDING_REVIEW' || g.status === 'UNDER_INVESTIGATION').length;
   const operationsWaiting = unresolvedLogsCount + pendingGrievancesCount + openDataRequests;
 
   // Filtered lists
-  const filteredLogs = errorLogs.filter((log) => {
-    if (logQuickFilter === 'critical' && log.severity !== 'CRITICAL') return false;
-    if (logQuickFilter === 'webrtc' && log.subsystem !== 'AGORA_RTC') return false;
-    if (logQuickFilter === 'offline' && log.subsystem !== 'SYNC_OFFLINE_CACHE') return false;
-    if (logQuickFilter === 'unresolved' && (log.status === 'RESOLVED' || log.status === 'IGNORED')) return false;
-
-    if (logSeverityFilter !== 'ALL' && log.severity !== logSeverityFilter) return false;
-    if (logSubsystemFilter !== 'ALL' && log.subsystem !== logSubsystemFilter) return false;
-    if (logStatusFilter !== 'ALL' && log.status !== logStatusFilter) return false;
-
-    if (logSearchQuery) {
-      const q = logSearchQuery.toLowerCase();
-      const text = (log.user.name + ' ' + log.traceId + ' ' + log.errorMessage + ' ' + log.subsystem + ' ' + log.errorCode).toLowerCase();
-      if (!text.includes(q)) return false;
-    }
-    return true;
-  });
-
   const filteredGrievances = grievances.filter((grv) => {
     if (grievanceQuickFilter === 'doctor' && grv.target !== 'DOCTOR') return false;
     if (grievanceQuickFilter === 'system' && grv.target !== 'SYSTEM') return false;
@@ -541,7 +524,6 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
   });
 
   // Selected Modal Objects
-  const selectedLogObj = selectedLogId ? errorLogs.find((l) => l.id === selectedLogId) : null;
   const selectedGrvObj = selectedGrievanceId ? grievances.find((g) => g.id === selectedGrievanceId) : null;
 
   return (
@@ -643,7 +625,7 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
           {/* PAGE 3: SLOT MATRIX & LOCKS — Operations board, panel 2 */}
           {activeAdminPage === 'slots' && (
             <div className="admin-page-view active" id="adminPage_slots">
-              <SlotMatrix slots={visibleSlots} date={slotDate} setDate={setSlotDate} loading={slotSync.loading} error={slotSync.error ?? null} updatedAt={slotSync.updatedAt ?? null} busyId={slotBusy} onRefresh={() => void slotSync.refresh()} onToggle={(id, action) => void handleToggleSlot(id, action)} />
+              <SlotMatrix slots={visibleSlots} date={slotDate} setDate={setSlotDate} loading={slotSync.loading} error={slotSync.error ?? null} updatedAt={slotSync.updatedAt ?? null} busyId={slotBusy} onRefresh={slotSync.refresh} onToggle={(id, action) => void handleToggleSlot(id, action)} />
             </div>
           )}
 
@@ -690,20 +672,19 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
           {activeAdminPage === 'logs' && (
             <div className="admin-page-view active" id="adminPage_logs">
               <IncidentsPage
-                logs={errorLogs}
                 summary={incidentSummary}
-                filtered={filteredLogs}
+                round={round}
                 search={logSearchQuery} setSearch={setLogSearchQuery}
                 severity={logSeverityFilter} setSeverity={setLogSeverityFilter}
                 subsystem={logSubsystemFilter} setSubsystem={setLogSubsystemFilter}
-                status={logStatusFilter} setStatus={(v) => { setLogQuickFilter('all'); setLogStatusFilter(v); }}
+                status={logStatusFilter} setStatus={setLogStatusFilter}
                 busyId={logActionBusy}
-                onInspect={setSelectedLogId}
+                onInspect={setOpenedLog}
                 onResolve={(id) => void handleResolveLog(id)}
                 onExport={() => void handleExportLogs()}
-                onRefresh={() => { void refreshBackend().then(ok => ok
+                onRefresh={() => refreshBackend().then(ok => ok
                   ? showToast(tr('extra.incidentsRefreshedTitle'), tr('extra.incidentsRefreshedBody'), '🔄', 'info')
-                  : showToast(tr('extra.refreshFailedTitle'), tr('extra.refreshFailedBody'), '⚠️', 'warning')); }}
+                  : showToast(tr('extra.refreshFailedTitle'), tr('extra.refreshFailedBody'), '⚠️', 'warning'))}
               />
             </div>
           )}
@@ -868,8 +849,8 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
       {accessChange && <AccountAccessDialog key={accessChange.userId} change={accessChange} onClose={() => setAccessChange(null)} onChanged={retryRecord} />}
 
       {/* ── MODAL 3: LOG DETAIL MODAL ── */}
-      {selectedLogObj && (
-        <div className="admin-modal-backdrop" id="adminLogDetailModal" style={{ display: 'flex' }} onClick={(e) => { if (e.target === e.currentTarget) setSelectedLogId(null); }}>
+      {openedLog && (
+        <div className="admin-modal-backdrop" id="adminLogDetailModal" style={{ display: 'flex' }} onClick={(e) => { if (e.target === e.currentTarget) setOpenedLog(null); }}>
           <div className="admin-modal-card" style={{ maxWidth: '920px' }}>
             <div style={{ background: 'linear-gradient(90deg, var(--afya-sidebar-top), #0b6b55)', color: '#fff', padding: '18px 22px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -878,38 +859,38 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
                 </div>
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '16px', fontWeight: 800, letterSpacing: '0.5px', fontFamily: 'monospace' }}>{selectedLogObj.traceId}</span>
-                    <span className="badge" style={{ background: 'var(--afya-danger-bg)', color: 'var(--afya-danger-fg)', fontWeight: 800 }}>{selectedLogObj.severity}</span>
-                    <span className="badge" style={{ background: selectedLogObj.status === 'RESOLVED' ? 'var(--afya-success-bg)' : 'var(--afya-warn-bg)', color: selectedLogObj.status === 'RESOLVED' ? 'var(--afya-success-fg)' : 'var(--afya-warn-fg)', fontWeight: 800 }}>
-                      {selectedLogObj.status}
+                    <span style={{ fontSize: '16px', fontWeight: 800, letterSpacing: '0.5px', fontFamily: 'monospace' }}>{openedLog.traceId}</span>
+                    <span className="badge" style={{ background: 'var(--afya-danger-bg)', color: 'var(--afya-danger-fg)', fontWeight: 800 }}>{openedLog.severity}</span>
+                    <span className="badge" style={{ background: openedLog.status === 'RESOLVED' ? 'var(--afya-success-bg)' : 'var(--afya-warn-bg)', color: openedLog.status === 'RESOLVED' ? 'var(--afya-success-fg)' : 'var(--afya-warn-fg)', fontWeight: 800 }}>
+                      {openedLog.status}
                     </span>
                   </div>
-                  <div style={{ fontSize: '11.5px', color: '#94A3B8', marginTop: '3px' }}>{tr('extra.loggedAt', { time: selectedLogObj.timeFormatted, relative: selectedLogObj.relativeTime })}</div>
+                  <div style={{ fontSize: '11.5px', color: '#94A3B8', marginTop: '3px' }}>{tr('extra.loggedAt', { time: openedLog.timeFormatted, relative: openedLog.relativeTime })}</div>
                 </div>
               </div>
-              <button aria-label={tr('common.close')} onClick={() => setSelectedLogId(null)} style={{ background: 'transparent', border: 'none', color: '#94A3B8', fontSize: '20px', cursor: 'pointer' }}>✕</button>
+              <button aria-label={tr('common.close')} onClick={() => setOpenedLog(null)} style={{ background: 'transparent', border: 'none', color: '#94A3B8', fontSize: '20px', cursor: 'pointer' }}>✕</button>
             </div>
 
             <div style={{ padding: '22px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '18px' }}>
               <div style={{ background: 'var(--afya-head)', border: '1px solid var(--afya-line)', borderRadius: '14px', padding: '16px' }}>
                 <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--afya-ink-2)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '12px', display: 'flex', justifyContent: 'space-between' }}>
                   <span>{tr('extra.impactedUser')}</span>
-                  <span className="badge badge-green">{tr('extra.roleAccount', { role: selectedLogObj.user.role })}</span>
+                  <span className="badge badge-green">{tr('extra.roleAccount', { role: openedLog.user.role })}</span>
                 </div>
                 <div className="admin-modal-cols" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <div style={{ width: '42px', height: '42px', flexShrink: 0, borderRadius: '50%', background: selectedLogObj.user.avatarBg, color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: '14px' }}>
-                      {selectedLogObj.user.avatar}
+                    <div style={{ width: '42px', height: '42px', flexShrink: 0, borderRadius: '50%', background: openedLog.user.avatarBg, color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: '14px' }}>
+                      {openedLog.user.avatar}
                     </div>
                     <div>
-                      <div style={{ fontSize: '14px', fontWeight: 800, color: 'var(--afya-ink)' }}>{selectedLogObj.user.name} ({selectedLogObj.user.ageGender})</div>
-                      <div style={{ fontSize: '11px', color: 'var(--afya-muted)' }}>{tr('extra.idLabel')}: {selectedLogObj.user.id} • {selectedLogObj.user.phone}</div>
+                      <div style={{ fontSize: '14px', fontWeight: 800, color: 'var(--afya-ink)' }}>{openedLog.user.name} ({openedLog.user.ageGender})</div>
+                      <div style={{ fontSize: '11px', color: 'var(--afya-muted)' }}>{tr('extra.idLabel')}: {openedLog.user.id} • {openedLog.user.phone}</div>
                     </div>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '11.5px' }}>
-                    <div><b style={{ color: 'var(--afya-ink-2)' }}>{tr('extra.deviceLabel')}</b> <span style={{ color: 'var(--afya-ink)' }}>{selectedLogObj.user.device}</span></div>
-                    <div><b style={{ color: 'var(--afya-ink-2)' }}>{tr('extra.appBuildLabel')}</b> <span style={{ color: 'var(--afya-ink)' }}>{selectedLogObj.user.appVersion}</span></div>
-                    <div><b style={{ color: 'var(--afya-ink-2)' }}>{tr('extra.networkLabel')}</b> <span style={{ color: 'var(--afya-ink)' }}>{selectedLogObj.user.network}</span></div>
+                    <div><b style={{ color: 'var(--afya-ink-2)' }}>{tr('extra.deviceLabel')}</b> <span style={{ color: 'var(--afya-ink)' }}>{openedLog.user.device}</span></div>
+                    <div><b style={{ color: 'var(--afya-ink-2)' }}>{tr('extra.appBuildLabel')}</b> <span style={{ color: 'var(--afya-ink)' }}>{openedLog.user.appVersion}</span></div>
+                    <div><b style={{ color: 'var(--afya-ink-2)' }}>{tr('extra.networkLabel')}</b> <span style={{ color: 'var(--afya-ink)' }}>{openedLog.user.network}</span></div>
                   </div>
                 </div>
               </div>
@@ -921,28 +902,28 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
                 <div className="admin-modal-cols" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
                   <div>
                     <div style={{ fontSize: '10.5px', color: 'var(--afya-danger-fg)', fontWeight: 700 }}>{tr('extra.subsystemCodename')}</div>
-                    <div style={{ fontSize: '13px', fontWeight: 800, color: 'var(--afya-danger-fg)', marginTop: '2px', fontFamily: 'monospace' }}>{selectedLogObj.subsystem}</div>
+                    <div style={{ fontSize: '13px', fontWeight: 800, color: 'var(--afya-danger-fg)', marginTop: '2px', fontFamily: 'monospace' }}>{openedLog.subsystem}</div>
                   </div>
                   <div>
                     <div style={{ fontSize: '10.5px', color: 'var(--afya-danger-fg)', fontWeight: 700 }}>{tr('extra.componentCodename')}</div>
-                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: 'var(--afya-danger-fg)', marginTop: '2px' }}>{selectedLogObj.component}</div>
+                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: 'var(--afya-danger-fg)', marginTop: '2px' }}>{openedLog.component}</div>
                   </div>
                   <div>
                     <div style={{ fontSize: '10.5px', color: 'var(--afya-danger-fg)', fontWeight: 700 }}>{tr('extra.errorCodeHttp')}</div>
-                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: 'var(--afya-danger-fg)', marginTop: '2px' }}>{selectedLogObj.errorCode}{selectedLogObj.httpStatus ? ` (HTTP ${selectedLogObj.httpStatus})` : ''}</div>
+                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: 'var(--afya-danger-fg)', marginTop: '2px' }}>{openedLog.errorCode}{openedLog.httpStatus ? ` (HTTP ${openedLog.httpStatus})` : ''}</div>
                   </div>
                   <div>
                     <div style={{ fontSize: '10.5px', color: 'var(--afya-danger-fg)', fontWeight: 700 }}>{tr('extra.endpointOccurrences')}</div>
-                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: 'var(--afya-danger-fg)', marginTop: '2px', wordBreak: 'break-all' }}>{selectedLogObj.endpoint || '—'} • {tr('extra.seenTimes', { count: selectedLogObj.occurrenceCount })}</div>
+                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: 'var(--afya-danger-fg)', marginTop: '2px', wordBreak: 'break-all' }}>{openedLog.endpoint || '—'} • {tr('extra.seenTimes', { count: openedLog.occurrenceCount })}</div>
                   </div>
                   <div>
                     <div style={{ fontSize: '10.5px', color: 'var(--afya-danger-fg)', fontWeight: 700 }}>{tr('extra.screenOperation')}</div>
-                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: 'var(--afya-danger-fg)', marginTop: '2px' }}>{selectedLogObj.failedPart}</div>
+                    <div style={{ fontSize: '12px', fontFamily: 'monospace', fontWeight: 700, color: 'var(--afya-danger-fg)', marginTop: '2px' }}>{openedLog.failedPart}</div>
                   </div>
                 </div>
                 <div style={{ background: 'var(--afya-card)', border: '1px solid var(--afya-danger-line)', borderRadius: '10px', padding: '12px' }}>
                   <div style={{ fontSize: '10.5px', color: 'var(--afya-muted)', fontWeight: 700 }}>{tr('extra.errorSummary')}</div>
-                  <div style={{ fontSize: '12px', color: 'var(--afya-danger-fg)', marginTop: '2px', lineHeight: 1.45 }}>{selectedLogObj.errorMessage}</div>
+                  <div style={{ fontSize: '12px', color: 'var(--afya-danger-fg)', marginTop: '2px', lineHeight: 1.45 }}>{openedLog.errorMessage}</div>
                 </div>
               </div>
 
@@ -951,25 +932,25 @@ function AdminPortalContent({ me, onDetailsChanged }: { me: AdminMe; onDetailsCh
                   {tr('extra.stackTrace')}
                 </div>
                 <pre style={{ margin: 0, fontFamily: 'monospace', fontSize: '11px', lineHeight: 1.55, color: '#38BDF8', whiteSpace: 'pre-wrap', wordBreak: 'break-all', maxHeight: '180px', overflowY: 'auto' }}>
-                  {selectedLogObj.stackTrace}
+                  {openedLog.stackTrace}
                 </pre>
               </div>
             </div>
 
             <div className="admin-modal-foot" style={{ padding: '14px 22px', background: 'var(--afya-head)', borderTop: '1px solid var(--afya-line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <button className="admin-btn-sec" onClick={() => setSelectedLogId(null)}>{tr('ui.closeDossier')}</button>
+              <button className="admin-btn-sec" onClick={() => setOpenedLog(null)}>{tr('ui.closeDossier')}</button>
               <div style={{ display: 'flex', gap: '8px' }}>
-                {selectedLogObj.status === 'UNRESOLVED' && (
-                  <button disabled={logActionBusy === selectedLogObj.id} className="slot-subtle-btn" style={{ background: 'var(--afya-info-bg)', color: 'var(--afya-info-fg)', border: '1px solid var(--afya-info-line)', padding: '8px 14px', borderRadius: '8px', fontSize: '11.5px', fontWeight: 750, cursor: 'pointer' }} onClick={() => handleAcknowledgeLog(selectedLogObj.id)}>
+                {openedLog.status === 'UNRESOLVED' && (
+                  <button disabled={logActionBusy === openedLog.id} className="slot-subtle-btn" style={{ background: 'var(--afya-info-bg)', color: 'var(--afya-info-fg)', border: '1px solid var(--afya-info-line)', padding: '8px 14px', borderRadius: '8px', fontSize: '11.5px', fontWeight: 750, cursor: 'pointer' }} onClick={() => handleAcknowledgeLog(openedLog.id)}>
                     {tr('extra.acknowledgeBtn')}
                   </button>
                 )}
-                {selectedLogObj.status !== 'RESOLVED' ? (
-                  <button disabled={logActionBusy === selectedLogObj.id} className="admin-btn-pri" onClick={() => handleResolveLog(selectedLogObj.id)} style={{ padding: '8px 16px', fontSize: '11.5px' }}>
+                {openedLog.status !== 'RESOLVED' ? (
+                  <button disabled={logActionBusy === openedLog.id} className="admin-btn-pri" onClick={() => handleResolveLog(openedLog.id)} style={{ padding: '8px 16px', fontSize: '11.5px' }}>
                     {tr('extra.markResolvedBtn')}
                   </button>
                 ) : (
-                  <span className="badge badge-green" style={{ padding: '8px 16px', fontSize: '11.5px' }}>✓ {tr('ui.resolved')}{selectedLogObj.resolutionNote ? `: ${selectedLogObj.resolutionNote}` : ''}</span>
+                  <span className="badge badge-green" style={{ padding: '8px 16px', fontSize: '11.5px' }}>✓ {tr('ui.resolved')}{openedLog.resolutionNote ? `: ${openedLog.resolutionNote}` : ''}</span>
                 )}
               </div>
             </div>

@@ -4,10 +4,9 @@
 import { tr } from '@/lib/i18n';
 import {BlockedIcon, FreeTimeIcon, PlannedIcon} from '@/components/ui/smartIcons';
 import {useMemo,useState} from 'react';
-import {RefreshCw} from 'lucide-react';
 import type {AdminSlot} from '../../lib/api';
 import {scheduleLabel} from '../../lib/schedule';
-import {Card,EmptyState,PageHead,StatTile,dateLocale} from '../ui/afya';
+import {Card,dateLocale,EmptyState,PageHead,RefreshButton,StatTile} from '../ui/afya';
 
 /**
  * Operations & Safety → Slot Matrix & Locks (Operations board, panel 2).
@@ -18,7 +17,7 @@ const CHIP:Record<AdminSlot['status'],string>={AVAILABLE:'available',BLOCKED:'bl
 const LABEL:Record<AdminSlot['status'],string>={get AVAILABLE(){return tr('ui2.available')},get BLOCKED(){return tr('ui2.blocked')},get BOOKED(){return tr('ui2.booked')},get CANCELLED(){return tr('ui2.cancelled')}};
 const time=(iso:string)=>new Date(iso).toLocaleTimeString('en-KE',{timeZone:'Africa/Nairobi',hour:'2-digit',minute:'2-digit',hour12:false});
 
-export function SlotMatrix({slots,date,setDate,loading,error,updatedAt,busyId,onRefresh,onToggle}:{slots:AdminSlot[];date:string;setDate:(d:string)=>void;loading:boolean;error:string|null;updatedAt:string|null;busyId:string|null;onRefresh:()=>void;onToggle:(id:string,action:'BLOCK'|'UNBLOCK')=>void}){
+export function SlotMatrix({slots,date,setDate,loading,error,updatedAt,busyId,onRefresh,onToggle}:{slots:AdminSlot[];date:string;setDate:(d:string)=>void;loading:boolean;error:string|null;updatedAt:string|null;busyId:string|null;onRefresh:()=>Promise<unknown>;onToggle:(id:string,action:'BLOCK'|'UNBLOCK')=>void}){
   // The chosen doctor stays in the list after a date change even with no
   // slots that day, so the dropdown always names the filter in use (bug audit
   // AW-12: it fell back to "All doctors" while still filtering).
@@ -44,7 +43,7 @@ export function SlotMatrix({slots,date,setDate,loading,error,updatedAt,busyId,on
         <label className="afya-check" style={{gap:10}}>{tr('ui.scheduleDate')}<input className="afya-input" style={{width:170}} type="date" aria-label={tr('ui.scheduleDate')} value={date} onChange={e=>setDate(e.target.value)}/></label>
         <button type="button" className="afya-btn-secondary" onClick={()=>setDate('')}>{tr('ui.allDates')}</button>
         <select className="afya-select" aria-label={tr('ui.doctor')} value={doctor?.id??''} onChange={e=>{const id=e.target.value;setDoctor(id?{id,name:doctors.find(([d])=>d===id)?.[1]??''}:null);}}><option value="">{tr('ui.allDoctors')}</option>{doctors.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
-        <button type="button" className="afya-btn-secondary" disabled={loading||Boolean(busyId)} onClick={onRefresh}><RefreshCw size={15} aria-hidden/>{tr('ui.refresh')}</button>
+        <RefreshButton disabled={loading||Boolean(busyId)} onRefresh={onRefresh}/>
         <span className="afya-stat-note" role="status" aria-live="polite" style={{marginTop:0}}>{loading?tr('ui2.refreshingSchedule'):updatedAt?tr('tpl.lastSynced', { time: scheduleLabel(updatedAt) }):tr('ui2.scheduleNotLoaded')}</span>
       </div>
       {error&&<div className="afya-login-error" role="alert" style={{marginBottom:12}}>{error}</div>}

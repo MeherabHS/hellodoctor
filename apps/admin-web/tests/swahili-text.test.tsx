@@ -27,13 +27,12 @@ test('the Incidents page and its labels are in Kiswahili in Kiswahili mode',asyn
   const React=await import('react');
   const {act,create}=await import('react-test-renderer');
   const {IncidentsPage}=await import('../src/components/operations/IncidentsPage');
-  const {backendSystemErrorToStoreItem}=await import('../src/lib/useBackendSync');
-  const previous=globalThis.fetch;globalThis.fetch=async()=>new Response(JSON.stringify({success:true,data:null}));
+  const previous=globalThis.fetch;let item:unknown;globalThis.fetch=async url=>new Response(JSON.stringify({success:true,data:String(url).includes('system-errors')?{total:1,items:[item]}:null}));
   setLocaleForTests('sw');
   try{
-    const row=backendSystemErrorToStoreItem({id:'a',trace_id:'T-a',logged_at:'2026-12-01T08:00:00Z',last_seen_at:'2026-12-01T08:00:00Z',occurrence_count:3,severity:'CRITICAL',subsystem:'DATABASE',component:'db',action_attempted:'q',error_code:'E1',error_message:'boom',status:'OPEN',impacted_user_id:null,client_context:{client:'PATIENT_FLUTTER',error_type:'x',screen:'Home',operation:'load',app_version:'1',build_number:'1',platform:'android'}} as never);
+    item={id:'a',trace_id:'T-a',logged_at:'2026-12-01T08:00:00Z',last_seen_at:'2026-12-01T08:00:00Z',occurrence_count:3,severity:'CRITICAL',subsystem:'DATABASE',component:'db',action_attempted:'q',error_code:'E1',error_message:'boom',status:'OPEN',impacted_user_id:null,client_context:{client:'PATIENT_FLUTTER',error_type:'x',screen:'Home',operation:'load',app_version:'1',build_number:'1',platform:'android'}};
     const noop=()=>{};let v:import('react-test-renderer').ReactTestRenderer|undefined;
-    await act(async()=>{v=create(React.createElement(IncidentsPage,{logs:[row],filtered:[row],summary:null,search:'',setSearch:noop,severity:'ALL',setSeverity:noop,subsystem:'ALL',setSubsystem:noop,status:'ALL',setStatus:noop,busyId:null,onInspect:noop,onResolve:noop,onExport:noop,onRefresh:noop}));});
+    await act(async()=>{v=create(React.createElement(IncidentsPage,{round:0,summary:{total:1,open:1,acknowledged:0,resolved:0,ignored:0,unresolved:1,actionable_unresolved:1,critical_unresolved:1,severity_critical:1,severity_error:0,severity_warning:0,severity_info:0},search:'',setSearch:noop,severity:'ALL',setSeverity:noop,subsystem:'ALL',setSubsystem:noop,status:'ALL',setStatus:noop,busyId:null,onInspect:noop,onResolve:noop,onExport:noop,onRefresh:async()=>{}}));});
     const text=JSON.stringify(v!.toJSON());v!.unmount();
     for(const shown of ['Hitilafu za Programu na Matukio','Matukio yaliyo wazi','Sehemu zote','Hifadhidata','Hatari','Hayajatatuliwa','mara 3','Mgonjwa'])assert.ok(text.includes(shown),shown);
     for(const english of ['Open incidents','All modules','Database','Critical','Unresolved','occurrences','Total logged'])assert.ok(!text.includes(english),english);

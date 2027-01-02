@@ -9,7 +9,7 @@ export const dateLocale = () => (currentLocale() === 'sw' ? 'sw-KE' : 'en-US');
 import {useEffect, useState, type CSSProperties, type ReactNode} from 'react';
 import {adminFetch} from '../../lib/adminQueue.mjs';
 import type {LucideIcon} from 'lucide-react';
-import {ChevronDown, Search} from 'lucide-react';
+import {ChevronDown, RefreshCw, Search} from 'lucide-react';
 
 /** Shared building blocks for the AfyaMkononi Admin design (docs/admin-ui/ADMIN_REDESIGN_PLAN.md). */
 
@@ -111,24 +111,43 @@ export function SearchField({value, onChange, placeholder, label, maxLength = 16
   );
 }
 
-export function Pagination({offset, pageSize, total, busy, onChange}: {offset: number; pageSize: number; total: number; busy?: boolean; onChange: (offset: number) => void}) {
-  const pages = Math.max(1, Math.ceil(total / pageSize));
-  const current = Math.floor(offset / pageSize) + 1;
-  // A window of up to five page numbers around the current page.
+/** ‹ 1 2 3 › with up to five numbers around the current page; the first page is 1. */
+export function Pages({text, current, pages, busy, onPage}: {text: string; current: number; pages: number; busy?: boolean; onPage: (page: number) => void}) {
   const start = Math.max(1, Math.min(current - 2, pages - 4));
   const numbers = Array.from({length: Math.min(5, pages)}, (_, i) => start + i);
   return (
     <div className="afya-pagination">
-      <span>{tr('mix.showingRange', { from: total ? offset + 1 : 0, to: Math.min(offset + pageSize, total), total })}</span>
+      <span>{text}</span>
       <div className="pages">
-        <button type="button" className="afya-page-btn" aria-label={tr('ui.previousPage')} disabled={busy || current === 1} onClick={() => onChange(offset - pageSize)}>‹</button>
+        <button type="button" className="afya-page-btn" aria-label={tr('ui.previousPage')} disabled={busy || current === 1} onClick={() => onPage(current - 1)}>‹</button>
         {numbers.map(n => (
-          <button key={n} type="button" className={`afya-page-btn ${n === current ? 'active' : ''}`} aria-current={n === current ? 'page' : undefined} disabled={busy} onClick={() => onChange((n - 1) * pageSize)}>{n}</button>
+          <button key={n} type="button" className={`afya-page-btn ${n === current ? 'active' : ''}`} aria-current={n === current ? 'page' : undefined} disabled={busy} onClick={() => onPage(n)}>{n}</button>
         ))}
-        <button type="button" className="afya-page-btn" aria-label={tr('ui.nextPage')} disabled={busy || current >= pages} onClick={() => onChange(offset + pageSize)}>›</button>
+        <button type="button" className="afya-page-btn" aria-label={tr('ui.nextPage')} disabled={busy || current >= pages} onClick={() => onPage(current + 1)}>›</button>
       </div>
     </div>
   );
+}
+
+export function Pagination({offset, pageSize, total, busy, onChange}: {offset: number; pageSize: number; total: number; busy?: boolean; onChange: (offset: number) => void}) {
+  return <Pages text={tr('mix.showingRange', { from: total ? offset + 1 : 0, to: Math.min(offset + pageSize, total), total })} busy={busy}
+    current={Math.floor(offset / pageSize) + 1} pages={Math.max(1, Math.ceil(total / pageSize))} onPage={n => onChange((n - 1) * pageSize)} />;
+}
+
+const ONE_TURN_MS = 700;
+/** Reads something anew. Its arrow turns until the answer is there, once round at least. */
+export function RefreshButton({onRefresh, disabled, primary}: {onRefresh: () => Promise<unknown>; disabled?: boolean; primary?: boolean}) {
+  const [turning, setTurning] = useState(false);
+  async function refresh() {
+    setTurning(true);
+    const turn = new Promise(resolve => setTimeout(resolve, ONE_TURN_MS));
+    try { await onRefresh(); } catch { /* The page says so itself. */ }
+    await turn;
+    setTurning(false);
+  }
+  return <button type="button" className={primary ? 'afya-btn-primary' : 'afya-btn-secondary'} aria-busy={turning} disabled={disabled || turning} onClick={() => void refresh()}>
+    <RefreshCw size={16} aria-hidden className={turning ? 'afya-turning' : undefined} /> {tr('common.refresh')}
+  </button>;
 }
 
 export function EmptyState({title, children}: {title: string; children?: ReactNode}) {

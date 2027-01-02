@@ -129,6 +129,34 @@ pub struct SystemErrorFilter {
     pub severity: Option<String>,
     pub status: Option<String>,
     pub subsystem: Option<String>,
+    /// A word in the incident or in the name of the account it was for.
+    pub search: Option<String>,
+}
+
+macro_rules! incidents_matching {
+    ($select:literal, $rest:literal) => {
+        concat!(
+            $select,
+            " FROM system_error_logs l \
+              WHERE ($1::text IS NULL OR l.severity = $1) \
+                AND ($2::text IS NULL OR l.status = $2) \
+                AND ($3::text IS NULL OR l.subsystem = $3) \
+                AND ($4::text IS NULL \
+                     OR strpos(lower(concat_ws(' ', l.trace_id, l.error_message, l.subsystem, \
+                                               l.error_code)), lower($4)) > 0 \
+                     OR EXISTS (SELECT 1 FROM patient_profiles p \
+                                 WHERE p.user_id = l.impacted_user_id \
+                                   AND p.guardian_patient_id IS NULL \
+                                   AND strpos(lower(p.full_name), lower($4)) > 0) \
+                     OR EXISTS (SELECT 1 FROM doctor_profiles d \
+                                 WHERE d.user_id = l.impacted_user_id \
+                                   AND strpos(lower(d.full_name), lower($4)) > 0) \
+                     OR EXISTS (SELECT 1 FROM peer_profiles n \
+                                 WHERE n.user_id = l.impacted_user_id \
+                                   AND strpos(lower(n.full_name), lower($4)) > 0)) ",
+            $rest
+        )
+    };
 }
 
 pub async fn list<'e, E: PgExecutor<'e>>(
@@ -137,16 +165,14 @@ pub async fn list<'e, E: PgExecutor<'e>>(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<SystemErrorLog>, sqlx::Error> {
-    sqlx::query_as::<_, SystemErrorLog>(
-        "SELECT * FROM system_error_logs \
-         WHERE ($1::text IS NULL OR severity = $1) \
-           AND ($2::text IS NULL OR status = $2) \
-           AND ($3::text IS NULL OR subsystem = $3) \
-         ORDER BY last_seen_at DESC LIMIT $4 OFFSET $5",
-    )
+    sqlx::query_as::<_, SystemErrorLog>(incidents_matching!(
+        "SELECT l.*",
+        "ORDER BY l.last_seen_at DESC, l.id LIMIT $5 OFFSET $6"
+    ))
     .bind(&filter.severity)
     .bind(&filter.status)
     .bind(&filter.subsystem)
+    .bind(&filter.search)
     .bind(limit)
     .bind(offset)
     .fetch_all(executor)
@@ -157,17 +183,13 @@ pub async fn count<'e, E: PgExecutor<'e>>(
     executor: E,
     filter: &SystemErrorFilter,
 ) -> Result<i64, sqlx::Error> {
-    let (count,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM system_error_logs \
-         WHERE ($1::text IS NULL OR severity = $1) \
-           AND ($2::text IS NULL OR status = $2) \
-           AND ($3::text IS NULL OR subsystem = $3)",
-    )
-    .bind(&filter.severity)
-    .bind(&filter.status)
-    .bind(&filter.subsystem)
-    .fetch_one(executor)
-    .await?;
+    let (count,): (i64,) = sqlx::query_as(incidents_matching!("SELECT COUNT(*)", ""))
+        .bind(&filter.severity)
+        .bind(&filter.status)
+        .bind(&filter.subsystem)
+        .bind(&filter.search)
+        .fetch_one(executor)
+        .await?;
     Ok(count)
 }
 

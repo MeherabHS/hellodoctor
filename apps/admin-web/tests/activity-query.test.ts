@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {activityQuery, humanize} from '../src/lib/activityQuery.ts';
+import {activityQuery, humanize, placePart, type ActivityItem, type ActivityPart} from '../src/lib/activityQuery.ts';
 
 const base = {area: 'all' as const, search: '', mine: false, before: null};
 
 test('defaults send only the limit', () => {
-  assert.equal(activityQuery(base), 'limit=50');
+  assert.equal(activityQuery(base), 'limit=20');
 });
 
 test('filters are encoded as query parameters', () => {
@@ -27,17 +27,20 @@ test('codes are humanized for display', () => {
   assert.equal(humanize('SUCCESS'), 'Success');
 });
 
-// AW-7 (bug audit 2026-12-22): after "Load older", a live refresh dropped the
-// rows between the new first page and the older pages.
-test('carryIntoOlder keeps rows that slid off the first page, newest first, once', async () => {
-  const {carryIntoOlder} = await import('../src/lib/activityQuery.ts');
-  const item = (id: string) => ({id, at: '2026-12-01T08:00:00Z', actor_role: 'ADMIN', actor_email: null, is_you: false, action: 'X', resource_type: 'Y', resource_id: null, result: 'SUCCESS'});
-  const ids = (xs: {id: string}[]) => xs.map(x => x.id);
-  // First page was e1..e3, older page e4..e5; two new events push e2 and e3 off.
-  const carried = carryIntoOlder([item('e1'), item('e2'), item('e3')], [item('e4'), item('e5')]);
-  assert.deepEqual(ids(carried), ['e1', 'e2', 'e3', 'e4', 'e5']);
-  // A second refresh does not duplicate rows already carried.
-  assert.deepEqual(ids(carryIntoOlder([item('n1'), item('e1')], carried)), ['n1', 'e1', 'e2', 'e3', 'e4', 'e5']);
-  const same = [item('e4')];
-  assert.equal(carryIntoOlder([item('e4')], same), same, 'nothing new, same list');
+// AW-7 (bug audit 2026-12-22): no event may fall between two pages while the
+// log grows. Every page begins where the one before it ends.
+test('pages that no longer follow each other are dropped', () => {
+  const part = (before: string | null, next: string | null): ActivityPart => ({before, next, items: [{id: `${before}`} as ActivityItem]});
+  const known = [part(null, 't8'), part('t8', 't6'), part('t6', 't4')];
+  assert.deepEqual(placePart([], 0, known[0]), [known[0]]);
+  assert.deepEqual(placePart(known.slice(0, 2), 2, known[2]), known);
+  // Nothing new on page 1: the older pages stay, and are not read again.
+  const same = part(null, 't8');
+  assert.deepEqual(placePart(known, 0, same), [same, known[1], known[2]]);
+  // New events: page 1 ends elsewhere, so page 2 is read again from there.
+  const grown = part(null, 't9');
+  assert.deepEqual(placePart(known, 0, grown), [grown]);
+  // An answer for the old page 2 that arrives after that does not fit.
+  assert.equal(placePart([grown], 1, known[1]), null);
+  assert.deepEqual(placePart([grown], 1, part('t9', 't7')), [grown, part('t9', 't7')]);
 });
