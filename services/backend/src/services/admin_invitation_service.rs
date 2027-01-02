@@ -89,7 +89,8 @@ fn unique_violation_as_conflict(error: sqlx::Error) -> AppError {
 
 pub struct AdminInvitationService;
 
-/// (id, email, phone_number, is_active, created_at, invited_by_email, invited_at, admin_level)
+/// (id, email, phone_number, is_active, created_at, invited_by_email, invited_at, admin_level,
+/// admin_name, admin_title)
 type AdminRow = (
     Uuid,
     Option<String>,
@@ -98,6 +99,8 @@ type AdminRow = (
     DateTime<Utc>,
     Option<String>,
     Option<DateTime<Utc>>,
+    Option<String>,
+    Option<String>,
     Option<String>,
 );
 /// (id, email, invited_by, created_at, expires_at, accepted_at, revoked_at, admin_level)
@@ -189,7 +192,7 @@ impl AdminInvitationService {
     /// Admins and invitations for the Admin Team page.
     pub async fn team(state: &AppState, ctx: &AuthContext) -> Result<serde_json::Value, AppError> {
         let admins: Vec<AdminRow> = sqlx::query_as(
-            "SELECT u.id, u.email, u.phone_number, u.is_active, u.created_at, inviter.email, i.created_at, u.admin_level \
+            "SELECT u.id, u.email, u.phone_number, u.is_active, u.created_at, inviter.email, i.created_at, u.admin_level, u.admin_name, u.admin_title \
              FROM users u \
              LEFT JOIN admin_invitations i ON i.accepted_user_id = u.id \
              LEFT JOIN users inviter ON inviter.id = i.invited_by \
@@ -217,8 +220,8 @@ impl AdminInvitationService {
             format!("•••• {tail}")
         };
         Ok(serde_json::json!({
-            "admins": admins.iter().map(|(id, email, phone, active, created, invited_by, invited_at, level)| serde_json::json!({
-                "id": id, "level": AdminLevel::parse(level.as_deref()), "email": email, "phone": mask(phone), "is_active": active, "created_at": created,
+            "admins": admins.iter().map(|(id, email, phone, active, created, invited_by, invited_at, level, full_name, title)| serde_json::json!({
+                "id": id, "full_name": full_name, "title": title, "level": AdminLevel::parse(level.as_deref()), "email": email, "phone": mask(phone), "is_active": active, "created_at": created,
                 "is_you": *id == ctx.user_id.into_inner(),
                 // None = not created through an invitation (the first Admin, set up by an operator).
                 "invited_by": invited_by, "invited_at": invited_at,

@@ -19,7 +19,7 @@ pub async fn anonymize_and_deactivate<'e, E: PgExecutor<'e>>(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE users SET phone_number=$2, email=NULL, password_hash=NULL, date_of_birth=NULL, \
-         is_active=FALSE, deleted_at=NOW(), updated_at=NOW() WHERE id=$1",
+         admin_name=NULL, admin_title=NULL, is_active=FALSE, deleted_at=NOW(), updated_at=NOW() WHERE id=$1",
     )
     .bind(id)
     .bind(anonymized_phone)
@@ -244,6 +244,37 @@ pub async fn set_admin_level<'e, E: PgExecutor<'e>>(
     sqlx::query("UPDATE users SET admin_level=$2 WHERE id=$1")
         .bind(id)
         .bind(level.as_str())
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
+/// An Admin's name and title, kept unchanged by others until the transaction
+/// ends. `None` when the account is not an Admin's.
+pub async fn admin_details_for_update<'e, E: PgExecutor<'e>>(
+    executor: E,
+    id: UserId,
+) -> Result<Option<(Option<String>, Option<String>)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT admin_name, admin_title FROM users \
+         WHERE id=$1 AND role='ADMIN' AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(executor)
+    .await
+}
+
+/// Only `DbRole::AuthWorker` may, like every change of an account.
+pub async fn set_admin_details<'e, E: PgExecutor<'e>>(
+    executor: E,
+    id: UserId,
+    name: &str,
+    title: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET admin_name=$2, admin_title=$3, updated_at=now() WHERE id=$1")
+        .bind(id)
+        .bind(name)
+        .bind(title)
         .execute(executor)
         .await?;
     Ok(())

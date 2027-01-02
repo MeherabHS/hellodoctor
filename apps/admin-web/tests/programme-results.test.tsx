@@ -19,10 +19,12 @@ const press=(b:ReactTestInstance)=>act(async()=>{b.props.onClick();});
 const people=results.peers!.top;
 const totals={...results.peers!.others,peers:150,matching:150,referrals:43,held:20,open:2,not:21};
 
-function serve(t:TestContext,answer:(path:string)=>unknown=path=>path.includes('programme-months')?months:path.includes('programme-peers')?{counted_at:results.counted_at,totals,people}:results){
-  clearSoftReads();const asked:string[]=[];
-  t.mock.method(globalThis,'fetch',async(url:string)=>{
+const sent:unknown[]=[];
+function serve(t:TestContext,answer:(path:string)=>unknown=path=>path.includes('report-exports')?{recorded:true}:path.includes('programme-months')?months:path.includes('programme-peers')?{counted_at:results.counted_at,totals,people}:results){
+  clearSoftReads();sent.length=0;const asked:string[]=[];
+  t.mock.method(globalThis,'fetch',async(url:string,init?:RequestInit)=>{
     const path=String(url).replace('/api/proxy/admin/','');asked.push(path);
+    if(init?.method==='POST')sent.push(JSON.parse(String(init.body)));
     const data=answer(path);
     return data instanceof Response?data:new Response(JSON.stringify({success:true,data}));
   });
@@ -121,7 +123,7 @@ test('a failed count says so and can be tried again',async t=>{
 test('a Content Admin sees the numbers at the top only',async t=>{
   const asked=serve(t,()=>counted);const v=await show(t,<ResultsDashboard cardsOnly/>);const text=words(v.root);
   assert.ok(text.includes('People reached172')&&text.includes('Waiting time'));
-  for(const gone of ['Custom','Peer Navigator','month by month','Who was reached','By county','Excel'])assert.ok(!text.includes(gone),gone);
+  for(const gone of ['Custom','Peer Navigator','month by month','Who was reached','By county','Export'])assert.ok(!text.includes(gone),gone);
   assert.deepEqual(asked,['programme-results?days=30']);
 });
 
@@ -151,7 +153,10 @@ test('all Peer Navigators: one page at a time, searched and sorted by the server
 test('the PDF holds every number of the other files, its tables add up, and the page makes it',async t=>{
   const overview={total_doctors:160,on_duty_doctors:61,pending_professional_verification:2,pending_peers:32,pending_grievances:4,oldest_approval_hours:217,oldest_complaint_hours:75} as AdminOverview;
   const report={label:'Both counties, the last 30 days',results,months,peers:people,rightNow:rightNowRows(overview,{active_sessions_count:2,peer_ongoing_count:1} as CommandTelemetry)};
-  const pdf=readPdf(buildProgrammePdf(report,{at:new Date('2027-01-02T06:00:00Z')}));const text=allText(pdf);
+  const by='Wanjiru Otieno (admin@example.test)';const pdf=readPdf(buildProgrammePdf(report,{at:new Date('2027-01-02T06:00:00Z'),by}));const text=allText(pdf);
+  // Every page says who downloaded it and when; the months are plain numbers, not bars.
+  for(const p of pdf.pages)for(const said of [`Downloaded by ${by}`,'Made on 2 January 2027 at 09:00, Kenya time'])assert.ok(p.some(x=>x.text===said),said);
+  assert.ok(!text.includes('as a bar'));
   for(const shown of ['Programme results','Both counties, the last 30 days. Counted on 2 January 2027','22 more (150 before)','20 of 43 (47%)','1 day 18 h','8 h less (2 days 2 h before)','small group, not shown','2026-11'])assert.ok(text.includes(shown),shown);
   // Every cell of every sheet is printed; long ones may be wrapped.
   const printed=text.replace(/\s/g,'');
@@ -176,8 +181,14 @@ test('the PDF holds every number of the other files, its tables add up, and the 
   const link={click(){saved.push(link.download);},download:'',href:'',remove(){},style:{}};
   const old=globalThis.document;Object.assign(globalThis,{document:{createElement:()=>link,body:{appendChild(){},append(){}}}});t.after(()=>{Object.assign(globalThis,{document:old});});
   const v=await show(t,<ResultsDashboard onAllPeers={()=>{}}/>);
-  await press(button(v,'PDF'));for(let i=0;i<20&&!saved.length;i++)await act(()=>new Promise(r=>setTimeout(r,20)));
-  assert.match(saved[0],/^programme-results-\d{4}-\d\d-\d\d\.pdf$/);assert.equal(asked.length,3);
+  const save=async(kind:string,files:number)=>{await press(button(v,'Export'));await press(button(v,kind));for(let i=0;i<20&&saved.length<files;i++)await act(()=>new Promise(r=>setTimeout(r,20)));};
+  assert.equal(button(v,'PDF'),undefined,'the list opens with the button');
+  await save('PDF',1);
+  assert.match(saved[0],/^programme-results-\d{4}-\d\d-\d\d\.pdf$/);assert.equal(asked.length,4);assert.equal(button(v,'PDF'),undefined,'and closes with a choice');
+  // The Activity Log is told first: what, which kind, which days and county.
+  assert.match(asked[3],/report-exports$/);assert.deepEqual(sent,[{report:'PROGRAMME_RESULTS',kind:'PDF',days:30}]);
+  await press(button(v,'Nairobi'));await act(typingPause);await save('Excel',2);
+  assert.deepEqual(sent[1],{report:'PROGRAMME_RESULTS',kind:'XLSX',days:30,county:'Nairobi'});
 });
 
 test('the files hold the same numbers, every month, every peer and how each number is counted',()=>{
@@ -194,4 +205,24 @@ test('the files hold the same numbers, every month, every peer and how each numb
   const json=JSON.parse(String(programmeFile('json',report)[1]));
   assert.equal(json.now.reached,172);assert.equal(json.months.length,3);assert.equal(json.peers.length,2);
   const [excel,bytes]=programmeFile('xlsx',report);assert.ok(excel.endsWith('.xlsx')&&bytes instanceof Uint8Array);
+});
+
+test('no file is made when the Activity Log could not be told',async t=>{
+  serve(t,path=>path.includes('report-exports')?{recorded:false}:path.includes('programme-months')?months:path.includes('programme-peers')?{counted_at:results.counted_at,totals,people}:results);
+  let files=0;t.mock.method(URL,'createObjectURL',()=>{files++;return 'blob:x';});
+  const v=await show(t,<ResultsDashboard onAllPeers={()=>{}}/>);
+  await press(button(v,'Export'));await press(button(v,'CSV'));
+  for(let i=0;i<40&&!words(v.root).includes('could not be made');i++)await act(()=>new Promise(r=>setTimeout(r,25)));
+  assert.ok(words(v.root).includes('The file could not be made. Please try again.'));assert.equal(files,0);
+});
+
+test('the export button and all choices are at the top, and the list closes with Escape or a click elsewhere',async t=>{
+  serve(t);const v=await show(t,<ResultsDashboard onAllPeers={()=>{}}/>);
+  const bar=v.root.findByProps({className:'res-bar'});
+  for(const label of ['Export','Both counties','Kisumu','Nairobi','7 days','30 days','90 days','All time','Custom'])assert.ok(bar.findAllByType('button').some(b=>words(b).includes(label)),label);
+  assert.deepEqual(bar.findAllByProps({'aria-pressed':true}).map(words),['Both counties','30 days']);
+  const menu=()=>v.root.findByProps({className:'afya-menu'});const open=()=>menu().findAllByType('button').length>1;
+  for(const close of [()=>menu().props.onKeyDown({key:'Escape'}),()=>menu().props.onBlur({currentTarget:{contains:()=>false},relatedTarget:null})]){
+    await press(button(v,'Export'));assert.ok(open());await act(async()=>{close();});assert.ok(!open());
+  }
 });

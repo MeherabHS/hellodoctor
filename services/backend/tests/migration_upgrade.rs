@@ -183,6 +183,13 @@ async fn production_schema_upgrades_to_this_build() {
         [Some("FOUNDING".to_string())],
         "an existing Admin keeps every right"
     );
+    let named: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM users WHERE admin_name IS NOT NULL OR admin_title IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(named, 0, "nobody is given a name or a title");
     let review_doctors: i64 =
         sqlx::query_scalar("SELECT count(*) FROM doctor_public_directory WHERE review_account")
             .fetch_one(&pool)

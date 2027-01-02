@@ -2,6 +2,7 @@
 
 'use client';
 import { tr } from '@/lib/i18n';
+import {CampaignIcon} from '@/components/ui/smartIcons';
 import { apiErrorMessage, outcomeUnknown } from '@/lib/i18n/apiErrors';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -24,7 +25,7 @@ import {
   updateCampaign,
 } from '@/lib/api';
 import { CampaignNotificationPreview } from './CampaignNotificationPreview';
-import { ArrowLeft, Megaphone, Pencil, Plus, Send } from 'lucide-react';
+import {ArrowLeft, Pencil, Plus, Send} from 'lucide-react';
 import { Card, Chip, EmptyState, PageHead, SearchField, eatDate, type ChipTone } from '../ui/afya';
 import { CAMPAIGN_BODY_MAX, CAMPAIGN_TITLE_MAX, campaignFieldErrors, hasUnsavedEdits } from '@/lib/campaignValidation';
 import { getActivity, type ActivityItem } from '@/lib/activityApi';
@@ -428,7 +429,7 @@ export function CampaignManager() {
               <tbody>
                 {visibleCampaigns.map((c) => (
                   <tr key={c.id} className="admin-clickable-row" onClick={() => void openCampaign(c.id)}>
-                    <td><div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><span className="afya-stat-icon afya-tone-green" style={{ width: 40, height: 40, borderRadius: 10 }} aria-hidden><Megaphone size={18} /></span>
+                    <td><div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><span className="afya-stat-icon afya-tone-green" style={{ width: 40, height: 40, borderRadius: 10 }} aria-hidden><CampaignIcon size={28} /></span>
                       <div><div style={{ fontWeight: 700 }}>{c.title_en}</div><div className="afya-stat-note" style={{ maxWidth: 360, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.body_en}</div></div></div></td>
                     <td><Chip tone="info">{tr('ui.push')}</Chip></td>
                     <td>{AUDIENCE_LABEL[c.audience]}</td>

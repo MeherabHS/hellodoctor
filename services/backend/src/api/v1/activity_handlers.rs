@@ -6,8 +6,8 @@
 //! Privacy: Admins are named by email; patient and doctor actors appear only
 //! by role. `before_data`, `after_data`, `reason`, IP hashes and request ids
 //! are never returned, since they can hold clinical or personal detail; only a
-//! saved directory tells its number of people and their letters. Every
-//! filter is bound as a query parameter (no SQL is built from input).
+//! saved file tells what it covers (number of rows, letters, period, county).
+//! Every filter is bound as a query parameter (no SQL is built from input).
 use crate::abac::{self, Action};
 use crate::auth_context::AuthContext;
 use crate::error::AppError;
@@ -18,7 +18,7 @@ use axum::{
     response::IntoResponse,
     Json,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -77,10 +77,11 @@ fn area_resources(area: &str) -> Result<&'static [&'static str], AppError> {
             "SYSTEM_ERROR",
             "SYSTEM_ERROR_LOG",
             "PRESCRIPTION",
+            "PROGRAMME_REPORT",
         ],
         "campaigns" => &["CAMPAIGN", "NOTIFICATION_CAMPAIGN"],
         "security" => &["AUTH_SESSION", "ADMIN_SIGN_IN"],
-        "team" => &["ADMIN_INVITATION"],
+        "team" => &["ADMIN_INVITATION", "ADMIN_PROFILE"],
         _ => {
             return Err(AppError::Validation(
                 "area must be content, people, operations, campaigns, security or team.".into(),
@@ -128,7 +129,14 @@ pub async fn list_activity(
     }
     // The Admin screens call system errors "incidents"; searching for that
     // word finds their resolve/acknowledge entries too.
-    let incidents = search.to_ascii_lowercase().contains("incident");
+    let searched = search.to_ascii_lowercase();
+    let incidents = searched.contains("incident");
+    // "download" and "pdf" find every saved file, whatever its action is called.
+    let name = if searched.contains("downl") || searched.contains("pdf") {
+        "_exported".to_string()
+    } else {
+        search.replace(' ', "_")
+    };
 
     let mut tx = state.begin_authed(&ctx).await?;
     // The word is looked up among the names of the actions first, one step in
@@ -145,17 +153,17 @@ pub async fn list_activity(
                    FROM names WHERE names.action IS NOT NULL) \
              SELECT action FROM names WHERE strpos(lower(action), lower($1)) > 0",
         )
-        .bind(search.replace(' ', "_"))
+        .bind(&name)
         .fetch_all(&mut *tx)
         .await?;
         // They say a doctor's verification was "withdrawn", not revoked.
-        if search.to_ascii_lowercase().contains("withdr") {
+        if searched.contains("withdr") {
             actions.push("DOCTOR_PROFESSIONAL_REVOKE".into());
         }
     }
     let rows: Vec<EventRow> = sqlx::query_as(
         "SELECT id, created_at, actor_id, actor_role::text, action, resource_type, resource_id, result, \
-                CASE WHEN action LIKE '%\\_DIRECTORY\\_EXPORTED' THEN after_data END \
+                CASE WHEN action LIKE '%\\_EXPORTED' THEN after_data END \
          FROM audit_events \
          WHERE ($1::timestamptz IS NULL OR created_at < $1) \
            AND (cardinality($2::text[]) = 0 OR resource_type = ANY($2)) \
@@ -238,8 +246,19 @@ pub struct NotificationQuery {
     pub since: Option<DateTime<Utc>>,
 }
 
+/// What an Admin does that no other Admin needs a notice of, besides record
+/// views. The Activity Log still shows all of it.
+const QUIET_ACTIONS: &[&str] = &[
+    "ADMIN_SIGNED_IN",
+    "SESSION_REVOKED",
+    "ADMIN_PHOTO_CHANGED",
+    "ADMIN_PHOTO_REMOVED",
+    "PROGRAMME_RESULTS_EXPORTED",
+    "REFERRALS_BY_PEER_EXPORTED",
+];
+
 /// Non-Admin events every Admin should hear about. Admin actions by other
-/// Admins are always included (except sign-ins and record views).
+/// Admins are always included (except [`QUIET_ACTIONS`] and record views).
 const ATTENTION_ACTIONS: &[&str] = &[
     "DOCTOR_PROFILE_CREATED",
     "PEER_NAVIGATOR_CREATED",
@@ -329,6 +348,7 @@ async fn read_notices(
     let read_at = Utc::now();
     let since = read_at - span;
     let attention: Vec<String> = ATTENTION_ACTIONS.iter().map(|s| s.to_string()).collect();
+    let quiet: Vec<String> = QUIET_ACTIONS.iter().map(|s| s.to_string()).collect();
 
     let mut tx = state.begin_authed(&ctx).await?;
     // The newest of each person: whoever asks does not see their own, and
@@ -340,13 +360,14 @@ async fn read_notices(
                  FROM audit_events \
                 WHERE created_at > $1 \
                   AND ((actor_role = 'ADMIN' AND actor_id IS NOT NULL \
-                        AND action <> 'ADMIN_SIGNED_IN' AND right(action, 7) <> '_VIEWED' \
+                        AND action <> ALL($3) AND right(action, 7) <> '_VIEWED' \
                         AND result = 'SUCCESS') \
                        OR action = ANY($2))) e \
          WHERE nth <= 50 ORDER BY created_at DESC, id DESC LIMIT 1000",
     )
     .bind(since)
     .bind(&attention)
+    .bind(&quiet)
     .fetch_all(&mut *tx)
     .await?;
     let grievances: Vec<(Uuid, DateTime<Utc>, String)> = sqlx::query_as(
@@ -538,6 +559,102 @@ pub async fn record_export(
         "DIRECTORY_EXPORT",
     )
     .await?;
+    crate::services::audit_service::AuditService::log(
+        &state,
+        &ctx,
+        crate::services::audit_service::AuditLogEntry::new(
+            Some(ctx.user_id),
+            ctx.role,
+            action,
+            resource,
+            None,
+            "SUCCESS",
+        )
+        .with_after(file),
+    )
+    .await?;
+    Ok(Json(
+        serde_json::json!({ "success": true, "data": { "recorded": true } }),
+    ))
+}
+
+/// A file Admin Web makes of what a page shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ExportedReport {
+    /// The dashboard.
+    ProgrammeResults,
+    /// "All peers", opened from the dashboard.
+    ReferralsByPeer,
+    /// App Errors & Incidents.
+    IncidentLog,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum FileKind {
+    Pdf,
+    Xlsx,
+    Csv,
+    Json,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordReportRequest {
+    pub report: ExportedReport,
+    pub kind: FileKind,
+    /// Peer Navigators or incidents in the file.
+    pub rows: Option<u32>,
+    /// The period and the county on the dashboard, as it asked for them.
+    pub days: Option<i64>,
+    pub period: Option<String>,
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub county: Option<String>,
+}
+
+/// `POST /admin/audit/report-exports`: an Admin is about to save a page as a
+/// file. No password, since no patient is named in it, but an audit row that
+/// says which page, which kind of file and what it covers. Admin Web makes the
+/// file only after this succeeds.
+pub async fn record_report_export(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Json(body): Json<RecordReportRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let (allowed, action, resource) = match body.report {
+        ExportedReport::ProgrammeResults => (
+            Action::ExportProgrammeReport,
+            "PROGRAMME_RESULTS_EXPORTED",
+            "PROGRAMME_REPORT",
+        ),
+        ExportedReport::ReferralsByPeer => (
+            Action::ExportProgrammeReport,
+            "REFERRALS_BY_PEER_EXPORTED",
+            "PROGRAMME_REPORT",
+        ),
+        ExportedReport::IncidentLog => (
+            Action::ViewSystemErrors,
+            "INCIDENT_LOG_EXPORTED",
+            "SYSTEM_ERROR_LOG",
+        ),
+    };
+    abac::authorize(&ctx, allowed)?;
+    let mut file = if body.report == ExportedReport::IncidentLog {
+        serde_json::json!({})
+    } else {
+        super::programme_handlers::covered(
+            body.days,
+            body.period.as_deref(),
+            (body.from, body.to),
+            body.county.as_deref(),
+        )?
+    };
+    file["kind"] = serde_json::json!(body.kind);
+    if let Some(rows) = body.rows {
+        file["rows"] = serde_json::json!(rows);
+    }
     crate::services::audit_service::AuditService::log(
         &state,
         &ctx,

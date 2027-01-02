@@ -1,4 +1,5 @@
-//! The signed-in Admin's own profile page (2026-11-22): `GET /admin/me`, the
+//! The signed-in Admin's own profile page (2026-11-22): `GET /admin/me`, their
+//! name and title (`PATCH /admin/me/details`, 2027-01-02), the
 //! Admin profile photo (`/admin/me/photo`), and changing the password with
 //! the shared `POST /auth/change-password`.
 use super::*;
@@ -71,6 +72,112 @@ async fn admin_photo_upload_read_replace_and_remove(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (_, me) = body_of(get(&app, "/api/v1/admin/me", Some(&token)).await).await;
     assert_eq!(me["data"]["has_photo"], false);
+
+    // Every change is in the Activity Log; removing nothing is no change.
+    let again = delete(&app, "/api/v1/admin/me/photo", Some(&token)).await;
+    assert_eq!(again.status(), StatusCode::OK);
+    let team = "/api/v1/admin/activity?area=team";
+    let (_, log) = body_of(get(&app, team, Some(&token)).await).await;
+    let items = log["data"]["items"].as_array().unwrap();
+    let actions: Vec<_> = items.iter().map(|i| &i["action"]).collect();
+    let (changed, removed) = ("ADMIN_PHOTO_CHANGED", "ADMIN_PHOTO_REMOVED");
+    assert_eq!(actions, [removed, changed, changed]);
+}
+
+async fn set_details(app: &axum::Router, token: Option<&str>, details: &Value) -> StatusCode {
+    let path = "/api/v1/admin/me/details";
+    let res = send(app, "PATCH", path, token, Some(details), None).await;
+    res.status()
+}
+
+/// The name goes on every PDF the Admin saves, and both are in the Admin Team.
+#[sqlx::test(migrations = "./migrations")]
+async fn an_admin_writes_their_own_name_and_title(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let token = admin_token();
+    let (_, me) = body_of(get(&app, "/api/v1/admin/me", Some(&token)).await).await;
+    assert_eq!(me["data"]["full_name"], Value::Null);
+    assert_eq!(me["data"]["title"], Value::Null);
+
+    let written = json!({"full_name": "  Achieng   Ng'ang'a ", "title": "TECHNOLOGY_MANAGER"});
+    // Sent again after a lost answer: the same, and still one line in the log.
+    for _ in 0..2 {
+        let status = set_details(&app, Some(&token), &written).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (_, me) = body_of(get(&app, "/api/v1/admin/me", Some(&token)).await).await;
+    assert_eq!(me["data"]["full_name"], "Achieng Ng'ang'a");
+    assert_eq!(me["data"]["title"], "TECHNOLOGY_MANAGER");
+    assert_eq!(me["data"]["level"], "FOUNDING");
+    let (_, team) = body_of(get(&app, "/api/v1/admin/team", Some(&token)).await).await;
+    let you = &team["data"]["admins"][0];
+    assert_eq!(you["full_name"], "Achieng Ng'ang'a");
+    assert_eq!(you["title"], "TECHNOLOGY_MANAGER");
+
+    let without_title = json!({"full_name": "Achieng Ng'ang'a", "title": null});
+    let status = set_details(&app, Some(&token), &without_title).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, me) = body_of(get(&app, "/api/v1/admin/me", Some(&token)).await).await;
+    assert_eq!(me["data"]["title"], Value::Null);
+
+    let sql = "SELECT before_data, after_data FROM audit_events \
+               WHERE action='ADMIN_DETAILS_CHANGED' ORDER BY created_at";
+    let log: Vec<(Value, Value)> = sqlx::query_as(sql).fetch_all(&pool).await.unwrap();
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert_eq!(log[0].0["full_name"], Value::Null);
+    assert_eq!(log[0].1["title"], "TECHNOLOGY_MANAGER");
+    assert_eq!(log[1].0["title"], "TECHNOLOGY_MANAGER");
+    let area = "/api/v1/admin/activity?area=team";
+    let (_, log) = body_of(get(&app, area, Some(&token)).await).await;
+    assert_eq!(log["data"]["items"].as_array().unwrap().len(), 2);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_name_or_title_that_is_none_is_refused(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let token = admin_token();
+    for wrong in [
+        json!({"full_name": "coolboy76"}),
+        json!({"full_name": "7amina"}),
+        json!({"full_name": "   "}),
+        json!({"full_name": "<b>Amina</b>"}),
+        json!({"full_name": "A".repeat(101)}),
+        json!({"full_name": "Amina", "title": "CEO"}),
+        json!({"full_name": "Amina", "level": "FOUNDING"}),
+        json!({"title": "IT_ADMIN"}),
+    ] {
+        let status = set_details(&app, Some(&token), &wrong).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
+    }
+    let right = json!({"full_name": "Amina Otieno", "title": "IT_ADMIN"});
+    let status = set_details(&app, None, &right).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    for (user, role) in [(PATIENT_USER_ID, "PATIENT"), (DOCTOR1_USER_ID, "DOCTOR")] {
+        let other = make_token(uid(user), role);
+        let status = set_details(&app, Some(&other), &right).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{role}");
+    }
+
+    // A Content Admin has a name, and no title.
+    sqlx::query("UPDATE users SET admin_level='CONTENT' WHERE id=$1")
+        .bind(uid(ADMIN_USER_ID))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let status = set_details(&app, Some(&token), &right).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let name = json!({"full_name": "Amina Otieno", "title": null});
+    let status = set_details(&app, Some(&token), &name).await;
+    assert_eq!(status, StatusCode::OK);
+    let sql = "SELECT admin_name, admin_title FROM users WHERE admin_name IS NOT NULL";
+    let kept: Vec<(String, Option<String>)> = sqlx::query_as(sql).fetch_all(&pool).await.unwrap();
+    assert_eq!(kept, [("Amina Otieno".to_string(), None)]);
+
+    // The database itself keeps them to Admins.
+    for column in ["admin_name='Amina'", "admin_title='IT_ADMIN'"] {
+        let sql = format!("UPDATE users SET {column} WHERE role='PATIENT'");
+        assert!(sqlx::query(&sql).execute(&pool).await.is_err(), "{column}");
+    }
 }
 
 #[sqlx::test(migrations = "./migrations")]

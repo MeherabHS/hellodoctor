@@ -2,15 +2,16 @@
 
 'use client';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
-import {CalendarCheck,Clock,Download,Repeat,Send,UserPlus,Users} from 'lucide-react';
+import {CrowdIcon, NewPersonIcon, OnlineVisitIcon, ReferralIcon, ReturningPatientIcon, type SmartIcon, WaitingIcon} from '@/components/ui/smartIcons';
+import {Download} from 'lucide-react';
 import {tr,type MessageKey} from '@/lib/i18n';
-import {getProgrammeMonths,getProgrammePeers,getProgrammeResults,type ProgrammeResults,type ResultsQuery,type VisitGroups} from '../../lib/api';
+import {getProgrammeMonths,getProgrammePeers,getProgrammeResults,recordReportExport,type ProgrammeResults,type ResultsQuery,type VisitGroups} from '../../lib/api';
 import {kenyaDay,percent,programmeFile,success,type FileKind} from '../../lib/programmeExport';
 import {buildProgrammePdf} from '../../lib/programmePdf';
 import {loadLogo} from '../../lib/pdfLogo';
 import {downloadFile,type Cell} from '../../lib/xlsx';
 import {TYPING_PAUSE_MS} from '../../lib/useDirectory';
-import {Card,Notice,Tabs,Waiting,dateLocale} from '../ui/afya';
+import {Card,MenuButton,Notice,Segments,Waiting,dateLocale} from '../ui/afya';
 
 /**
  * Programme results (product owner, 2027-01-02): the first thing an Admin sees.
@@ -25,13 +26,13 @@ type County=''|'Kisumu'|'Nairobi';
 type Group=keyof Omit<VisitGroups,'all'>;
 
 const GROUPS:{id:Group;label:MessageKey;colour:string}[]=[
-  {id:'held',label:'results.groupHeld',colour:'#0a8a4a'},
-  {id:'open',label:'results.groupOpen',colour:'#257de0'},
-  {id:'cancelled',label:'results.groupCancelled',colour:'#a9b6b0'},
-  {id:'unanswered',label:'results.groupUnanswered',colour:'#f2a600'},
-  {id:'missed',label:'results.groupMissed',colour:'#dc3c3d'},
+  {id:'held',label:'results.groupHeld',colour:'var(--res-held)'},
+  {id:'open',label:'results.groupOpen',colour:'var(--res-open)'},
+  {id:'cancelled',label:'results.groupCancelled',colour:'var(--res-cancelled)'},
+  {id:'unanswered',label:'results.groupUnanswered',colour:'var(--res-unanswered)'},
+  {id:'missed',label:'results.groupMissed',colour:'var(--res-missed)'},
 ];
-const WOMEN='#0a8a4a',MEN='#6a4ce2';
+const WOMEN='var(--res-held)',MEN='var(--res-men)';
 const n=(value:number)=>value.toLocaleString('en-KE');
 /** Today in Kenya as YYYY-MM-DD. */
 export const kenyaToday=(now=new Date())=>kenyaDay(now);
@@ -58,9 +59,9 @@ function Change({now,before,good='up',say=n}:{now:number|null;before:number|null
   </div>;
 }
 
-function Result({icon:Icon,tone,label,value,change,children}:{icon:typeof Users;tone:string;label:string;value:ReactNode;change:ReactNode;children:ReactNode}){
+function Result({icon:Icon,tone,label,value,change,children}:{icon:SmartIcon;tone:string;label:string;value:ReactNode;change:ReactNode;children:ReactNode}){
   return <div className="res-tile">
-    <div className="res-tile-head"><span className={`afya-stat-icon afya-tone-${tone}`}><Icon size={18} aria-hidden/></span><span>{label}</span></div>
+    <div className="res-tile-head"><span className={`afya-stat-icon afya-tone-${tone}`}><Icon size={32}/></span><span>{label}</span></div>
     <div className="res-value">{value}</div>
     {change}
     <div className="res-parts">{children}</div>
@@ -78,7 +79,7 @@ function VisitRow({name,v,strong,groups}:{name:string;v:VisitGroups;strong?:bool
   </tr>;
 }
 
-export function ResultsDashboard({children,rightNow,onAllPeers,cardsOnly=false}:{children?:ReactNode;rightNow?:()=>Cell[][];onAllPeers?:(query:ResultsQuery,label:string)=>void;cardsOnly?:boolean}){
+export function ResultsDashboard({children,rightNow,onAllPeers,madeBy,cardsOnly=false}:{madeBy?:string|null;children?:ReactNode;rightNow?:()=>Cell[][];onAllPeers?:(query:ResultsQuery,label:string)=>void;cardsOnly?:boolean}){
   const today=kenyaToday();
   const [range,setRange]=useState({from:'',to:today});
   const [applied,setApplied]=useState<{from:string;to:string}|null>(null);
@@ -122,14 +123,16 @@ export function ResultsDashboard({children,rightNow,onAllPeers,cardsOnly=false}:
   const most=Math.max(1,...(data?.ages?.bands??[]).flatMap(x=>[x.female??0,x.male??0]));
   const tooFew=tr('results.tooFew',{few:10});
 
-  // The months and the names of all peers are only read for a file.
+  // The months and the names of all peers are only read for a file, and the
+  // Activity Log has the file before it is made (product owner, 2027-01-02).
   async function download(kind:FileKind|'pdf'){
     if(!data||!query)return;
     setMaking(true);setNoFile(false);
     try{
       const [months,peers]=await Promise.all([getProgrammeMonths(),getProgrammePeers({...query,sort:'name',limit:5000,offset:0})]);
       const report={label,results:data,months,peers:peers.people,rightNow:rightNow?.()};const at=new Date();
-      if(kind==='pdf')downloadFile(`programme-results-${kenyaDay(at)}.pdf`,buildProgrammePdf(report,{at,logo:await loadLogo()}),'application/pdf');
+      await recordReportExport('PROGRAMME_RESULTS',kind,query);
+      if(kind==='pdf')downloadFile(`programme-results-${kenyaDay(at)}.pdf`,buildProgrammePdf(report,{at,by:madeBy,logo:await loadLogo()}),'application/pdf');
       else downloadFile(...programmeFile(kind,report,at));
     }catch{setNoFile(true);}finally{setMaking(false);}
   }
@@ -137,37 +140,40 @@ export function ResultsDashboard({children,rightNow,onAllPeers,cardsOnly=false}:
   return <div className="afya-stack">
     <div className="res-bar">
       <div><h2>{tr('results.title')}</h2><p>{compared}{data&&<> {tr('results.countedAt',{time:new Date(data.counted_at).toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi',hour:'2-digit',minute:'2-digit'})})}</>}</p></div>
+      {!cardsOnly&&<MenuButton icon={Download} label={making?tr('results.making'):tr('results.export')} busy={making} disabled={!data} onChoose={kind=>void download(kind)} items={[
+        {id:'pdf',label:'PDF',note:tr('results.pdfNote')},{id:'xlsx',label:'Excel',note:tr('results.excelNote')},{id:'csv',label:'CSV',note:tr('results.csvNote')},{id:'json',label:'JSON',note:tr('results.jsonNote')}]}/>}
       <div className="res-filters">
-        <Tabs label={tr('results.county')} value={county} onChange={setCounty} items={[{id:'',label:tr('results.bothCounties')},{id:'Kisumu',label:'Kisumu'},{id:'Nairobi',label:'Nairobi'}]}/>
-        <Tabs label={tr('results.period')} value={period} onChange={setPeriod} items={[{id:'7',label:tr('results.days7')},{id:'30',label:tr('results.days30')},{id:'90',label:tr('results.days90')},
+        <Segments label={tr('results.county')} value={county} onChange={setCounty} items={[{id:'',label:tr('results.bothCounties')},{id:'Kisumu',label:'Kisumu'},{id:'Nairobi',label:'Nairobi'}]}/>
+        <Segments label={tr('results.period')} value={period} onChange={setPeriod} items={[{id:'7',label:tr('results.days7')},{id:'30',label:tr('results.days30')},{id:'90',label:tr('results.days90')},
           {id:'all',label:tr('results.allTime')},...(cardsOnly?[]:[{id:'custom' as const,label:tr('results.custom')}])]}/>
+        {period==='custom'&&<form className="res-dates" onSubmit={e=>{e.preventDefault();if(rangeValid)setApplied({...range});}}>
+          <label>{tr('results.from')}<input type="date" value={range.from} max={range.to||today} onChange={e=>setRange(r=>({...r,from:e.target.value}))}/></label>
+          <label>{tr('results.to')}<input type="date" value={range.to} min={range.from||undefined} max={today} onChange={e=>setRange(r=>({...r,to:e.target.value}))}/></label>
+          <button type="submit" className="afya-btn-secondary" disabled={!rangeValid}>{tr('results.apply')}</button>
+        </form>}
       </div>
     </div>
-    {period==='custom'&&<form className="res-dates" onSubmit={e=>{e.preventDefault();if(rangeValid)setApplied({...range});}}>
-      <label>{tr('results.from')}<input type="date" className="admin-input" value={range.from} max={range.to||today} onChange={e=>setRange(r=>({...r,from:e.target.value}))}/></label>
-      <label>{tr('results.to')}<input type="date" className="admin-input" value={range.to} min={range.from||undefined} max={today} onChange={e=>setRange(r=>({...r,to:e.target.value}))}/></label>
-      <button type="submit" className="afya-btn-primary" disabled={!rangeValid}>{tr('results.apply')}</button>
-    </form>}
+    {noFile&&<div className="afya-login-error" role="alert">{tr('results.fileFailed')}</div>}
     {query&&data===undefined&&<Waiting key={key} title={tr('results.counting')} longer={tr('results.countingLonger')}/>}
     {data===null&&<Notice title={tr('results.failed')}><button type="button" className="afya-btn-secondary" onClick={()=>{setLoaded(null);setAttempt(x=>x+1);}}>{tr('results.tryAgain')}</button></Notice>}
     {c&&<div className="res-grid">
-      <Result icon={Users} tone="green" label={tr('results.reached')} value={n(c.reached)} change={<Change now={c.reached} before={b?.reached}/>}>
+      <Result icon={CrowdIcon} tone="green" label={tr('results.reached')} value={n(c.reached)} change={<Change now={c.reached} before={b?.reached}/>}>
         {tr('results.reachedParts',{doctor:n(c.by_doctor),peer:n(c.by_peer),both:n(c.by_both)})}
       </Result>
-      <Result icon={UserPlus} tone="blue" label={tr('results.newPatients')} value={n(c.new_patients)} change={<Change now={c.new_patients} before={b?.new_patients}/>}>
+      <Result icon={NewPersonIcon} tone="blue" label={tr('results.newPatients')} value={n(c.new_patients)} change={<Change now={c.new_patients} before={b?.new_patients}/>}>
         {tr('results.newPatientsNote')}
       </Result>
-      <Result icon={CalendarCheck} tone="teal" label={tr('results.held')} value={n(c.held)} change={<Change now={c.held} before={b?.held}/>}>
+      <Result icon={OnlineVisitIcon} tone="teal" label={tr('results.held')} value={n(c.held)} change={<Change now={c.held} before={b?.held}/>}>
         <span title={c.attendance==null?tooFew:undefined}>{tr('results.heldParts',{held:n(c.held),missed:n(c.missed),due:n(c.held+c.missed),rate:percent(c.attendance)})}</span>
       </Result>
-      <Result icon={Send} tone="purple" label={tr('results.led')} value={<>{n(c.referrals_held)} <small>{tr('results.of',{all:n(c.referrals)})}</small></>} change={<Change now={c.referrals_held} before={b?.referrals_held}/>}>
+      <Result icon={ReferralIcon} tone="purple" label={tr('results.led')} value={<>{n(c.referrals_held)} <small>{tr('results.of',{all:n(c.referrals)})}</small></>} change={<Change now={c.referrals_held} before={b?.referrals_held}/>}>
         {tr('results.ledParts',{held:n(c.referrals_held),open:n(c.referrals_open),not:n(c.referrals_not),all:n(c.referrals)})}
         {c.referrals_has_time>0&&<><br/>{tr('results.hasTime',{n:n(c.referrals_has_time)})}</>}
       </Result>
-      <Result icon={Repeat} tone="amber" label={tr('results.cameBack')} value={<>{n(c.came_back)} <small>{c.came_back_rate==null?'':`${c.came_back_rate}%`}</small></>} change={<Change now={c.came_back} before={b?.came_back}/>}>
+      <Result icon={ReturningPatientIcon} tone="amber" label={tr('results.cameBack')} value={<>{n(c.came_back)} <small>{c.came_back_rate==null?'':`${c.came_back_rate}%`}</small></>} change={<Change now={c.came_back} before={b?.came_back}/>}>
         {tr('results.cameBackParts',{back:n(c.came_back),first:n(c.first_time),all:n(c.reached)})}
       </Result>
-      <Result icon={Clock} tone="blue" label={tr('results.wait')} value={waiting(c.wait_hours)} change={<Change now={c.wait_hours} before={b?.wait_hours} good="down" say={waiting}/>}>
+      <Result icon={WaitingIcon} tone="blue" label={tr('results.wait')} value={waiting(c.wait_hours)} change={<Change now={c.wait_hours} before={b?.wait_hours} good="down" say={waiting}/>}>
         {tr('results.waitParts',{doctor:waiting(c.wait_doctor),peer:waiting(c.wait_peer)})}
       </Result>
     </div>}
@@ -229,9 +235,7 @@ export function ResultsDashboard({children,rightNow,onAllPeers,cardsOnly=false}:
         </table></div>}
       </Card>}
 
-      <div className="res-files"><p className="afya-stat-note">{tr('results.counts')}</p><span>
-        {(['pdf','xlsx','csv','json'] as const).map(kind=><button key={kind} type="button" className="afya-btn-secondary" disabled={making} onClick={()=>void download(kind)}><Download size={15} aria-hidden/>{kind==='xlsx'?'Excel':kind.toUpperCase()}</button>)}</span></div>
-      {noFile&&<div className="afya-login-error" role="alert">{tr('results.fileFailed')}</div>}
+      <p className="afya-stat-note">{tr('results.counts')}</p>
     </>}
   </div>;
 }

@@ -2,7 +2,8 @@
 
 'use client';
 import {useState} from 'react';
-import {AlertTriangle,CheckCircle2,Check,Download,Eye,Flame,Layers,RefreshCw} from 'lucide-react';
+import {AllIcon, DoneIcon, UrgentIcon, WarningIcon} from '@/components/ui/smartIcons';
+import {Check,Download,Eye,RefreshCw} from 'lucide-react';
 import type {AppErrorLogItem} from '../../data/adminStore';
 import {incidentCounts, type IncidentSummary} from '../../lib/incidentSummary';
 import {BackupStatusCard} from './BackupStatusCard';
@@ -52,10 +53,10 @@ export function IncidentsPage(props:{
       </>}/>
     <BackupStatusCard/>
     <div className="afya-stat-grid">
-      <StatTile icon={AlertTriangle} tone="red" value={counts.unresolved} label={tr('extra.openIncidents')}/>
-      <StatTile icon={Flame} tone="amber" value={counts.actionable} label={tr('extra.criticalOrErrorOpen')}/>
-      <StatTile icon={Layers} tone="blue" value={counts.total} label={tr('extra.totalLogged')}/>
-      <StatTile icon={CheckCircle2} tone="green" value={counts.resolvedPercent===null?'—':`${counts.resolvedPercent}%`} label={tr('ui.resolved')} note={counts.resolvable?tr('extra.resolvedOf',{resolved:counts.resolved,total:counts.resolvable}):undefined}/>
+      <StatTile icon={WarningIcon} tone="red" value={counts.unresolved} label={tr('extra.openIncidents')}/>
+      <StatTile icon={UrgentIcon} tone="amber" value={counts.actionable} label={tr('extra.criticalOrErrorOpen')}/>
+      <StatTile icon={AllIcon} tone="blue" value={counts.total} label={tr('extra.totalLogged')}/>
+      <StatTile icon={DoneIcon} tone="green" value={counts.resolvedPercent===null?'—':`${counts.resolvedPercent}%`} label={tr('ui.resolved')} note={counts.resolvable?tr('extra.resolvedOf',{resolved:counts.resolved,total:counts.resolvable}):undefined}/>
     </div>
     <Card>
       <Tabs label={tr('extra.incidentStatus')} value={props.status} onChange={v=>resetTo(()=>props.setStatus(v))} items={['ALL','UNRESOLVED','INVESTIGATING','RESOLVED'].map(s=>({id:s,label:s==='ALL'?tr('extra.allIncidents'):STATUS[s as AppErrorLogItem['status']].label,count:statusCount(s)}))}/>

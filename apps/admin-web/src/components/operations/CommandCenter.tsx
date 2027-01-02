@@ -2,8 +2,8 @@
 
 'use client';
 import { tr, type MessageKey } from '@/lib/i18n';
+import {ApplicationIcon, ComplaintIcon, DoctorIcon, VideoCallIcon} from '@/components/ui/smartIcons';
 import {useEffect,useState} from 'react';
-import {Activity,ClipboardCheck,MessageSquareWarning,Stethoscope,Video} from 'lucide-react';
 import {ConsultationTimeline} from './ConsultationTimeline';
 import {PeerSessionTimeline} from './PeerSessionTimeline';
 import {ProgrammePeers} from './ProgrammePeers';
@@ -53,7 +53,7 @@ export function TraceTimer({stream,now}:{stream:Stream;now:number}){
     {!stream.trace_event_count&&<div className="afya-stat-note">{tr('ops.traceNone')}</div>}</>;
 }
 
-export function CommandCenter({telemetry,overview,needsReviewOnly,setNeedsReviewOnly,busyId,onRecordDecision,apiBase}:{telemetry:CommandTelemetry|null;overview:AdminOverview|null;needsReviewOnly:boolean;setNeedsReviewOnly:(v:boolean)=>void;busyId:string|null;onRecordDecision:(sessionId:string)=>void;apiBase:string}){
+export function CommandCenter({madeBy,telemetry,overview,needsReviewOnly,setNeedsReviewOnly,busyId,onRecordDecision,apiBase}:{/** Name and email, for the PDF. */madeBy?:string|null;telemetry:CommandTelemetry|null;overview:AdminOverview|null;needsReviewOnly:boolean;setNeedsReviewOnly:(v:boolean)=>void;busyId:string|null;onRecordDecision:(sessionId:string)=>void;apiBase:string}){
   // The list of all peers opens over the dashboard, which keeps its period and its place.
   const [allPeers,setAllPeers]=useState<{query:ResultsQuery;label:string;from:number}|null>(null);
   const scroller=()=>document.querySelector('.admin-content-area');
@@ -77,15 +77,15 @@ export function CommandCenter({telemetry,overview,needsReviewOnly,setNeedsReview
   {allPeers&&<ProgrammePeers query={allPeers.query} label={allPeers.label} onBack={back}/>}
   <div className="afya-stack" style={allPeers?{display:'none'}:undefined}>
     {/* First thing an Admin sees after signing in (product owner, 2026-12-04). */}
-    <ResultsDashboard rightNow={()=>rightNowRows(overview,telemetry)} onAllPeers={(query,label)=>{setAllPeers({query,label,from:scroller()?.scrollTop??0});scroller()?.scrollTo(0,0);}}>
+    <ResultsDashboard madeBy={madeBy} rightNow={()=>rightNowRows(overview,telemetry)} onAllPeers={(query,label)=>{setAllPeers({query,label,from:scroller()?.scrollTop??0});scroller()?.scrollTo(0,0);}}>
       <h3 className="res-now"><span className="afya-live-dot" aria-hidden/>{tr('results.rightNow')} <small>{tr('results.inBoth')}</small></h3>
     <div className="afya-stat-grid">
-      <StatTile icon={Stethoscope} tone="green" value={overview?`${overview.on_duty_doctors} / ${overview.total_doctors}`:'—'} label={tr('results.onDuty')} note={tr('results.onDutyNote')}/>
-      <StatTile icon={ClipboardCheck} tone="amber" value={overview?overview.pending_professional_verification+(overview.pending_peers??0):'—'} label={tr('results.approvals')}
+      <StatTile icon={DoctorIcon} tone="green" value={overview?`${overview.on_duty_doctors} / ${overview.total_doctors}`:'—'} label={tr('results.onDuty')} note={tr('results.onDutyNote')}/>
+      <StatTile icon={ApplicationIcon} tone="amber" value={overview?overview.pending_professional_verification+(overview.pending_peers??0):'—'} label={tr('results.approvals')}
         note={overview?`${tr('results.approvalsNote',{doctors:overview.pending_professional_verification,peers:overview.pending_peers??0})}${oldest(overview.oldest_approval_hours,'. ')}`:undefined}/>
-      <StatTile icon={MessageSquareWarning} tone="red" value={overview?.pending_grievances??'—'} label={tr('results.complaints')}
+      <StatTile icon={ComplaintIcon} tone="red" value={overview?.pending_grievances??'—'} label={tr('results.complaints')}
         note={overview?oldest(overview.oldest_complaint_hours)||tr('results.noneWaiting'):undefined}/>
-      <StatTile icon={Video} tone="blue" value={telemetry?telemetry.active_sessions_count+(telemetry.peer_ongoing_count??0):'—'} label={tr('results.going')}
+      <StatTile icon={VideoCallIcon} tone="blue" value={telemetry?telemetry.active_sessions_count+(telemetry.peer_ongoing_count??0):'—'} label={tr('results.going')}
         note={telemetry?tr('results.goingNote',{doctor:telemetry.active_sessions_count,peer:telemetry.peer_ongoing_count??0}):undefined}/>
     </div>
     </ResultsDashboard>
@@ -106,7 +106,7 @@ export function CommandCenter({telemetry,overview,needsReviewOnly,setNeedsReview
       <div className="afya-table-wrap"><table className="admin-table">
         <thead><tr><th>{tr('ui.session')}</th><th>{tr('ui.doctorPatient')}</th><th>{tr('ui.presence')}</th><th>{tr('ui.connection')}</th><th>{tr('ui.status')}</th><th>{tr('ops.traceKept')}</th><th style={{textAlign:'right'}}>{tr('ui.actions')}</th></tr></thead>
         <tbody>{streams.map((s:Stream)=><tr key={s.session_id}>
-          <td><div style={{display:'flex',alignItems:'center',gap:10}}><span className="afya-stat-icon afya-tone-green" style={{width:34,height:34,borderRadius:9}} aria-hidden><Activity size={16}/></span>
+          <td><div style={{display:'flex',alignItems:'center',gap:10}}><span className="afya-stat-icon afya-tone-green" style={{width:34,height:34,borderRadius:9}} aria-hidden><VideoCallIcon size={24}/></span>
             <span title={s.channel_name} style={{fontFamily:'ui-monospace,monospace',fontSize:12}}>{s.channel_name.length>22?`${s.channel_name.slice(0,22)}…`:s.channel_name}</span></div></td>
           <td><div style={{fontWeight:700}}>{s.doctor_name}</div><div className="afya-stat-note">{tr('mix.patientPrefix')}{s.patient_name}</div></td>
           <td><div className="afya-stat-note" style={{marginTop:0}}>{tr(s.provider_presence_summary?.patient_present?'mix.patientPresent':'mix.patientAbsent')}<br/>{tr(s.provider_presence_summary?.doctor_present?'mix.doctorPresent':'mix.doctorAbsent')}</div></td>

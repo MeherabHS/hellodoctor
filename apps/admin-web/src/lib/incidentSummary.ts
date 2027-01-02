@@ -106,3 +106,8 @@ export function incidentCounts(summary: IncidentSummary | null, logs: AppErrorLo
     bySeverity: { ALL: s.total, CRITICAL: s.severity_critical, ERROR: s.severity_error, WARNING: s.severity_warning, INFO: s.severity_info },
   };
 }
+
+/** The incidents as a file: of the person only the role, the app and a record number, no name. */
+export function incidentFile(logs: AppErrorLogItem[]): string {
+  return JSON.stringify(logs.map(({ user, ...log }) => ({ ...log, user: { id: user.id, role: user.role, device: user.device, appVersion: user.appVersion } })), null, 2);
+}

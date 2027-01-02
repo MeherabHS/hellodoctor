@@ -887,6 +887,15 @@ async function recordExport(path: string, details: object, currentPassword: stri
 }
 export const recordDirectoryExport = (directory: 'PATIENTS' | 'DOCTORS' | 'PEER_NAVIGATORS', rows: number, names: Names | null, currentPassword: string) =>
   recordExport('/admin/audit/exports', {directory, rows, ...(names && {names_from: names[0], names_to: names[1]})}, currentPassword);
+/**
+ * Writes a page that is saved as a file into the Activity Log: which page, what
+ * kind of file and what it covers. No password, as no patient is in it. No file
+ * may be made unless this resolves.
+ */
+export async function recordReportExport(report: 'PROGRAMME_RESULTS' | 'REFERRALS_BY_PEER' | 'INCIDENT_LOG', kind: 'pdf' | 'xlsx' | 'csv' | 'json', covers: ResultsQuery & {rows?: number}): Promise<void> {
+  const answer = await request<{recorded?: boolean} | null>('/admin/audit/report-exports', {method: 'POST', body: JSON.stringify({report, kind: kind.toUpperCase(), ...covers})});
+  if (answer?.recorded !== true) throw new Error('The download was not recorded.');
+}
 /** The same for one person's full record. */
 export const recordPersonExport = (resourceType: 'PATIENT' | 'DOCTOR_PROFILE', resourceId: string, currentPassword: string) =>
   recordExport('/admin/audit/record-exports', {resource_type: resourceType, resource_id: resourceId}, currentPassword);

@@ -58,7 +58,7 @@ export function StepUpDialog() {
     <section role="dialog" aria-modal="true" aria-labelledby="stepup-title" aria-describedby="stepup-description" className="admin-modal-card" style={{maxWidth: 440, padding: 0}}>
       <form onSubmit={submit} noValidate>
         <div className="afya-modal-head" style={{justifyContent: 'flex-start'}}>
-          <span style={{display: 'grid', placeItems: 'center', width: 36, height: 36, borderRadius: 10, background: 'var(--afya-green-soft)', color: 'var(--afya-green)'}}><ShieldCheck size={20} aria-hidden/></span>
+          <span style={{display: 'grid', placeItems: 'center', width: 36, height: 36, borderRadius: 10, background: 'var(--afya-green-soft)', color:'var(--afya-green-ink)'}}><ShieldCheck size={20} aria-hidden/></span>
           <div>
             <h2 id="stepup-title" className="afya-modal-title" style={{margin: 0}}>{t('stepUp.title')}</h2>
             <p id="stepup-description" className="afya-modal-sub" style={{margin: 0}}>{t('stepUp.body')}</p>

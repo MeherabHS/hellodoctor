@@ -788,10 +788,12 @@ fn protected_routes() -> Router<AppState> {
         .route("/admin/audit/views", axum::routing::post(activity_handlers::record_view))
         .route("/admin/audit/exports", axum::routing::post(activity_handlers::record_export).layer(axum::extract::DefaultBodyLimit::max(1024)))
         .route("/admin/audit/record-exports", axum::routing::post(activity_handlers::record_file_export).layer(axum::extract::DefaultBodyLimit::max(1024)))
+        .route("/admin/audit/report-exports", axum::routing::post(activity_handlers::record_report_export).layer(axum::extract::DefaultBodyLimit::max(1024)))
         // Admin Team: invite other Admins by email.
         .route("/admin/team", get(admin_team_handlers::team))
         // The signed-in Admin's own profile page.
         .route("/admin/me", get(admin_profile_handlers::me))
+        .route("/admin/me/details", axum::routing::patch(admin_profile_handlers::set_details).layer(axum::extract::DefaultBodyLimit::max(1024)))
         .route("/admin/me/photo", get(admin_profile_handlers::get_photo)
             .post(admin_profile_handlers::upload_photo)
             .delete(admin_profile_handlers::delete_photo))

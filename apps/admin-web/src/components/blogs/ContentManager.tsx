@@ -2,8 +2,9 @@
 
 'use client';
 import { tr, type MessageKey } from '@/lib/i18n';
+import {ArchiveIcon, DoneIcon, DraftIcon, PlannedIcon, type SmartIcon} from '@/components/ui/smartIcons';
 import {useEffect,useRef,useState,type ComponentType} from 'react';
-import {Archive,CalendarClock,CheckCircle2,FileEdit,Pencil,Plus,type LucideIcon} from 'lucide-react';
+import {Pencil,Plus} from 'lucide-react';
 import type {AdminArticle,ArticleCategory,ArticleStatus} from '../../lib/blogContent';
 import {topicLabel} from '../../lib/blogContent';
 import {listArticles,listCategories,getArticle} from '../../lib/blogApi';
@@ -23,16 +24,16 @@ const TABS:{id:StatusTab;label:string}[]=[
 export type EditorProps={initial:AdminArticle|null;categories:ArticleCategory[];onSaved:()=>void;onClose:(message?:string)=>void};
 
 /** Cover thumbnail through the queued Admin media route; an icon tile when there is no cover. */
-export function CoverThumb({article,size=56,icon:Icon}:{article:Pick<AdminArticle,'id'|'cover_image_id'|'updated_at'>;size?:number;icon:LucideIcon}){
+export function CoverThumb({article,size=56,icon:Icon}:{article:Pick<AdminArticle,'id'|'cover_image_id'|'updated_at'>;size?:number;icon:SmartIcon}){
   const box={width:size,height:size,borderRadius:10,flexShrink:0} as const;
-  const tile=<div aria-hidden style={{...box,display:'grid',placeItems:'center',background:'var(--afya-green-soft)',color:'var(--afya-green)'}}><Icon size={size*0.42}/></div>;
+  const tile=<div aria-hidden style={{...box,display:'grid',placeItems:'center',background:'var(--afya-green-soft)',color:'var(--afya-green-ink)'}}><Icon size={size*0.42}/></div>;
   if(!article.cover_image_id)return tile;
   return <QueuedImage src={`/api/article-media/${encodeURIComponent(article.id)}?v=${encodeURIComponent(article.cover_image_id)}`} alt="" style={{...box,objectFit:'cover'}} fallback={tile}/>;
 }
 
 /** List page for one kind of content (Articles, Videos or Quizzes) and the
  *  entry point to its editor. */
-export function ContentManager({kind,title,subtitle,noun,icon,Editor,showTopic}:{kind:'article'|'video'|'quiz';title:string;subtitle:string;noun:string;icon:LucideIcon;Editor:ComponentType<EditorProps>;showTopic?:boolean}){
+export function ContentManager({kind,title,subtitle,noun,icon,Editor,showTopic}:{kind:'article'|'video'|'quiz';title:string;subtitle:string;noun:string;icon:SmartIcon;Editor:ComponentType<EditorProps>;showTopic?:boolean}){
   const {requestNavigation}=useAdminNavigation();
   const [rows,setRows]=useState<AdminArticle[]>([]);const [categories,setCategories]=useState<ArticleCategory[]>([]);
   const [status,setStatus]=useState<StatusTab>('');const [category,setCategory]=useState('');const [search,setSearch]=useState('');const [offset,setOffset]=useState(0);const [total,setTotal]=useState(0);
@@ -66,10 +67,10 @@ export function ContentManager({kind,title,subtitle,noun,icon,Editor,showTopic}:
     {notice&&<p role="status" className="afya-notice info" style={{margin:0}}>{notice}</p>}
     <div className="afya-stat-grid">
       <StatTile icon={Icon} tone="green" value={counts['']??'—'} label={tr(`tpl.${kind}.all` as MessageKey)}/>
-      <StatTile icon={CheckCircle2} tone="green" value={counts.PUBLISHED??'—'} label={tr('ui.published')}/>
-      <StatTile icon={FileEdit} tone="amber" value={counts.DRAFT??'—'} label={tr('ui.drafts')}/>
-      <StatTile icon={CalendarClock} tone="blue" value={counts.SCHEDULED??'—'} label={tr('ui.scheduled')}/>
-      <StatTile icon={Archive} tone="neutral" value={counts.ARCHIVED??'—'} label={tr('ui.archived')}/>
+      <StatTile icon={DoneIcon} tone="green" value={counts.PUBLISHED??'—'} label={tr('ui.published')}/>
+      <StatTile icon={DraftIcon} tone="amber" value={counts.DRAFT??'—'} label={tr('ui.drafts')}/>
+      <StatTile icon={PlannedIcon} tone="blue" value={counts.SCHEDULED??'—'} label={tr('ui.scheduled')}/>
+      <StatTile icon={ArchiveIcon} tone="neutral" value={counts.ARCHIVED??'—'} label={tr('ui.archived')}/>
     </div>
     <section className="admin-card">
       <Tabs label={`${title} status`} value={status} onChange={v=>{setStatus(v);setOffset(0);}} items={TABS.map(t=>({...t,count:counts[t.id]}))}/>

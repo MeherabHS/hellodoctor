@@ -2,8 +2,9 @@
 
 'use client';
 import { tr, type MessageKey } from '@/lib/i18n';
+import {ApprovedIcon, CrowdIcon, RefusedIcon, WaitingIcon} from '@/components/ui/smartIcons';
 import {useEffect,useState,type ReactNode} from 'react';
-import {ArrowLeft,BadgeCheck,Ban,CalendarCheck,Clock,Eye,MapPin,RotateCcw,UserCheck,Users,XCircle} from 'lucide-react';
+import {ArrowLeft,Ban,CalendarCheck,Eye,MapPin,RotateCcw,UserCheck,XCircle} from 'lucide-react';
 import {decideAdminPeer,getAdminPeerHistory,getPeerApplications,recordAdminView,type AdminPeer,type PeerApprovalStatus,type PeerDecision} from '../../lib/api';
 import {blogErrorMessage} from '../../lib/blogErrors';
 import {DIRECTORY_PAGE,useDirectory} from '../../lib/useDirectory';
@@ -47,10 +48,10 @@ export function PeerNavigators({onChanged}:{onChanged?:(pending:number)=>void}){
   return <div className="afya-stack">
     <PageHead title={tr('tpl.peersPending', { count: value(pending) })} subtitle={tr('ui4.approvePeerNavigatorsBeforePatientsCan')}/>
     <div className="afya-stat-grid">
-      <StatTile icon={Users} tone="blue" value={value(totals?.all)} label={tr('ui.totalApplications')}/>
-      <StatTile icon={Clock} tone="amber" value={value(pending)} label={tr('ui.pendingReview')}/>
-      <StatTile icon={BadgeCheck} tone="green" value={value(totals?.approved)} label={tr('ui.approved')}/>
-      <StatTile icon={XCircle} tone="red" value={value(totals?totals.rejected+totals.suspended:undefined)} label={tr('ui.rejectedOrSuspended')}/>
+      <StatTile icon={CrowdIcon} tone="blue" value={value(totals?.all)} label={tr('ui.totalApplications')}/>
+      <StatTile icon={WaitingIcon} tone="amber" value={value(pending)} label={tr('ui.pendingReview')}/>
+      <StatTile icon={ApprovedIcon} tone="green" value={value(totals?.approved)} label={tr('ui.approved')}/>
+      <StatTile icon={RefusedIcon} tone="red" value={value(totals?totals.rejected+totals.suspended:undefined)} label={tr('ui.rejectedOrSuspended')}/>
     </div>
     <NameChanges role="PEER" onDecided={()=>setRevision(v=>v+1)}/>
     <section className="admin-card">

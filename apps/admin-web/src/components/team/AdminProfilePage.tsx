@@ -5,7 +5,9 @@ import {useEffect, useRef, useState} from 'react';
 import {Camera, CheckCircle2, KeyRound, Trash2} from 'lucide-react';
 import {tr} from '@/lib/i18n';
 import {apiErrorMessage, parseApiError} from '@/lib/i18n/apiErrors';
-import {changePassword, getMe, preparePhoto, removeMyPhoto, uploadMyPhoto, type AdminMe} from '@/lib/profileApi';
+import {changePassword, getMe, preparePhoto, removeMyPhoto, setMyDetails, uploadMyPhoto, type AdminMe, type MyDetails} from '@/lib/profileApi';
+import {ADMIN_TITLES, levelName, titleName, type AdminTitle} from '@/lib/adminTitle';
+import {isPersonName} from '@/lib/person-name';
 import {Card, PageHead, eatDate} from '../ui/afya';
 
 /**
@@ -25,7 +27,7 @@ export function initialsOf(email: string | null | undefined): string {
   return (letters || 'AD').toUpperCase();
 }
 
-export function AdminProfilePage({email, photo, onPhotoChanged}: {email: string | null | undefined; photo: string | null; onPhotoChanged: () => void}) {
+export function AdminProfilePage({email, photo, onPhotoChanged, onDetailsChanged}: {email: string | null | undefined; photo: string | null; onPhotoChanged: () => void; onDetailsChanged?: (details: MyDetails) => void}) {
   const [me, setMe] = useState<AdminMe | null>(null);
   const [loadError, setLoadError] = useState('');
   useEffect(() => {
@@ -40,11 +42,12 @@ export function AdminProfilePage({email, photo, onPhotoChanged}: {email: string 
     <div className="afya-profile-grid">
       <div className="afya-stack">
         <PhotoCard email={me?.email ?? email} photo={photo} onPhotoChanged={onPhotoChanged}/>
+        {me && <DetailsCard me={me} onSaved={details => { setMe({...me, ...details}); onDetailsChanged?.(details); }}/>}
         <Card title={tr('profile.account')} subtitle={tr('profile.accountReadOnly')}>
           <dl className="afya-profile-facts">
             <dt>{tr('profile.email')}</dt><dd>{me ? me.email ?? '—' : '…'}</dd>
             <dt>{tr('profile.phone')}</dt><dd>{me ? me.phone : '…'}</dd>
-            <dt>{tr('profile.role')}</dt><dd>{tr('ui.administrator')}</dd>
+            <dt>{tr('profile.role')}</dt><dd>{me ? levelName(me.level) : '…'}</dd>
             <dt>{tr('profile.since')}</dt><dd>{me ? eatDate(me.created_at) : '…'}</dd>
           </dl>
         </Card>
@@ -52,6 +55,46 @@ export function AdminProfilePage({email, photo, onPhotoChanged}: {email: string 
       <PasswordCard/>
     </div>
   </div>;
+}
+
+/** The name is on every PDF this Admin downloads (product owner, 2027-01-02). */
+function DetailsCard({me, onSaved}: {me: AdminMe; onSaved: (details: MyDetails) => void}) {
+  const [name, setName] = useState(me.full_name ?? '');
+  const [title, setTitle] = useState<AdminTitle | null>(me.title ?? null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(false);
+  const full_name = name.trim().replace(/\s+/g, ' ');
+  const changed = full_name !== (me.full_name ?? '') || title !== (me.title ?? null);
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy || !changed) return;
+    setError(''); setDone(false);
+    if (!isPersonName(full_name)) { setError(tr('profile.nameRule')); return; }
+    setBusy(true);
+    try { await setMyDetails({full_name, title}); setName(full_name); onSaved({full_name, title}); setDone(true); }
+    catch (err) { setError(errorText(err, tr('ui2.theRequestCouldNotBeCompleted'))); }
+    finally { setBusy(false); }
+  }
+  return <Card title={tr('profile.details')} subtitle={tr('profile.detailsHint')}>
+    <form className="afya-form" onSubmit={submit} noValidate>
+      <label htmlFor="profile-name">{tr('profile.fullName')}</label>
+      <input id="profile-name" type="text" autoComplete="name" maxLength={100} value={name} disabled={busy} onChange={e => { setName(e.target.value); setError(''); setDone(false); }}/>
+      {me.level === 'FOUNDING' && <>
+        <label htmlFor="profile-title">{tr('profile.jobTitle')}</label>
+        <select id="profile-title" value={title ?? ''} disabled={busy} onChange={e => { setTitle((e.target.value || null) as AdminTitle | null); setDone(false); }}>
+          <option value="">{tr('profile.noTitle')}</option>
+          {ADMIN_TITLES.map(t => <option key={t} value={t}>{titleName(t)}</option>)}
+        </select>
+        <span className="afya-profile-hint">{tr('profile.jobTitleHint')}</span>
+      </>}
+      {error && <p className="afya-profile-error" role="alert">{error}</p>}
+      <div className="afya-profile-submit">
+        {done && <span className="afya-profile-ok" role="status"><CheckCircle2 size={16} aria-hidden/>{tr('profile.detailsSaved')}</span>}
+        <button type="submit" className="afya-btn-primary" disabled={busy || !changed}>{busy ? tr('profile.saving') : tr('profile.save')}</button>
+      </div>
+    </form>
+  </Card>;
 }
 
 function PhotoCard({email, photo, onPhotoChanged}: {email: string | null | undefined; photo: string | null; onPhotoChanged: () => void}) {

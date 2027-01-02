@@ -51,8 +51,8 @@ function browser(t:TestContext){
   const heard=new Map<string,Set<()=>void>>();let here=true;
   const events={addEventListener:(name:string,f:()=>void)=>{heard.set(name,(heard.get(name)??new Set()).add(f));},removeEventListener:(name:string,f:()=>void)=>{heard.get(name)?.delete(f);}};
   const values={
-    window:{...events,setTimeout,clearTimeout,location:{origin:'https://admin.test',href:'https://admin.test/',assign(){}},localStorage:{getItem:()=>null,setItem(){}},history:{length:1}},
-    document:{...events,visibilityState:'visible',hidden:false,documentElement:{},hasFocus:()=>here},navigator:{onLine:true}};
+    window:{...events,setTimeout,clearTimeout,location:{origin:'https://admin.test',href:'https://admin.test/',assign(){}},localStorage:{getItem:()=>null,setItem(){}},history:{length:1},matchMedia:()=>({matches:false,...events})},
+    document:{...events,visibilityState:'visible',hidden:false,documentElement:{dataset:{}},hasFocus:()=>here},navigator:{onLine:true}};
   // The pages close first: what they clean up is in this window.
   t.after(closeAll);
   for(const [name,value] of Object.entries(values)){

@@ -6,6 +6,7 @@ import { apiErrorMessage, parseApiError } from '@/lib/i18n/apiErrors';
 import {useEffect,useState} from 'react';
 import {KeyRound,MailPlus,Power,RefreshCw,UserCheck,XCircle} from 'lucide-react';
 import {getTeam,inviteAdmin,isPlainEmail,resendInvitation,revokeInvitation,type AdminLevel,type CreatedInvitation,type InvitationStatus,type TeamAdmin,type TeamInvitation} from '../../lib/teamApi';
+import {titleName} from '@/lib/adminTitle';
 import {AccountAccessDialog,type AccessChange} from '../people/AccountAccessDialog';
 import {Card,Chip,EmptyState,PageHead,eatDate,type ChipTone} from '../ui/afya';
 
@@ -87,8 +88,8 @@ export function AdminTeamPage(){
       <div className="afya-table-wrap"><table className="admin-table">
         <thead><tr><th>{tr('ui.admin')}</th><th>{tr('team.level')}</th><th>{tr('ui.phone2')}</th><th>{tr('ui.invitedBy')}</th><th>{tr('ui.since')}</th><th>{tr('ui.status')}</th><th style={{textAlign:'right'}}>{tr('ui.actions')}</th></tr></thead>
         <tbody>{admins.map(a=><tr key={a.id}>
-          <td><div style={{display:'flex',alignItems:'center',gap:10}}><span className="afya-avatar" aria-hidden><UserCheck size={16}/></span><span style={{fontWeight:650}}>{a.email??'—'}</span>{a.is_you&&<Chip tone="info">{tr('ui.you')}</Chip>}</div></td>
-          <td><LevelChip level={a.level}/></td><td><span className="afya-mono">{a.phone}</span></td><td>{a.invited_by??'—'}{a.invited_at&&<div className="afya-stat-note">{tr('mix.invitedOn', { date: eatDate(a.invited_at) })}</div>}</td>
+          <td><div style={{display:'flex',alignItems:'center',gap:10}}><span className="afya-avatar" aria-hidden><UserCheck size={16}/></span><span style={{fontWeight:650}}>{a.full_name??a.email??'—'}{a.full_name&&<span className="afya-stat-note" style={{display:'block'}}>{a.email}</span>}</span>{a.is_you&&<Chip tone="info">{tr('ui.you')}</Chip>}</div></td>
+          <td><LevelChip level={a.level}/>{a.title&&<div className="afya-stat-note">{titleName(a.title)}</div>}</td><td><span className="afya-mono">{a.phone}</span></td><td>{a.invited_by??'—'}{a.invited_at&&<div className="afya-stat-note">{tr('mix.invitedOn', { date: eatDate(a.invited_at) })}</div>}</td>
           <td style={{whiteSpace:'nowrap'}}>{eatDate(a.created_at)}</td>
           <td><Chip tone={a.is_active?'success':'danger'}>{a.is_active?tr('ui2.active'):tr('access.switchedOff')}</Chip></td>
           <td style={{textAlign:'right',whiteSpace:'nowrap'}}>{!a.is_you&&<button type="button" className={a.is_active?'afya-btn-danger':'afya-btn-secondary'} onClick={()=>setChange({userId:a.id,kind:'ADMIN',what:[a.email,LEVEL[a.level]?.label].filter(Boolean).join(' · '),on:!a.is_active})}><Power size={15} aria-hidden/>{tr(a.is_active?'access.off':'access.on')}</button>}</td>

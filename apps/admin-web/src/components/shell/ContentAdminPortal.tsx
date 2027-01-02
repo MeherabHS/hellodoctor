@@ -18,6 +18,7 @@ import {ScreenGuard} from './ScreenGuard';
 import {SessionTime} from './SessionTime';
 import {StepUpDialog, StepUpTimer} from './StepUpDialog';
 import {TopBar, useMyPhoto} from './TopBar';
+import {ThemeSwitch} from './ThemeSwitch';
 
 /**
  * All a Content Admin sees (product owner, 2026-12-28): the number cards and
@@ -37,7 +38,7 @@ export function ContentAdminPortal({me}: {me: AdminMe}) {
   return (
     <div id="adminPortalShell" className="admin-portal-shell admin-view-only">
       <StepUpDialog /><StepUpTimer /><SessionTime />
-      <AdminSidebar active={active} onNavigate={go} menuOpen={menuOpen} onCloseMenu={() => setMenuOpen(false)} footer={<LanguageSwitch />} only={CONTENT_ADMIN_GROUPS} />
+      <AdminSidebar active={active} onNavigate={go} menuOpen={menuOpen} onCloseMenu={() => setMenuOpen(false)} footer={<><LanguageSwitch /><ThemeSwitch /></>} only={CONTENT_ADMIN_GROUPS} />
       <div className="admin-main-wrapper" id="adminMain">
         <TableLabels />
         <TopBar active={active} title={tr('profile.title')} me={me} photo={photo} menuOpen={menuOpen} onOpenMenu={() => setMenuOpen(true)} onOpenProfile={() => go('profile')} />

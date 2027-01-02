@@ -2,6 +2,12 @@
 
 /** Pure helpers for the Activity Log (no imports, unit-tested). */
 export type ActivityArea = 'all' | 'content' | 'people' | 'operations' | 'campaigns' | 'security' | 'team';
+/** A directory has its number of people and the first and last letter of their
+ *  names; a page has its kind of file, period and county. */
+export interface SavedFile {
+  rows?: number; names?: [string, string];
+  kind?: 'PDF' | 'XLSX' | 'CSV' | 'JSON'; days?: number; period?: 'all'; from?: string; to?: string; county?: string;
+}
 export interface ActivityItem {
   id: string;
   at: string;
@@ -13,8 +19,8 @@ export interface ActivityItem {
   resource_type: string;
   resource_id: string | null;
   result: string;
-  /** A directory saved as a PDF: how many people, and the first and last letter of their names. */
-  file?: { rows: number; names?: [string, string] } | null;
+  /** What a saved file covers. */
+  file?: SavedFile | null;
 }
 export interface ActivityPage { items: ActivityItem[]; next_before: string | null }
 export interface ActivityFilter { area: ActivityArea; search: string; mine: boolean; before: string | null; limit?: number }

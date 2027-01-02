@@ -2,8 +2,9 @@
 
 'use client';
 import { tr } from '@/lib/i18n';
+import {AppealIcon, ComplaintIcon, DoneIcon, HourglassIcon} from '@/components/ui/smartIcons';
 import {useEffect,useMemo,useState} from 'react';
-import {CheckCircle2,Gavel,Hourglass,MessageSquareWarning,RotateCcw,Scale,X} from 'lucide-react';
+import {Gavel,RotateCcw,Scale,X} from 'lucide-react';
 import type {GrievanceItem} from '../../data/adminStore';
 import {decideAppeal,listAppeals,recordAppeal,type GrievanceAppeal} from '../../lib/reviewApi';
 import {Card,Chip,EmptyState,LoadFailed,PageHead,Pagination,SearchField,StatTile,Tabs,eatDate,type ChipTone} from '../ui/afya';
@@ -49,10 +50,10 @@ export function GrievancesPage({grievances,onOpen,onChanged,failed=false,onRetry
   return <div className="afya-stack">
     <PageHead title={tr('ui.consultationGrievances')} subtitle={tr('ui4.managePatientComplaintsAdjudicateThemAnd')}/>
     <div className="afya-stat-grid">
-      <StatTile icon={MessageSquareWarning} tone="blue" value={grievances.length} label={tr('ui.totalComplaints')}/>
-      <StatTile icon={Hourglass} tone="amber" value={queue} label={tr('ui.awaitingAdjudication')}/>
-      <StatTile icon={CheckCircle2} tone="green" value={resolved} label={tr('ui.resolved')} note={grievances.length?`${Math.round(resolved/grievances.length*100)}% of all complaints`:undefined}/>
-      <StatTile icon={Scale} tone="purple" value={appeals?openAppeals:'—'} label={tr('ui.openAppeals')}/>
+      <StatTile icon={ComplaintIcon} tone="blue" value={grievances.length} label={tr('ui.totalComplaints')}/>
+      <StatTile icon={HourglassIcon} tone="amber" value={queue} label={tr('ui.awaitingAdjudication')}/>
+      <StatTile icon={DoneIcon} tone="green" value={resolved} label={tr('ui.resolved')} note={grievances.length?`${Math.round(resolved/grievances.length*100)}% of all complaints`:undefined}/>
+      <StatTile icon={AppealIcon} tone="purple" value={appeals?openAppeals:'—'} label={tr('ui.openAppeals')}/>
     </div>
     <Card>
       <Tabs label={tr('ui.grievances')} value={tab} onChange={v=>{setTab(v);setOffset(0);}} items={[{id:'all',label:tr('ui.complaints'),count:grievances.length},{id:'queue',label:tr('ui.adjudicationQueue'),count:queue},{id:'resolved',label:tr('ui.resolved'),count:resolved},{id:'appeals',label:tr('ui.appeals'),count:appeals?.length}]}/>

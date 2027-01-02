@@ -137,12 +137,38 @@ async fn the_database_keeps_levels_to_admins_and_away_from_the_api_role(pool: Pg
     assert!(patient.is_err(), "only an Admin has a level");
     for sql in [
         "SELECT admin_level FROM users",
+        "SELECT admin_name FROM users",
+        "UPDATE users SET admin_title='IT_ADMIN'",
         "UPDATE users SET admin_level='FOUNDING'",
         "UPDATE admin_invitations SET admin_level='FOUNDING'",
     ] {
         let refused = sqlx::query(sql).execute(&state.db).await.unwrap_err();
         assert!(refused.to_string().contains("permission denied"), "{sql}");
     }
+}
+
+/// The other Admins hear of a saved incident log, not of results files.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_results_file_rings_no_bell(pool: PgPool) {
+    let (app, pool, _) = test_app_and_state(pool).await;
+    let founder = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let (_, other) = new_admin(&app, &pool, 1, json!("FOUNDING")).await;
+    for (report, kind) in [("PROGRAMME_RESULTS", "PDF"), ("INCIDENT_LOG", "JSON")] {
+        let body = json!({"report": report, "kind": kind});
+        let path = "/api/v1/admin/audit/report-exports";
+        let res = post(&app, path, Some(&other), &body).await;
+        assert_eq!(res.status(), StatusCode::OK, "{report}");
+    }
+    let bell = get(&app, "/api/v1/admin/notifications", Some(&founder)).await;
+    let bell = json_body(bell).await["data"]["items"].to_string();
+    assert!(bell.contains("INCIDENT_LOG_EXPORTED"), "{bell}");
+    assert!(!bell.contains("PROGRAMME_RESULTS_EXPORTED"), "{bell}");
+
+    let (_, content) = new_admin(&app, &pool, 2, Value::Null).await;
+    let body = json!({"report": "PROGRAMME_RESULTS", "kind": "PDF"});
+    let path = "/api/v1/admin/audit/report-exports";
+    let res = post(&app, path, Some(&content), &body).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
 }
 
 #[sqlx::test(migrations = "./migrations")]

@@ -544,7 +544,8 @@ Migration `20261228000001_additive_admin_levels`. The level is on the account an
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/v1/admin/me` | Now also `level` |
+| `GET /api/v1/admin/me` | Now also `level`, and since 2027-01-02 `full_name` and `title` (both null until written) |
+| `PATCH /api/v1/admin/me/details` `{full_name, title}` | The signed-in Admin's own name (1-100 characters, a person's name without numbers; 422 `INVALID_NAME`) and job title: `TECHNOLOGY_MANAGER`, `IT_ADMIN` or null, for a Founding Admin only (403 otherwise). The title gives no right; the level alone does. Kept in `users.admin_name` and `users.admin_title` (migration `20270102000006_additive_admin_name_and_title`), also in `GET /admin/team`, and written on every PDF Admin Web makes. Audited as `ADMIN_DETAILS_CHANGED`; saving the same again writes nothing |
 | `POST /api/v1/admin/accounts/{user_id}/deactivate` `{reason, current_password}` | Switch an Admin's or a Patient's account off: signed out everywhere at once, no sign-in, no push messages. Nothing is deleted. Answers `open_bookings_count`. 409 for your own account, for a Doctor (withdraw) or Peer Navigator (suspend), or if already off. Audited as `ACCOUNT_DEACTIVATED` |
 | `POST /api/v1/admin/accounts/{user_id}/reactivate` `{reason, current_password}` | Switch it on again; they sign in anew. Audited as `ACCOUNT_REACTIVATED` |
 | `GET /api/v1/admin/patients/{id}/dossier` | Now also `account_active` (null for a family member and for a deleted account, which have nothing to switch), `open_bookings_count` and `open_bookings` (of the account and its family, soonest first, with the Doctor's name; each can be cancelled while the account is off) |
@@ -763,6 +764,8 @@ Only an Admin who opens one record gets it back, as `date_of_birth` (null when n
 `POST /api/v1/admin/audit/exports` `{directory, rows, current_password}` with `directory` one of `PATIENTS`, `DOCTORS`, `PEER_NAVIGATORS` and `rows` 1-100000. Admin Web calls it before it makes each PDF and makes none unless it succeeds. The password is needed every time; the two-minute step-up does not replace it. A wrong one is 403 and audited (`ADMIN_REAUTH_FAILED`), and after 5 in 15 minutes the answer is 429. Success writes `PATIENT_DIRECTORY_EXPORTED`, `DOCTOR_DIRECTORY_EXPORTED` or `PEER_DIRECTORY_EXPORTED` with the number of people.
 
 `POST /api/v1/admin/audit/record-exports` `{resource_type, resource_id, current_password}` with `resource_type` `PATIENT` or `DOCTOR_PROFILE` does the same for "Export data (JSON)" on one person's record: the password every time, 403 when wrong, 429 after 5 (one count for all password checks), 404 when the record is gone. Success writes `PATIENT_RECORD_EXPORTED` or `DOCTOR_RECORD_EXPORTED` with the record's id.
+
+`POST /api/v1/admin/audit/report-exports` `{report, kind, rows?, days? | period? | from? + to?, county?}` (2027-01-02) with `report` one of `PROGRAMME_RESULTS`, `REFERRALS_BY_PEER`, `INCIDENT_LOG` and `kind` one of `PDF`, `XLSX`, `CSV`, `JSON`. Admin Web calls it before it makes one of these files in the browser and makes none unless it succeeds. No password, since no patient is named in them. Success writes `PROGRAMME_RESULTS_EXPORTED`, `REFERRALS_BY_PEER_EXPORTED` or `INCIDENT_LOG_EXPORTED` with what the file covers, which the Activity Log shows. The server makes no file and counts nothing anew for it.
 
 ### Consultation client correction (2026-10-14)
 

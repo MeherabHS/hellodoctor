@@ -21,6 +21,7 @@ use crate::auth_context::AuthContext;
 use crate::domain::ids::{DoctorProfileId, PatientProfileId};
 use crate::error::{AppError, Refusal};
 use crate::repository::{doctor_repo, patient_repo, peer_repo, AppState};
+use crate::services::audit_service::{AuditLogEntry, AuditService};
 use crate::services::document_storage_service::DocumentStorageService;
 use crate::services::upload_security_service::UploadSecurityService;
 use chrono::Utc;
@@ -68,6 +69,24 @@ pub(crate) async fn lock_profile_picture<'e, E: sqlx::PgExecutor<'e>>(
         .bind(key)
         .execute(executor)
         .await?;
+    Ok(())
+}
+
+/// Writes an Admin's change of their own photo into the Activity Log.
+async fn record_admin_photo(
+    tx: &mut sqlx::PgConnection,
+    ctx: &AuthContext,
+    action: &str,
+) -> Result<(), AppError> {
+    let entry = AuditLogEntry::new(
+        Some(ctx.user_id),
+        ctx.role,
+        action,
+        "ADMIN_PROFILE",
+        Some(ctx.user_id.into_inner()),
+        "SUCCESS",
+    );
+    AuditService::log_in_tx(tx, entry).await?;
     Ok(())
 }
 
@@ -533,9 +552,13 @@ impl ProfilePictureService {
         .bind(Utc::now())
         .execute(&mut *tx)
         .await;
+        let saved = match saved {
+            Ok(_) => record_admin_photo(&mut tx, ctx, "ADMIN_PHOTO_CHANGED").await,
+            Err(error) => Err(error.into()),
+        };
         if let Err(error) = saved {
             DocumentStorageService::delete(state, &object_key).await;
-            return Err(error.into());
+            return Err(error);
         }
         if let Err(error) = tx.commit().await {
             let error = AppError::from(error);
@@ -560,6 +583,9 @@ impl ProfilePictureService {
             .bind(user_id)
             .execute(&mut *tx)
             .await?;
+        if existing.is_some() {
+            record_admin_photo(&mut tx, ctx, "ADMIN_PHOTO_REMOVED").await?;
+        }
         tx.commit().await?;
         if let Some((old_key, _, _)) = existing {
             DocumentStorageService::delete(state, &old_key).await;

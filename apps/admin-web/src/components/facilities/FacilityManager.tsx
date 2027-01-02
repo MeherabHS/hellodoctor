@@ -2,8 +2,9 @@
 
 'use client';
 import { tr } from '@/lib/i18n';
+import {ArchiveIcon, DoneIcon, DraftIcon, HospitalIcon} from '@/components/ui/smartIcons';
 import {useEffect,useRef,useState} from 'react';
-import {Archive,Building2,CheckCircle2,FileEdit,MapPin,Pencil,Plus} from 'lucide-react';
+import {Building2,Pencil,Plus} from 'lucide-react';
 import type {AdminFacility,PublicationStatus,ServiceCategory} from '../../lib/facilityContent';
 import {statusLabel} from '../../lib/facilityContent';
 import {facilityImageUrl,facilityOptions,getFacility,listFacilities} from '../../lib/facilityApi';
@@ -57,10 +58,10 @@ export function FacilityManager(){
     <PageHead title={tr('ui.facilities')} subtitle={tr('ui4.manageHealthFacilitiesTheirServicesOpening')}
       actions={<button type="button" className="afya-btn-primary" disabled={!services.length} onClick={()=>requestNavigation(()=>setEditor(null))}><Plus size={16} aria-hidden/>{tr('ui.newFacility')}</button>}/>
     <div className="afya-stat-grid">
-      <StatTile icon={MapPin} tone="green" value={counts['']??'—'} label={tr('ui.totalFacilities')}/>
-      <StatTile icon={CheckCircle2} tone="green" value={counts.PUBLISHED??'—'} label={tr('ui.published')}/>
-      <StatTile icon={FileEdit} tone="amber" value={counts.DRAFT??'—'} label={tr('ui.drafts')}/>
-      <StatTile icon={Archive} tone="neutral" value={counts.ARCHIVED??'—'} label={tr('ui.archived')}/>
+      <StatTile icon={HospitalIcon} tone="green" value={counts['']??'—'} label={tr('ui.totalFacilities')}/>
+      <StatTile icon={DoneIcon} tone="green" value={counts.PUBLISHED??'—'} label={tr('ui.published')}/>
+      <StatTile icon={DraftIcon} tone="amber" value={counts.DRAFT??'—'} label={tr('ui.drafts')}/>
+      <StatTile icon={ArchiveIcon} tone="neutral" value={counts.ARCHIVED??'—'} label={tr('ui.archived')}/>
     </div>
     <section className="admin-card">
       <Tabs label={tr('ui.facilityStatus')} value={status} onChange={v=>{setStatus(v);setOffset(0);}} items={TABS.map(t=>({...t,count:counts[t.id]}))}/>

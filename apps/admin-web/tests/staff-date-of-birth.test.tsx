@@ -62,9 +62,9 @@ function browser(t:TestContext){
   const page:{view?:ReactTestRenderer}={};const later:{run:()=>void;ms:number}[]=[];const stored:string[]=[];
   const events={addEventListener(){},removeEventListener(){}};
   const values={
-    window:{...events,localStorage:{getItem:()=>null,setItem:(k:string,v:string)=>{stored.push(k+v);}},location:{origin:'https://admin.test',href:'https://admin.test/'},history:{length:1,state:null},
+    window:{...events,localStorage:{getItem:()=>null,setItem:(k:string,v:string)=>{stored.push(k+v);}},location:{origin:'https://admin.test',href:'https://admin.test/'},history:{length:1,state:null},matchMedia:()=>({matches:false,...events}),
       setTimeout:(run:()=>void,ms:number)=>{later.push({run,ms});return later.length;},clearTimeout(id:number){if(later[id-1])later[id-1].ms=-1;}},
-    document:{...events,visibilityState:'visible',documentElement:{}},
+    document:{...events,visibilityState:'visible',documentElement:{dataset:{}}},
     navigator:{onLine:true},
   };
   for(const n of names)Object.defineProperty(globalThis,n,{value:values[n],configurable:true,writable:true});

@@ -8,6 +8,7 @@ import { cookies } from 'next/headers';
 import { I18nProvider } from '@/lib/i18n';
 import { tr } from '@/lib/i18n/core';
 import { LOCALE_COOKIE, normalizeLocale } from '@/lib/i18n/locale';
+import { THEME_COOKIE, normalizeTheme } from '@/lib/theme';
 // Every HTML response must use the nonce set by middleware, including login.
 export const dynamic = 'force-dynamic';
 
@@ -27,10 +28,11 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   // English or Swahili, remembered per browser (EN | SW switch).
-  const locale = normalizeLocale((await cookies()).get(LOCALE_COOKIE)?.value);
+  const jar = await cookies();
+  const locale = normalizeLocale(jar.get(LOCALE_COOKIE)?.value);
   return (
-    <html lang={locale}>
-      <body className="bg-slate-50 text-slate-900 min-h-screen antialiased flex flex-col">
+    <html lang={locale} data-theme={normalizeTheme(jar.get(THEME_COOKIE)?.value)}>
+      <body className="min-h-screen antialiased flex flex-col">
         <ConsoleGuard />
         <I18nProvider initialLocale={locale}>
           <ErrorBoundary>{children}</ErrorBoundary>
