@@ -161,7 +161,7 @@ pub async fn list_activity(
             actions.push("DOCTOR_PROFESSIONAL_REVOKE".into());
         }
     }
-    let rows: Vec<EventRow> = sqlx::query_as(
+    let mut rows: Vec<EventRow> = sqlx::query_as(
         "SELECT id, created_at, actor_id, actor_role::text, action, resource_type, resource_id, result, \
                 CASE WHEN action LIKE '%\\_EXPORTED' THEN after_data END \
          FROM audit_events \
@@ -180,7 +180,7 @@ pub async fn list_activity(
     } else {
         q.actor_id
     })
-    .bind(limit)
+    .bind(limit + 1)
     .bind(&actions)
     .bind(incidents)
     // Planned for these very values: a rare action is best read by its name,
@@ -189,6 +189,14 @@ pub async fn list_activity(
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
+
+    // One more was read than asked for: there is an older part. It begins before
+    // an instant, so what happened at the same instant stays in one part.
+    let older = rows.get(limit as usize).map(|r| r.1);
+    if let Some(at) = older {
+        let newer = rows.iter().take_while(|r| r.1 > at).count();
+        rows.truncate(if newer == 0 { limit as usize } else { newer });
+    }
 
     // Admin actors are named by email; everyone else only by role.
     let admin_ids: Vec<Uuid> = rows
@@ -209,11 +217,7 @@ pub async fn list_activity(
         .filter_map(|(id, email)| email.map(|e| (id, e)))
         .collect()
     };
-    let next_before = if rows.len() as i64 == limit {
-        rows.last().map(|r| r.1)
-    } else {
-        None
-    };
+    let next_before = older.and(rows.last().map(|r| r.1));
     let items: Vec<_> = rows
         .into_iter()
         .map(

@@ -8,6 +8,7 @@ use crate::{
     domain::models::{ErrorSeverity, UserRole},
     error::{ErrorResponseInfo, IncidentDisposition},
     repository::{system_error_repo, AppState},
+    services::play_review,
     system_error::{self, ErrorEvent},
 };
 use axum::{
@@ -506,6 +507,28 @@ pub async fn submit_client_error(
                 true,
             );
         }
+    }
+    // The app stores try every new version on phones without a working
+    // notification service, signed in to the accounts kept for them
+    // (services::play_review). Nobody misses a notice there, and two of their
+    // accounts on one phone would look like two phones that Google refuses.
+    if payload.error_type.starts_with("PUSH_")
+        && play_review::is_review_user(&state, ctx.user_id)
+            .await
+            .unwrap_or(false)
+    {
+        metrics::counter!(
+            "incident_suppressed_total",
+            "disposition" => "expected",
+            "code" => "STORE_TEST_PHONE",
+            "reason" => "none"
+        )
+        .increment(1);
+        return (
+            StatusCode::ACCEPTED,
+            Json(serde_json::json!({"success": true, "data": {"incident_id": null}})),
+        )
+            .into_response();
     }
     let store = async {
         if payload.error_type == "PUSH_REFUSED" {

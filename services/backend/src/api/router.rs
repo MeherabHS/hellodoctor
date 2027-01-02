@@ -3,7 +3,7 @@
 use crate::api::middleware::{auth_middleware, global_guard_middleware, idempotency_middleware};
 use crate::api::v1::*;
 use crate::domain::models::ErrorSeverity;
-use crate::error::{ErrorBody, ErrorResponse, ResponseMeta};
+use crate::error::{ErrorBody, ErrorResponse, ErrorResponseInfo, IncidentDisposition, ResponseMeta};
 use crate::repository::AppState;
 use crate::services::background;
 use crate::system_error::{self, ErrorEvent};
@@ -19,7 +19,8 @@ use axum::{
 };
 use metrics_exporter_prometheus::PrometheusHandle;
 use std::any::Any;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tower::ServiceBuilder;
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::classify::ServerErrorsFailureClass;
@@ -283,6 +284,46 @@ async fn default_no_store(
     response
 }
 
+/// Since when `/healthz` has got no answer from the database or Redis, without
+/// a good check in between.
+static SILENT_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// One check without an answer is no incident: the database and Redis have a
+/// quarter of a second each, and a busy moment can take longer. If the next
+/// check finds the same, it is one. Checks at the same moment are one check.
+const ONE_MISS: Duration = Duration::from_secs(5);
+
+/// The health check's 503 when `part` did not answer in time.
+fn no_answer(
+    since: &Mutex<Option<Instant>>,
+    now: Instant,
+    part: &'static str,
+    body: serde_json::Value,
+) -> Response {
+    metrics::counter!("readiness_dependency_failures_total").increment(1);
+    let first = *since
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert(now);
+    let disposition = if now.duration_since(first) < ONE_MISS {
+        tracing::warn!(
+            incident = system_error::log_class::EXPECTED,
+            part,
+            "health check got no answer in time; the next one decides"
+        );
+        IncidentDisposition::Expected
+    } else {
+        IncidentDisposition::Failure
+    };
+    let mut answer = (StatusCode::SERVICE_UNAVAILABLE, Json(body)).into_response();
+    answer.extensions_mut().insert(ErrorResponseInfo::new(
+        "SERVICE_UNAVAILABLE",
+        format!("{part} did not answer the health check in time."),
+        disposition,
+    ));
+    answer
+}
+
 /// `GET /healthz` — a real readiness check, not a static "OK". Verifies the
 /// live database's applied migrations actually match what this compiled
 /// binary's embedded migrator expects, and checks the required Redis dependency
@@ -290,7 +331,7 @@ async fn default_no_store(
 /// comment for the incident — B-01 — this closes). Never leaks raw SQL
 /// errors or schema internals in the response body; any underlying DB error
 /// is logged via `tracing` instead.
-async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
+async fn health_check(State(state): State<AppState>) -> Response {
     match tokio::time::timeout(
         Duration::from_millis(250),
         crate::migration_status::check(&state.db, &crate::migration_status::MIGRATOR),
@@ -310,24 +351,19 @@ async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
                 .await,
                 Ok(Some(true))
             );
+            let body = serde_json::json!({
+                "status": if redis_ready { "ready" } else { "not_ready" },
+                "database": "ready",
+                "redis": if redis_ready { "ready" } else { "unreachable" },
+                "migrations": "current",
+                "binary_latest_migration": status.binary_latest.to_string(),
+                "database_latest_migration": status.database_latest.map(|v| v.to_string()),
+            });
             if !redis_ready {
-                metrics::counter!("readiness_dependency_failures_total").increment(1);
+                return no_answer(&SILENT_SINCE, Instant::now(), "Redis", body);
             }
-            (
-                if redis_ready {
-                    StatusCode::OK
-                } else {
-                    StatusCode::SERVICE_UNAVAILABLE
-                },
-                Json(serde_json::json!({
-                    "status": if redis_ready { "ready" } else { "not_ready" },
-                    "database": "ready",
-                    "redis": if redis_ready { "ready" } else { "unreachable" },
-                    "migrations": "current",
-                    "binary_latest_migration": status.binary_latest.to_string(),
-                    "database_latest_migration": status.database_latest.map(|v| v.to_string()),
-                })),
-            )
+            *SILENT_SINCE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            Json(body).into_response()
         }
         Ok(Ok(status)) => (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -338,27 +374,25 @@ async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
                 "binary_latest_migration": status.binary_latest.to_string(),
                 "database_latest_migration": status.database_latest.map(|v| v.to_string()),
             })),
-        ),
+        )
+            .into_response(),
         _ => {
-            metrics::counter!("readiness_dependency_failures_total").increment(1);
             // A readiness probe remains cheap during an outage; do not write a
             // database error per probe or wait the full pool acquisition timeout.
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(serde_json::json!({
-                    "status": "not_ready",
-                    "database": "unreachable",
-                    "migrations": "unknown",
-                    "binary_latest_migration": crate::migration_status::MIGRATOR
-                        .migrations
-                        .iter()
-                        .map(|m| m.version)
-                        .max()
-                        .unwrap_or(0)
-                        .to_string(),
-                    "database_latest_migration": serde_json::Value::Null,
-                })),
-            )
+            let body = serde_json::json!({
+                "status": "not_ready",
+                "database": "unreachable",
+                "migrations": "unknown",
+                "binary_latest_migration": crate::migration_status::MIGRATOR
+                    .migrations
+                    .iter()
+                    .map(|m| m.version)
+                    .max()
+                    .unwrap_or(0)
+                    .to_string(),
+                "database_latest_migration": serde_json::Value::Null,
+            });
+            no_answer(&SILENT_SINCE, Instant::now(), "The database", body)
         }
     }
 }
@@ -967,4 +1001,36 @@ fn protected_routes() -> Router<AppState> {
             "/admin/campaigns/:id/stats",
             get(campaign_handlers::stats),
         )
+}
+
+#[cfg(test)]
+mod health_check_tests {
+    use super::*;
+
+    /// What the incident log does with the answer of a check that missed.
+    fn miss(since: &Mutex<Option<Instant>>, now: Instant) -> IncidentDisposition {
+        let answer = no_answer(since, now, "Redis", serde_json::json!({}));
+        assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let info = answer.extensions().get::<ErrorResponseInfo>().unwrap();
+        let said = "Redis did not answer the health check in time.";
+        assert_eq!(info.message, said);
+        info.disposition
+    }
+
+    #[test]
+    fn only_a_second_check_without_an_answer_is_an_incident() {
+        let (since, start) = (Mutex::new(None), Instant::now());
+        let minute = Duration::from_secs(60);
+        assert_eq!(miss(&since, start), IncidentDisposition::Expected);
+        let together = start + Duration::from_millis(300);
+        assert_eq!(miss(&since, together), IncidentDisposition::Expected);
+        for check in 1..4 {
+            let later = start + minute * check;
+            assert_eq!(miss(&since, later), IncidentDisposition::Failure);
+        }
+        // A good check in between: the next miss is a first one again.
+        *since.lock().unwrap() = None;
+        let much_later = start + minute * 10;
+        assert_eq!(miss(&since, much_later), IncidentDisposition::Expected);
+    }
 }

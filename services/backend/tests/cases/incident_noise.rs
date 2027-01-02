@@ -639,6 +639,75 @@ async fn seed_incident(pool: &PgPool, severity: &str, status: &str) -> Uuid {
     id
 }
 
+/// The Admin page shows 20 incidents at a time (product owner, 2027-01-02):
+/// the server searches all of them, also by the name of the account.
+#[sqlx::test(migrations = "./migrations")]
+async fn incidents_are_searched_and_paged_by_the_server(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    settle().await;
+    let clear = "DELETE FROM system_error_logs";
+    sqlx::query(clear).execute(&pool).await.unwrap();
+    let doctor = uid(DOCTOR1_USER_ID);
+    let mut ids = Vec::new();
+    for n in 0..5 {
+        let id = seed_incident(&pool, "ERROR", if n < 3 { "OPEN" } else { "RESOLVED" }).await;
+        // All at the same instant: the order has to be the same on every page.
+        let set = "UPDATE system_error_logs SET last_seen_at = '2027-01-01T08:00:00Z', \
+                   error_message = 'Slow answer 100% no. ' || $2::int, \
+                   impacted_user_id = CASE WHEN $2::int = 4 THEN $3::uuid END WHERE id = $1";
+        let change = sqlx::query(set).bind(id).bind(n).bind(doctor);
+        change.execute(&pool).await.unwrap();
+        ids.push(id.to_string());
+    }
+    let name = "UPDATE doctor_profiles SET full_name = 'Achieng Odhiambo' WHERE user_id = $1";
+    let name = sqlx::query(name).bind(doctor);
+    name.execute(&pool).await.unwrap();
+
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let find = |query: &'static str| {
+        let (app, admin) = (app.clone(), admin.clone());
+        async move {
+            let uri = format!("/api/v1/admin/system-errors?{query}");
+            let body = json_body(get(&app, &uri, Some(&admin)).await).await;
+            let items = body["data"]["items"].as_array().unwrap().clone();
+            let found = items.iter().map(|i| i["id"].as_str().unwrap().to_string());
+            let found: Vec<String> = found.collect();
+            (found, body["data"]["total"].as_i64().unwrap())
+        }
+    };
+    let mut seen = Vec::new();
+    let pages = [
+        "page=1&page_size=2",
+        "page=2&page_size=2",
+        "page=3&page_size=2",
+    ];
+    for page in pages {
+        let (found, total) = find(page).await;
+        assert_eq!(total, 5);
+        seen.extend(found);
+    }
+    seen.sort();
+    ids.sort();
+    assert_eq!(seen, ids, "each one once");
+
+    for (query, expected) in [
+        ("search=slow%20ANSWER", 5),
+        ("search=no.%203", 1),
+        ("search=test_counts&status=OPEN", 3),
+        ("search=achieng", 1),
+        ("search=%20%20", 5),
+        // Signs with a meaning in SQL are only letters here.
+        ("search=100%25", 5),
+        ("search=_____________________________________", 0),
+        ("search=%27%20OR%201%3D1--", 0),
+    ] {
+        assert_eq!(find(query).await.1, expected, "{query}");
+    }
+    let long = format!("/api/v1/admin/system-errors?search={}", "a".repeat(151));
+    let refused = get(&app, &long, Some(&admin)).await.status();
+    assert_eq!(refused, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
 /// Phase 8 items 18 and 19: IGNORED rows raise no open, actionable, critical
 /// or resolved figure and no alert; the whole-table summary is what Admin
 /// Web shows, independent of the page of rows loaded.
@@ -780,6 +849,39 @@ async fn push_refused(
             .await
             .unwrap();
     (id, severity, said)
+}
+
+/// The app stores' own test phones have no working notification service, and
+/// every new version is tried on them. What else goes wrong there still counts.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_store_test_phone_without_notices_is_no_incident(pool: PgPool) {
+    let (app, pool) = test_app(pool).await;
+    let sql = "UPDATE users SET is_play_review = true WHERE id = ANY($1)";
+    let store = vec![uid(DOCTOR1_USER_ID), uid(DOCTOR2_USER_ID)];
+    sqlx::query(sql).bind(&store).execute(&pool).await.unwrap();
+    let care = "DOCTOR_FLUTTER";
+    for kind in ["PUSH_REFUSED", "PUSH_FAILED"] {
+        for user in [DOCTOR1_USER_ID, DOCTOR2_USER_ID] {
+            let mut report = client_incident_fixture(care);
+            report["error_type"] = serde_json::json!(kind);
+            report["screen"] = serde_json::json!("Notifications");
+            report["operation"] = serde_json::json!("push_init");
+            let token = make_token(uid(user), "DOCTOR");
+            let res = post(&app, "/api/v1/client-errors", Some(&token), &report).await;
+            assert_eq!(res.status(), StatusCode::ACCEPTED);
+            let body = json_body(res).await;
+            assert_eq!(body["data"]["incident_id"], Value::Null, "{kind}");
+        }
+    }
+    let logged = "SELECT count(*) FROM system_error_logs WHERE subsystem = 'DOCTOR_FLUTTER'";
+    let count = || sqlx::query_scalar::<_, i64>(logged).fetch_one(&pool);
+    assert_eq!(count().await.unwrap(), 0);
+
+    let report = client_incident_fixture(care);
+    let token = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
+    let res = post(&app, "/api/v1/client-errors", Some(&token), &report).await;
+    assert_eq!(res.status(), StatusCode::ACCEPTED);
+    assert_eq!(count().await.unwrap(), 1, "another fault is kept");
 }
 
 /// Google refusing the app on one phone is that phone's fault as a rule: a
