@@ -1068,8 +1068,8 @@ pub(crate) mod tests {
         // JPEG; a smaller side keeps the *original* fixture itself under the
         // 10 MB input gate while still comfortably exceeding
         // `MAX_IMAGE_DIMENSION` so the downscale path is genuinely exercised.
-        // PNG has no quality knob; halving it until it fitted made a page too
-        // small to read (EC-26), so it becomes a JPEG in its full size.
+        // Once downscaled this one fits as a PNG, so it stays one, in full size;
+        // the next test has those that are too big and become a JPEG.
         let original = synthetic_large_photo(ImageFormat::Png, 2200);
         let sanitized =
             UploadSecurityService::validate_and_sanitize(&original, "image/png").unwrap();
@@ -1087,9 +1087,9 @@ pub(crate) mod tests {
             sanitized.len()
         );
 
-        assert_eq!(UploadSecurityService::stored_type(&sanitized), "image/jpeg");
-        let decoded = image::load_from_memory_with_format(&sanitized, ImageFormat::Jpeg)
-            .expect("sanitized output must still decode as a valid JPEG");
+        assert_eq!(UploadSecurityService::stored_type(&sanitized), "image/png");
+        let decoded = image::load_from_memory_with_format(&sanitized, ImageFormat::Png)
+            .expect("sanitized output must still decode as a valid PNG");
         assert_eq!(decoded.width(), MAX_IMAGE_DIMENSION);
         assert_eq!(decoded.height(), MAX_IMAGE_DIMENSION);
     }
