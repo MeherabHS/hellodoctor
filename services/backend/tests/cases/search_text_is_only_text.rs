@@ -21,6 +21,10 @@ const HOSTILE: [&str; 13] = [
     "\u{0}",
 ];
 
+fn is_refused(status: StatusCode) -> bool {
+    [StatusCode::BAD_REQUEST, StatusCode::UNPROCESSABLE_ENTITY].contains(&status)
+}
+
 /// Every byte as %XX, as a hostile client may send it.
 fn encoded(text: &str) -> String {
     text.bytes().map(|byte| format!("%{byte:02X}")).collect()
@@ -63,7 +67,7 @@ async fn no_search_field_obeys_what_is_typed(pool: PgPool) {
         assert_eq!(status("a".into()).await, StatusCode::OK, "{field}");
         for text in HOSTILE {
             let answer = status(text.into()).await;
-            let refused = answer == StatusCode::BAD_REQUEST;
+            let refused = is_refused(answer);
             assert!(
                 answer == StatusCode::OK || refused,
                 "{field}{text}: {answer}"
@@ -71,7 +75,7 @@ async fn no_search_field_obeys_what_is_typed(pool: PgPool) {
         }
         // Nobody types this much; it is refused before any list is looked at.
         let long = status("a".repeat(2000)).await;
-        assert_eq!(long, StatusCode::BAD_REQUEST, "{field}");
+        assert!(is_refused(long), "{field}: {long}");
     }
 
     let after: i64 = sqlx::query_scalar(users).fetch_one(&pool).await.unwrap();

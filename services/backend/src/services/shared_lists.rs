@@ -9,6 +9,7 @@ use crate::domain::ids::{DoctorProfileId, UserId};
 use crate::domain::models::{DoctorProfile, ProfessionalVerificationStatus};
 use crate::error::AppError;
 use crate::repository::directory_search::People;
+use crate::repository::doctor_repo::PublicDoctorProfile;
 use crate::repository::patient_repo::{self, AdminPatient};
 use crate::repository::peer_repo::{self, PeerDirectoryEntry, PeerDirectoryRow};
 use crate::repository::{doctor_repo, AppState};
@@ -205,6 +206,26 @@ pub async fn doctors_to_refer_to(
         .await
     };
     let question = format!("doctors, review {review}");
+    let shared = &state.shared_answers;
+    shared.get(Area::AppList, question, read).await
+}
+
+/// The verified doctors a patient can choose from, by name. `review` as in
+/// [`peers_to_choose`]. Booking reads the doctor and the time itself.
+pub async fn doctors_to_book(
+    state: &AppState,
+    review: bool,
+) -> Result<Arc<Answer<Vec<PublicDoctorProfile>>>, AppError> {
+    let db = state.db.clone();
+    let read = move || async move {
+        let rows = sqlx::query_as::<_, PublicDoctorProfile>(
+            "SELECT * FROM doctor_public_directory \
+              WHERE professional_verification_status = 'VERIFIED' AND review_account = $1 \
+              ORDER BY full_name",
+        );
+        Ok::<_, AppError>(rows.bind(review).fetch_all(&db).await?)
+    };
+    let question = format!("doctors to book, review {review}");
     let shared = &state.shared_answers;
     shared.get(Area::AppList, question, read).await
 }

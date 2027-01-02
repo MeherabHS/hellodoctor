@@ -4,7 +4,11 @@
 use super::*;
 use serde_json::json;
 
-async fn answered_question(app: &axum::Router, pool: &PgPool, text: &str) -> (Uuid, Uuid) {
+pub(super) async fn answered_question(
+    app: &axum::Router,
+    pool: &PgPool,
+    text: &str,
+) -> (Uuid, Uuid) {
     let doctor = make_token(uid(DOCTOR1_USER_ID), "DOCTOR");
     let question = Uuid::new_v4();
     sqlx::query("INSERT INTO health_questions (id, author_patient_id, question_text, category, status, created_at, updated_at) VALUES ($1,$2,$3,'General','OPEN',$4,$4)")

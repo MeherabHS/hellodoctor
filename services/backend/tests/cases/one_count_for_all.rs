@@ -3,6 +3,7 @@
 //! once, and is cut into searches and pages in memory.
 use super::heavy_pages::{add_staff, names, shown};
 use super::peer_navigators::approved_peer_with_slots;
+use super::qna_audit::answered_question;
 use super::*;
 use hellodoctor_backend::shared_answers::SharedAnswers;
 use serde_json::json;
@@ -302,4 +303,42 @@ async fn a_peer_can_reach_every_doctor(pool: PgPool) {
     assert_eq!(seen.len(), total);
     let family = doctors("?limit=50&specialty=family%20medicine&search=zed").await;
     assert_eq!(family["total"], 120);
+}
+
+/// What an Admin decides is in the shared lists at once: a reviewed answer no
+/// longer waits, and patients no longer find a withdrawn doctor.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_review_and_a_withdrawal_are_seen_at_once(pool: PgPool) {
+    let (app, pool) = real_app(pool).await;
+    let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
+    let patient = make_token(uid(PATIENT_USER_ID), "PATIENT");
+
+    let (_, answer) = answered_question(&app, &pool, "What helps in the heat?").await;
+    let waiting = "qna/answers?status=UNREVIEWED&search=HEAT";
+    let found = shown(&app, waiting).await;
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["items"][0]["answer_id"], json!(answer));
+    // A second one is there half a minute later; the page past the end is empty.
+    answered_question(&app, &pool, "Is the heat dangerous?").await;
+    assert_eq!(shown(&app, waiting).await["total"], 1);
+    let past = shown(&app, &format!("{waiting}&offset=20")).await;
+    assert!(past["items"].as_array().unwrap().is_empty());
+    let review = format!("/api/v1/admin/qna/answers/{answer}/reviews");
+    let approve = json!({"decision": "APPROVED", "note": "Read."});
+    let reviewed = post(&app, &review, Some(&admin), &approve).await;
+    assert_eq!(reviewed.status(), StatusCode::OK);
+    let left = shown(&app, waiting).await;
+    assert_eq!((&left["total"], &left["counts"]["APPROVED"]), (&json!(1), &json!(1)));
+    assert_ne!(left["items"][0]["answer_id"], json!(answer));
+
+    let listed = || async {
+        let list = get(&app, "/api/v1/doctors", Some(&patient)).await;
+        json_body(list).await.to_string().contains(DOCTOR1_PROFILE_ID)
+    };
+    assert!(listed().await);
+    let revoke = format!("/api/v1/admin/doctors/{DOCTOR1_PROFILE_ID}/revoke");
+    let reason = json!({"reason": "KMPDC licence expired."});
+    let revoked = post(&app, &revoke, Some(&admin), &reason).await;
+    assert_eq!(revoked.status(), StatusCode::OK);
+    assert!(!listed().await);
 }

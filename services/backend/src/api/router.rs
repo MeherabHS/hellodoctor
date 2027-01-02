@@ -526,6 +526,9 @@ async fn content_cache_invalidation(
         if crate::shared_answers::changes_the_lists(rest) {
             state.shared_answers.renew_lists();
         }
+        if rest.starts_with("/admin/qna/") {
+            state.shared_answers.renew_answers();
+        }
         if [
             "/admin/articles",
             "/admin/article-categories",

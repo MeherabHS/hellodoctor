@@ -103,8 +103,9 @@ impl Cost {
 /// Where an app or website renews its sign-in.
 const REFRESH_PATH: &str = "/api/v1/auth/refresh";
 
-/// The Admin's pages that are answered from `shared_answers.rs`.
-const ADMIN_READS: [&str; 14] = [
+/// The Admin's pages that are answered from `shared_answers.rs`, and the
+/// Activity Log, whose lines are read by an index.
+const ADMIN_READS: [&str; 16] = [
     "notifications",
     "overview",
     "programme-results",
@@ -119,6 +120,8 @@ const ADMIN_READS: [&str; 14] = [
     "peer-directory",
     "peer-directory/page",
     "peers/page",
+    "activity",
+    "qna/answers",
 ];
 
 /// Classify from the method/path, never User-Agent, caller role, or IP.
@@ -1215,7 +1218,7 @@ mod tests {
         for (method, path) in [
             (Method::POST, "/api/v1/admin/grievances"),
             (Method::GET, "/api/v1/admin/patients"),
-            (Method::GET, "/api/v1/admin/activity"),
+            (Method::GET, "/api/v1/admin/slots"),
             (Method::GET, "/api/v1/admin/patient-directory/x"),
         ] {
             assert_eq!(classify(&method, path), Cost::Expensive, "{path}");
