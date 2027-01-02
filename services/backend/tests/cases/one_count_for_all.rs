@@ -328,12 +328,18 @@ async fn a_review_and_a_withdrawal_are_seen_at_once(pool: PgPool) {
     let reviewed = post(&app, &review, Some(&admin), &approve).await;
     assert_eq!(reviewed.status(), StatusCode::OK);
     let left = shown(&app, waiting).await;
-    assert_eq!((&left["total"], &left["counts"]["APPROVED"]), (&json!(1), &json!(1)));
+    assert_eq!(
+        (&left["total"], &left["counts"]["APPROVED"]),
+        (&json!(1), &json!(1))
+    );
     assert_ne!(left["items"][0]["answer_id"], json!(answer));
 
     let listed = || async {
         let list = get(&app, "/api/v1/doctors", Some(&patient)).await;
-        json_body(list).await.to_string().contains(DOCTOR1_PROFILE_ID)
+        json_body(list)
+            .await
+            .to_string()
+            .contains(DOCTOR1_PROFILE_ID)
     };
     assert!(listed().await);
     let revoke = format!("/api/v1/admin/doctors/{DOCTOR1_PROFILE_ID}/revoke");
