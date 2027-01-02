@@ -91,6 +91,74 @@ async fn twenty_admins_get_one_count_until_something_changes(pool: PgPool) {
     assert!(numbers.get("peers").is_none());
 }
 
+/// The bell: one reading for all Admins, each without what they did
+/// themselves, and nothing is lost between two checks.
+#[sqlx::test(migrations = "./migrations")]
+async fn the_bell_is_read_once_for_all_admins(pool: PgPool) {
+    let (app, pool) = real_app(pool).await;
+    let (me, other) = (uid(ADMIN_USER_ID), Uuid::new_v4());
+    sqlx::query(
+        "INSERT INTO users(id,phone_number,email,role,is_active,is_verified) \
+         VALUES($1,'+254711220399','second.admin@example.test','ADMIN',true,true)",
+    )
+    .bind(other)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let did = |who: Uuid, hours: i32| {
+        sqlx::query(
+            "INSERT INTO audit_events(actor_id,actor_role,action,resource_type,result,created_at) \
+             VALUES($1,'ADMIN','PEER_NAVIGATOR_APPROVED','PEER_NAVIGATOR','SUCCESS', \
+                    now()-$2*interval '1 hour')",
+        )
+        .bind(who)
+        .bind(hours)
+    };
+    for (who, hours) in [(me, 1), (me, 2), (other, 3), (other, 60)] {
+        did(who, hours).execute(&pool).await.unwrap();
+    }
+    let bell = |who: Uuid, since: Option<DateTime<Utc>>| {
+        let (app, token) = (app.clone(), make_token(who, "ADMIN"));
+        async move {
+            let mut path = "/api/v1/admin/notifications".to_string();
+            if let Some(since) = since {
+                let since = since.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+                path += &format!("?since={since}");
+            }
+            let answer = get(&app, &path, Some(&token)).await;
+            assert_eq!(answer.status(), StatusCode::OK);
+            json_body(answer).await["data"].clone()
+        }
+    };
+    let many = |answer: &Value| answer["items"].as_array().unwrap().len();
+    let (mine, theirs) = (bell(me, None).await, bell(other, None).await);
+    assert_eq!((many(&mine), many(&theirs)), (1, 2));
+    assert_eq!(mine["server_time"], theirs["server_time"], "one reading");
+    // Somebody who was away for three days is told of those days too.
+    let away = Utc::now() - chrono::Duration::days(3);
+    assert_eq!(many(&bell(me, Some(away)).await), 2);
+
+    // What happens after the reading is not in the kept answer, which says
+    // from when to ask again; so the next reading has it.
+    did(other, 0).execute(&pool).await.unwrap();
+    let read_at: DateTime<Utc> = mine["server_time"].as_str().unwrap().parse().unwrap();
+    let kept = bell(me, Some(read_at)).await;
+    assert_eq!((many(&kept), &kept["server_time"]), (0, &mine["server_time"]));
+    assert_eq!(many(&bell(me, Some(Utc::now())).await), 0);
+    let change = json!({"note": "Not complete"});
+    let token = make_token(me, "ADMIN");
+    add_staff(&pool, "PEER", 1).await;
+    let peer: Uuid = sqlx::query_scalar("SELECT id FROM peer_profiles WHERE full_name LIKE '%Zed'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let suspend = format!("/api/v1/admin/peers/{peer}/suspend");
+    let suspended = post(&app, &suspend, Some(&token), &change).await;
+    assert_eq!(suspended.status(), StatusCode::OK);
+    let next = bell(me, Some(read_at)).await;
+    assert_eq!(many(&next), 1, "{next}");
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn every_peer_navigator_is_on_one_page_of_the_results(pool: PgPool) {
     let (app, pool) = test_app(pool).await;

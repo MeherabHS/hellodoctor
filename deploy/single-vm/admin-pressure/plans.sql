@@ -9,7 +9,7 @@ SET auto_explain.log_nested_statements = on;
 SET client_min_messages = log;
 SET statement_timeout = '60s';
 
-\echo == One patient's visits, as the app reads them
+\echo == The visits of one patient, as the app reads them
 SELECT user_id AS patient, id AS profile FROM patient_profiles
  WHERE user_id = (SELECT id FROM users WHERE role = 'PATIENT' AND is_active ORDER BY phone_number LIMIT 1) \gset
 BEGIN;
@@ -20,7 +20,7 @@ EXPLAIN (ANALYZE, BUFFERS)
 SELECT a.id, s.start_time, d.full_name, c.expires_at, cs.status
   FROM appointments a
   JOIN doctor_schedule_slots s ON s.id = a.slot_id
-  JOIN doctor_public_directory d ON d.id = a.doctor_id
+  JOIN LATERAL (SELECT * FROM doctor_public_directory x WHERE x.id = a.doctor_id LIMIT 1) d ON true
   LEFT JOIN chat_conversations c ON c.appointment_id = a.id
   LEFT JOIN consultation_sessions cs ON cs.appointment_id = a.id
  WHERE a.patient_id = :'profile'
@@ -36,7 +36,7 @@ SELECT length(fn_admin_programme_results('-infinity', now())::text) AS letters;
 \echo == The months
 SELECT count(*) AS months FROM fn_admin_programme_months('-infinity', now());
 \echo == All Peer Navigators
-SELECT count(*) AS peers FROM fn_admin_peer_tracking(30);
+SELECT count(*) AS peers FROM fn_admin_peer_sessions(30);
 \echo == The job that marks missed sessions
 SELECT * FROM fn_mark_missed_sessions(make_interval(mins => 60));
 ROLLBACK;

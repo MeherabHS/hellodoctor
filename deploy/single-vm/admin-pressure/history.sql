@@ -89,8 +89,8 @@ SELECT id, patient_id, patient_user_id, peer_id, peer_user_id, slot_id, (ARRAY['
        start_time - interval '2 days', start_time - interval '1 day', CASE WHEN r < 78 THEN start_time + interval '10 minutes' END,
        CASE WHEN r BETWEEN 78 AND 87 THEN start_time + interval '70 minutes' END
   FROM sessions;
-INSERT INTO peer_conversations (id, request_id, patient_user_id, peer_user_id, created_at)
-SELECT chat_id, id, patient_user_id, peer_user_id, start_time FROM sessions WHERE r < 78;
+INSERT INTO peer_conversations (id, request_id, patient_user_id, peer_user_id, created_at, last_message_at)
+SELECT chat_id, id, patient_user_id, peer_user_id, start_time, start_time + interval '4 minutes' FROM sessions WHERE r < 78;
 INSERT INTO peer_messages (conversation_id, sender_id, content, is_read, sent_at)
 SELECT chat_id, CASE WHEN m % 2 = 0 THEN patient_user_id ELSE peer_user_id END, 'Synthetic message ' || m, TRUE, start_time + m * interval '1 minute'
   FROM sessions, generate_series(1, 4) AS m WHERE r < 78;

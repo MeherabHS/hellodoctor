@@ -104,7 +104,8 @@ impl Cost {
 const REFRESH_PATH: &str = "/api/v1/auth/refresh";
 
 /// The Admin's pages that are answered from `shared_answers.rs`.
-const ADMIN_READS: [&str; 13] = [
+const ADMIN_READS: [&str; 14] = [
+    "notifications",
     "overview",
     "programme-results",
     "programme-peers",
@@ -1214,7 +1215,7 @@ mod tests {
         for (method, path) in [
             (Method::POST, "/api/v1/admin/grievances"),
             (Method::GET, "/api/v1/admin/patients"),
-            (Method::GET, "/api/v1/admin/notifications"),
+            (Method::GET, "/api/v1/admin/activity"),
             (Method::GET, "/api/v1/admin/patient-directory/x"),
         ] {
             assert_eq!(classify(&method, path), Cost::Expensive, "{path}");

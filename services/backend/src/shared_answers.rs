@@ -44,6 +44,8 @@ pub enum Area {
     Programme,
     /// What the Admin website asks for again and again while it is open.
     Now,
+    /// What happened lately, for the Admins' bell.
+    Notices,
     /// Everybody in one of the Admin's directories.
     Directory,
     /// The apps' lists: Peer Navigators for patients, doctors for peers.
@@ -55,6 +57,7 @@ impl Area {
         Duration::from_secs(match self {
             Area::Programme => 60,
             Area::Now => 15,
+            Area::Notices => 10,
             Area::Directory | Area::AppList => 30,
         })
     }
@@ -248,7 +251,7 @@ impl SharedAnswers {
         };
         let line = match key.0 {
             Area::Programme => self.for_results.clone(),
-            Area::Now | Area::Directory => self.for_admins.clone(),
+            Area::Now | Area::Notices | Area::Directory => self.for_admins.clone(),
             Area::AppList => self.for_apps.clone(),
         };
         let wanted = Arc::new(());

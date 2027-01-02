@@ -834,7 +834,7 @@ Product-owner checklist, checked against the code. "Changed" items were fixed on
 
 ## Admin notifications (2026-11-14)
 
-`GET /api/v1/admin/notifications?since=` (Admin, `ViewLogs`). Returns `{items, server_time}`; the client passes the previous `server_time` as `since` (absent = last 24 hours; at most 7 days back). Items, newest first, at most 60:
+`GET /api/v1/admin/notifications?since=` (Admin, `ViewLogs`). Returns `{items, server_time}`; the client passes the previous `server_time` as `since` (absent = last 24 hours; at most 7 days back). Since 2027-01-02 one reading is shared by all Admins for up to 10 seconds, and `server_time` is the moment of that reading, so nothing is missed between two calls. Items, newest first, at most 60:
 
 - `kind: "activity"` — other Admins' successful actions (not sign-ins or record views; never your own) plus `DOCTOR_PROFILE_CREATED`, `DATA_RIGHTS_ERASURE_REQUESTED`, `AUTH_ROLE_MISMATCH`, `CONCURRENT_LIVE_PARTICIPATION_DETECTED` and `LATE_PAYMENT_RECONCILIATION_REQUIRED`, and (2026-12-28) `ACCOUNT_DELETION_REQUESTED` and `PATIENT_DATA_REQUESTED`: `action`, `resource_type`, `result`, `actor_role`, `actor_email` (Admins only).
 - `kind: "grievance"` — new grievances: `grievance_number` only.

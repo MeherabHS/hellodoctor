@@ -200,7 +200,8 @@ pub async fn get_appointment(
                 {} AS lapsed, {DOCTOR_IN_CALL_SQL} AS doctor_in_call \
            FROM appointments a \
            JOIN doctor_schedule_slots s ON s.id = a.slot_id \
-           JOIN doctor_public_directory d ON d.id = a.doctor_id \
+           JOIN LATERAL (SELECT * FROM doctor_public_directory x \
+                          WHERE x.id = a.doctor_id LIMIT 1) d ON true \
            LEFT JOIN chat_conversations c ON c.appointment_id = a.id \
           WHERE a.id = $1",
         crate::domain::join_window::lapsed_sql("$2")

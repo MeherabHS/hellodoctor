@@ -1994,6 +1994,28 @@ async fn admin_dashboard_tracks_peer_sessions_without_content(pool: PgPool) {
         !text.contains("private message"),
         "no message text on the dashboard"
     );
+    // The functions that took the place of the slow ones give the same.
+    let mut tx = _pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.current_role', 'ADMIN', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    for (before, now) in [
+        ("fn_admin_peer_tracking(5)", "fn_admin_peer_sessions(5)"),
+        ("fn_admin_peer_directory()", "fn_admin_peer_activity()"),
+    ] {
+        let compared = format!(
+            "SELECT (SELECT count(*) FROM {now}), \
+                    (SELECT count(*) FROM (SELECT * FROM {before} EXCEPT SELECT * FROM {now}) x), \
+                    (SELECT count(*) FROM (SELECT * FROM {now} EXCEPT SELECT * FROM {before}) x)"
+        );
+        let compared: (i64, i64, i64) = sqlx::query_as(&compared)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        assert!(compared.0 > 0 && (compared.1, compared.2) == (0, 0), "{now}");
+    }
+    tx.rollback().await.unwrap();
 
     let timeline = get(
         &app,

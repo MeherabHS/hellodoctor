@@ -40,18 +40,20 @@ $$;
 -- Every visit once: with a doctor or a Peer Navigator, when it was planned to
 -- start, when it was asked for, and its one outcome. Not in it: bookings that
 -- were never finished, and the test accounts of the app store's reviewers.
-CREATE VIEW programme_visits AS
+CREATE FUNCTION programme_visits()
+RETURNS TABLE (service text, patient_id uuid, doctor_id uuid, start_time timestamptz, asked_at timestamptz, outcome text)
+LANGUAGE sql STABLE AS $$
 SELECT 'doctor'::text AS service, a.patient_id, a.doctor_id, s.start_time, a.created_at AS asked_at,
        CASE WHEN a.status IN ('COMPLETED', 'PREMATURE_TERMINATION', 'DISPUTED') THEN 'held'
             WHEN a.status = 'REFUNDED' AND a.completed_at IS NOT NULL THEN 'held'
             WHEN a.status IN ('CANCELLED', 'REFUNDED') THEN 'cancelled'
             WHEN a.missed_at IS NOT NULL THEN 'missed'
-            WHEN doctor_visit_took_place(a.id, d.user_id) THEN 'held'
+            WHEN public.doctor_visit_took_place(a.id, d.user_id) THEN 'held'
             ELSE 'open' END AS outcome
-  FROM appointments a
-  JOIN doctor_schedule_slots s ON s.id = a.slot_id
-  JOIN doctor_profiles d ON d.id = a.doctor_id
-  JOIN users u ON u.id = d.user_id
+  FROM public.appointments a
+  JOIN public.doctor_schedule_slots s ON s.id = a.slot_id
+  JOIN public.doctor_profiles d ON d.id = a.doctor_id
+  JOIN public.users u ON u.id = d.user_id
  WHERE a.status NOT IN ('PENDING_PAYMENT', 'EXPIRED') AND NOT u.is_play_review
 UNION ALL
 SELECT 'peer', r.patient_id, NULL, s.start_time, r.created_at,
@@ -60,20 +62,24 @@ SELECT 'peer', r.patient_id, NULL, s.start_time, r.created_at,
             WHEN r.status = 'DECLINED' THEN 'unanswered'
             WHEN r.status = 'PENDING' THEN CASE WHEN s.start_time <= now() THEN 'unanswered' ELSE 'open' END
             WHEN r.missed_at IS NOT NULL THEN 'missed'
-            WHEN peer_session_took_place(r.id, r.peer_user_id, r.patient_user_id) THEN 'held'
+            WHEN public.peer_session_took_place(r.id, r.peer_user_id, r.patient_user_id) THEN 'held'
             ELSE 'open' END
-  FROM peer_requests r
-  JOIN peer_slots s ON s.id = r.slot_id
-  JOIN users u ON u.id = r.peer_user_id
- WHERE NOT u.is_play_review;
+  FROM public.peer_requests r
+  JOIN public.peer_slots s ON s.id = r.slot_id
+  JOIN public.users u ON u.id = r.peer_user_id
+ WHERE NOT u.is_play_review
+$$;
 
 -- Every patient once. Family members live where the account's owner lives.
 -- After an erasure neither age nor sex is known.
-CREATE VIEW programme_patients AS
+CREATE FUNCTION programme_patients()
+RETURNS TABLE (id uuid, county text, date_of_birth date, sex text)
+LANGUAGE sql STABLE AS $$
 SELECT p.id, COALESCE(p.county, g.county) AS county, p.date_of_birth,
        CASE WHEN p.date_of_birth = DATE '1900-01-01' THEN 'OTHER' ELSE p.gender::text END AS sex
-  FROM patient_profiles p
-  LEFT JOIN patient_profiles g ON g.id = p.guardian_patient_id;
+  FROM public.patient_profiles p
+  LEFT JOIN public.patient_profiles g ON g.id = p.guardian_patient_id
+$$;
 
 -- The results of [p_from, p_to), by county. A person lives in one county, so
 -- the counties add up to the whole programme; only the medians are also given
@@ -92,7 +98,7 @@ BEGIN
     WITH visit AS MATERIALIZED (
         SELECT v.service, v.outcome, v.patient_id, v.start_time, p.county, p.sex, p.date_of_birth,
                greatest(extract(epoch FROM v.start_time - v.asked_at), 0)::float8 / 3600 AS hours
-          FROM programme_visits v JOIN programme_patients p ON p.id = v.patient_id
+          FROM programme_visits() v JOIN programme_patients() p ON p.id = v.patient_id
          WHERE v.start_time >= p_from AND v.start_time < p_to
     ), held AS (
         SELECT patient_id, county, sex, date_of_birth,
@@ -103,7 +109,7 @@ BEGIN
     ), person AS MATERIALIZED (
         SELECT held.*, date_part('year', age(first_day, date_of_birth)) AS years,
                first_day < last_day
-               OR EXISTS (SELECT 1 FROM programme_visits v
+               OR EXISTS (SELECT 1 FROM programme_visits() v
                            WHERE v.patient_id = held.patient_id AND v.start_time < p_from
                              AND v.outcome = 'held') AS came_back
           FROM held
@@ -112,11 +118,13 @@ BEGIN
                COALESCE(bool_or(v.outcome = 'held'), false) AS held,
                COALESCE(bool_or(v.outcome = 'open'), false) AS booked
           FROM peer_referrals f
-          JOIN programme_patients p ON p.id = f.patient_id
+          JOIN programme_patients() p ON p.id = f.patient_id
           JOIN users u ON u.id = f.peer_user_id AND NOT u.is_play_review
-          LEFT JOIN programme_visits v
+          LEFT JOIN programme_visits() v
             ON v.service = 'doctor' AND v.patient_id = f.patient_id AND v.doctor_id = f.doctor_id
            AND v.asked_at >= f.created_at AND v.asked_at < f.created_at + interval '30 days'
+           -- Follows from the line above, and spares reading the visits of all other months.
+           AND v.asked_at >= p_from AND v.asked_at < p_to + interval '30 days'
          WHERE f.created_at >= p_from AND f.created_at < p_to
          GROUP BY f.id, p.county
     )
@@ -173,7 +181,7 @@ BEGIN
     SELECT x.m, x.c, sum(x.r)::bigint, sum(x.h)::bigint, sum(x.n)::bigint
       FROM (SELECT to_char(v.start_time AT TIME ZONE 'Africa/Nairobi', 'YYYY-MM') AS m, p.county AS c,
                    count(DISTINCT v.patient_id) AS r, count(*) AS h, 0::bigint AS n
-              FROM programme_visits v JOIN programme_patients p ON p.id = v.patient_id
+              FROM programme_visits() v JOIN programme_patients() p ON p.id = v.patient_id
              WHERE v.start_time >= p_from AND v.start_time < p_to AND v.outcome = 'held'
              GROUP BY 1, 2
             UNION ALL
@@ -185,11 +193,12 @@ BEGIN
 END
 $$;
 
-REVOKE ALL ON programme_visits, programme_patients
-  FROM PUBLIC, hellodoctor_api, hellodoctor_auth_worker, hellodoctor_payment_worker,
-       hellodoctor_system_worker, hellodoctor_finance_worker;
-REVOKE ALL ON FUNCTION doctor_visit_took_place(uuid, uuid), peer_session_took_place(uuid, uuid, uuid),
-    fn_admin_programme_results(timestamptz, timestamptz),
-    fn_admin_programme_months(timestamptz, timestamptz) FROM PUBLIC;
+-- None of them but the last two is for a role of the application.
+REVOKE ALL ON FUNCTION doctor_visit_took_place(p_appointment uuid, p_doctor_user uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION peer_session_took_place(p_request uuid, p_peer_user uuid, p_patient_user uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION programme_visits() FROM PUBLIC;
+REVOKE ALL ON FUNCTION programme_patients() FROM PUBLIC;
+REVOKE ALL ON FUNCTION fn_admin_programme_results(p_from timestamptz, p_to timestamptz) FROM PUBLIC;
+REVOKE ALL ON FUNCTION fn_admin_programme_months(p_from timestamptz, p_to timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION fn_admin_programme_results(timestamptz, timestamptz),
     fn_admin_programme_months(timestamptz, timestamptz) TO hellodoctor_api;

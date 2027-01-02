@@ -201,7 +201,7 @@ pub async fn admin_list<'e, E: PgExecutor<'e>>(
     .await
 }
 
-/// What a Peer Navigator did (`fn_admin_peer_directory`).
+/// What a Peer Navigator did (`fn_admin_peer_activity`).
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct PeerActivity {
     #[serde(skip_serializing)]
@@ -236,7 +236,7 @@ pub async fn admin_directory<'e, E: PgExecutor<'e>>(
         "SELECT p.id, p.full_name, u.email, u.phone_number, p.county, p.organization, \
                 p.approval_status, p.approval_note, p.reviewed_at, p.created_at, a.* \
            FROM peer_profiles p JOIN users u ON u.id = p.user_id \
-           JOIN fn_admin_peer_directory() a ON a.peer_id = p.id \
+           JOIN fn_admin_peer_activity() a ON a.peer_id = p.id \
           ORDER BY a.last_session_at DESC NULLS LAST, lower(p.full_name), p.id",
     )
     .fetch_all(executor)

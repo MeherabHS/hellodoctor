@@ -49,7 +49,7 @@ class Person:
         self.user, self.role, self.made = user, role, 0.0
 
     def ask(self, path, tries=6):
-        """One answer, asked for as the website does it: a read that was turned away is asked again."""
+        """One answer, asked for as the website does it: a read that was turned away, or came too late, is asked again."""
         began, refused = time.time(), 0
         while True:
             c = HTTPConnection(PROXY, 80, timeout=60)
@@ -62,8 +62,8 @@ class Person:
                 status, body = 0, str(e).encode()
             finally:
                 c.close()
-            if status not in (429, 503) or tries == 1 or self.role != "ADMIN":
-                return status, time.time() - began, refused + (status in (429, 503)), body
+            if status not in (408, 429, 503) or tries == 1 or self.role != "ADMIN":
+                return status, time.time() - began, refused + (status in (408, 429, 503)), body
             refused, tries = refused + 1, tries - 1
             time.sleep(0.4 * refused)
 

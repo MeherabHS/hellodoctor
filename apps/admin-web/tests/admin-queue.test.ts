@@ -38,7 +38,16 @@ test('reads turned away with 503 are retried; writes and other errors are not', 
     calls = 0;
     globalThis.fetch = async () => { calls++; return new Response('', {status: 500}); };
     assert.equal((await adminFetch('/api/proxy/admin/x', {}, 2, 1)).status, 500);
-    assert.equal(calls, 1, 'only 503 is retried');
+    assert.equal(calls, 1, 'an error is not asked for again');
+
+    // A count that took longer than the service lets anybody wait.
+    calls = 0;
+    globalThis.fetch = async () => new Response('', {status: ++calls < 2 ? 408 : 200});
+    assert.equal((await adminFetch('/api/proxy/admin/x', {}, 2, 1)).status, 200);
+    calls = 0;
+    globalThis.fetch = async () => { calls++; return new Response('', {status: 408}); };
+    assert.equal((await adminFetch('/api/proxy/admin/x', {method: 'POST'}, 2, 1)).status, 408);
+    assert.equal(calls, 1, 'a late write is never sent twice');
 
     calls = 0;
     globalThis.fetch = async () => { calls++; return new Response('', {status: 503}); };

@@ -1872,7 +1872,7 @@ pub async fn admin_peer_tracking(
     days: i32,
     now: DateTime<Utc>,
 ) -> Result<Vec<serde_json::Value>, AppError> {
-    let rows: Vec<PeerTrackingRow> = sqlx::query_as("SELECT * FROM fn_admin_peer_tracking($1)")
+    let rows: Vec<PeerTrackingRow> = sqlx::query_as("SELECT * FROM fn_admin_peer_sessions($1)")
         .bind(days)
         .fetch_all(&mut **tx)
         .await?;

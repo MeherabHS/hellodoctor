@@ -541,6 +541,10 @@ pub async fn list_own_appointments(
     // silently loses every row (RLS, not an error) rather than failing
     // loudly — caught by this endpoint's own integration test asserting a
     // booked appointment is actually returned, not just by code review.
+    //
+    // `LATERAL ... LIMIT 1`: that projection is a security barrier, so a plain
+    // join reads the whole directory, and every user, to name a few doctors.
+    //
     // A booking whose time passed unstarted stays CONFIRMED in the database
     // but is past, not upcoming: it must never reappear as "Upcoming".
     let lapsed = crate::domain::join_window::lapsed_sql("$5");
@@ -557,7 +561,8 @@ pub async fn list_own_appointments(
                 {lapsed} AS lapsed \
          FROM appointments a \
          JOIN doctor_schedule_slots s ON s.id = a.slot_id \
-         JOIN doctor_public_directory d ON d.id = a.doctor_id \
+         JOIN LATERAL (SELECT * FROM doctor_public_directory x \
+                        WHERE x.id = a.doctor_id LIMIT 1) d ON true \
          LEFT JOIN chat_conversations c ON c.appointment_id = a.id \
          LEFT JOIN consultation_sessions cs ON cs.appointment_id = a.id \
          WHERE a.patient_id = $1 \
