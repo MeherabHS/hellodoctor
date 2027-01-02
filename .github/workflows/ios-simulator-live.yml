@@ -60,33 +60,55 @@ jobs:
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID"
 
+      # The build takes about 20 minutes; an app that did not change is kept.
+      - name: Which version of the apps
+        id: apps
+        run: echo "key=ios-live-$(git rev-parse HEAD:apps)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: built
+        with:
+          path: built
+          key: ${{ steps.apps.outputs.key }}
+
       - name: Build the three apps
+        if: steps.built.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/apps"
+          mkdir -p built
           build() { # folder, name of the result, more arguments
             (cd "apps/$1" && flutter pub get >/dev/null && flutter build ios --simulator --debug -t lib/dev/design_preview_main.dart "${@:3}")
-            cp -R "$(find "apps/$1/build/ios/iphonesimulator" -maxdepth 1 -name '*.app' | head -1)" "$RUNNER_TEMP/apps/$2.app"
+            cp -R "$(find "apps/$1/build/ios/iphonesimulator" -maxdepth 1 -name '*.app' | head -1)" "$GITHUB_WORKSPACE/built/$2.app"
           }
           build mobile_patient patient
           build mobile doctor
           build mobile peer --dart-define=PREVIEW_ROLE=PEER
           # Doctor and Peer Navigator are one app. To stand next to each other
           # here, the second gets a name and number of its own.
-          plist="$RUNNER_TEMP/apps/peer.app/Info.plist"
+          plist="$GITHUB_WORKSPACE/built/peer.app/Info.plist"
           /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier app.afyamkononi.doctor.peer' -c 'Set :CFBundleDisplayName AfyaMkononi Peer' "$plist"
-          codesign --force --sign - "$RUNNER_TEMP/apps/peer.app"
+          codesign --force --sign - "$GITHUB_WORKSPACE/built/peer.app"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: built
+          key: ${{ steps.apps.outputs.key }}
 
       - name: Put them on the iPhone
         run: |
           set -euo pipefail
           xcrun simctl bootstatus "$UDID" -b
-          for app in doctor peer patient; do xcrun simctl install "$UDID" "$RUNNER_TEMP/apps/$app.app"; done
+          for app in doctor peer patient; do xcrun simctl install "$UDID" "$GITHUB_WORKSPACE/built/$app.app"; done
           xcrun simctl launch "$UDID" app.afyamkononi.patient
 
+      # The page refuses everybody who comes through a tunnel without its own
+      # key, so it gets the same one.
       - name: Show the iPhone on this machine
+        env:
+          SERVE_SIM_AUTH_TOKEN: ${{ secrets.IOS_SIMULATOR_KEY }}
         run: |
           set -euo pipefail
+          [ "${#SERVE_SIM_AUTH_TOKEN}" -ge 32 ] || { echo "::error::The secret IOS_SIMULATOR_KEY is missing or too short."; exit 1; }
           npm install --silent -g ffmpeg-static@5.3.0
           npx --yes serve-sim@0.1.51 --detach --quiet --fit --panes none --port "$PREVIEW_PORT" --codec mjpeg "$UDID"
           for _ in $(seq 1 60); do nc -z 127.0.0.1 "$PREVIEW_PORT" && break; sleep 0.5; done
@@ -99,14 +121,27 @@ jobs:
           FLUTTER_REMOTE_TARGET_PORT: ${{ env.PREVIEW_PORT }}
         run: |
           set -euo pipefail
-          [ "${#FLUTTER_REMOTE_GATE_TOKEN}" -ge 32 ] || { echo "::error::The secret IOS_SIMULATOR_KEY is missing or too short."; exit 1; }
+          gate=.live/src/runner/flutter-remote/gate.cjs
+          # Whoever showed the key to the gate is let in by the page behind it.
+          perl -0pi -e "s/(  upstreamHeaders\['x-forwarded-host'\] = req\.headers\.host;\n)/\$1  upstreamHeaders.authorization = 'Bearer ' + TOKEN;\n/; s/(      'x-forwarded-host': req\.headers\.host,\n)/\$1      authorization: 'Bearer ' + TOKEN,\n/" "$gate"
+          [ "$(grep -c "'Bearer ' + TOKEN" "$gate")" = 2 ]
           export NODE_PATH="$(npm root -g)"
-          nohup node .live/src/runner/flutter-remote/gate.cjs > gate.log 2>&1 &
-          for _ in $(seq 1 30); do curl -fsS -o /dev/null "http://127.0.0.1:$GATE_PORT/healthz" && break; sleep 0.5; done
-          # Nobody gets in without the key, and the right key opens the page.
-          [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$GATE_PORT/")" = 403 ]
-          [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$GATE_PORT/?k=wrong")" = 403 ]
-          [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $FLUTTER_REMOTE_GATE_TOKEN" "http://127.0.0.1:$GATE_PORT/")" = 200 ]
+          nohup node "$gate" > gate.log 2>&1 &
+          for _ in $(seq 1 30); do curl -fs -o /dev/null "http://127.0.0.1:$GATE_PORT/healthz" && break; sleep 0.5; done
+          cat gate.log
+          # As a browser comes through the tunnel.
+          ask() { curl -s -m 8 -o /dev/null -w '%{http_code}' -H 'Cf-Ray: test' -H 'X-Forwarded-For: 192.0.2.1' "$@" || true; }
+          expect() { echo "$1: $3"; [ "$2" = "$3" ] || { echo "::error::$1 answered $3 instead of $2"; exit 1; }; }
+          page="http://127.0.0.1:$GATE_PORT"
+          key="Cookie: flutter_remote_k=$FLUTTER_REMOTE_GATE_TOKEN"
+          socket=(-H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==')
+          expect "Page without the key" 403 "$(ask "$page/")"
+          expect "Page with a wrong key" 403 "$(ask "$page/?k=wrong")"
+          expect "Touches without the key" 403 "$(ask "${socket[@]}" "$page/helper/$UDID/ws")"
+          expect "Link with the key" 302 "$(ask "$page/?k=$FLUTTER_REMOTE_GATE_TOKEN")"
+          expect "Page with the key" 200 "$(ask -H "$key" "$page/")"
+          expect "Touches with the key" 101 "$(ask -H "$key" "${socket[@]}" "$page/helper/$UDID/ws")"
+          expect "Picture with the key" 200 "$(ask -H "$key" "$page/helper/$UDID/stream.mjpeg?raw=1")"
 
       - name: Open the way in
         run: |
