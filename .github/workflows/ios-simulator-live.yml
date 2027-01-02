@@ -8,7 +8,7 @@
 # Its own job passes the access key as an input, which GitHub prints into the
 # public log of this repository; here the key is the secret IOS_SIMULATOR_KEY,
 # made anew for each session. Without it every request is refused. The address
-# of the tunnel is in the log and opens nothing by itself.
+# of the tunnel is in the file `live-start` and opens nothing by itself.
 #
 # To end a session: cancel the run.
 name: iPhone simulator, live
@@ -155,13 +155,15 @@ jobs:
             [ -n "$URL" ] && break; sleep 2
           done
           [ -n "${URL:-}" ] || { cat cloudflared.log; exit 1; }
-          echo "LIVE $URL"
-          xcrun simctl io "$UDID" screenshot start.png
+          mkdir -p start
+          # The log of a running job cannot be fetched, a file can.
+          echo "$URL" > start/address.txt
+          xcrun simctl io "$UDID" screenshot start/iphone.png
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: live-start
-          path: start.png
+          path: start
           retention-days: 1
 
       - name: Stay open
