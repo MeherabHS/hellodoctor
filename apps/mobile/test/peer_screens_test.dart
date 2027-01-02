@@ -743,7 +743,8 @@ void main() {
   // Edge cases 2027-01-01, EC-13: after hundreds of finished sessions, the
   // one accepted today was the last card of the tab.
   test('requests: what still needs the peer comes first', () {
-    final now = DateTime.utc(2027, 1, 1, 12);
+    // The real time: whether a request still waits is asked of the clock.
+    final now = DateTime.now().toUtc();
     PeerInboxItem at(String id, String status, int hours) => PeerInboxItem(
         id: id,
         patientName: 'A.',

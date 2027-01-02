@@ -105,9 +105,9 @@ SELECT s.id, s.peer_id, s.peer_user_id, s.patient_id, s.patient_user_id,
 
 -- The Activity Log, with one action that is hardly ever there.
 INSERT INTO audit_events (actor_id, actor_role, action, resource_type, resource_id, created_at)
-SELECT p.user_id, 'PATIENT', CASE WHEN n % 60000 = 0 THEN 'PRESSURE_RARE' ELSE 'PRESSURE_' || (ARRAY['SIGN_IN','VISIT_BOOKED','RECORD_VIEWED','CHAT_OPENED','FILE_ADDED'])[1 + n % 5] END,
-       (ARRAY['USER','APPOINTMENT','PATIENT_PROFILE'])[1 + n % 3], p.id, now() - n * interval '80 seconds'
-  FROM generate_series(1, 300000) AS n JOIN patients p ON p.n = (n::bigint * 7919) % (SELECT count(*) FROM patients);
+SELECT p.user_id, 'PATIENT', CASE WHEN k % 60000 = 0 THEN 'PRESSURE_RARE' ELSE 'PRESSURE_' || (ARRAY['SIGN_IN','VISIT_BOOKED','RECORD_VIEWED','CHAT_OPENED','FILE_ADDED'])[1 + k % 5] END,
+       (ARRAY['USER','APPOINTMENT','PATIENT_PROFILE'])[1 + k % 3], p.id, now() - k * interval '80 seconds'
+  FROM generate_series(1, 300000) AS k JOIN patients p ON p.n = (k::bigint * 7919) % (SELECT count(*) FROM patients);
 
 CREATE TEMP TABLE questions AS
 SELECT gen_random_uuid() AS id, n, now() - n * interval '20 minutes' AS at FROM generate_series(1, 20000) AS n;
