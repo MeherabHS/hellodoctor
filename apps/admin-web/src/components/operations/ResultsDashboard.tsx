@@ -5,13 +5,13 @@ import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {CrowdIcon, NewPersonIcon, OnlineVisitIcon, ReferralIcon, ReturningPatientIcon, type SmartIcon, WaitingIcon} from '@/components/ui/smartIcons';
 import {Download} from 'lucide-react';
 import {tr,type MessageKey} from '@/lib/i18n';
-import {getProgrammeMonths,getProgrammePeers,getProgrammeResults,recordReportExport,type ProgrammeResults,type ResultsQuery,type VisitGroups} from '../../lib/api';
+import {getProgrammeMonths,getProgrammePeers,getProgrammeResults,recordReportExport,refreshProgrammeResults,seenResults,type ProgrammeResults,type ResultsQuery,type VisitGroups} from '../../lib/api';
 import {kenyaDay,percent,programmeFile,success,type FileKind} from '../../lib/programmeExport';
 import {buildProgrammePdf} from '../../lib/programmePdf';
 import {loadLogo} from '../../lib/pdfLogo';
 import {downloadFile,type Cell} from '../../lib/xlsx';
 import {TYPING_PAUSE_MS} from '../../lib/useDirectory';
-import {Card,MenuButton,Notice,Segments,Waiting,dateLocale} from '../ui/afya';
+import {Card,MenuButton,Notice,RefreshButton,Segments,Waiting,dateLocale} from '../ui/afya';
 
 /**
  * Programme results (product owner, 2027-01-02): the first thing an Admin sees.
@@ -90,16 +90,20 @@ export function ResultsDashboard({children,rightNow,onAllPeers,madeBy,cardsOnly=
   const [loaded,setLoaded]=useState<{key:string;data:ProgrammeResults|null}|null>(null);
   const [making,setMaking]=useState(false);
   const [noFile,setNoFile]=useState(false);
+  const [notFresh,setNotFresh]=useState(false);
   const dates=period==='all'?{period:'all' as const}:period==='custom'?applied:{days:Number(period)};
   const query:ResultsQuery|null=dates&&{...dates,...(county?{county}:{})};
   // Results are tagged with what they were loaded for, so another period never
   // shows them under its own label (bug audit AW-9). A new day asks again.
   const key=`${today} ${JSON.stringify(query)}`;
+  // Seen a moment ago: on the screen at once, without a question or a spinner.
+  const seen=query&&loaded?.key!==key?seenResults(key):undefined;
+  if(seen)setLoaded({key,data:seen});
   const before=useRef(key);
   useEffect(()=>{
-    if(!query)return;
+    if(!query||(loaded?.key===key&&loaded.data)){before.current=key;return;}
     let live=true;
-    const read=()=>{getProgrammeResults(query,()=>live).then(data=>{if(live)setLoaded({key,data});}).catch(()=>{if(live)setLoaded({key,data:null});});};
+    const read=()=>{getProgrammeResults(key,query,()=>live).then(data=>{if(live)setLoaded({key,data});}).catch(()=>{if(live)setLoaded({key,data:null});});};
     const clicked=before.current!==key;before.current=key;
     if(!clicked){read();return()=>{live=false;};}
     // Somebody who clicks through the periods asks only for the last one.
@@ -123,6 +127,13 @@ export function ResultsDashboard({children,rightNow,onAllPeers,madeBy,cardsOnly=
   const most=Math.max(1,...(data?.ages?.bands??[]).flatMap(x=>[x.female??0,x.male??0]));
   const tooFew=tr('results.tooFew',{few:10});
 
+  // The figures stay on the screen meanwhile, also when no newer ones come.
+  async function refresh(){
+    if(!query)return;
+    setNotFresh(false);
+    try{const fresh=await refreshProgrammeResults(key,query);setLoaded(now=>now?.key===key?{key,data:fresh}:now);}catch{setNotFresh(true);}
+  }
+
   // The months and the names of all peers are only read for a file, and the
   // Activity Log has the file before it is made (product owner, 2027-01-02).
   async function download(kind:FileKind|'pdf'){
@@ -140,8 +151,11 @@ export function ResultsDashboard({children,rightNow,onAllPeers,madeBy,cardsOnly=
   return <div className="afya-stack">
     <div className="res-bar">
       <div><h2>{tr('results.title')}</h2><p>{compared}{data&&<> {tr('results.countedAt',{time:new Date(data.counted_at).toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi',hour:'2-digit',minute:'2-digit'})})}</>}</p></div>
-      {!cardsOnly&&<MenuButton icon={Download} label={making?tr('results.making'):tr('results.export')} busy={making} disabled={!data} onChoose={kind=>void download(kind)} items={[
-        {id:'pdf',label:'PDF',note:tr('results.pdfNote')},{id:'xlsx',label:'Excel',note:tr('results.excelNote')},{id:'csv',label:'CSV',note:tr('results.csvNote')},{id:'json',label:'JSON',note:tr('results.jsonNote')}]}/>}
+      <div style={{display:'flex',gap:10,flexWrap:'wrap'}}>
+        <RefreshButton disabled={!data} onRefresh={refresh}/>
+        {!cardsOnly&&<MenuButton icon={Download} label={making?tr('results.making'):tr('results.export')} busy={making} disabled={!data} onChoose={kind=>void download(kind)} items={[
+          {id:'pdf',label:'PDF',note:tr('results.pdfNote')},{id:'xlsx',label:'Excel',note:tr('results.excelNote')},{id:'csv',label:'CSV',note:tr('results.csvNote')},{id:'json',label:'JSON',note:tr('results.jsonNote')}]}/>}
+      </div>
       <div className="res-filters">
         <Segments label={tr('results.county')} value={county} onChange={setCounty} items={[{id:'',label:tr('results.bothCounties')},{id:'Kisumu',label:'Kisumu'},{id:'Nairobi',label:'Nairobi'}]}/>
         <Segments label={tr('results.period')} value={period} onChange={setPeriod} items={[{id:'7',label:tr('results.days7')},{id:'30',label:tr('results.days30')},{id:'90',label:tr('results.days90')},
@@ -154,6 +168,7 @@ export function ResultsDashboard({children,rightNow,onAllPeers,madeBy,cardsOnly=
       </div>
     </div>
     {noFile&&<div className="afya-login-error" role="alert">{tr('results.fileFailed')}</div>}
+    {notFresh&&<div className="afya-login-error" role="alert">{tr('results.failed')}</div>}
     {query&&data===undefined&&<Waiting key={key} title={tr('results.counting')} longer={tr('results.countingLonger')}/>}
     {data===null&&<Notice title={tr('results.failed')}><button type="button" className="afya-btn-secondary" onClick={()=>{setLoaded(null);setAttempt(x=>x+1);}}>{tr('results.tryAgain')}</button></Notice>}
     {c&&<div className="res-grid">

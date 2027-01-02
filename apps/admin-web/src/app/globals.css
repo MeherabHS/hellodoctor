@@ -284,6 +284,38 @@ button, input, select, textarea { font-family: inherit; }
 .admin-16263-btn:hover { background: var(--afya-danger-fill); color: #fff; }
 
 .admin-top-icon-btn { width: 40px; height: 40px; padding: 0; display: grid; place-items: center; cursor: pointer; position: relative; transition: transform 0.12s ease, filter 0.15s ease; }
+/* Dark mode: a small sky. Its state comes from the page's own colours, so it is right before any script runs. */
+:root { --night: 0; }
+:root[data-theme='dark'] { --night: 1; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { --night: 1; } }
+.afya-theme-switch {
+  position: relative; flex-shrink: 0; width: 64px; height: 34px; padding: 0; border: 0; border-radius: 999px; overflow: hidden; cursor: pointer;
+  background: linear-gradient(180deg, light-dark(#5db4ef, #0c1633), light-dark(#c4e6fb, #2a3f78));
+  box-shadow: inset 0 2px 5px light-dark(rgba(16, 52, 92, 0.45), rgba(0, 0, 0, 0.75)), inset 0 0 0 1px light-dark(rgba(16, 52, 92, 0.16), rgba(255, 255, 255, 0.16));
+}
+.afya-theme-switch::before, .afya-theme-switch::after { content: ''; position: absolute; inset: 0; transition: transform 0.55s ease, opacity 0.4s ease; }
+.afya-theme-switch::before {
+  background: radial-gradient(circle at 12px 11px, #fff 1.1px, transparent 1.7px), radial-gradient(circle at 22px 22px, #fff 0.8px, transparent 1.4px), radial-gradient(circle at 29px 9px, #fff 0.9px, transparent 1.5px), radial-gradient(circle at 10px 25px, #fff 0.7px, transparent 1.3px);
+  opacity: var(--night); transform: translateY(calc((1 - var(--night)) * -16px));
+}
+.afya-theme-switch::after {
+  background: radial-gradient(circle at 40px 35px, #fff 8px, transparent 8.6px), radial-gradient(circle at 50px 31px, #fff 8px, transparent 8.6px), radial-gradient(circle at 61px 27px, #fff 9px, transparent 9.6px);
+  opacity: calc(0.92 - var(--night) * 0.92); transform: translateY(calc(var(--night) * 18px));
+}
+.afya-theme-switch span {
+  position: absolute; z-index: 1; top: 4px; left: 4px; width: 26px; height: 26px; border-radius: 50%; overflow: hidden;
+  background: light-dark(#ffc531, #eef2fb);
+  box-shadow: 0 0 0 4px light-dark(rgba(255, 214, 90, 0.3), rgba(226, 234, 255, 0.12)), inset 0 0 3px light-dark(rgba(190, 110, 0, 0.6), rgba(90, 105, 150, 0.6));
+  transform: translateX(calc(var(--night) * 30px)); transition: transform 0.55s cubic-bezier(0.34, 1.35, 0.5, 1), background-color 0.4s ease;
+}
+.afya-theme-switch span::after {
+  content: ''; position: absolute; inset: 0; border-radius: 50%; background: #1b2b59;
+  transform: translate(calc(108% - var(--night) * 74%), calc(-60% + var(--night) * 38%)); transition: transform 0.55s ease;
+}
+.afya-theme-switch:active span { scale: 0.92; }
+@media (prefers-reduced-motion: reduce) { .afya-theme-switch :is(span, span::after), .afya-theme-switch::before, .afya-theme-switch::after { transition: none; } }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
 .admin-top-icon-btn .badge-dot { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: #e53935; border: 2px solid var(--afya-card); }
 
 .admin-user-pill { display: flex; align-items: center; gap: 10px; padding: 4px 14px 4px 4px; }
@@ -562,6 +594,7 @@ button, input, select, textarea { font-family: inherit; }
 
 .afya-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 12.5px; color: var(--afya-muted); flex-wrap: wrap; }
 .afya-pagination .pages { display: flex; gap: 6px; }
+.afya-pages-foot { padding: 2px 18px 18px; }
 /* ── Chips ── */
 .afya-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700; white-space: nowrap; line-height: 1.35; }
 .afya-chip.success { background: var(--afya-success-bg); color: var(--afya-success-fg); }
@@ -958,7 +991,7 @@ button.admin-user-pill:focus-visible { outline: 2px solid var(--afya-green); out
   .admin-trail .admin-page-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .admin-topbar-right { gap: 6px; }
   .admin-user-pill { padding: 0; border: 0; }
-  .admin-topbar .afya-theme-btn { display: none; }
+  .admin-topbar .afya-theme-switch { display: none; }
 
   .admin-content-area { padding: 18px 14px 56px; }
   .admin-page-view { gap: 16px; }
@@ -1030,7 +1063,9 @@ button.admin-user-pill:focus-visible { outline: 2px solid var(--afya-green); out
 .afya-spinner { width: 40px; height: 40px; border-radius: 50%; border: 4px solid var(--afya-line); border-top-color: var(--afya-green); animation: afya-spin 0.9s linear infinite; }
 @keyframes afya-waiting-in { from { visibility: hidden; } to { visibility: visible; } }
 @keyframes afya-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .afya-spinner { animation-duration: 3s; } }
+.afya-turning { animation: afya-spin 0.7s linear infinite; }
+button[aria-busy='true']:disabled:has(.afya-turning) { opacity: 1; cursor: progress; }
+@media (prefers-reduced-motion: reduce) { .afya-spinner, .afya-turning { animation-duration: 3s; } }
 .res-tile { border-radius: var(--afya-radius-card); padding: 18px 20px; display: flex; flex-direction: column; }
 .res-tile-head { display: flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 700; color: var(--afya-ink-2); }
 .res-tile-head .afya-stat-icon { width: 46px; height: 46px; border-radius: 13px; }
@@ -1069,5 +1104,5 @@ button.admin-user-pill:focus-visible { outline: 2px solid var(--afya-green); out
 .res-ages em { font-style: normal; color: var(--afya-muted); }
 @media (max-width: 1100px) { .res-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .res-two { grid-template-columns: minmax(0, 1fr); } }
 .res-now small { font-size: 12.5px; font-weight: 600; color: var(--afya-muted); }
-@media (max-width: 640px) { .res-grid { grid-template-columns: minmax(0, 1fr); } .res-filters .afya-segments button { padding-left: 10px; padding-right: 10px; } .admin-table td.res-bar-cell { display: none; } }
+@media (max-width: 640px) { .res-bar { grid-template-columns: minmax(0, 1fr); } .res-grid { grid-template-columns: minmax(0, 1fr); } .res-filters .afya-segments button { padding-left: 10px; padding-right: 10px; } .admin-table td.res-bar-cell { display: none; } }
 .res-line { margin: 0 0 12px; font-size: 13px; color: var(--afya-ink-2); }

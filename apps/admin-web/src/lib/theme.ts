@@ -26,6 +26,23 @@ export function chooseTheme(theme: Theme) {
   window.dispatchEvent(new Event('afya-theme'));
 }
 
+const toggleTheme = () => chooseTheme(currentTheme() === 'dark' ? 'light' : 'dark');
+
+/**
+ * The other colours open as a circle from the switch. The browser draws it from
+ * two pictures of the page, without asking anybody. Where it cannot, or for
+ * somebody who wants less motion, they change at once.
+ */
+export function switchTheme(from: { x: number; y: number }) {
+  if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { toggleTheme(); return; }
+  const { x, y } = from;
+  const far = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  document.startViewTransition(toggleTheme).ready.then(() => document.documentElement.animate(
+    { clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${far}px at ${x}px ${y}px)`] },
+    { duration: 650, easing: 'cubic-bezier(0.45, 0, 0.2, 1)', pseudoElement: '::view-transition-new(root)' },
+  )).catch(() => { /* Pressed again meanwhile, or the tab is hidden: the colours are right anyway. */ });
+}
+
 export function onThemeChange(changed: () => void): () => void {
   const media = system();
   media.addEventListener('change', changed);

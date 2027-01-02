@@ -26,7 +26,7 @@ import {
 } from '@/lib/api';
 import { CampaignNotificationPreview } from './CampaignNotificationPreview';
 import {ArrowLeft, Pencil, Plus, Send} from 'lucide-react';
-import { Card, Chip, EmptyState, PageHead, SearchField, eatDate, type ChipTone } from '../ui/afya';
+import { Card, Chip, EmptyState, PageHead, RefreshButton, SearchField, eatDate, type ChipTone } from '../ui/afya';
 import { CAMPAIGN_BODY_MAX, CAMPAIGN_TITLE_MAX, campaignFieldErrors, hasUnsavedEdits } from '@/lib/campaignValidation';
 import { getActivity, type ActivityItem } from '@/lib/activityApi';
 import { isUnpublished, stepsBeforePublish } from '@/lib/publishFlow';
@@ -516,7 +516,7 @@ export function CampaignManager() {
             </div>
 
             {selected && (
-              <Card title={tr('ui.auditHistory')} actions={<button type="button" className="afya-btn-secondary" onClick={() => void loadAudit(selected)}>{auditOpen ? tr('ui2.refresh') : tr('ui2.show')}</button>}>
+              <Card title={tr('ui.auditHistory')} actions={auditOpen ? <RefreshButton onRefresh={() => loadAudit(selected)} /> : <button type="button" className="afya-btn-secondary" onClick={() => void loadAudit(selected)}>{tr('ui2.show')}</button>}>
                 {!auditOpen ? <p className="afya-stat-note" style={{ margin: 0 }}>{tr('ui.everyChangeToThisCampaignIs')}</p> : (
                   <>
                     {auditError && <div className="afya-login-error" role="alert">{auditError}</div>}
@@ -536,7 +536,7 @@ export function CampaignManager() {
 
           <div className="afya-stack">
             {selected && selected.status !== 'DRAFT' && (
-              <Card title={tr('ui.deliveryMonitoring')} actions={<button type="button" className="afya-btn-secondary" disabled={statsLoading} onClick={() => void loadStats(selected.id)}>{statsLoading ? tr('ui2.refreshing') : tr('ui2.refresh')}</button>}>
+              <Card title={tr('ui.deliveryMonitoring')} actions={<RefreshButton disabled={statsLoading} onRefresh={() => loadStats(selected.id)} />}>
                 {statsError && <div className="afya-login-error" role="alert">{statsError}</div>}
                 {stats && (
                   <div className="afya-mini-stats">

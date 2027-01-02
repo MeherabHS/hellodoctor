@@ -25,12 +25,15 @@ export interface ActivityItem {
 export interface ActivityPage { items: ActivityItem[]; next_before: string | null }
 export interface ActivityFilter { area: ActivityArea; search: string; mine: boolean; before: string | null; limit?: number }
 
+/** How many events one page has. */
+export const ACTIVITY_PAGE = 20;
+
 /** Search is limited server-side to letters, digits, spaces and _. */
 export const SEARCH_PATTERN = /^[A-Za-z0-9_ ]{0,80}$/;
 
 export function activityQuery(f: ActivityFilter): string {
   const q = new URLSearchParams();
-  q.set('limit', String(f.limit ?? 50));
+  q.set('limit', String(f.limit ?? ACTIVITY_PAGE));
   if (f.area !== 'all') q.set('area', f.area);
   const search = f.search.trim();
   if (search && SEARCH_PATTERN.test(search)) q.set('search', search);
@@ -45,13 +48,16 @@ export function humanize(code: string): string {
   return words ? words[0].toUpperCase() + words.slice(1) : code;
 }
 
-/** Once older pages are loaded, a live refresh replaces the first page. Rows
- *  that were on the previous first page but are not on the new one would fall
- *  into a gap between the new first page and the older pages (bug audit
- *  AW-7). Carry them to the front of the older rows (they are newer than
- *  every older row), skipping any already there. */
-export function carryIntoOlder(previousFirstPage: ActivityItem[], older: ActivityItem[]): ActivityItem[] {
-  const ids = new Set(older.map(i => i.id));
-  const missing = previousFirstPage.filter(i => !ids.has(i.id));
-  return missing.length ? [...missing, ...older] : older;
+/** One page that was read: the events before `before`. */
+export interface ActivityPart { before: string | null; items: ActivityItem[]; next: string | null }
+
+/**
+ * Puts page `n` among the pages that were read. The log grows while it is open,
+ * so every page begins where the one before it ends: pages after one that now
+ * ends elsewhere are dropped and read again when somebody goes there. Null when
+ * page `n` itself no longer follows the one before it.
+ */
+export function placePart(parts: ActivityPart[], n: number, part: ActivityPart): ActivityPart[] | null {
+  if (n > 0 && parts[n - 1]?.next !== part.before) return null;
+  return [...parts.slice(0, n), part, ...(parts[n]?.next === part.next ? parts.slice(n + 1) : [])];
 }

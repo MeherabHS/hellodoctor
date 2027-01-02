@@ -13,6 +13,35 @@ export function createInflightReads() {
 }
 
 /**
+ * Answers this tab keeps for `ttlMs`, at most `most` of them. `get` finds one
+ * without waiting, so a page can show it at once. An answer that was on its
+ * way during a `clear` is given to its caller but not kept.
+ * @template T @param {number} ttlMs @param {number} most @param {() => number} [now]
+ */
+export function createKeptAnswers(ttlMs, most, now = () => Date.now()) {
+ /** @type {Map<string,{at:number,value:T}>} */
+ const kept=new Map();
+ let generation=0;
+ return {
+  /** @param {string} key @returns {T|undefined} */
+  get(key){const hit=kept.get(key);return hit&&now()-hit.at<ttlMs?hit.value:undefined;},
+  /** @param {string} key @param {()=>Promise<T>} load @returns {Promise<T>} */
+  async load(key,load){
+   const started=generation;const value=await load();
+   if(started===generation){
+    kept.delete(key);
+    if(kept.size>=most)kept.delete(/** @type {string} */ (kept.keys().next().value));
+    kept.set(key,{at:now(),value});
+   }
+   return value;
+  },
+  /** @param {string} key */
+  drop(key){kept.delete(key);},
+  clear(){generation++;kept.clear();}
+ };
+}
+
+/**
  * Soft read cache (2026-11-14): a successful GET is reused for `ttlMs` so
  * the same read fired by several components, tab switches or quick
  * navigation does not reach the server again. Failures are never cached.

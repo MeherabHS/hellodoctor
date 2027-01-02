@@ -1,7 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import { tr } from './i18n/core.ts';
-import { createSoftReads } from './inflight.mjs';
+import { createKeptAnswers, createSoftReads } from './inflight.mjs';
 import { adminFetch, timeLimited } from './adminQueue.mjs';
 import { FILE_PEOPLE, type LetterCounts, type Names } from './directoryFile.ts';
 import { signedFetch } from './session-key.ts';
@@ -298,7 +298,13 @@ let runtimeGeneration=0;
 // after a change always comes from the server.
 const SOFT_READ_TTL_MS=3000;
 const inflightReads=createSoftReads(SOFT_READ_TTL_MS);
-export function clearAdminRuntime(){runtimeGeneration++;inflightReads.clear();}
+/**
+ * The results an Admin has looked at (product owner, 2027-01-02): going back to
+ * a county or a period within 5 minutes shows them at once and asks nobody. The
+ * page says when they were counted. What this Admin changes drops them all.
+ */
+const keptResults=createKeptAnswers<ProgrammeResults>(5*60_000,30);
+export function clearAdminRuntime(){runtimeGeneration++;inflightReads.clear();keptResults.clear();}
 /** For writes that go around request() (media uploads). */
 export function clearSoftReads(){inflightReads.clear();}
 /** `wanted`: asks again while the service is still counting and the page waits. */
@@ -308,8 +314,10 @@ export function request<T>(path:string,options?:Options):Promise<T>{
   return !options?.signal&&!options?.headers&&!options?.wanted
    ? inflightReads.run(`${runtimeGeneration}:${path}`,()=>performRequest<T>(path,options)) : performRequest<T>(path,options);
  }
- inflightReads.clear();
- return performRequest<T>(path,options).finally(()=>inflightReads.clear());
+ // A note in the Activity Log changes no figure.
+ const changed=()=>{inflightReads.clear();if(!path.startsWith('/admin/audit/'))keptResults.clear();};
+ changed();
+ return performRequest<T>(path,options).finally(changed);
 }
 /** `POST /admin/reauth` for <StepUpDialog/>; never re-prompts itself. */
 export function confirmAdminPassword(currentPassword: string): Promise<{ valid_for_seconds?: number }> {
@@ -412,8 +420,16 @@ export interface ProgrammeResults {
   peers?: { all: number; without: number; top: PeerReferrals[]; others: ReferralSums & { count: number } };
 }
 export type ResultsQuery = { days?: number; period?: 'all'; from?: string; to?: string; county?: string };
-export async function getProgrammeResults(q: ResultsQuery, wanted: () => boolean): Promise<ProgrammeResults> {
-  return request<ProgrammeResults>(`/admin/programme-results?${new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)]))}`, { wanted });
+/** `key`: the question and the day it is asked on. */
+export const seenResults = (key: string): ProgrammeResults | undefined => keptResults.get(key);
+export async function getProgrammeResults(key: string, q: ResultsQuery, wanted: () => boolean): Promise<ProgrammeResults> {
+  const path = `/admin/programme-results?${new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)]))}`;
+  return seenResults(key) ?? keptResults.load(key, () => request<ProgrammeResults>(path, { wanted }));
+}
+/** The Refresh button: asks the server, whatever was seen before. */
+export function refreshProgrammeResults(key: string, q: ResultsQuery): Promise<ProgrammeResults> {
+  keptResults.drop(key);
+  return getProgrammeResults(key, q, () => true);
 }
 /** Every month since the first visit, for a file. */
 export async function getProgrammeMonths(): Promise<ProgrammeMonth[]> {
@@ -627,17 +643,15 @@ export interface IncidentAccount {
   name: string;
 }
 
-export async function getSystemErrors(params?: {
+export async function getSystemErrors(query: {
+  search?: string;
   severity?: string;
   status?: string;
   subsystem?: string;
+  page?: number;
+  page_size: number;
 }): Promise<SystemErrorListResult> {
-  const qs = new URLSearchParams();
-  qs.set("page_size", "200");
-  if (params?.severity) qs.set("severity", params.severity);
-  if (params?.status) qs.set("status", params.status);
-  if (params?.subsystem) qs.set("subsystem", params.subsystem);
-  return request<SystemErrorListResult>(`/admin/system-errors?${qs.toString()}`);
+  return request<SystemErrorListResult>(directoryPath('/admin/system-errors', query));
 }
 
 export async function getSystemErrorDetail(id: string): Promise<SystemErrorLog> {

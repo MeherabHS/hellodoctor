@@ -8,7 +8,7 @@ import {ProgrammePeers} from '../src/components/operations/ProgrammePeers';
 import {indicatorRows,peerRows,percent,programmeFile,programmeSheets,rightNowRows,success} from '../src/lib/programmeExport';
 import {buildProgrammePdf} from '../src/lib/programmePdf';
 import {allText,readPdf} from './pdf-reader';
-import {clearSoftReads,type AdminOverview,type CommandTelemetry} from '../src/lib/api';
+import {clearAdminRuntime,decideAdminPeer,type AdminOverview,type CommandTelemetry} from '../src/lib/api';
 import {setCurrentLocale} from '../src/lib/i18n/core';
 import {typingPause} from './directory-server';
 import {counted,months,results} from './results-fixture';
@@ -21,7 +21,7 @@ const totals={...results.peers!.others,peers:150,matching:150,referrals:43,held:
 
 const sent:unknown[]=[];
 function serve(t:TestContext,answer:(path:string)=>unknown=path=>path.includes('report-exports')?{recorded:true}:path.includes('programme-months')?months:path.includes('programme-peers')?{counted_at:results.counted_at,totals,people}:results){
-  clearSoftReads();sent.length=0;const asked:string[]=[];
+  clearAdminRuntime();sent.length=0;const asked:string[]=[];
   t.mock.method(globalThis,'fetch',async(url:string,init?:RequestInit)=>{
     const path=String(url).replace('/api/proxy/admin/','');asked.push(path);
     if(init?.method==='POST')sent.push(JSON.parse(String(init.body)));
@@ -79,6 +79,44 @@ test('a county and a period ask the server once each; a range waits for Apply',a
   assert.equal(asked[3],'programme-results?from=2026-11-01&to=2026-11-30&county=Nairobi');
   // 22:30 in UTC is already the next day in Nairobi.
   assert.equal(kenyaToday(new Date('2026-12-04T22:30:00Z')),'2026-12-05');
+});
+
+test('a county or a period seen a moment ago is shown at once, without a question',async t=>{
+  // 23:40 in Nairobi.
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2027-01-02T20:40:00Z')});const clock=(at:string)=>t.mock.timers.setTime(Date.parse(at));
+  const where=(path:string)=>path.includes('county=Kisumu')?7:path.includes('county=Nairobi')?8:path.includes('days=7')?9:172;
+  const asked=serve(t,path=>({...results,now:{...results.now,reached:where(path)}}));
+  const v=await show(t,<ResultsDashboard onAllPeers={()=>{}}/>);
+  const reached=()=>/People reached(\d+?)(?=▲|▼|No change)/.exec(words(v.root))?.[1];
+  const look=async(label:string)=>{await press(button(v,label));await act(typingPause);};
+  for(const label of ['Kisumu','Nairobi','Both counties','7 days','30 days'])await look(label);
+  assert.equal(asked.length,4,'both counties and 30 days were on the screen at the start');
+  // Once more, and quickly: no spinner, no request, each time its own figures.
+  for(let round=0;round<3;round++)for(const [label,people] of [['Kisumu','7'],['Nairobi','8'],['Both counties','172'],['7 days','9'],['30 days','172']]){
+    await press(button(v,label));assert.equal(reached(),people,label);assert.equal(v.root.findAllByProps({className:'afya-spinner'}).length,0);
+  }
+  await act(typingPause);assert.equal(asked.length,4);
+  // The page was left and opened again.
+  const again=await show(t,<ResultsDashboard onAllPeers={()=>{}}/>);assert.ok(words(again.root).includes('People reached172'));assert.equal(asked.length,4);
+  // Five minutes later, or after a change by this Admin, the server is asked.
+  clock('2027-01-02T20:45:00Z');await look('Kisumu');assert.equal(asked.length,5);await look('30 days');assert.equal(asked.length,5);
+  await decideAdminPeer('p1','suspend');const n=asked.length;await look('Nairobi');assert.equal(asked.length,n+1);
+  // Somebody else signs in here.
+  clearAdminRuntime();await look('Nairobi');assert.equal(asked.length,n+1);await look('Kisumu');assert.equal(asked.length,n+2);
+  // Two minutes later a new day begins in Kenya: the last 30 days are other days.
+  clock('2027-01-02T20:58:00Z');await look('Nairobi');assert.equal(asked.length,n+3);
+  clock('2027-01-02T20:59:59Z');await look('Kisumu');await look('Nairobi');assert.equal(asked.length,n+4);
+  clock('2027-01-02T21:00:00Z');await look('Kisumu');assert.equal(asked.length,n+5);assert.match(asked.at(-1)!,/county=Kisumu/);
+});
+
+test('Refresh asks the server and keeps the figures on the screen meanwhile, also when it fails',async t=>{
+  let reached=172,down=false;const asked=serve(t,()=>down?new Response('{}',{status:500}):{...results,now:{...results.now,reached}});
+  const v=await show(t,<ResultsDashboard onAllPeers={()=>{}}/>);assert.equal(asked.length,1);
+  reached=180;await act(async()=>{button(v,'Refresh').props.onClick();});
+  assert.deepEqual(asked,['programme-results?days=30','programme-results?days=30']);assert.ok(words(v.root).includes('People reached180'));
+  await act(()=>new Promise(r=>setTimeout(r,800)));
+  down=true;await act(async()=>{button(v,'Refresh').props.onClick();});await act(()=>new Promise(r=>setTimeout(r,800)));
+  assert.ok(words(v.root).includes('The results could not be loaded.')&&words(v.root).includes('People reached180'));
 });
 
 test('while the server counts the page says so, and only the last period chosen is asked for',async t=>{

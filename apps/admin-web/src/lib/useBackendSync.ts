@@ -130,8 +130,8 @@ interface BackendSyncCallbacks {
   onPatientRecord: (patient: PatientRecordItem) => void;
   /** A later round or a refresh is over: a directory on screen reads its page again. */
   onRound: () => void;
-  /** Rows for the page, and the whole-table counts (null from a backend without them). */
-  onLogsUpdate: (logs: AppErrorLogItem[], summary: IncidentSummary | null) => void;
+  /** The counts of all incidents; their page reads its own rows. */
+  onIncidents: (summary: IncidentSummary | null) => void;
   onGrievancesUpdate: (grvs: GrievanceItem[]) => void;
   onOverviewUpdate: (overview: AdminOverview) => void;
   onCommandTelemetryUpdate: (telemetry: CommandTelemetry) => void;
@@ -170,10 +170,11 @@ export function useBackendSync(callbacks:BackendSyncCallbacks,activePage='doctor
   // open, but was only ever populated while actively viewing the Logs or
   // Command page — on every other page it silently showed a false "All
   // Clear" default rather than the real count. This keeps that badge (and
-  // any other consumer of the logs feed) accurate everywhere, matching the
+  // any other consumer of the counts) accurate everywhere, matching the
   // backend's own system_error_logs state rather than whatever page the
-  // admin last happened to visit.
-  jobs.push(async()=>{const feed=await getSystemErrors();if(current())cbRef.current.onLogsUpdate(feed.items.map((log) => backendSystemErrorToStoreItem(log, feed.impacted_accounts)),parseIncidentSummary(feed.summary));});
+  // admin last happened to visit. Only the counts are used, so only one row
+  // comes with them (it was 200 rows every 30 s on every page).
+  jobs.push(async()=>{const feed=await getSystemErrors({page_size:1});if(current())cbRef.current.onIncidents(parseIncidentSummary(feed.summary));});
   // Unconditional, same reasoning: the sidebar's grievance and Operations
   // badges are on every page (bug audit AW-8: they stayed empty until the
   // Grievances page was opened).

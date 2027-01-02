@@ -75,11 +75,19 @@ test('the site follows the computer until this browser chooses, and follows it a
   const fire=(k:string)=>act(async()=>{heard.get(k)?.forEach(f=>f());});
   const media={matches:false,...on('media:')};const page={documentElement:{dataset:{} as {theme?:string}},cookie:''};
   give(t,{window:{...on(''),matchMedia:()=>media,dispatchEvent:(e:Event)=>{heard.get(e.type)?.forEach(f=>f());return true;}},document:page,location:{protocol:'https:'}});
-  const v=await render(t,<ThemeSwitch/>);const label=()=>v.root.findByType('button').props['aria-label'];const press=()=>act(async()=>{v.root.findByType('button').props.onClick();});
-  assert.equal(label(),'Dark mode');
-  media.matches=true;await fire('media:change');assert.equal(label(),'Light mode');assert.equal(page.cookie,'','nothing is kept unless chosen');
-  await press();assert.equal(label(),'Dark mode');assert.equal(page.documentElement.dataset.theme,'light');assert.match(page.cookie,/^afya_admin_theme=light; path=\/; max-age=31536000; samesite=lax; secure$/);
-  await press();assert.equal(label(),'Light mode');assert.equal(page.documentElement.dataset.theme,undefined);assert.match(page.cookie,/^afya_admin_theme=; path=\/; max-age=0;/);
+  const v=await render(t,<ThemeSwitch/>);const button=()=>v.root.findByType('button');const dark=()=>button().props['aria-checked'];
+  const press=()=>act(async()=>{button().props.onClick({currentTarget:{getBoundingClientRect:()=>({left:900,top:10,width:64,height:34})}});});
+  assert.deepEqual([button().props.role,button().props['aria-label'],dark()],['switch','Dark mode',false]);
+  media.matches=true;await fire('media:change');assert.equal(dark(),true);assert.equal(page.cookie,'','nothing is kept unless chosen');
+  await press();assert.equal(dark(),false);assert.equal(page.documentElement.dataset.theme,'light');assert.match(page.cookie,/^afya_admin_theme=light; path=\/; max-age=31536000; samesite=lax; secure$/);
+  await press();assert.equal(dark(),true);assert.equal(page.documentElement.dataset.theme,undefined);assert.match(page.cookie,/^afya_admin_theme=; path=\/; max-age=0;/);
+  // The new colours open as a circle from the switch to the farthest corner, unless less motion is wanted.
+  const drawn:unknown[][]=[];Object.assign(page,{startViewTransition:(change:()=>void)=>{change();return {ready:Promise.resolve()};}});
+  Object.assign(page.documentElement,{animate:(...how:unknown[])=>{drawn.push(how);}});give(t,{innerWidth:1000,innerHeight:800});
+  await press();assert.equal(dark(),false,'this computer asks for less motion too');assert.equal(drawn.length,0);
+  media.matches=false;await press();assert.equal(dark(),true);assert.equal(drawn.length,1);
+  assert.deepEqual(drawn[0][0],{clipPath:['circle(0 at 932px 27px)',`circle(${Math.hypot(932,773)}px at 932px 27px)`]});
+  assert.equal((drawn[0][1] as {pseudoElement:string}).pseudoElement,'::view-transition-new(root)');
   await act(async()=>v.unmount());assert.ok([...heard.values()].every(f=>f.size===0),'nothing listens on after the page');
   for(const odd of [undefined,'','blue','dark"><script>'])assert.equal(normalizeTheme(odd),undefined);
 });

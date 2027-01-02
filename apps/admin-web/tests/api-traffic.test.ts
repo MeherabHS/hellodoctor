@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInflightReads, createSoftReads } from '../src/lib/inflight.mjs';
+import { createInflightReads, createKeptAnswers, createSoftReads } from '../src/lib/inflight.mjs';
 test('equivalent in-flight reads share one transport and completed reads refetch',async()=>{
  const reads=createInflightReads();let calls=0;let finish=()=>{};
  const load=()=>{calls++;return new Promise<void>(resolve=>{finish=resolve;});};
@@ -21,6 +21,17 @@ test('logout clears coalescing namespace without late completion deleting new wo
  const a=reads.run('protected',()=>new Promise<void>(resolve=>{finishOld=resolve;}));await Promise.resolve();reads.clear();
  const b=reads.run('protected',()=>new Promise<void>(resolve=>{finishNew=resolve;}));await Promise.resolve();assert.notEqual(a,b);
  finishOld();await a;assert.equal(reads.run('protected',async()=>{}),b);finishNew();await b;
+});
+
+test('kept answers: found at once until they are too old, never more than allowed',async()=>{
+ let clock=0;const kept=createKeptAnswers<number>(300,2,()=>clock);
+ assert.equal(kept.get('a'),undefined);
+ await kept.load('a',async()=>1);clock=100;await kept.load('b',async()=>2);assert.deepEqual([kept.get('a'),kept.get('b')],[1,2]);
+ clock=299;assert.equal(kept.get('a'),1);clock=300;assert.deepEqual([kept.get('a'),kept.get('b')],[undefined,2]);
+ await kept.load('a',async()=>3);await kept.load('c',async()=>4);assert.deepEqual(['a','b','c'].map(kept.get),[3,undefined,4],'the oldest one goes');
+ await assert.rejects(kept.load('a',async()=>{throw new Error('503');}));assert.equal(kept.get('a'),3);
+ let finish=()=>{};const slow=kept.load('b',()=>new Promise<number>(resolve=>{finish=()=>resolve(5);}));
+ kept.clear();finish();assert.equal(await slow,5);assert.deepEqual(['a','b','c'].map(kept.get),[undefined,undefined,undefined]);
 });
 
 test('soft reads reuse a completed answer briefly, as an independent copy',async()=>{

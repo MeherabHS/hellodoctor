@@ -45,3 +45,13 @@ Current total LOCAL_ASSETS_REUSED = 4 (calendar, bell, loading ring, chat bubble
 Schedule correction: reused one additional local prototype asset, the clock SVG at `docs/design/prototype/index.html:7099`, in `Schedule.tsx`. Lock, hourglass and cancelled-calendar paths are simple project-authored static artwork. External assets downloaded = 0 for this pass; unlicensed/remote-hotlinked additions = 0; SVG security review PASS (decorative JSX paths, no script/remote/event content). No packages/software installed.
 
 Contract, tests, mobile exception, telemetry findings and full report: [DOCTOR_WEB_SCHEDULE_CORRECTION.md](archive/DOCTOR_WEB_SCHEDULE_CORRECTION.md).
+
+## Admin Web signs - 2027-01-02
+
+41 colour signs for the number cards and the menu: Microsoft Fluent UI System Icons
+(`microsoft/fluentui-system-icons`, folder `assets`, the `_color` SVG files), MIT License,
+Copyright (c) 2020 Microsoft Corporation. The licence text stands in
+`apps/admin-web/src/components/ui/smartIcons.tsx`, where the signs are part of the code:
+nothing is loaded from another website. Changed: the names of the gradients inside each
+sign and the number of decimals, not the drawings. None holds a script, a link or an
+embedded picture.
