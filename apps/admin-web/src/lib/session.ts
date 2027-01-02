@@ -10,11 +10,13 @@ import { cookies, headers } from 'next/headers';
 import { exposureHeaders } from './exposure';
 import { openPageUntil } from './open-page';
 import { coordinatedRefresh } from './refresh';
+import { openWaitingCode, sealAfterRefusal, sealWaitingCode, type WaitingCode } from './waiting-code';
 import { PROOF_REFUSED, SESSION_LIMIT_MS, openToken, readProof, sealToken } from './session-seal';
 
 const ACCESS_COOKIE = 'hd_admin_access';
 const REFRESH_COOKIE = 'hd_admin_refresh';
 export const SESSION_MARKER = 'hd_admin_session';
+const WAITING_COOKIE = 'hd_admin_waiting';
 
 // Just under the backend's access-token lifetime
 // (crypto.rs::ACCESS_TOKEN_TTL_SECONDS), so it is renewed before it is refused.
@@ -30,6 +32,22 @@ const cookieOptions = {
   sameSite: 'strict' as const,
   path: '/api',
 };
+
+export async function keepWaitingCode(waiting: WaitingCode, browserKey?: string, lasts?: number) {
+  (await cookies()).set(WAITING_COOKIE, sealWaitingCode(WAITING_COOKIE, waiting, browserKey, lasts), cookieOptions);
+}
+export async function waitingCode() {
+  return openWaitingCode(WAITING_COOKIE, (await cookies()).get(WAITING_COOKIE)?.value);
+}
+/** The server refused a code: the step stays only while that code still works. */
+export async function codeRefused(status: number) {
+  const left = sealAfterRefusal(WAITING_COOKIE, (await cookies()).get(WAITING_COOKIE)?.value, status);
+  if (left) (await cookies()).set(WAITING_COOKIE, left, cookieOptions);
+  else await dropWaitingCode();
+}
+export async function dropWaitingCode() {
+  (await cookies()).set(WAITING_COOKIE, '', { ...cookieOptions, expires: new Date(0), maxAge: 0 });
+}
 
 async function setSessionCookies(browserKey: string, accessToken: string, refreshToken: string, ends: number) {
   const store = await cookies();

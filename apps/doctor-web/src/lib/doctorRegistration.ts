@@ -73,6 +73,7 @@ export function readableList(items: string[]): string {
 
 /** Mirrors the backend's validate_password_strength. */
 export const STRONG_PASSWORD = '(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,128}';
+export const PASSWORD_RULE = 'At least 8 characters with an uppercase letter, a lowercase letter, a number and a symbol.';
 
 export const EARLIEST_DATE_OF_BIRTH = '1900-01-01';
 const isRealDate = (value: string) => {

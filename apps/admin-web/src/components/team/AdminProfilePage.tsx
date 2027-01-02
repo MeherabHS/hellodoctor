@@ -104,7 +104,7 @@ function PasswordCard() {
     e.preventDefault();
     if (busy) return;
     setError(''); setDone(false);
-    if (next.length < 12 || next.length > 128) { setError(tr('profile.tooShort')); return; }
+    if (next.length < 8 || next.length > 128) { setError(tr('profile.tooShort')); return; }
     if (next !== confirm) { setError(tr('profile.mismatch')); return; }
     if (next === current) { setError(tr('profile.same')); return; }
     setBusy(true);
@@ -117,7 +117,7 @@ function PasswordCard() {
       <label htmlFor="profile-current">{tr('profile.current')}</label>
       <input id="profile-current" type="password" autoComplete="current-password" maxLength={128} value={current} disabled={busy} onChange={edit(setCurrent)}/>
       <label htmlFor="profile-next">{tr('profile.next')}</label>
-      <input id="profile-next" type="password" autoComplete="new-password" minLength={12} maxLength={128} value={next} disabled={busy} onChange={edit(setNext)}/>
+      <input id="profile-next" type="password" autoComplete="new-password" minLength={8} maxLength={128} value={next} disabled={busy} onChange={edit(setNext)}/>
       <small className="afya-profile-hint">{tr('profile.nextHint')}</small>
       <label htmlFor="profile-confirm">{tr('profile.confirm')}</label>
       <input id="profile-confirm" type="password" autoComplete="new-password" maxLength={128} value={confirm} disabled={busy} onChange={edit(setConfirm)}/>

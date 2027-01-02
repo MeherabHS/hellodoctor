@@ -59,6 +59,83 @@ test('the cookies hold no usable token and are dropped when the browser closes',
   }
 });
 
+test('a refresh while waiting for the code: the step is kept in a sealed cookie, and ends with the code',async t=>{
+  const {NextRequest}=await import('next/server');
+  const waitingRoute=await import('../src/app/api/login/waiting/route');const login=await import('../src/app/api/login/route');
+  const verify=await import('../src/app/api/login/verify/route');const ask=await import('../src/app/api/password-reset/request/route');
+  const KEPT='hd_admin_waiting',waiting=async()=>(await (await waitingRoute.GET()).json()).data;
+  const post=async(path:string,body:unknown)=>{const proof=await sessionProof('POST',path);return new NextRequest(ORIGIN+path,{method:'POST',body:JSON.stringify(body),headers:{'content-type':'application/json',origin:ORIGIN,...(proof?{'X-Session-Proof':proof}:{})}});};
+  const asked:Record<string,string>[]=[];let answer:()=>Response;
+  const ok=()=>Response.json({success:true,data:{session_token:'challenge-1',access_token:'access-1',refresh_token:'refresh-1',user:{}}});
+  const no=(status:number,headers={})=>()=>Response.json({success:false,error:{message:'No.'}},{status,headers});
+  g.fetch=async(_url:string,init:RequestInit={})=>{asked.push(JSON.parse(String(init.body)));return answer();};
+  const start=async()=>{jar.clear();answer=ok;assert.equal((await login.POST(await post('/api/login',{email:'admin@example.test',password:'secret',turnstile_token:''}))).status,200);};
+  await keepSessionKey(await newSessionKey());await start();
+  const {value,options}=jar.get(KEPT)!;
+  assert.equal(options.maxAge,undefined,'goes with the browser');assert.equal(options.httpOnly,true);assert.ok(!value.includes('challenge-1'));
+  const kept=await waiting();
+  assert.deepEqual(Object.keys(kept).sort(),['email','ends','kind'],'the page never gets the sign-in token back');
+  assert.deepEqual([kept.kind,kept.email],['sign-in','admin@example.test']);
+  answer=no(401);await verify.POST(await post('/api/login/verify',{session_token:'',otp_code:'000000'}));assert.equal((await waiting()).kind,'sign-in','one wrong code is not the end');
+  answer=ok;assert.equal((await verify.POST(await post('/api/login/verify',{session_token:'',otp_code:'123456'}))).status,200);
+  assert.equal(asked.at(-1)!.session_token,'challenge-1','the kept sign-in is the one that was used');
+  assert.equal(jar.has(KEPT),false,'used');
+  assert.equal((await verify.POST(await post('/api/login/verify',{session_token:'',otp_code:'123456'}))).status,401,'nothing kept: nothing opens');
+  assert.equal((await verify.POST(await post('/api/login/verify','text'))).status,400);
+
+  await start();await waitingRoute.DELETE();assert.equal(await waiting(),null,'a different account');
+  // The server ends a code at the fifth wrong try and answers 401 to all of them; a lock is 403.
+  const wrong=async()=>{await verify.POST(await post('/api/login/verify',{session_token:'',otp_code:'000000'}));return waiting();};
+  await start();const {ends}=await waiting();answer=no(401);
+  for(let n=1;n<5;n++)assert.equal((await wrong())?.ends,ends,`wrong code ${n}: it still works, and no longer than before`);
+  assert.equal(await wrong(),null,'five wrong codes');
+  for(const status of [403,429]){await start();answer=no(status);assert.equal(await wrong(),null,String(status));}
+  await start();answer=no(503);assert.equal((await wrong()).kind,'sign-in','a service that is down is not the end');
+  await start();t.mock.timers.enable({apis:['Date'],now:Date.now()+300_001});assert.equal(await waiting(),null,'five minutes later');t.mock.timers.reset();
+  // A new password, and a request that is refused says how long to wait.
+  answer=ok;await ask.POST(await post('/api/password-reset/request',{email:'admin@example.test',turnstile_token:''}));
+  const reset=await waiting();assert.deepEqual([reset.kind,reset.email],['reset','admin@example.test']);
+  answer=no(429,{'Retry-After':'669'});
+  assert.equal((await ask.POST(await post('/api/password-reset/request',{email:'admin@example.test',turnstile_token:''}))).headers.get('Retry-After'),'669');
+  assert.equal((await login.POST(await post('/api/login',{email:'admin@example.test',password:'secret',turnstile_token:''}))).headers.get('Retry-After'),'669');
+});
+
+test('a refresh on the new password: the step is kept for this browser only, and ends with the reset',async t=>{
+  const {NextRequest}=await import('next/server');
+  const waitingRoute=await import('../src/app/api/login/waiting/route');const verify=await import('../src/app/api/password-reset/verify/route');
+  const complete=await import('../src/app/api/password-reset/complete/route');
+  const waiting=async()=>(await (await waitingRoute.GET()).json()).data;
+  const post=async(step:string,body:unknown,using?:CryptoKeyPair|null)=>{const path=`/api/password-reset/${step}`;const proof=using===null?null:await sessionProof('POST',path,using);
+    return (step==='verify'?verify:complete).POST(new NextRequest(ORIGIN+path,{method:'POST',body:JSON.stringify(body),headers:{'content-type':'application/json',origin:ORIGIN,...(proof?{'x-session-proof':proof}:{})}}));};
+  const asked:Record<string,string>[]=[];let answer:()=>Response;
+  const ok=()=>Response.json({success:true,data:{reset_authorization:'reset-authorization-1',expires_in:600}});
+  const no=(status:number)=>()=>Response.json({success:false,error:{message:'No.'}},{status});
+  g.fetch=async(_url:string,init:RequestInit={})=>{asked.push(JSON.parse(String(init.body)));return answer();};
+  const code={email:'admin@example.test',otp_code:'123456'},password={new_password:'Mango7&x'};
+  const start=async()=>{jar.clear();answer=ok;await keepSessionKey(await newSessionKey());const res=await post('verify',code);assert.equal(res.status,200);return res.text();};
+
+  assert.ok(!(await start()).includes('reset-authorization-1'),'the page never gets the reset right');
+  const {value,options}=jar.get('hd_admin_waiting')!;
+  assert.equal(options.maxAge,undefined,'goes with the browser');assert.equal(options.httpOnly,true);assert.ok(!value.includes('reset-authorization-1'));
+  const kept=await waiting();
+  assert.deepEqual(Object.keys(kept).sort(),['email','ends','kind']);assert.deepEqual([kept.kind,kept.email],['new-password','admin@example.test']);
+  // A copied cookie sets no password, with the thief's own key or with none.
+  const before=asked.length;
+  assert.equal((await post('complete',password,null)).status,428);
+  assert.equal((await post('complete',password,await newSessionKey())).status,428);
+  assert.equal((await post('verify',code,null)).status,428,'asked before the code is used up');
+  assert.equal(asked.length,before,'nothing reached the backend');
+  // A refused password or a service that is down is not the end of the step.
+  for(const status of [422,429,503]){answer=no(status);assert.equal((await post('complete',password)).status,status);assert.equal((await waiting()).kind,'new-password',String(status));}
+  answer=ok;assert.equal((await post('complete',{...password,reset_authorization:'sent-by-the-page'})).status,200);
+  assert.deepEqual(asked.at(-1),{reset_authorization:'reset-authorization-1',new_password:'Mango7&x'});
+  assert.equal(await waiting(),null,'used');assert.equal((await post('complete',password)).status,401,'nothing kept: nothing is set');
+
+  await start();answer=no(401);assert.equal((await post('complete',password)).status,401);assert.equal(await waiting(),null,'the server no longer accepts it');
+  await start();await waitingRoute.DELETE();assert.equal(await waiting(),null,'a different email');
+  await start();t.mock.timers.enable({apis:['Date'],now:Date.now()+600_001});assert.equal(await waiting(),null,'ten minutes later');t.mock.timers.reset();
+});
+
 test('the browser that signed in works; the same cookies anywhere else do not',async()=>{
   const calls=await signIn();
   assert.equal((await read(await request('/api/proxy/admin/overview'))).status,200);
@@ -238,7 +315,7 @@ test('a document opens in its own tab with an address that is good once',async()
 
 test('every request of the website is signed, and both websites share these files',()=>{
   const source=(name:string)=>readFileSync(new URL(name,import.meta.url),'utf8').replaceAll('\r\n','\n');
-  for(const file of ['session-seal.ts','session-key.ts','open-page.ts'])assert.equal(source(`../src/lib/${file}`),source(`../../doctor-web/src/lib/${file}`),file);
+  for(const file of ['session-seal.ts','session-key.ts','open-page.ts','code-step.ts','waiting-code.ts'])assert.equal(source(`../src/lib/${file}`),source(`../../doctor-web/src/lib/${file}`),file);
   // A plain <img> or link cannot carry the signature.
   for(const file of ['blogs/ArticlePreview.tsx','blogs/CoverPicker.tsx','facilities/FacilityEditor.tsx','people/DoctorVerification.tsx'])assert.doesNotMatch(source(`../src/components/${file}`),/<img src=\{(saved|facilityImageUrl)|href=\{`\/api\//,file);
 });

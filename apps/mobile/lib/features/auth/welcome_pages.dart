@@ -11,6 +11,10 @@ import '../../core/widgets/birth_date_picker.dart';
 import '../../core/network/api_client.dart';
 import '../peer/peer_repository.dart';
 import 'auth_cubit.dart';
+import 'code_step.dart';
+import 'create_new_password_page.dart';
+import 'forgot_password_page.dart';
+import 'reset_otp_verify_page.dart';
 import 'role_choice.dart';
 import 'sign_up_steps.dart';
 import '../../core/widgets/motion.dart';
@@ -60,9 +64,42 @@ class _Wave extends StatelessWidget {
           excludeFromSemantics: true);
 }
 
-class WelcomePage extends StatelessWidget {
+class WelcomePage extends StatefulWidget {
   const WelcomePage({super.key, required this.auth});
   final AuthCubit auth;
+  @override
+  State<WelcomePage> createState() => _WelcomePageState();
+}
+
+class _WelcomePageState extends State<WelcomePage> {
+  AuthCubit get auth => widget.auth;
+
+  @override
+  void initState() {
+    super.initState();
+    final step = auth.takeCodeStep();
+    if (step == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _reopen(step);
+    });
+  }
+
+  /// Back on the code screen that was open when the app was closed.
+  void _reopen(CodeStep step) {
+    final navigator = Navigator.of(context);
+    void show(Widget page) =>
+        navigator.push<void>(MaterialPageRoute(builder: (_) => page));
+    show(LoginPage(auth: auth));
+    final newPassword = step.kind == CodeStepKind.newPassword;
+    if (!newPassword && step.kind != CodeStepKind.reset) return;
+    show(ForgotPasswordPage(auth: auth, email: step.email));
+    show(newPassword
+        ? CreateNewPasswordPage(auth: auth)
+        : ResetOtpVerifyPage(
+            auth: auth,
+            challenge: PasswordResetOtpSent(
+                email: step.email, expiresInSeconds: step.secondsLeft)));
+  }
 
   void _open(BuildContext context, Widget page) =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => page));

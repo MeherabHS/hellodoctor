@@ -39,7 +39,7 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
   bool wrong = false;
 
   /// The server takes three tries for one code.
-  int wrongTries = 0;
+  late int wrongTries = widget.challenge.wrongTries;
   bool get usedUp => wrongTries >= 3;
 
   /// A sign-up whose answer was lost: the account may be there already.
@@ -65,9 +65,9 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
     setState(() {
       challenge = sent;
       remaining = sent.expiresInSeconds;
-      wrongTries = 0;
+      wrongTries = sent.wrongTries;
       wrong = false;
-      sentAgain = true;
+      sentAgain = !sent.reopened;
       look = OtpLook.entering;
     });
     focus.requestFocus();
@@ -76,7 +76,7 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
   @override
   void dispose() {
     timer?.cancel();
-    widget.auth.forgetCodeRequest();
+    widget.auth.leftCodeScreen();
     for (final t in _steps) {
       t.cancel();
     }
@@ -269,17 +269,26 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
   Widget _newCode(AppLocalizations l, bool busy) {
     final wait = widget.auth.newCodeWait;
     final ready = wait == Duration.zero;
+    // After the app was closed a new code needs the password again.
+    final startAgain = challenge.reopened && !widget.auth.canSendNewCode;
     return Center(
       child: TextButton(
         key: const ValueKey('otp-new-code'),
         onPressed: ready && !busy && look == OtpLook.entering
-            ? widget.auth.sendNewCode
+            ? startAgain
+                ? () => Navigator.of(context).maybePop()
+                : widget.auth.sendNewCode
             : null,
         style: TextButton.styleFrom(
             minimumSize: const Size(48, 48),
             foregroundColor: AuthColors.link,
             disabledForegroundColor: AuthColors.body),
-        child: Text(ready ? l.otpNewCode : l.otpNewCodeIn(waitTime(wait)),
+        child: Text(
+            !ready
+                ? l.otpNewCodeIn(waitTime(wait))
+                : startAgain
+                    ? l.otpStartAgain
+                    : l.otpNewCode,
             textAlign: TextAlign.center,
             style: TextStyle(
                 fontSize: 14,
@@ -335,6 +344,9 @@ class _EmailOtpVerifyPageState extends State<EmailOtpVerifyPage>
     }
     if (sentAgain && remaining > challenge.expiresInSeconds - 10) {
       return (l.otpNewCodeSent, const Color(0xFF1F7A45));
+    }
+    if (challenge.reopened && remaining > challenge.expiresInSeconds - 10) {
+      return (l.otpStillWorks, const Color(0xFF1F7A45));
     }
     return (
       remaining > 0

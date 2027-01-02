@@ -1,5 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../theme/care_colors.dart';
 import 'motion.dart';
@@ -235,16 +237,77 @@ class AfyaSecurityNote extends StatelessWidget {
 }
 
 /// Inline error under a form.
-class AfyaFormError extends StatelessWidget {
-  const AfyaFormError(this.message, {super.key});
+class AfyaFormError extends StatefulWidget {
+  const AfyaFormError(this.message, {super.key, this.waitUntil});
   final String message;
+
+  /// The server asked to wait until then: the time left is counted down in
+  /// place of [message], in the Patient app's words.
+  final DateTime? waitUntil;
   @override
-  Widget build(BuildContext context) => Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Text(message,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-              color: context.care.danger, fontWeight: FontWeight.w600)));
+  State<AfyaFormError> createState() => _AfyaFormErrorState();
+}
+
+class _AfyaFormErrorState extends State<AfyaFormError> {
+  Timer? _tick;
+
+  int get _left {
+    final until = widget.waitUntil;
+    if (until == null) return 0;
+    final ms = until.difference(DateTime.now()).inMilliseconds;
+    return ms <= 0 ? 0 : (ms / 1000).ceil();
+  }
+
+  void _count() {
+    _tick?.cancel();
+    if (_left == 0) return;
+    _tick = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (_left == 0) timer.cancel();
+      setState(() {});
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _count();
+  }
+
+  @override
+  void didUpdateWidget(AfyaFormError old) {
+    super.didUpdateWidget(old);
+    if (old.waitUntil != widget.waitUntil) _count();
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final left = _left;
+    return Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: Text(
+            widget.waitUntil == null
+                ? widget.message
+                : left == 0
+                    ? 'You can try again now.'
+                    : 'For your security, please wait ${waitTime(left)} before trying again.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                color: context.care.danger, fontWeight: FontWeight.w600)));
+  }
+}
+
+/// 42 as "0:42", 75 as "1:15", two hours as "2:00:00".
+String waitTime(int seconds) {
+  String two(int n) => '$n'.padLeft(2, '0');
+  return seconds >= 3600
+      ? '${seconds ~/ 3600}:${two(seconds ~/ 60 % 60)}:${two(seconds % 60)}'
+      : '${seconds ~/ 60}:${two(seconds % 60)}';
 }
 
 /// One line of the review checklist (panel 12, third phone).

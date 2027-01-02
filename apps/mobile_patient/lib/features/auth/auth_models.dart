@@ -20,8 +20,8 @@ class EmailChallengeResult {
 /// Email OTP Password Recovery). [resetAuthorization] is a single-use
 /// bearer secret good only for the immediately following
 /// `POST /auth/password-reset/complete` call — never logged, never put in
-/// a URL, and discarded by the cubit the moment that call finishes (success
-/// or failure).
+/// a URL, and kept by the cubit (also in encrypted storage, `code_step.dart`)
+/// only until the password is set or [expiresInSeconds] are over.
 class ResetAuthorizationResult {
   const ResetAuthorizationResult({
     required this.resetAuthorization,
@@ -32,7 +32,7 @@ class ResetAuthorizationResult {
   factory ResetAuthorizationResult.fromJson(Map<String, dynamic> json) =>
       ResetAuthorizationResult(
         resetAuthorization: json['reset_authorization']?.toString() ?? '',
-        expiresInSeconds: (json['expires_in'] as num?)?.toInt() ?? 0,
+        expiresInSeconds: (json['expires_in'] as num?)?.toInt() ?? 600,
       );
 }
 

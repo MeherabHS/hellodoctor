@@ -48,6 +48,7 @@ class _ResetOtpVerifyPageState extends State<ResetOtpVerifyPage>
   @override
   void dispose() {
     timer?.cancel();
+    widget.auth.leftCodeScreen();
     code.dispose();
     super.dispose();
   }
@@ -67,10 +68,14 @@ class _ResetOtpVerifyPageState extends State<ResetOtpVerifyPage>
             watchWait(state);
             if (state is PasswordResetVerified && !navigated) {
               navigated = true;
-              Navigator.of(context)
-                  .push(MaterialPageRoute(
+              final navigator = Navigator.of(context);
+              navigator
+                  .push(MaterialPageRoute<bool>(
                       builder: (_) => CreateNewPasswordPage(auth: widget.auth)))
-                  .then((_) => navigated = false);
+                  .then((startAgain) {
+                navigated = false;
+                if (startAgain == true && mounted) navigator.pop();
+              });
             }
           },
           builder: (context, state) {

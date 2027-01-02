@@ -1,5 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/legal/legal_links.dart';
@@ -11,9 +13,12 @@ import '../../core/widgets/patient_widgets.dart';
 import 'auth_cubit.dart';
 import 'auth_messages.dart';
 import 'auth_scene.dart';
+import 'code_step.dart';
+import 'create_new_password_page.dart';
 import 'email_otp_verify_page.dart';
 import 'forgot_password_page.dart';
 import 'registration_legal_section.dart';
+import 'reset_otp_verify_page.dart';
 
 class AuthEntryPage extends StatefulWidget {
   const AuthEntryPage({super.key, required this.auth, this.onOpenPage});
@@ -46,6 +51,43 @@ class _AuthEntryPageState extends State<AuthEntryPage> with AuthWaitCountdown {
 
   /// [PatientLegalDocument.key]s (type and version) of the ticked documents.
   final Set<String> accepted = {};
+
+  @override
+  void initState() {
+    super.initState();
+    final step = widget.auth.takeCodeStep();
+    if (step == null) return;
+    email.text = step.email;
+    navigated = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _reopen(step);
+    });
+  }
+
+  /// Back on the code screen that was open when the app was closed.
+  Future<void> _reopen(CodeStep step) async {
+    final navigator = Navigator.of(context);
+    Future<void> show(Widget page) =>
+        navigator.push<void>(MaterialPageRoute(builder: (_) => page));
+    final newPassword = step.kind == CodeStepKind.newPassword;
+    if (newPassword || step.kind == CodeStepKind.reset) {
+      navigated = false;
+      unawaited(show(ForgotPasswordPage(auth: widget.auth, email: step.email)));
+      await show(newPassword
+          ? CreateNewPasswordPage(auth: widget.auth)
+          : ResetOtpVerifyPage(
+              auth: widget.auth,
+              challenge: PasswordResetOtpSent(
+                  email: step.email, expiresInSeconds: step.secondsLeft)));
+      return;
+    }
+    if (step.kind == CodeStepKind.signUp) _openRegister();
+    await show(EmailOtpVerifyPage(
+        auth: widget.auth,
+        challenge: AuthCubit.challengeOf(step),
+        email: step.email));
+    _returnedFromCode();
+  }
 
   Future<void> _loadLegalDocuments() async {
     final unavailable = authL10n(context).signUpLegalLoadError;

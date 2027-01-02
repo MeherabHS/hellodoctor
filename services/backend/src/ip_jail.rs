@@ -32,7 +32,7 @@
 //! from zero. A server that restarted while Redis is away cannot know who was
 //! locked: it fails **closed** for half an hour.
 
-use crate::error::AppError;
+use crate::error::{AppError, Limited};
 use crate::short_memory::{ShortMemory, SIGN_IN_MEMORY};
 
 const ACCOUNT_FAILURE_THRESHOLD: u32 = 5;
@@ -79,6 +79,9 @@ pub async fn is_ip_jailed(redis: &ShortMemory, ip: &str) -> Result<bool, AppErro
     redis.has(&flag, SIGN_IN_MEMORY).await
 }
 
+const FLAGGED_NETWORK_REFUSAL: &str =
+    "Too many sign-ins from this network right now. Please wait a minute and try again.";
+
 /// Called by every sign-in step before it looks at a password or code. An
 /// ordinary IP passes; a flagged one gets
 /// [`FLAGGED_NETWORK_ATTEMPTS_PER_MIN`].
@@ -94,10 +97,10 @@ pub async fn check_network(redis: &ShortMemory, ip: &str) -> Result<(), AppError
     )
     .await
     {
-        Err(AppError::RateLimitExceeded(_)) => Err(AppError::RateLimitExceeded(
-            "Too many sign-ins from this network right now. Please wait a minute and try again."
-                .into(),
-        )),
+        Err(AppError::RateLimitExceeded(limited)) => Err(AppError::RateLimitExceeded(Limited {
+            message: FLAGGED_NETWORK_REFUSAL.into(),
+            ..limited
+        })),
         other => other,
     }
 }

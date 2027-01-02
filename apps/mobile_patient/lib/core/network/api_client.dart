@@ -611,7 +611,9 @@ class ApiClient {
   final Dio _dio;
   final DeviceProofSigner _proofSigner;
 
-  bool _isSessionEstablishment(String path) => path.endsWith('/verify-otp');
+  /// A right reset code signs nobody in: its answer names no phone.
+  bool _isSessionEstablishment(String path) =>
+      path.endsWith('/verify-otp') && !path.contains('/password-reset/');
 
   /// Learns the server's time from its answer. A copy kept by a cache, which
   /// says so with `Age`, carries an old time. A refused signature means the
@@ -1174,6 +1176,9 @@ class ApiClient {
   /// Stores a value beside the session; it is cleared with it at sign-out.
   Future<void> writeSessionValue(String key, String value) =>
       _serializeSessionStorage(() => _storage.write(key, value));
+
+  Future<void> deleteSessionValue(String key) =>
+      _serializeSessionStorage(() => _storage.delete(key));
 
   Future<void> clearSession() async {
     ++_sessionGeneration;

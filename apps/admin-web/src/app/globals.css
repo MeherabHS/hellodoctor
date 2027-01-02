@@ -756,6 +756,7 @@ button, input, select, textarea { font-family: inherit; }
 .afya-login-back { margin-top: 4px; border: 0; background: transparent; color: var(--afya-muted); font-size: 13px; cursor: pointer; padding: 8px; }
 .afya-login-back:hover { color: var(--afya-ink); }
 .afya-login-error { border-radius: var(--afya-radius-control); background: var(--afya-danger-bg); border: 1px solid #f6c9c9; color: var(--afya-danger-fg); font-size: 13px; padding: 10px 12px; }
+.afya-login-still { margin: 0; color: var(--afya-green); font-size: 13px; font-weight: 650; }
 .afya-login-debug { margin: 0; border-radius: var(--afya-radius-control); background: #fff8e8; border: 1px solid #f3dca8; color: #6b4a0b; font-size: 12.5px; padding: 10px 12px; }
 .afya-login-debug span { font-family: ui-monospace, monospace; font-weight: 700; }
 .afya-login-note { margin: 22px 0 0; font-size: 12px; color: var(--afya-faint); text-align: center; }

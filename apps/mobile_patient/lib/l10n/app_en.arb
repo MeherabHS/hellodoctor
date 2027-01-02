@@ -2882,6 +2882,8 @@
   "@otpNewCodeIn": {"placeholders": {"time": {"type": "String"}}},
   "otpMaybeMade": "Your account may be ready already. Go back and log in.",
   "otpNewCodeSent": "New code sent. The old one no longer works.",
+  "otpStillWorks": "We already sent you a code. It still works.",
+  "otpStartAgain": "Start again to get a new code",
   "otpUsedUp": "No tries left for this code. Send a new one.",
   "otpVerifyButton": "Verify and continue",
   "@otpVerifyButton": {
@@ -3028,6 +3030,7 @@
   "@authErrResetRequest": {
     "description": "Auth error."
   },
+  "authErrResetEnded": "Time ran out for this step.",
   "authErrReset": "Unable to reset the password. Please retry.",
   "@authErrReset": {
     "description": "Auth error."

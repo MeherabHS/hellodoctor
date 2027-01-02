@@ -37,11 +37,12 @@ class _Signer extends DeviceProofSigner {
 
 class _Capture implements HttpClientAdapter {
   RequestOptions? last;
+  String answer = '{}';
   @override
   Future<ResponseBody> fetch(RequestOptions options,
       Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
     last = options;
-    return ResponseBody.fromString('{}', 200, headers: {
+    return ResponseBody.fromString(answer, 200, headers: {
       Headers.contentTypeHeader: [Headers.jsonContentType],
     });
   }
@@ -62,5 +63,27 @@ void main() {
     final bearer = headers['Authorization'] as String;
     final token = bearer.substring('Bearer '.length);
     expect(headers['X-Device-Proof'], 'proof-for:$token');
+  });
+
+  // Every Android phone threw the answer to a right reset code away, and the
+  // code was used up (2027-01-01): it signs nobody in, so it names no phone.
+  test('a right reset code goes on; a sign-in still has to name this phone',
+      () async {
+    final adapter = _Capture()
+      ..answer = '{"data":{"reset_authorization":"right","expires_in":600}}';
+    final api = ApiClient(
+        dio: Dio(BaseOptions(baseUrl: 'http://localhost/api/v1'))
+          ..httpClientAdapter = adapter,
+        tokenStore: _RefreshingStore(),
+        proofSigner: _Signer());
+    final answer = await api.post('/auth/password-reset/verify-otp',
+        data: {'email': 'a@example.test', 'otp_code': '246810'});
+    expect(answer.data['data']['reset_authorization'], 'right');
+
+    adapter.answer = '{"data":{"access_token":"a","refresh_token":"r"}}';
+    await expectLater(
+        api.post('/auth/patient/verify-otp',
+            data: {'session_token': 't', 'otp_code': '246810'}),
+        throwsA(isA<ApiException>()));
   });
 }

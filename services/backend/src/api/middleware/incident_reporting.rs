@@ -306,7 +306,7 @@ mod tests {
             AppError::ReauthRequired,
             AppError::Validation(m()),
             AppError::Conflict(m()),
-            AppError::RateLimitExceeded(m()),
+            AppError::RateLimitExceeded(m().into()),
             not_yet_open,
             window_closed,
         ] {

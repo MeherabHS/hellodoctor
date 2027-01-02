@@ -43,6 +43,7 @@ class _ResetOtpVerifyPageState extends State<ResetOtpVerifyPage> {
   @override
   void dispose() {
     timer?.cancel();
+    widget.auth.leftResetCode();
     code.dispose();
     super.dispose();
   }
@@ -54,10 +55,14 @@ class _ResetOtpVerifyPageState extends State<ResetOtpVerifyPage> {
       listener: (context, state) {
         if (state is PasswordResetVerified && !navigated) {
           navigated = true;
-          Navigator.of(context)
-              .push(MaterialPageRoute(
+          final navigator = Navigator.of(context);
+          navigator
+              .push(MaterialPageRoute<bool>(
                   builder: (_) => CreateNewPasswordPage(auth: widget.auth)))
-              .then((_) => navigated = false);
+              .then((startAgain) {
+            navigated = false;
+            if (startAgain == true && mounted) navigator.pop();
+          });
         }
       },
       builder: (c, s) {
@@ -91,7 +96,8 @@ class _ResetOtpVerifyPageState extends State<ResetOtpVerifyPage> {
               TextButton(
                   onPressed: busy ? null : () => Navigator.of(context).pop(),
                   child: const Text("Didn't get a code? Start over")),
-              if (s is AuthFailure) AfyaFormError(s.message),
+              if (s is AuthFailure)
+                AfyaFormError(s.message, waitUntil: s.waitUntil),
             ]);
       });
 }

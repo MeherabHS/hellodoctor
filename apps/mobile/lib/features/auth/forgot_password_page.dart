@@ -11,18 +11,22 @@ import 'reset_otp_verify_page.dart';
 /// eligible account exists, so this screen always proceeds to
 /// [ResetOtpVerifyPage] on success.
 class ForgotPasswordPage extends StatefulWidget {
-  const ForgotPasswordPage({super.key, required this.auth});
+  const ForgotPasswordPage({super.key, required this.auth, this.email = ''});
   final AuthCubit auth;
+
+  /// Filled in already, after the app was closed on the code screen.
+  final String email;
   @override
   State<ForgotPasswordPage> createState() => _ForgotPasswordPageState();
 }
 
 class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
-  final email = TextEditingController();
+  late final email = TextEditingController(text: widget.email);
   bool navigated = false;
 
   @override
   void dispose() {
+    widget.auth.leftResetCode();
     email.dispose();
     super.dispose();
   }
@@ -65,7 +69,8 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
               TextButton(
                   onPressed: busy ? null : () => Navigator.of(context).pop(),
                   child: const Text('Back to sign in')),
-              if (s is AuthFailure) AfyaFormError(s.message),
+              if (s is AuthFailure)
+                AfyaFormError(s.message, waitUntil: s.waitUntil),
             ]);
       });
 }

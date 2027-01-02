@@ -34,6 +34,7 @@ String authProblemText(AppLocalizations l, AuthProblem problem) =>
       AuthProblem.verify => l.authErrVerify,
       AuthProblem.resetRequest => l.authErrResetRequest,
       AuthProblem.reset => l.authErrReset,
+      AuthProblem.resetEnded => l.authErrResetEnded,
       AuthProblem.offline => l.authErrOffline,
       AuthProblem.server => l.authErrServer,
       AuthProblem.wait => l.authWaitOver,
@@ -55,9 +56,13 @@ String authFailureText(AppLocalizations l, AuthFailure failure,
   return authProblemText(l, problem);
 }
 
-/// 42 s as "0:42", 75 s as "1:15".
+/// 42 s as "0:42", 75 s as "1:15", two hours as "2:00:00".
 String waitTime(Duration d) {
   final seconds = (d.inMilliseconds / 1000).ceil();
+  if (seconds >= 3600) {
+    String two(int n) => '$n'.padLeft(2, '0');
+    return '${seconds ~/ 3600}:${two(seconds ~/ 60 % 60)}:${two(seconds % 60)}';
+  }
   return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
 }
 

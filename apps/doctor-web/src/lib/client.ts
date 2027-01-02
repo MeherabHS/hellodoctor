@@ -2,6 +2,7 @@
 
 'use client';
 import { observeServerDate } from './server-clock';
+import { waitUntil } from './code-step';
 import { createInflightReads } from './inflight.mjs';
 import { sessionProof, signedFetch, signatureRefused } from './session-key';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -29,9 +30,11 @@ export const NETWORK_ERROR_MESSAGE = 'Network error. Please check your connectio
 
 export class ApiError extends Error {
   status: number; code: string; reference?: string;
-  constructor(status: number, code: string, message: string, reference?: string) {
+  /** Until when to wait after too many tries, else 0. */
+  waitUntil: number;
+  constructor(status: number, code: string, message: string, reference?: string, wait = 0) {
     super(status >= 500 ? NETWORK_ERROR_MESSAGE : message);
-    this.status = status; this.code = code; this.reference = reference;
+    this.status = status; this.code = code; this.reference = reference; this.waitUntil = wait;
   }
 }
 const reportIncident = createIncidentReporter(() => scope !== null,
@@ -90,7 +93,7 @@ async function performRequest<T>(path: string, options: RequestInit = {}): Promi
       if (res.status >= 500) void reportIncident(new ApiError(res.status, 'API_FAILURE', ''),
         {...operationContext(path, options.method), backendReference:json.meta?.request_id, route:incidentRoute(path, options.method)},
         json.error?.code === 'BACKEND_UNAVAILABLE' ? 'GATEWAY_503' : 'API_FAILURE');
-      throw new ApiError(res.status, json.error?.code ?? 'REQUEST_FAILED', json.error?.message ?? 'Request failed.', json.meta?.request_id);
+      throw new ApiError(res.status, json.error?.code ?? 'REQUEST_FAILED', json.error?.message ?? 'Request failed.', json.meta?.request_id, waitUntil(res));
     }
     if (!json || json.success !== true || !('data' in json)) {
       void reportIncident(new Error('Response shape invalid'), operationContext(path, options.method), 'RESPONSE_INVALID');

@@ -145,13 +145,16 @@ class UnexpectedRefreshResponse implements Exception {
 
 class ApiException implements Exception {
   const ApiException(this.status, this.message,
-      {this.requestId, this.code, this.offline = false});
+      {this.requestId, this.code, this.offline = false, this.retryAfter});
   final int? status;
   final String message;
   final String? requestId;
 
   /// The phone had no connection, so the request never left it.
   final bool offline;
+
+  /// How long the server asked the app to wait (`Retry-After`, on 429).
+  final Duration? retryAfter;
 
   /// The backend's stable machine-readable error code (e.g. `NOT_YET_OPEN`).
   /// Decide behaviour from this, never from the human `message`.
@@ -502,7 +505,9 @@ class ApiClient {
   final Dio _dio;
   final DeviceProofSigner _proofSigner;
 
-  bool _isSessionEstablishment(String path) => path.endsWith('/verify-otp');
+  /// A right reset code signs nobody in: its answer names no phone.
+  bool _isSessionEstablishment(String path) =>
+      path.endsWith('/verify-otp') && !path.contains('/password-reset/');
 
   /// Learns the server's time from its answer. A copy kept by a cache, which
   /// says so with `Age`, carries an old time. A refused signature means the
@@ -897,10 +902,15 @@ class ApiClient {
     final code = body is Map && body['error'] is Map
         ? body['error']['code']?.toString()
         : null;
+    final retrySeconds =
+        int.tryParse(e.response?.headers.value('retry-after') ?? '');
     return ApiException(status, message,
         requestId: requestId,
         code: code,
-        offline: e.type == DioExceptionType.connectionError);
+        offline: e.type == DioExceptionType.connectionError,
+        retryAfter: retrySeconds == null || retrySeconds < 0
+            ? null
+            : Duration(seconds: retrySeconds));
   }
 
   /// When the person signed in. The server ends a session a week after that,
@@ -975,6 +985,9 @@ class ApiClient {
   /// Stores a value beside the session; it is cleared with it at sign-out.
   Future<void> writeSessionValue(String key, String value) =>
       _serializeSessionStorage(() => _storage.write(key, value));
+
+  Future<void> deleteSessionValue(String key) =>
+      _serializeSessionStorage(() => _storage.delete(key));
 
   Future<void> clearSession() async {
     ++_sessionGeneration;

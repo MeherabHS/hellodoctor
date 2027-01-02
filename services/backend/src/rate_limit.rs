@@ -8,7 +8,7 @@
 //! counts them in Redis and in this process, so every limit also holds while
 //! Redis does not answer.
 
-use crate::error::AppError;
+use crate::error::{AppError, Limited};
 use crate::repository::AppState;
 use crate::short_memory::{ShortMemory, Underway, ANY_MEMORY, SIGN_IN_MEMORY};
 use deadpool_redis::Pool;
@@ -118,17 +118,17 @@ async fn reserve_otp_delivery(
             60,
         ));
     }
-    if redis.reserve(&budgets, SIGN_IN_MEMORY).await? {
-        Ok(())
-    } else {
-        Err(too_many())
+    match redis.reserve(&budgets, SIGN_IN_MEMORY).await? {
+        0 => Ok(()),
+        wait => Err(too_many(wait)),
     }
 }
 
-fn too_many() -> AppError {
-    AppError::RateLimitExceeded(
-        "Too many requests — please slow down and try again shortly.".into(),
-    )
+fn too_many(wait: u64) -> AppError {
+    AppError::RateLimitExceeded(Limited {
+        message: "Too many requests — please slow down and try again shortly.".into(),
+        wait,
+    })
 }
 
 /// One use of a limit that stops one person from using too much.
@@ -140,7 +140,14 @@ pub async fn check_and_increment(
 ) -> Result<(), AppError> {
     let count = redis.count(key, window_secs, ANY_MEMORY).await?;
     if count > limit {
-        return Err(too_many());
+        // The limits of a minute are the ones a flood hits: no second question
+        // to Redis for those.
+        let wait = if window_secs > 60 {
+            redis.left(key).await
+        } else {
+            60
+        };
+        return Err(too_many(wait));
     }
     Ok(())
 }
@@ -155,7 +162,7 @@ pub async fn check_sign_in_limit(
 ) -> Result<(), AppError> {
     let count = redis.count(key, window_secs, SIGN_IN_MEMORY).await?;
     if count > limit {
-        return Err(too_many());
+        return Err(too_many(redis.left(key).await));
     }
     Ok(())
 }
@@ -169,9 +176,10 @@ pub async fn ensure_failures_below(
     limit: u32,
 ) -> Result<(), AppError> {
     if redis.counted(key, SIGN_IN_MEMORY).await? >= limit {
-        return Err(AppError::RateLimitExceeded(
-            "Too many wrong attempts. Try again in 15 minutes.".into(),
-        ));
+        return Err(AppError::RateLimitExceeded(Limited {
+            message: "Too many wrong attempts. Try again in 15 minutes.".into(),
+            wait: redis.left(key).await,
+        }));
     }
     Ok(())
 }

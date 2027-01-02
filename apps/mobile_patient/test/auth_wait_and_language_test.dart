@@ -49,11 +49,20 @@ void main() {
       () async {
     final auth = AuthCubit(ApiClient(dio: _server([200, 429])));
     addTearDown(auth.close);
-    await auth.requestPatientLogin('patient@example.test', 'Secret!123');
+    // Signing up, because a sign-in goes back to the code that still works
+    // (code_step_test.dart); changed details need a new one.
+    Future<void> signUp() => auth.requestPatientRegistration(
+        'patient@example.test', '0712345678', 'Secret!123',
+        fullName: 'Amina W',
+        dateOfBirth: '2000-01-01',
+        gender: 'OTHER',
+        residentialAddress: 'Nairobi',
+        acceptedDocuments: const []);
+    await signUp();
     expect(auth.state, isA<EmailChallengeSent>());
 
     final before = DateTime.now();
-    await auth.requestPatientLogin('patient@example.test', 'Secret!123');
+    await signUp();
     final failure = auth.state as AuthFailure;
     expect(failure.problem, AuthProblem.wait);
     expect(failure.codeJustSent, isTrue);

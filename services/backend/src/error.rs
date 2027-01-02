@@ -43,6 +43,30 @@ fn record_error_location(loc: &Location<'_>) {
     });
 }
 
+/// A refused use of a limit, and how long until it may work again.
+#[derive(Debug)]
+pub struct Limited {
+    pub message: String,
+    /// Seconds, sent as `Retry-After`.
+    pub wait: u64,
+}
+
+impl std::fmt::Display for Limited {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// For limits that do not know the time left: a minute.
+impl<T: Into<String>> From<T> for Limited {
+    fn from(message: T) -> Self {
+        Self {
+            message: message.into(),
+            wait: 60,
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
     #[error("Validation failed: {0}")]
@@ -80,7 +104,7 @@ pub enum AppError {
     ReauthRequired,
 
     #[error("Rate limit exceeded: {0}")]
-    RateLimitExceeded(String),
+    RateLimitExceeded(Limited),
 
     #[error("Rate-limit service unavailable: {0}")]
     RateLimitServiceUnavailable(String),
@@ -577,10 +601,10 @@ impl IntoResponse for AppError {
                 "REAUTH_REQUIRED",
                 "Confirm your password to continue.".into(),
             ),
-            AppError::RateLimitExceeded(msg) => (
+            AppError::RateLimitExceeded(limited) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "RATE_LIMIT_EXCEEDED",
-                msg.clone(),
+                limited.message.clone(),
             ),
             AppError::PayloadTooLarge(msg) => (
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -764,14 +788,13 @@ impl IntoResponse for AppError {
         let mut response = (status, Json(body)).into_response();
         response.extensions_mut().insert(info);
         if status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::SERVICE_UNAVAILABLE {
-            response.headers_mut().insert(
-                axum::http::header::RETRY_AFTER,
-                axum::http::HeaderValue::from_static(if status == StatusCode::TOO_MANY_REQUESTS {
-                    "60"
-                } else {
-                    "1"
-                }),
-            );
+            let wait = match &self {
+                AppError::RateLimitExceeded(limited) => limited.wait,
+                _ => 1,
+            };
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, wait.into());
         }
         response
     }
@@ -905,7 +928,7 @@ mod tests {
         assert_eq!(d(AppError::Validation(m())), Expected);
         assert_eq!(d(AppError::Conflict(m())), Expected);
         assert_eq!(d(AppError::ReauthRequired), Expected);
-        assert_eq!(d(AppError::RateLimitExceeded(m())), Expected);
+        assert_eq!(d(AppError::RateLimitExceeded(m().into())), Expected);
         assert_eq!(d(join), Expected);
         assert_eq!(d(AppError::CapacityLimitReached(m())), Degradation);
         assert_eq!(d(AppError::Internal(m())), Failure);
@@ -925,6 +948,21 @@ mod tests {
         assert_eq!(body["error"]["code"], "RATE_LIMIT_SERVICE_UNAVAILABLE");
         assert!(info.already_reported);
         assert_eq!(info.disposition, IncidentDisposition::Failure);
+    }
+
+    /// The apps count this down. It was always 60, also when the limit had
+    /// another 14 minutes to go (2027-01-01).
+    #[tokio::test]
+    async fn a_refused_use_says_how_long_to_wait() {
+        let asked = |error: AppError| error.into_response().headers()["retry-after"].clone();
+        let limited = Limited {
+            message: "x".into(),
+            wait: 669,
+        };
+        assert_eq!(asked(AppError::RateLimitExceeded(limited)), "669");
+        assert_eq!(asked(AppError::RateLimitExceeded("x".into())), "60");
+        let outage = AppError::rate_limit_service_unavailable("store down".into());
+        assert_eq!(asked(outage), "1");
     }
 
     #[test]

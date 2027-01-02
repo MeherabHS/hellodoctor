@@ -13,7 +13,7 @@ import '../../core/widgets/appear.dart';
 /// On success the backend has already revoked every existing session for
 /// the account, so this page never signs the user in — it only moves on to
 /// [PasswordResetSuccessPage], which sends them back to an ordinary sign-in
-/// form.
+/// form. Once the time for it is over it pops `true`: a new code is needed.
 class CreateNewPasswordPage extends StatefulWidget {
   const CreateNewPasswordPage({super.key, required this.auth});
   final AuthCubit auth;
@@ -62,6 +62,8 @@ class _CreateNewPasswordPageState extends State<CreateNewPasswordPage> {
           },
           builder: (context, state) {
             final busy = state is AuthBusy;
+            final ended =
+                state is AuthFailure && state.problem == AuthProblem.resetEnded;
             return SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(24, 22, 24, 28),
               child: Column(
@@ -98,14 +100,20 @@ class _CreateNewPasswordPageState extends State<CreateNewPasswordPage> {
                   SizedBox(
                       width: double.infinity,
                       child: FilledButton(
-                          onPressed: busy ? null : submit,
+                          onPressed: busy
+                              ? null
+                              : ended
+                                  ? () => Navigator.of(context).pop(true)
+                                  : submit,
                           child: busy
                               ? const SizedBox(
                                   width: 19,
                                   height: 19,
                                   child:
                                       CircularProgressIndicator(strokeWidth: 2))
-                              : Text(l.resetPasswordButton))),
+                              : Text(ended
+                                  ? l.otpStartAgain
+                                  : l.resetPasswordButton))),
                 ],
               ),
             );

@@ -1,7 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import { NextRequest, NextResponse } from 'next/server';
-import { browserKeyOf, startSession, backendUrl, backendHeaders } from '@/lib/session';
+import { browserKeyOf, startSession, backendUrl, backendHeaders, codeRefused, dropWaitingCode, waitingCode } from '@/lib/session';
 import { readAuthBody, AuthBodyError } from '@/lib/turnstile';
 import { validateAdminVerifyBody } from '@/lib/adminVerify';
 
@@ -22,6 +22,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: false, error: 'Invalid sign-in form.' }, { status: error instanceof AuthBodyError ? error.status : 400 });
   }
 
+  // A page that was refreshed or opened again only has the code.
+  if (body && typeof body === 'object' && !body.session_token) {
+    const waiting = await waitingCode();
+    if (waiting?.kind !== 'sign-in') return NextResponse.json({ success: false, error: 'This code has expired. Sign in again to get a new one.' }, { status: 401 });
+    body.session_token = waiting.token;
+  }
   const validated = validateAdminVerifyBody(body);
   if ('error' in validated) {
     return NextResponse.json({ success: false, error: validated.error }, { status: validated.status });
@@ -46,12 +52,14 @@ export async function POST(req: NextRequest) {
 
   const payload = await backendRes.json().catch(() => null);
   if (!backendRes.ok || !payload?.success) {
+    await codeRefused(backendRes.status);
     const message = payload?.error?.message || 'Invalid or expired verification code.';
     return NextResponse.json({ success: false, error: message }, { status: backendRes.status });
   }
 
   const { access_token, refresh_token, user } = payload.data;
   await startSession(browserKey, access_token, refresh_token);
+  await dropWaitingCode();
 
   return NextResponse.json({ success: true, data: { user } }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

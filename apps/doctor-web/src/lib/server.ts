@@ -3,6 +3,7 @@
 import { refreshOutcome } from './refresh-outcome';
 import { openPageUntil, pageIsOpen } from './open-page';
 import { PROOF_REFUSED, SESSION_LIMIT_MS, openToken, readProof, sealToken } from './session-seal';
+import { openWaitingCode, sealAfterRefusal, sealWaitingCode, type WaitingCode } from './waiting-code';
 import { cookies, headers } from 'next/headers';
 import { exposureHeaders, developmentOtpAllowed } from './exposure';
 import { NextRequest, NextResponse } from 'next/server';
@@ -28,6 +29,8 @@ const SCOPE = 'hd_doctor_scope';
 const OPEN = 'hd_doctor_open';
 /** Password reset authorization (2026-11-14): server-held, never sent to the browser. */
 const RESET = 'hd_doctor_reset';
+/** Waiting for an emailed code, after a refresh or a closed tab (waiting-code.ts). */
+const WAITING = 'hd_doctor_waiting';
 // No expiry: the browser drops them when it closes. The time limits are sealed
 // inside, where nobody can stretch them (session-seal.ts, docs/AUTH_SECURITY.md 2.2).
 const cookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict' as const, path: '/api' };
@@ -52,11 +55,19 @@ function isRevoked(scope: string) {
   for (const [key, until] of revoked) if (until < Date.now()) revoked.delete(key);
   return revoked.has(scope);
 }
-export async function clearSession() { for (const name of [ACCESS, REFRESH, CHALLENGE, SCOPE, OPEN]) (await cookies()).delete({ name, path: '/api' }); }
+export async function clearSession() { for (const name of [ACCESS, REFRESH, CHALLENGE, WAITING, SCOPE, OPEN]) (await cookies()).delete({ name, path: '/api' }); }
 /** Seals one value for the browser key that signed the request. */
 async function setSealed(name: string, key: string, token: string, until: number, ends = until) {
   (await cookies()).set(name, sealToken(name, key, { token, until, ends }), cookieOptions);
 }
+// Only one of the two steps can be open: waiting for a code, or the new password after it.
+async function keepWaiting(waiting: WaitingCode) { await dropWaiting(); (await cookies()).set(WAITING, sealWaitingCode(WAITING, waiting), cookieOptions); }
+/** The server refused a code: the step stays only while that code still works. */
+async function codeRefused(status: number) {
+  const left = sealAfterRefusal(WAITING, (await cookies()).get(WAITING)?.value, status);
+  if (left) (await cookies()).set(WAITING, left, cookieOptions); else await dropWaiting();
+}
+async function dropWaiting() { for (const name of [WAITING, RESET]) (await cookies()).delete({ name, path: '/api' }); }
 async function sealed(name: string) { return openToken(name, (await cookies()).get(name)?.value); }
 async function setTokens(key: string, data: { access_token: string; refresh_token: string }, ends: number) {
   // Just under the 15 minutes of an access token, so it is renewed before it is refused.
@@ -82,8 +93,8 @@ export function sameOrigin(req: NextRequest) {
   const expected = process.env.DOCTOR_WEB_ORIGIN;
   return !!expected && origin === expected && (!site || site === 'same-origin' || site === 'none');
 }
-function failure(status: number, code: string, message: string, requestId?: string) {
-  return NextResponse.json({ success: false, error: { code, message }, meta: { request_id: requestId ?? crypto.randomUUID() } }, { status, headers: { 'Cache-Control': 'private, no-store' } });
+function failure(status: number, code: string, message: string, requestId?: string, more: Record<string, string> = {}) {
+  return NextResponse.json({ success: false, error: { code, message }, meta: { request_id: requestId ?? crypto.randomUUID() } }, { status, headers: { 'Cache-Control': 'private, no-store', ...more } });
 }
 async function forwardingHeaders() {
   return exposureHeaders(new Headers(await headers()), { environment: process.env.ENVIRONMENT,
@@ -160,7 +171,9 @@ async function responseFor(res: Response, rtcMint = false) {
   }
   if (!res.ok) {
     const status = res.status;
-    return failure(status, data.error?.code ?? `HTTP_${status}`, status >= 500 ? (status === 503 ? (String(data.error?.message).includes('STORAGE_UNAVAILABLE') ? 'STORAGE_UNAVAILABLE' : 'Service temporarily unavailable. Please retry.') : 'Unable to complete this request. Use the reference ID when contacting support.') : data.error?.message ?? 'Request could not be completed.', data.meta?.request_id);
+    // How long a refused request has to wait, for the page to count down.
+    const wait = status === 429 ? res.headers.get('Retry-After') : null;
+    return failure(status, data.error?.code ?? `HTTP_${status}`, status >= 500 ? (status === 503 ? (String(data.error?.message).includes('STORAGE_UNAVAILABLE') ? 'STORAGE_UNAVAILABLE' : 'Service temporarily unavailable. Please retry.') : 'Unable to complete this request. Use the reference ID when contacting support.') : data.error?.message ?? 'Request could not be completed.', data.meta?.request_id, wait ? { 'Retry-After': wait } : {});
   }
   const readUpTo = res.headers.get('X-Chat-Read-Up-To');
   return NextResponse.json(rtcMint ? sanitizeRtcTokenResponse(data) : sanitize(data), { status: res.status, headers: { 'Cache-Control': 'private, no-store', 'X-Request-Id':res.headers.get('X-Request-Id')||'', ...(readUpTo ? { 'X-Chat-Read-Up-To': readUpTo } : {}) } });
@@ -256,6 +269,15 @@ export async function handleAuth(req: NextRequest, action: string) {
       await markPageOpen(beat?.hidden === true);
       return NextResponse.json({ success: true, data: { ends_at: session.ends, now: Date.now() } }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
+    // A page that was refreshed or opened again asks which code it waits for, or
+    // whether the new password is still to be chosen.
+    if (action === 'waiting') {
+      const asked = JSON.parse(await readBody(req, 100));
+      if (asked?.forget === true) { await dropWaiting(); return NextResponse.json({ success: true, data: null }, { headers: { 'Cache-Control': 'private, no-store' } }); }
+      const reset = await sealed(RESET);
+      const waiting = reset ? { kind: 'new-password', email: '', ends: reset.ends } : openWaitingCode(WAITING, (await cookies()).get(WAITING)?.value);
+      return NextResponse.json({ success: true, data: waiting && { kind: waiting.kind, email: waiting.email, ends: waiting.ends } }, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
     // Signing in and choosing a new password only work with the browser that
     // started them. Checked first: the browser may have to sign again, and the
     // bot challenge and the emailed code can be used only once.
@@ -292,14 +314,15 @@ export async function handleAuth(req: NextRequest, action: string) {
       const res = await upstream('auth/password-reset/request', 'POST', JSON.stringify({ email }));
       if (!res.ok) return responseFor(res);
       const data = (await res.json()).data;
-      (await cookies()).delete({ name: RESET, path: '/api' });
+      await keepWaiting({ kind: 'reset', email });
       return NextResponse.json({ success: true, data: { message: data?.message, development_otp: developmentOtpAllowed({ environment: process.env.ENVIRONMENT, devOtp: process.env.DEV_AUTH_OTP_ENABLED }) ? data?.debug_otp_code ?? null : null } });
     }
     if (action === 'reset-verify') {
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
       if (!email || typeof body.otp_code !== 'string' || !/^[0-9]{6}$/.test(body.otp_code)) return failure(422, 'VALIDATION_FAILED', 'Enter the 6-digit code.');
       const res = await upstream('auth/password-reset/verify-otp', 'POST', JSON.stringify({ email, otp_code: body.otp_code }));
-      if (!res.ok) return responseFor(res);
+      if (!res.ok) { await codeRefused(res.status); return responseFor(res); }
+      await dropWaiting();
       const data = (await res.json()).data;
       if (typeof data?.reset_authorization !== 'string') return failure(502, 'RESPONSE_INVALID', 'The service returned an unexpected response.');
       const maxAge = Math.min(900, Math.max(60, Number(data.expires_in) || 600));
@@ -310,9 +333,10 @@ export async function handleAuth(req: NextRequest, action: string) {
       const reset = await sealed(RESET);
       if (!reset) return failure(401, 'RESET_EXPIRED', 'Your reset session expired. Request a new code.');
       if (key !== reset.key) return failure(PROOF_REFUSED, 'SESSION_PROOF_REQUIRED', 'This browser has to confirm the request.');
-      if (typeof body.new_password !== 'string' || body.new_password.length < 12 || body.new_password.length > 128) return failure(422, 'VALIDATION_FAILED', 'Use a password of 12 to 128 characters.');
+      if (typeof body.new_password !== 'string' || body.new_password.length < 8 || body.new_password.length > 128) return failure(422, 'VALIDATION_FAILED', 'Use a password of 8 to 128 characters.');
       const res = await upstream('auth/password-reset/complete', 'POST', JSON.stringify({ reset_authorization: reset.token, new_password: body.new_password }));
-      if (res.ok) (await cookies()).delete({ name: RESET, path: '/api' });
+      // Used, or no longer accepted: either way this step is over.
+      if (res.ok || res.status === 401) await dropWaiting();
       return responseFor(res);
     }
     if (action === 'register') {
@@ -331,6 +355,7 @@ export async function handleAuth(req: NextRequest, action: string) {
       if (!res.ok) return responseFor(res);
       const data = (await res.json()).data;
       await setSealed(CHALLENGE, key, data.session_token, Date.now() + 300_000);
+      await keepWaiting({ kind: 'sign-in', email: '' });
       // MFA always visible; never silently bypass it. Development code is transient and labelled.
       return NextResponse.json({ success: true, data: { requires_otp: true, development_otp: developmentOtpAllowed({ environment: process.env.ENVIRONMENT, devOtp: process.env.DEV_AUTH_OTP_ENABLED }) ? data.debug_otp_code ?? null : null } });
     }
@@ -339,7 +364,8 @@ export async function handleAuth(req: NextRequest, action: string) {
       if (!challenge) return failure(401, 'MFA_EXPIRED', 'Sign in again to request a verification code.');
       if (key !== challenge.key) return failure(PROOF_REFUSED, 'SESSION_PROOF_REQUIRED', 'This browser has to confirm the request.');
       const res = await upstream('auth/doctor/verify-otp', 'POST', JSON.stringify({ session_token: challenge.token, otp_code: body.otp_code }));
-      if (!res.ok) return responseFor(res);
+      if (!res.ok) { await codeRefused(res.status); return responseFor(res); }
+      await dropWaiting();
       const data = (await res.json()).data;
       await setTokens(key, data, Date.now() + SESSION_LIMIT_MS);
       await markPageOpen(true);

@@ -10,6 +10,7 @@ import '../../core/cache/saved_documents.dart';
 import '../../core/cache/saved_photos.dart';
 import '../../core/notifications/local_notification_service.dart';
 import '../notifications/notification_repository.dart';
+import 'code_step.dart';
 
 sealed class AuthState {
   const AuthState();
@@ -31,9 +32,19 @@ class AuthBusy extends AuthState {
 }
 
 class MfaRequired extends AuthState {
-  const MfaRequired(this.challenge, {this.error, this.newCode = false});
+  const MfaRequired(this.challenge,
+      {this.error,
+      this.newCode = false,
+      this.reopened = false,
+      this.waitUntil});
   final String challenge;
   final bool newCode;
+
+  /// No new code was sent: this is the last one, which still works.
+  final bool reopened;
+
+  /// When the server takes another try, if it asked to wait.
+  final DateTime? waitUntil;
 
   /// Why the last code was not accepted. The code step stays on screen with
   /// it (bug audit Care M1: a wrong or empty code brought back the email and
@@ -77,8 +88,11 @@ String signUpProblem(ApiException e) => e.isConflict
         : e.userMessage;
 
 class AuthFailure extends AuthState {
-  const AuthFailure(this.message);
+  const AuthFailure(this.message, {this.waitUntil});
   final String message;
+
+  /// When the server takes another try, if it asked to wait.
+  final DateTime? waitUntil;
 }
 
 class RegistrationSubmitted extends AuthState {
@@ -113,6 +127,7 @@ class AuthCubit extends Cubit<AuthState> {
   AuthCubit(this.api, {this.cache}) : super(const SignedOut()) {
     api.onSessionExpired = () {
       _challenge = null;
+      _step = null;
       cache?.clear();
       unawaited(LocalNotificationService.clearShownServerNotifications());
       if (!isClosed) emit(const SignedOut());
@@ -136,6 +151,7 @@ class AuthCubit extends Cubit<AuthState> {
           await api.read('refresh_token').timeout(const Duration(seconds: 4));
       if (refreshBeforeRestore == null) {
         await cache?.clear();
+        if (await _findCodeStep()) return;
         emit(const SignedOut());
         return;
       }
@@ -234,8 +250,107 @@ class AuthCubit extends Cubit<AuthState> {
     _challenge = null;
     _codeStep = false;
     _asked = null;
+    _unstore();
     emit(const SignedOut());
   }
+
+  /// The code screen somebody was on, also kept on the phone: closing the
+  /// app does not lose it while the emailed code works. After "Back to sign
+  /// in" only this copy is left, for a sign-in that came too soon.
+  CodeStep? _step;
+
+  /// The code screen that was open when the app was closed. Given once.
+  CodeStep? _leftOpen;
+  CodeStep? takeCodeStep() {
+    final left = _leftOpen;
+    _leftOpen = null;
+    return left != null && left.works ? left : null;
+  }
+
+  /// Until when the last code works.
+  DateTime? get codeEnds => _step?.endsAt;
+
+  /// The address the last code went to, for the form behind the code screen.
+  String get codeEmail => _step?.email ?? '';
+
+  // Not awaited by the screens: a slow storage must not hold up signing in,
+  // and without it only closing the app loses the step.
+  void _keep(CodeStep step) {
+    _step = step;
+    unawaited(api
+        .writeSessionValue(CodeStep.storageKey, step.encode())
+        .catchError((_) {}));
+  }
+
+  void _unstore() =>
+      unawaited(api.deleteSessionValue(CodeStep.storageKey).catchError((_) {}));
+
+  void _stepDone() {
+    _step = null;
+    _unstore();
+  }
+
+  /// The reset was left: its code screen, or the form behind it.
+  void leftResetCode() {
+    final kind = _step?.kind;
+    if (kind == CodeStepKind.reset || kind == CodeStepKind.newPassword) {
+      _stepDone();
+    }
+  }
+
+  Future<bool> _findCodeStep() async {
+    try {
+      final text = await api
+          .read(CodeStep.storageKey)
+          .timeout(const Duration(seconds: 4));
+      if (text == null) return false;
+      final step = CodeStep.decode(text);
+      if (step == null) {
+        _unstore();
+        return false;
+      }
+      _step = _leftOpen = step;
+      if (step.kind == CodeStepKind.reset ||
+          step.kind == CodeStepKind.newPassword) {
+        _resetEmail = step.email;
+        if (step.kind == CodeStepKind.newPassword) {
+          _resetAuthorization = step.token;
+        }
+        emit(const SignedOut());
+      } else {
+        _openCodeStep(step);
+      }
+      return true;
+    } catch (_) {
+      return false; // starts at the form, as before
+    }
+  }
+
+  void _openCodeStep(CodeStep step) {
+    _challenge = step.token;
+    _codeSentAt = step.sentAt;
+    _codeStep = true;
+    emit(MfaRequired(step.token, reopened: true));
+  }
+
+  /// The server sends no expiry for this code; it is good for five minutes.
+  static const _codeLife = Duration(minutes: 5);
+
+  void _codeSent(CodeStepKind kind, String email, [String token = '']) {
+    final now = DateTime.now();
+    if (kind != CodeStepKind.reset) _codeSentAt = now;
+    _keep(CodeStep(
+        kind: kind,
+        email: email,
+        token: token,
+        sentAt: now,
+        endsAt: now.add(_codeLife)));
+  }
+
+  /// When the server takes another try after "too many requests".
+  static DateTime? _waitOf(ApiException e) => e.status == 429
+      ? DateTime.now().add(e.retryAfter ?? const Duration(seconds: 60))
+      : null;
 
   /// The code step is on screen: it stays there while a code is checked and
   /// after one is refused.
@@ -245,6 +360,10 @@ class AuthCubit extends Cubit<AuthState> {
   /// What the last code was asked for with, for "Send a new code". Kept only
   /// during the code step.
   (String, String)? _asked;
+
+  /// False after the app was closed: the password is never kept, so a new
+  /// code starts at the form.
+  bool get canSendNewCode => _asked != null;
   DateTime? _codeSentAt;
 
   /// Until the server sends another code to this address.
@@ -265,10 +384,10 @@ class AuthCubit extends Cubit<AuthState> {
       final response = await api.post('/auth/care/login',
           data: {'email': asked.$1, 'password': asked.$2});
       _challenge = response.data['data']['session_token'] as String;
-      _codeSentAt = DateTime.now();
+      _codeSent(CodeStepKind.signIn, asked.$1, _challenge!);
       emit(MfaRequired(_challenge!, newCode: true));
     } on ApiException catch (e) {
-      _refuse(e.userMessage);
+      _refuse(e.userMessage, waitUntil: _waitOf(e));
     } catch (_) {
       _refuse('Unable to send a new code. Please retry.');
     } finally {
@@ -301,13 +420,28 @@ class AuthCubit extends Cubit<AuthState> {
       } else {
         _codeStep = true;
         _asked = (email.trim().toLowerCase(), password);
-        _codeSentAt = DateTime.now();
+        _codeSent(CodeStepKind.signIn, _asked!.$1, _challenge!);
         emit(MfaRequired(_challenge!));
       }
     } on ApiException catch (e) {
-      emit(AuthFailure(e.status == 401
-          ? 'The email address or password is incorrect.'
-          : e.userMessage));
+      // Too soon for another code, but the last one still works: back to its
+      // screen instead of a wait.
+      final step = _step;
+      if (e.status == 429 &&
+          step != null &&
+          step.kind == CodeStepKind.signIn &&
+          step.email == email.trim().toLowerCase() &&
+          step.works) {
+        _asked = (step.email, password);
+        _keep(step);
+        _openCodeStep(step);
+        return;
+      }
+      emit(AuthFailure(
+          e.status == 401
+              ? 'The email address or password is incorrect.'
+              : e.userMessage,
+          waitUntil: _waitOf(e)));
     } catch (_) {
       emit(const AuthFailure('Unable to sign in. Please retry.'));
     } finally {
@@ -420,13 +554,16 @@ class AuthCubit extends Cubit<AuthState> {
       _challenge = null;
       _codeStep = false;
       _asked = null;
+      _stepDone();
       emit(SignedIn(
           role: (data['user'] as Map?)?['role']?.toString() ??
               roleFromAccessToken(data['access_token'] as String)));
     } on ApiException catch (e) {
-      _refuse(e.status == 401
-          ? 'That code did not work. Check it, or send a new one.'
-          : e.userMessage);
+      _refuse(
+          e.status == 401
+              ? 'That code did not work. Check it, or send a new one.'
+              : e.userMessage,
+          waitUntil: _waitOf(e));
     } catch (_) {
       _refuse('Unable to verify this session. Please retry.');
     }
@@ -434,17 +571,20 @@ class AuthCubit extends Cubit<AuthState> {
 
   /// A refused code: on the code step it stays there with [message]; on the
   /// automatic development path the sign-in form shows it.
-  void _refuse(String message) {
+  void _refuse(String message, {DateTime? waitUntil}) {
     final challenge = _challenge;
     emit(_codeStep && challenge != null
-        ? MfaRequired(challenge, error: message)
-        : AuthFailure(message));
+        ? MfaRequired(challenge, error: message, waitUntil: waitUntil)
+        : AuthFailure(message, waitUntil: waitUntil));
   }
 
   // ---------------- Phase 2: Secure Email OTP Password Recovery ----------------
 
   String? _resetEmail;
   String? _resetAuthorization;
+
+  /// The ten minutes to choose a new password are over.
+  static const resetEnded = 'Time ran out for this step.';
 
   Future<void> requestPasswordReset(String email) async {
     if (_busy) return;
@@ -458,13 +598,14 @@ class AuthCubit extends Cubit<AuthState> {
     try {
       await api.post('/auth/password-reset/request', data: {'email': trimmed});
       _resetEmail = trimmed;
+      _codeSent(CodeStepKind.reset, trimmed);
       // The request-reset response carries no expiry field (it never varies
       // by account existence) — 300s mirrors the backend's own
       // `PASSWORD_RESET_OTP_TTL_SECONDS` default, a countdown convenience
       // only, never relied on for correctness.
       emit(PasswordResetOtpSent(email: trimmed, expiresInSeconds: 300));
     } on ApiException catch (e) {
-      emit(AuthFailure(e.userMessage));
+      emit(AuthFailure(e.userMessage, waitUntil: _waitOf(e)));
     } catch (_) {
       emit(const AuthFailure(
           'Unable to request a password reset. Please retry.'));
@@ -479,18 +620,36 @@ class AuthCubit extends Cubit<AuthState> {
       emit(const AuthFailure('Enter the 6-digit verification code.'));
       return;
     }
+    // Back from the new password: this code was right already and is used up.
+    final step = _step;
+    if (step != null && step.kind == CodeStepKind.newPassword && step.works) {
+      emit(const AuthBusy());
+      emit(const PasswordResetVerified());
+      return;
+    }
     _busy = true;
     emit(const AuthBusy());
     try {
+      final asked = DateTime.now();
       final response = await api.post('/auth/password-reset/verify-otp',
           data: {'email': _resetEmail, 'otp_code': otpCode.trim()});
       final data = response.data['data'];
-      _resetAuthorization = data['reset_authorization'] as String;
+      final right = data['reset_authorization'] as String;
+      final lasts = (data['expires_in'] as num?)?.toInt() ?? 600;
+      _resetAuthorization = right;
+      _keep(CodeStep(
+          kind: CodeStepKind.newPassword,
+          email: _resetEmail!,
+          token: right,
+          sentAt: asked,
+          endsAt: asked.add(Duration(seconds: lasts))));
       emit(const PasswordResetVerified());
     } on ApiException catch (e) {
-      emit(AuthFailure(e.status == 401
-          ? 'The verification code is invalid or has expired.'
-          : e.userMessage));
+      emit(AuthFailure(
+          e.status == 401
+              ? 'The verification code is invalid or has expired.'
+              : e.userMessage,
+          waitUntil: _waitOf(e)));
     } catch (_) {
       emit(const AuthFailure('Unable to verify this code. Please retry.'));
     } finally {
@@ -509,8 +668,15 @@ class AuthCubit extends Cubit<AuthState> {
       });
       _resetAuthorization = null;
       _resetEmail = null;
+      _stepDone();
       emit(const PasswordResetCompleted());
     } on ApiException catch (e) {
+      if (e.status == 401) {
+        _resetAuthorization = null;
+        _stepDone();
+        emit(const AuthFailure(resetEnded));
+        return;
+      }
       emit(AuthFailure(e.status == 422
           ? e.message.isNotEmpty
               ? e.message
@@ -529,6 +695,7 @@ class AuthCubit extends Cubit<AuthState> {
     if (_busy) return;
     _resetEmail = null;
     _resetAuthorization = null;
+    _stepDone();
     emit(const SignedOut());
   }
 
