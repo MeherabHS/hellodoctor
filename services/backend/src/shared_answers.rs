@@ -93,6 +93,11 @@ pub fn changes_the_lists(path: &str) -> bool {
     what.is_some_and(|what| !NOT_IN_THE_LISTS.iter().any(|no| what.starts_with(no)))
 }
 
+/// The same for the review of answers.
+pub fn changes_the_answers(path: &str) -> bool {
+    path.starts_with("/admin/qna/")
+}
+
 /// What was counted, and when.
 #[derive(Debug)]
 pub struct Answer<T> {
@@ -471,6 +476,8 @@ mod tests {
             assert!(!changes_the_lists(&path), "{path}");
         }
         assert!(!changes_the_lists("/appointments/book"));
+        assert!(changes_the_answers("/admin/qna/answers/1/reviews"));
+        assert!(!changes_the_answers("/doctor/qna/questions/1/answers"));
     }
 
     #[tokio::test]

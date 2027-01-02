@@ -124,6 +124,13 @@ pub async fn list_answers(
             "Search is limited to 160 characters.".into(),
         ));
     }
+    // PostgreSQL cannot hold this character. Refused before the shared search,
+    // which would report it as a failure of the server.
+    if search.contains('\0') {
+        return Err(AppError::Validation(
+            "Search contains a character that cannot be used.".into(),
+        ));
+    }
     let found = find_answers(&state, &ctx, status, search).await?;
     let first = usize::try_from(offset).unwrap_or(usize::MAX);
     let page = found.ids.iter().skip(first).take(limit as usize);
