@@ -105,8 +105,8 @@ async fn the_bell_is_read_once_for_all_admins(pool: PgPool) {
     let (app, pool) = real_app(pool).await;
     let (me, other) = (uid(ADMIN_USER_ID), Uuid::new_v4());
     sqlx::query(
-        "INSERT INTO users(id,phone_number,email,role,is_active,is_verified) \
-         VALUES($1,'+254711220399','second.admin@example.test','ADMIN',true,true)",
+        "INSERT INTO users(id,phone_number,email,role,admin_level,is_active,is_verified) \
+         VALUES($1,'+254711220399','second.admin@example.test','ADMIN','FOUNDING',true,true)",
     )
     .bind(other)
     .execute(&pool)

@@ -59,10 +59,14 @@ echo "== Starting the server"
 "${DC[@]}" up -d --wait --wait-timeout 180 postgres redis backend proxy
 
 echo "== Invented programme"
+# The server has made the tables. It is stopped while they are filled, so that
+# none of its jobs works on tables the database does not know the size of yet.
+"${DC[@]}" stop proxy backend
 SEEDS=../../services/backend/scripts
 for f in seed_capacity_dataset seed_capacity_dataset_scaleup_10k seed_capacity_peers; do psql < "$SEEDS/$f.sql" > "$W/$f.log"; done
 psql < admin-pressure/history.sql
 psql -c 'VACUUM ANALYZE' -c 'CHECKPOINT' -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements' > /dev/null
+"${DC[@]}" up -d --wait --wait-timeout 180 backend proxy
 
 psql < admin-pressure/plans.sql 2>&1 | cut -c1-230
 

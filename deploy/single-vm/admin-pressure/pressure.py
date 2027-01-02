@@ -101,7 +101,7 @@ def play(name, plans, still=False):
         time.sleep(max(0, began + at - time.time()))
         answer = person.ask(path, 1, change) if change else person.ask(path)
         with lock:
-            got.append(answer[:3])
+            got.append((*answer[:3], person.role))
         if answer[0] >= 400 and answer[0] not in (429, 503):
             print("unexpected", answer[0], path, answer[3][:200])
 
@@ -112,15 +112,22 @@ def play(name, plans, still=False):
     db, api = cpu(POSTGRES) - db, cpu(BACKEND) - api
     calls, ms = sql("SELECT coalesce(sum(calls), 0), coalesce(round(sum(total_exec_time)), 0) FROM pg_stat_statements WHERE toplevel "
                     "AND query NOT LIKE '%pg_stat_statements%'").split()
-    top = sql("SELECT calls, round(total_exec_time), left(regexp_replace(query, '\\s+', ' ', 'g'), 150) FROM pg_stat_statements "
+    top = sql("SELECT calls, round(total_exec_time), round(max_exec_time), left(regexp_replace(query, '\\s+', ' ', 'g'), 150) FROM pg_stat_statements "
               "WHERE toplevel AND query NOT LIKE '%pg_stat_statements%' ORDER BY total_exec_time DESC LIMIT 3").strip().split("\n")
     # Why requests were turned away, as the server notes it for the Admins.
     why = sql(f"SELECT error_message FROM system_error_logs WHERE last_seen_at > to_timestamp({began}) AND error_message LIKE '%admission: %'")
     reasons = sorted({line.split("admission: ")[1].rstrip("]") for line in why.split("\n") if "admission: " in line})
-    times = sorted(t for s, t, _ in got if s in (200, 201))
+    kinds = sorted({role for *_, role in got})
+
+    def slow(kind):
+        times = sorted(t for s, t, _, role in got if s in (200, 201) and role in kind)
+        return round(times[int(len(times) * .95)], 2) if times else None
+
     row = {"name": name, "requests": len(jobs), "statements": int(calls), "db_ms": float(ms), "db_cpu": round(db, 2), "api_cpu": round(api, 2),
-           "slow": round(times[int(len(times) * .95)], 2) if times else None, "refused": sum(r for _, _, r in got),
-           "failed": sum(s not in (200, 201) for s, _, _ in got), "seconds": round(took, 1), "why": reasons}
+           "slow": slow(kinds), "refused": sum(r for _, _, r, _ in got),
+           "failed": sum(s not in (200, 201) for s, *_ in got), "seconds": round(took, 1), "why": reasons}
+    if len(kinds) > 1:
+        row["each"] = {kind: slow([kind]) for kind in kinds}
     ROWS.append(row)
     TOP.append((name, top))
     print(json.dumps(row), flush=True)

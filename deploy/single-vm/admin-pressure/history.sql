@@ -1,7 +1,8 @@
 -- Ten months of an invented programme on top of services/backend/scripts/
 -- seed_capacity_*.sql: 500 Peer Navigators, about 300 doctors, 100,000 doctor
 -- visits, 80,000 peer sessions, about 50,000 referrals, 300,000 lines in the
--- Activity Log and 20,000 answered questions. Every person is invented. For GitHub's throwaway machine only (run.sh).
+-- Activity Log and 20,000 answered questions. Every person is invented.
+-- For GitHub's throwaway machine only (run.sh).
 BEGIN;
 -- History is written as it is, without the rules for new bookings.
 SET LOCAL session_replication_role = replica;
