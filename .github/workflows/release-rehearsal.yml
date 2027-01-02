@@ -31,8 +31,8 @@ jobs:
     env:
       # Move both forward after each production release: the version that runs
       # there, and the one to go back to.
-      LIVE_REVISION: 66a129ea6fcb58fba4393a0ecd805e6bd8f9e67c
-      BACK_REVISION: ab72575979f8ff9240ff5a22acfc80f8e1ebfb40
+      LIVE_REVISION: d78f90e3a75acaf9b601167d71feafb364aeb975
+      BACK_REVISION: 66a129ea6fcb58fba4393a0ecd805e6bd8f9e67c
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
