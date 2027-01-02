@@ -13,6 +13,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/network/keep_fresh.dart';
+import '../../../core/network/paged_list.dart';
 import '../../../core/network/retry_key.dart';
 import '../../../core/network/screen_refresh.dart';
 import '../../../core/l10n/kenya_time.dart';
@@ -175,32 +176,24 @@ class PeerNavigatorListPage extends StatefulWidget {
 }
 
 class _PeerNavigatorListPageState extends State<PeerNavigatorListPage> {
-  late List<PeerNavigatorDto>? peers = widget.repo.savedPeers;
-  Object? error;
+  final search = TextEditingController();
+  late final list = PagedList<PeerNavigatorDto>(
+      (limit, offset) =>
+          widget.repo.peerPart(search.text.trim(), limit, offset),
+      idOf: (p) => p.id,
+      saved: widget.repo.savedPeers);
 
   @override
   void initState() {
     super.initState();
-    _load();
+    list.first();
   }
 
-  /// Brings the open list up to date; a failure leaves it as it is.
-  Future<void> _refresh() async {
-    if (peers == null || error != null) return _load();
-    try {
-      final list = await widget.repo.peers();
-      if (mounted) setState(() => peers = list);
-    } catch (_) {/* the next time */}
-  }
-
-  Future<void> _load() async {
-    setState(() => error = null);
-    try {
-      final list = await widget.repo.peers();
-      if (mounted) setState(() => peers = list);
-    } catch (e) {
-      if (mounted) setState(() => error = e);
-    }
+  @override
+  void dispose() {
+    search.dispose();
+    list.dispose();
+    super.dispose();
   }
 
   @override
@@ -210,53 +203,111 @@ class _PeerNavigatorListPageState extends State<PeerNavigatorListPage> {
       title: l.peerChooseTitle,
       nav: widget.nav,
       builder: (context) => KeepFresh(
-          refresh: _refresh,
+          refresh: list.again,
           connectivity: widget.bookingRepo.connectivity,
           child: RefreshIndicator(
-            onRefresh: _load,
-            child: ListView(
-                padding: clearBottomBar(context, _pad),
-                children: appearAll([
-                  if (error != null)
-                    InlineError(l.peerLoadError, onRetry: _load),
-                  if (peers == null && error != null)
-                    const SizedBox.shrink()
-                  else if (peers == null)
-                    const Column(children: [
-                      SkeletonBlock(height: 96),
-                      SizedBox(height: 12),
-                      SkeletonBlock(height: 96),
-                    ])
-                  else if (peers!.isEmpty)
-                    AfyaUnavailableNote(
-                        icon: Icons.people_alt_rounded,
-                        character: AfyaCharacter.peer,
-                        title: l.peerNoneTitle,
-                        body: l.peerNoneBody)
-                  else
-                    for (final p in peers!)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: _PeerCard(
-                          key: ValueKey('peer-${p.id}'),
-                          name: p.fullName,
-                          subtitle: p.nextAvailable == null
-                              ? l.peerNoSlotsYet
-                              : l.peerNextAvailable(
-                                  formatEatDateTime(p.nextAvailable!)),
-                          trailing: const Icon(Icons.chevron_right_rounded,
-                              color: PatientTokens.navy),
-                          onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                  builder: (_) => BookPeerSupportPage(
-                                      repo: widget.repo,
-                                      bookingRepo: widget.bookingRepo,
-                                      nav: widget.nav,
-                                      peer: p))),
-                        ),
-                      ),
-                ])),
+            onRefresh: list.again,
+            child: LoadNearEnd(
+              list: list,
+              child: ListenableBuilder(
+                  listenable: list, builder: (context, _) => _list(context, l)),
+            ),
           )),
+    );
+  }
+
+  Widget _list(BuildContext context, AppLocalizations l) {
+    final peers = list.items;
+    final rows = <Widget>[];
+    String? county;
+    for (final p in peers ?? const <PeerNavigatorDto>[]) {
+      if (p.county != county) {
+        county = p.county;
+        final mine = county == widget.repo.homeCounty;
+        rows.add(Padding(
+          key: ValueKey('county-$county'),
+          padding: EdgeInsets.fromLTRB(2, rows.isEmpty ? 2 : 12, 2, 10),
+          child: Row(children: [
+            const Icon(Icons.location_on_outlined,
+                size: 18, color: PatientTokens.navy),
+            const SizedBox(width: 6),
+            Text(mine ? l.peerYourCounty(county) : county,
+                style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    color: PatientTokens.navy)),
+          ]),
+        ));
+      }
+      rows.add(Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: _PeerCard(
+          key: ValueKey('peer-${p.id}'),
+          name: p.fullName,
+          subtitle: p.nextAvailable == null
+              ? l.peerNoSlotsYet
+              : l.peerNextAvailable(formatEatDateTime(p.nextAvailable!)),
+          trailing: const Icon(Icons.chevron_right_rounded,
+              color: PatientTokens.navy),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => BookPeerSupportPage(
+                  repo: widget.repo,
+                  bookingRepo: widget.bookingRepo,
+                  nav: widget.nav,
+                  peer: p))),
+        ),
+      ));
+    }
+    final searching = search.text.trim().isNotEmpty;
+    return ListView.builder(
+      padding: clearBottomBar(context, _pad),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      itemCount: rows.length + 2,
+      itemBuilder: (context, i) {
+        if (i == 0) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: TextField(
+              key: const ValueKey('peer-search'),
+              controller: search,
+              onChanged: (_) => list.typed(),
+              textInputAction: TextInputAction.search,
+              maxLength: 80,
+              decoration: InputDecoration(
+                counterText: '',
+                hintText: l.peerSearchHint,
+                prefixIcon: const Icon(Icons.search_rounded),
+                filled: true,
+                fillColor: Colors.white,
+                contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(28),
+                    borderSide: BorderSide.none),
+              ),
+            ),
+          );
+        }
+        if (i <= rows.length) return rows[i - 1];
+        // The end of the list: what is still to come, or why there is nothing.
+        if (list.error != null) {
+          return InlineError(l.peerLoadError,
+              onRetry: peers == null ? list.first : list.more);
+        }
+        if (peers == null) {
+          return const Column(children: [
+            SkeletonBlock(height: 96),
+            SizedBox(height: 12),
+            SkeletonBlock(height: 96),
+          ]);
+        }
+        if (list.hasMore) return const SkeletonBlock(height: 96);
+        if (peers.isNotEmpty) return const SizedBox.shrink();
+        return AfyaUnavailableNote(
+            icon: Icons.people_alt_rounded,
+            character: AfyaCharacter.peer,
+            title: searching ? l.peerNobodyTitle : l.peerNoneTitle,
+            body: searching ? l.peerNobodyBody : l.peerNoneBody);
+      },
     );
   }
 }

@@ -50,4 +50,22 @@ class HomeTipTurns {
       await _store.write(_key(userId), '${turn + 1}');
     } catch (_) {/* the same card once more, at worst */}
   }
+
+  /// The county is asked for once: whoever puts the question away finds it
+  /// in their profile (product owner, 2027-01-02).
+  static String _county(String userId) => '$homeTipTurnKey:county:$userId';
+
+  Future<bool> countyPutAway(String userId) async {
+    try {
+      return await _store.read(_county(userId)) != null;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> putCountyAway(String userId) async {
+    try {
+      await _store.write(_county(userId), '1');
+    } catch (_) {/* asked once more, at worst */}
+  }
 }

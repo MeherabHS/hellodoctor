@@ -21,6 +21,7 @@ import 'package:hellodoctor_mobile/features/doctor/doctor_pages.dart'
 import 'package:hellodoctor_mobile/features/notifications/notification_models.dart';
 import 'package:hellodoctor_mobile/features/notifications/notification_repository.dart';
 import 'package:hellodoctor_mobile/features/peer/peer_pages.dart';
+import 'package:hellodoctor_mobile/features/peer/peer_referral.dart';
 import 'package:hellodoctor_mobile/features/peer/peer_repository.dart';
 import 'package:hellodoctor_mobile/features/peer/peer_ui.dart';
 import 'birth_date_picker_test.dart' show birthDateField, chooseBirthDate;
@@ -96,17 +97,29 @@ class _FakeRepo extends PeerRepository {
   final decisions = <String>[];
   final referrals = <String>[];
   @override
-  Future<List<ReferralDoctor>> referralDoctors(
-          {String? search, String? specialty}) async =>
-      [
-        ReferralDoctor(
-            id: 'd1',
-            name: 'Dr. Amina Hassan',
-            specialty: 'General Practice',
-            nextAvailable: DateTime.now().add(const Duration(hours: 2))),
-        const ReferralDoctor(
-            id: 'd2', name: 'Dr. Kevin Otieno', specialty: 'HIV Care'),
-      ];
+  Future<(List<ReferralDoctor>, int)> referralDoctorPart(
+      String search, String? specialty, int limit, int offset) async {
+    doctorsAsked.add((search, specialty, limit, offset));
+    specialties = {for (final d in doctors) d.specialty}.toList();
+    final found = [
+      for (final d in doctors)
+        if (d.name.toLowerCase().contains(search.toLowerCase()) &&
+            (specialty == null || d.specialty == specialty))
+          d
+    ];
+    return (found.skip(offset).take(limit).toList(), found.length);
+  }
+
+  final doctorsAsked = <(String, String?, int, int)>[];
+  List<ReferralDoctor> doctors = [
+    ReferralDoctor(
+        id: 'd1',
+        name: 'Dr. Amina Hassan',
+        specialty: 'General Practice',
+        nextAvailable: DateTime.now().add(const Duration(hours: 2))),
+    const ReferralDoctor(
+        id: 'd2', name: 'Dr. Kevin Otieno', specialty: 'HIV Care'),
+  ];
   @override
   Future<PeerChatMessage> refer(
       String chatId, String doctorId, String reason) async {
@@ -1240,15 +1253,15 @@ void main() {
     expect(find.text('My Profile'), findsOneWidget);
     expect(find.text('Approved'), findsOneWidget);
     expect(find.text('Kisumu'), findsOneWidget);
-    // Location is picked from Kisumu or Siaya only.
+    // Location is picked from Kisumu or Nairobi only.
     await tester.tap(find.byKey(const ValueKey('peer-profile-location')));
     await tester.pumpAndSettle();
     expect(find.byType(RadioListTile<String>), findsNWidgets(2));
     expect(find.byKey(const ValueKey('peer-county-Kisumu')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('peer-county-Siaya')));
+    await tester.tap(find.byKey(const ValueKey('peer-county-Nairobi')));
     await tester.pumpAndSettle();
-    expect(repo.profileValue.county, 'Siaya');
-    expect(find.text('Siaya'), findsOneWidget);
+    expect(repo.profileValue.county, 'Nairobi');
+    expect(find.text('Nairobi'), findsOneWidget);
     // The facility is required: an empty value is not saved.
     final facilityBefore = repo.profileValue.organization;
     await tester.tap(find.byKey(const ValueKey('peer-profile-organization')));
@@ -1529,7 +1542,45 @@ void main() {
     expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
   });
 
-  testWidgets('sign-up location offers Kisumu and Siaya only', (tester) async {
+  testWidgets('every doctor can be found for a referral, in parts',
+      (tester) async {
+    _phone(tester, height: 2400);
+    final repo = _FakeRepo()
+      ..doctors = [
+        for (var i = 0; i < 60; i++)
+          ReferralDoctor(
+              id: 'd$i',
+              name: 'Dr. Number $i',
+              specialty: i == 59 ? 'Dermatology' : 'HIV Care')
+      ];
+    await tester.pumpWidget(_host(
+        PeerReferralFlow(repo: repo, chatId: 'c3', patientName: 'Amina')));
+    await tester.pumpAndSettle();
+    expect(repo.doctorsAsked, [('', null, 25, 0)]);
+    // The last doctor's specialty is offered before they are loaded.
+    await tester.ensureVisible(find.text('Dermatology'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dermatology'));
+    await tester.pumpAndSettle();
+    expect(repo.doctorsAsked.last, ('', 'Dermatology', 25, 0));
+    expect(find.byKey(const ValueKey('referral-doctor-d59')), findsOneWidget);
+    expect(find.byKey(const ValueKey('referral-doctor-d0')), findsNothing);
+
+    await tester.ensureVisible(find.text('All Doctors'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All Doctors'));
+    await tester.pumpAndSettle();
+    final last = find.byKey(const ValueKey('referral-doctor-d59'));
+    for (var i = 0; i < 40 && last.evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(Scrollable).last, const Offset(0, -600));
+      await tester.pumpAndSettle();
+    }
+    expect(last, findsOneWidget);
+    expect(repo.doctorsAsked.last, ('', null, 25, 50));
+  });
+
+  testWidgets('sign-up location offers Kisumu and Nairobi only',
+      (tester) async {
     _phone(tester, height: 4000);
     await tester.pumpWidget(_host(PeerRegistrationPage(repo: _FakeRepo())));
     await tester.pumpAndSettle();
@@ -1542,8 +1593,8 @@ void main() {
             .widgetList<DropdownMenuItem<String>>(items)
             .map((i) => i.value)
             .toSet(),
-        {'Kisumu', 'Siaya'});
-    expect(find.text('Nairobi'), findsNothing);
+        {'Kisumu', 'Nairobi'});
+    expect(find.text('Siaya'), findsNothing);
   });
 
   testWidgets('sign-up requires a facility, then registers with it',
@@ -1557,7 +1608,7 @@ void main() {
     final fields = find.byType(TextField);
     await tester.tap(find.text('Select your location (required)'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Siaya').last);
+    await tester.tap(find.text('Nairobi').last);
     await tester.pumpAndSettle();
     await tester.tap(find.byType(Checkbox));
     await tester.pump();
@@ -1566,13 +1617,13 @@ void main() {
     expect(find.text('Enter your facility or organization.'), findsOneWidget);
     expect(repo.registrations, isEmpty);
 
-    await tester.enterText(fields.at(0), 'Siaya County Referral Hospital');
+    await tester.enterText(fields.at(0), 'Mbagathi Hospital');
     await tester.tap(find.text('Register as Peer Navigator').last);
     await tester.pumpAndSettle();
     expect(repo.registrations, [
       {
-        'county': 'Siaya',
-        'organization': 'Siaya County Referral Hospital',
+        'county': 'Nairobi',
+        'organization': 'Mbagathi Hospital',
         // 15 of this month, 2001: what chooseBirthDate chose.
         'date_of_birth': '2001-${'${DateTime.now().month}'.padLeft(2, '0')}-15'
       }

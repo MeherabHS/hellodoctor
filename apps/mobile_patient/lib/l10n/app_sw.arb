@@ -1376,5 +1376,15 @@
   "peerLeftMinutes": "dakika {minutes}",
   "peerReplyLeft": "{name} amebakiwa na {left} kujibu. Asipojibu kufikia wakati huo, tutafunga ombi na kukujulisha.",
   "peerExpiredBody": "Samahani, {name} hakuweza kujibu kwa wakati, kwa hiyo ombi hili limefungwa. Chagua muda mwingine wakati wowote ukiwa tayari.",
-  "peerChooseAgain": "Chagua muda mwingine"
+  "peerChooseAgain": "Chagua muda mwingine",
+  "authErrGenderRequired": "Chagua jinsia yako.",
+  "authErrCountyRequired": "Chagua kaunti yako.",
+  "profileCounty": "Kaunti",
+  "countyAskHeading": "Swali moja fupi",
+  "countyAskTitle": "Unaishi kaunti gani?",
+  "countyAskBody": "Utaona kwanza Waelekezi Rika walio karibu nawe.",
+  "peerYourCounty": "{county}, kaunti yako",
+  "peerSearchHint": "Tafuta kwa jina",
+  "peerNobodyTitle": "Hakuna aliye na jina hili",
+  "peerNobodyBody": "Jaribu jina lingine."
 }

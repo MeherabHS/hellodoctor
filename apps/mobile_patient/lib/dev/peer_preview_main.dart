@@ -108,18 +108,22 @@ class _PreviewRepo extends PatientPeerRepository {
   _PreviewRepo() : super(_api());
 
   @override
-  Future<List<PeerNavigatorDto>> peers() async => [
-        PeerNavigatorDto(
-            id: 'p1',
-            fullName: 'Neema K. (sample)',
-            county: 'Nairobi',
-            nextAvailable: _at(1, 10)),
-        PeerNavigatorDto(
-            id: 'p2',
-            fullName: 'Brian O. (sample)',
-            county: 'Kisumu',
-            nextAvailable: _at(2, 13)),
-      ];
+  Future<(List<PeerNavigatorDto>, int)> peerPart(
+          String search, int limit, int offset) async =>
+      (_peers, _peers.length);
+
+  static final _peers = [
+    PeerNavigatorDto(
+        id: 'p1',
+        fullName: 'Neema K. (sample)',
+        county: 'Nairobi',
+        nextAvailable: _at(1, 10)),
+    PeerNavigatorDto(
+        id: 'p2',
+        fullName: 'Brian O. (sample)',
+        county: 'Kisumu',
+        nextAvailable: _at(2, 13)),
+  ];
 
   @override
   Future<List<PeerOpenSlotDto>> openSlots(String peerId) async => [

@@ -81,6 +81,7 @@ class ProfileRepository {
     String? emergencyContactPhone,
     String? emergencyContactRelation,
     String? residentialAddress,
+    String? county,
     List<String> clear = const [],
   }) async {
     try {
@@ -100,6 +101,7 @@ class ProfileRepository {
           'emergency_contact_relation': emergencyContactRelation,
         if (residentialAddress != null)
           'residential_address': residentialAddress,
+        if (county != null) 'county': county,
       });
     } catch (error, stack) {
       ClientErrorReporter.observe(error, stack,

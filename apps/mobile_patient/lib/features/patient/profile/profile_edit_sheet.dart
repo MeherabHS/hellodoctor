@@ -8,6 +8,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/validation/kenya_phone.dart';
 import '../../../core/validation/person_name.dart';
+import '../../../core/validation/programme_counties.dart';
 import '../../../core/validation/weight.dart';
 import '../../../core/widgets/birth_date_picker.dart';
 import 'profile_cubit.dart';
@@ -43,6 +44,7 @@ class _ProfileEditSheetState extends State<_ProfileEditSheet> {
   late final TextEditingController _emergencyRelationController;
   late final TextEditingController _addressController;
   late String _gender;
+  String? _county;
   String? _error;
 
   @override
@@ -60,6 +62,7 @@ class _ProfileEditSheetState extends State<_ProfileEditSheet> {
     _addressController =
         TextEditingController(text: p.residentialAddress ?? '');
     _gender = p.gender;
+    _county = p.county;
   }
 
   @override
@@ -154,6 +157,7 @@ class _ProfileEditSheetState extends State<_ProfileEditSheet> {
                   ? null
                   : _emergencyRelationController.text.trim(),
           residentialAddress: address.isEmpty ? null : address,
+          county: _county == widget.profile.county ? null : _county,
           clear: _emptiedFields(),
         );
     if (!mounted) return;
@@ -218,6 +222,18 @@ class _ProfileEditSheetState extends State<_ProfileEditSheet> {
                     child: Text(AppLocalizations.of(context).genderOther)),
               ],
               onChanged: (value) => setState(() => _gender = value ?? _gender),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              key: const ValueKey('profile-county'),
+              initialValue: _county,
+              decoration: InputDecoration(
+                  labelText: AppLocalizations.of(context).profileCounty),
+              items: [
+                for (final name in programmeCounties)
+                  DropdownMenuItem(value: name, child: Text(name)),
+              ],
+              onChanged: (value) => setState(() => _county = value),
             ),
             const SizedBox(height: 10),
             TextField(

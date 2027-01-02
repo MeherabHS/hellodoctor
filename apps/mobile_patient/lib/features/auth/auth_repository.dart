@@ -28,6 +28,7 @@ class AuthRepository {
       required String fullName,
       required String dateOfBirth,
       required String gender,
+      required String county,
       required String residentialAddress}) async {
     final response = await api.post('/auth/patient/register', data: {
       'email': email,
@@ -36,6 +37,7 @@ class AuthRepository {
       'full_name': fullName,
       'date_of_birth': dateOfBirth,
       'gender': gender,
+      'county': county,
       'residential_address': residentialAddress
     });
     return EmailChallengeResult.fromJson(

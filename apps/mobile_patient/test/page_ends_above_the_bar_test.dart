@@ -82,10 +82,14 @@ void main() {
 
   FakeServer server() => FakeServer()
     ..answers.addAll({
-      '/peers': [
-        for (var i = 0; i < 6; i++)
-          {'id': 'p$i', 'full_name': 'Peer $i', 'county': 'Nairobi'}
-      ],
+      '/peers': {
+        'total': 6,
+        'county': null,
+        'peers': [
+          for (var i = 0; i < 6; i++)
+            {'id': 'p$i', 'full_name': 'Peer $i', 'county': 'Nairobi'}
+        ]
+      },
       '/peers/p1/slots': [
         for (var i = 0; i < 4; i++)
           {

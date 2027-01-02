@@ -56,6 +56,7 @@ void main() {
         fullName: 'Amina W',
         dateOfBirth: '2000-01-01',
         gender: 'OTHER',
+        county: 'Nairobi',
         residentialAddress: 'Nairobi',
         acceptedDocuments: const []);
     await signUp();

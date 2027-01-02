@@ -948,7 +948,7 @@ Object? _peerRead(String path, Map<String, String> query) {
   // Doctor referral (product owner boards, 2026-12-04): the doctors a peer
   // can refer to. Sample content only.
   if (path == '/peer/referral-doctors') {
-    return [
+    final doctors = [
       for (final (id, name, specialty, hours) in [
         ('pd-1', 'Dr. Amina Hassan (sample)', 'General Practice', 14),
         ('pd-2', 'Dr. Kevin Otieno (sample)', 'HIV Care', 18),
@@ -963,6 +963,11 @@ Object? _peerRead(String path, Map<String, String> query) {
           'next_available': _iso(Duration(hours: hours)),
         }
     ];
+    return {
+      'total': doctors.length,
+      'specialties': [for (final d in doctors) d['primary_specialty']],
+      'doctors': doctors,
+    };
   }
   if (path == '/peer/slots') {
     final from = DateTime.parse(query['from'] ?? _iso(Duration.zero)).toLocal();

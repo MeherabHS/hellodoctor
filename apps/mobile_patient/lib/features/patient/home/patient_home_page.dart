@@ -2,6 +2,7 @@
 
 import '../education/education_library.dart';
 import '../facilities/facility_library.dart';
+import '../../../core/validation/programme_counties.dart';
 import '../../../core/widgets/appear.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -136,6 +137,11 @@ class _PatientHomePageState extends State<PatientHomePage> {
         saved.startTime.difference(DateTime.now()).inMinutes < 15) {
       // Most likely this one: its size only, as the saved copy is never shown.
       return _UpcomingCard(appointment: saved, pending: true, onOpen: () {});
+    }
+    if (!offline &&
+        cubit.mayAskCounty &&
+        (context.read<ProfileCubit>().state.profile?.asksCounty ?? false)) {
+      return _CountyStep(pending: pending, onClose: cubit.putCountyAway);
     }
     final tip = offline
         ? null
@@ -921,6 +927,56 @@ class _TipCardState extends State<_TipCard> {
                 ? l.homeTipReadButton
                 : l.moduleBookConsultation.replaceAll('\n', ' ')),
             style: _primaryStepButton()),
+      ),
+    );
+  }
+}
+
+/// Asks an account from before the question for its county, once. It comes
+/// with the profile that Home has already loaded, so it costs no request.
+class _CountyStep extends StatelessWidget {
+  const _CountyStep({required this.pending, required this.onClose});
+  final bool pending;
+  final VoidCallback onClose;
+
+  Future<void> _save(BuildContext context, String county) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final failed = AppLocalizations.of(context).authUnableToSaveProfile;
+    final profile = context.read<ProfileCubit>();
+    if (await profile.save(county: county)) return;
+    messenger
+        .showSnackBar(SnackBar(content: Text(profile.state.error ?? failed)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final saving = context.select((ProfileCubit c) => c.state.saving);
+    return Appear(
+      child: _StepCard(
+        heading: l.countyAskHeading,
+        onClose: onClose,
+        pending: pending,
+        leading: const Icon(Icons.location_on_rounded,
+            size: 44, color: PatientTokens.primary),
+        title: l.countyAskTitle,
+        lines: [
+          const SizedBox(height: 2),
+          Text(l.countyAskBody,
+              style: const TextStyle(
+                  fontSize: 13, height: 1.4, color: PatientTokens.ink)),
+        ],
+        action: Row(children: [
+          for (final county in programmeCounties) ...[
+            if (county != programmeCounties.first) const SizedBox(width: 10),
+            Expanded(
+                child: FilledButton(
+                    key: ValueKey('home-county-$county'),
+                    onPressed: saving ? null : () => _save(context, county),
+                    style: _primaryStepButton(),
+                    child: Text(county))),
+          ],
+        ]),
       ),
     );
   }

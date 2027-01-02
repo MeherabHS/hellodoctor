@@ -240,9 +240,9 @@ class ReferralDoctor {
 }
 
 /// The Care app's Peer Navigator API (backend Phase 1-3).
-/// Counties Peer Navigators serve (product-owner decision, 2026-12-05);
-/// the server accepts only these (`peer_handlers::PEER_COUNTIES`).
-const peerCounties = ['Kisumu', 'Siaya'];
+/// Where the programme works (product owner, 2027-01-02). The server has the
+/// same list; a peer who chose Siaya before keeps it until they change it.
+const peerCounties = ['Kisumu', 'Nairobi'];
 
 /// The chats of [chats] that hold messages the peer has not read.
 Map<String, UnreadChat> unreadPeerChats(List<PeerChatSummary> chats) => {
@@ -443,18 +443,28 @@ class PeerRepository {
     return message;
   }
 
-  /// Verified doctors to refer to, with their earliest open slot.
-  Future<List<ReferralDoctor>> referralDoctors(
-      {String? search, String? specialty}) async {
-    final query = {
-      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+  /// One part of the verified doctors to refer to, who is free first.
+  /// [specialties] are all there are, not only those of the doctors loaded so
+  /// far. The first part is kept, to show while the page loads again.
+  Future<(List<ReferralDoctor>, int)> referralDoctorPart(
+      String search, String? specialty, int limit, int offset) async {
+    final raw = _data(await api.get('/peer/referral-doctors', query: {
+      'limit': limit,
+      'offset': offset,
+      if (search.isNotEmpty) 'search': search,
       if (specialty != null) 'specialty': specialty,
-    };
-    final raw = _data(await api.get('/peer/referral-doctors', query: query));
-    return (query.isEmpty ? _keep('/peer/referral-doctors', raw) : _list(raw))
-        .map(ReferralDoctor.fromJson)
-        .toList();
+    })) as Map;
+    specialties = [for (final s in raw['specialties'] as List) s.toString()];
+    if (search.isEmpty && specialty == null && offset == 0) {
+      SavedContent.write('/peer/referral-doctors', raw['doctors']);
+    }
+    return (
+      _list(raw['doctors']).map(ReferralDoctor.fromJson).toList(),
+      (raw['total'] as num).toInt()
+    );
   }
+
+  List<String> specialties = const [];
 
   /// The whole list as last loaded. A referral is checked by the server.
   List<ReferralDoctor>? get savedReferralDoctors =>
