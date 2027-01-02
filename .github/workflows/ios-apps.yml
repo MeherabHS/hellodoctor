@@ -74,14 +74,47 @@ jobs:
           # Still running: a crash at the start would pass unnoticed otherwise.
           xcrun simctl spawn "$UDID" launchctl list | grep -F "$ID"
 
+      # Apple's own simulator window: the phone with the app on it.
+      - name: Pictures of the phone itself
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/phone.sh" <<'SH'
+          id=$("$RUNNER_TEMP/window" | head -1)
+          [ -n "$id" ] && screencapture -x -o -l"$id" "$1" || echo "::warning::No picture of the phone: $1"
+          SH
+          cat > "$RUNNER_TEMP/window.swift" <<'SWIFT'
+          import CoreGraphics
+          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+          for w in windows where (w["kCGWindowOwnerName"] as? String) == "Simulator" && (w["kCGWindowLayer"] as? Int) == 0 {
+            print(w["kCGWindowNumber"] as? Int ?? 0)
+          }
+          SWIFT
+          swiftc -o "$RUNNER_TEMP/window" "$RUNNER_TEMP/window.swift"
+          mkdir -p build/ios-pictures/phone
+          open -a Simulator --args -CurrentDeviceUDID "$UDID"
+          sleep 25
+          bash "$RUNNER_TEMP/phone.sh" build/ios-pictures/phone/app.png
+          screencapture -x build/ios-pictures/phone/mac.png
+          ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$(find build/ios/iphonesimulator -maxdepth 1 -name '*.app' | head -1)/Info.plist")
+          xcrun simctl terminate "$UDID" "$ID"
+          sleep 4
+          bash "$RUNNER_TEMP/phone.sh" build/ios-pictures/phone/icons.png
+          xcrun simctl launch "$UDID" "$ID"
+          ls -la build/ios-pictures/phone
+
       - name: Walk through the screens
         if: matrix.app == 'mobile_patient'
         env:
           E2E_SHOTS: build/ios-pictures/screens
-        run: >-
-          flutter drive -d "$UDID"
-          --driver=test_driver/integration_test.dart
-          --target=integration_test/e2e_preview_screens_test.dart
+        run: |
+          # The phone itself every few seconds, while the walk goes on.
+          (n=100; while sleep 3; do n=$((n + 1)); bash "$RUNNER_TEMP/phone.sh" "build/ios-pictures/phone/walk-$n.png" || true; done) &
+          pictures=$!
+          flutter drive -d "$UDID" \
+            --driver=test_driver/integration_test.dart \
+            --target=integration_test/e2e_preview_screens_test.dart && walked=0 || walked=$?
+          kill "$pictures"
+          exit "$walked"
 
       - name: Keep the pictures
         if: always()
