@@ -159,3 +159,8 @@ jobs:
           done
           du -sh "$APP"/Frameworks/* | sort -h | tail -12
           echo "Privacy files:"; find "$APP" -name 'PrivacyInfo.xcprivacy' | sed "s#$APP/##"
+          # Without these a notice is silent, and Apple refuses the upload.
+          for file in afya_notify_quick.wav afya_reminder_urgent.wav PrivacyInfo.xcprivacy; do
+            test -s "$APP/$file" || { echo "::error::$file is not in the app"; exit 1; }
+          done
+          plutil -lint "$APP/PrivacyInfo.xcprivacy" ios/Runner/Runner.entitlements

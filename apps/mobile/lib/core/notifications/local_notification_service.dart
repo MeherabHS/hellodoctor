@@ -1,6 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import 'notification_taps.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -218,14 +219,25 @@ class LocalNotificationService {
   static Future<bool> requestPermission() async {
     final androidImpl = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
-    final granted = await androidImpl?.requestNotificationsPermission() ?? true;
-    return granted;
+    if (androidImpl != null) {
+      return await androidImpl.requestNotificationsPermission() ?? true;
+    }
+    return await _iPhone?.requestPermissions(
+            alert: true, badge: true, sound: true) ??
+        true;
   }
+
+  static IOSFlutterLocalNotificationsPlugin? get _iPhone =>
+      _plugin.resolvePlatformSpecificImplementation<
+          IOSFlutterLocalNotificationsPlugin>();
 
   static Future<bool> areNotificationsEnabled() async {
     final androidImpl = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
-    return await androidImpl?.areNotificationsEnabled() ?? true;
+    if (androidImpl != null) {
+      return await androidImpl.areNotificationsEnabled() ?? true;
+    }
+    return (await _iPhone?.checkPermissions())?.isEnabled ?? true;
   }
 
   /// Sign-out and session expiry: removes the server notifications still
@@ -233,6 +245,12 @@ class LocalNotificationService {
   /// see them. Best effort; a running call's own notice is kept.
   static Future<void> clearShownServerNotifications() async {
     try {
+      if (_iPhone != null) {
+        // The plugin knows only its own notices there, not the pushes.
+        await const MethodChannel('hellodoctor/shown_notices')
+            .invokeMethod<void>('clear');
+        return;
+      }
       final androidImpl = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
       final shown = await androidImpl?.getActiveNotifications() ??
@@ -282,6 +300,12 @@ class LocalNotificationService {
           // sounds once.
           onlyAlertOnce: true,
         ),
+        // An iPhone plays the file of this name inside the app.
+        iOS: DarwinNotificationDetails(
+            sound: switch (channel.sound) {
+          RawResourceAndroidNotificationSound(:final sound) => '$sound.wav',
+          _ => null,
+        }),
       ),
       payload: payload,
     );

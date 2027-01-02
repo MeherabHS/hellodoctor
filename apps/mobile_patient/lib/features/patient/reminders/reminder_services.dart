@@ -1,6 +1,7 @@
 // Copyright © 2026 Meherab Hossain. All rights reserved. See LICENSE.
 
 import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -57,6 +58,8 @@ class ReminderAlertText {
       this.upcomingChannelName = 'Upcoming reminders',
       this.upcomingTitle = 'Upcoming reminder',
       this.ringsAtTemplate = 'Rings at {time}',
+      this.privateTitle = 'Your reminder',
+      this.privateNote = 'Open AfyaMkononi to see it.',
       this.locale = 'en'});
   final String channelName, doneLabel, snoozeLabel;
 
@@ -65,6 +68,10 @@ class ReminderAlertText {
 
   /// "Rings at {time}"; {time} is the ring time in [locale].
   final String ringsAtTemplate;
+
+  /// What an iPhone shows instead of the reminder's own words, which can name
+  /// a treatment: it may show a notice in full on the lock screen.
+  final String privateTitle, privateNote;
   final String locale;
   String ringsAt(DateTime at) {
     String time;
@@ -154,10 +161,13 @@ class LocalReminderScheduler implements ReminderScheduler {
     if (!keepSnooze) await _cancelSnooze(reminder.id);
     if (!reminder.enabled) return;
     final exact = await ReminderAlarm.exactAlarmsAllowed(_plugin);
+    final iPhone = defaultTargetPlatform == TargetPlatform.iOS;
+    final title = iPhone ? text.privateTitle : reminder.title;
+    final note = iPhone ? text.privateNote : reminder.note;
     final payload = ReminderAlarm.payload(
         reminderId: reminder.id,
-        title: reminder.title,
-        note: reminder.note,
+        title: title,
+        note: note,
         channelName: text.channelName,
         doneLabel: text.doneLabel,
         snoozeLabel: text.snoozeLabel);
@@ -186,8 +196,13 @@ class LocalReminderScheduler implements ReminderScheduler {
     bool waits(DateTime ring) =>
         period != null && ring.difference(now) > period;
     final monthly = reminder.repeat == ReminderRepeat.monthly;
-    if (monthly && rings.isNotEmpty && waits(rings.first)) {
-      // Months differ in length: one alarm for each coming month.
+    // Months differ in length: one alarm for each coming month. An iPhone has
+    // no repeat that starts later: one alarm for each coming ring.
+    final oneByOne = monthly
+        ? rings.isNotEmpty && waits(rings.first)
+        : iPhone && rings.any(waits);
+    if (oneByOne) {
+      if (!monthly) rings = [rings.reduce((a, b) => a.isBefore(b) ? a : b)];
       while (rings.length < ReminderAlarm.maxSlots) {
         final next = reminder.nextAlert(rings.last);
         if (next == null) break;
@@ -198,10 +213,17 @@ class LocalReminderScheduler implements ReminderScheduler {
         channelName: text.channelName,
         doneLabel: text.doneLabel,
         snoozeLabel: text.snoozeLabel);
+    if (iPhone) {
+      final waiting = (await _plugin.pendingNotificationRequests()).length;
+      if (waiting + rings.length > ReminderAlarm.iPhoneMaxWaiting) {
+        // The screen then says that this reminder will not ring.
+        throw StateError('No room for another reminder on this iPhone');
+      }
+    }
     for (var slot = 0;
         slot < rings.length && slot < ReminderAlarm.maxSlots;
         slot++) {
-      if (!monthly && waits(rings[slot])) {
+      if (!monthly && !oneByOne && waits(rings[slot])) {
         // Repeats at a fixed interval, counted from the moment the plugin
         // takes for "now": here the first ring. Kenya has no daylight
         // saving, so the hour stays. Not in alarm-clock mode, which the
@@ -210,8 +232,8 @@ class LocalReminderScheduler implements ReminderScheduler {
             Clock.fixed(rings[slot]),
             () => _plugin.periodicallyShowWithDuration(
                 ReminderAlarm.slotIdFor(reminder.id, slot),
-                reminder.title,
-                reminder.note.isEmpty ? null : reminder.note,
+                title,
+                note.isEmpty ? null : note,
                 period!,
                 details,
                 androidScheduleMode: exact
@@ -222,8 +244,8 @@ class LocalReminderScheduler implements ReminderScheduler {
       }
       await _plugin.zonedSchedule(
         ReminderAlarm.slotIdFor(reminder.id, slot),
-        reminder.title,
-        reminder.note.isEmpty ? null : reminder.note,
+        title,
+        note.isEmpty ? null : note,
         reminderAlarmTime(rings[slot]),
         details,
         androidScheduleMode: exact
@@ -232,9 +254,11 @@ class LocalReminderScheduler implements ReminderScheduler {
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
         payload: payload,
-        matchDateTimeComponents: rings.length > 1 && monthly ? null : match,
+        matchDateTimeComponents: rings.length > 1 && oneByOne ? null : match,
       );
     }
+    // No countdown on an iPhone, and the notice would stay after the ring.
+    if (iPhone) return;
     // The countdown notices are extra: a failure here (for example the
     // system's alarm limit) must not mark the reminder itself as failed.
     try {

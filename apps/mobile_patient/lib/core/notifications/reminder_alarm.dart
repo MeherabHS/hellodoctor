@@ -7,6 +7,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../l10n/app_localizations.dart';
 import 'notification_ids.dart';
 
 /// Alarm-style personal reminders (product owner, 2026-11-13: "work like an
@@ -24,6 +25,8 @@ import 'notification_ids.dart';
 /// - Lock-screen privacy is unchanged: the text is hidden on a locked screen
 ///   (reminder titles can name a treatment). No full-screen takeover, because
 ///   it would show that text over the lock screen.
+/// - On an iPhone it is a notice, not an alarm: the tone plays once, and an app
+///   cannot hide the text on the lock screen, so the title is never in it.
 class ReminderAlarm {
   const ReminderAlarm._();
 
@@ -99,6 +102,32 @@ class ReminderAlarm {
         ),
       );
 
+  /// An iPhone keeps the 64 next notices of an app and drops the others
+  /// without a word.
+  static const iPhoneMaxWaiting = 64;
+
+  /// The Done and Snooze buttons of an iPhone belong to a named group that is
+  /// set at the start of the app: one for each language.
+  static String iPhoneButtons(String doneLabel) =>
+      'patient_reminder:$doneLabel';
+
+  static DarwinInitializationSettings iPhoneSettings() =>
+      DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+          notificationCategories: [
+            for (final locale in AppLocalizations.supportedLocales)
+              if (lookupAppLocalizations(locale) case final l)
+                DarwinNotificationCategory(iPhoneButtons(l.reminderAlarmDone),
+                    actions: [
+                      DarwinNotificationAction.plain(
+                          doneAction, l.reminderAlarmDone),
+                      DarwinNotificationAction.plain(
+                          snoozeAction, l.reminderAlarmSnooze),
+                    ])
+          ]);
+
   static NotificationDetails details(
           {required String channelName,
           required String doneLabel,
@@ -127,6 +156,9 @@ class ReminderAlarm {
                 cancelNotification: true),
           ],
         ),
+        iOS: DarwinNotificationDetails(
+            sound: 'afya_reminder_urgent.wav',
+            categoryIdentifier: iPhoneButtons(doneLabel)),
       );
 
   /// Carries what Snooze needs to show the same alarm again. Stays on the
@@ -207,8 +239,9 @@ Future<void> handleReminderAlarmAction(NotificationResponse response) async {
   if (data == null) return;
   tzdata.initializeTimeZones();
   final plugin = FlutterLocalNotificationsPlugin();
-  await plugin.initialize(const InitializationSettings(
-      android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+  await plugin.initialize(InitializationSettings(
+      android: const AndroidInitializationSettings('@mipmap/ic_launcher'),
+      iOS: ReminderAlarm.iPhoneSettings()));
   await ReminderAlarm.scheduleOnce(plugin,
       id: ReminderAlarm.snoozeIdFor('${data['id']}'),
       at: DateTime.now().add(ReminderAlarm.snoozeFor),

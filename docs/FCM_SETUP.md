@@ -75,36 +75,26 @@ the file is present (see above).
 
 ## iOS and APNs
 
-Create matching Firebase iOS apps (bundle identifiers must match the Flutter
-targets — confirm the real value in each app's `ios/Runner.xcodeproj` before
-creating the Firebase app, rather than assuming one). Install the generated
-`GoogleService-Info.plist` into each `ios/Runner/` directory through the
-protected iOS build configuration (also `.gitignore`d by exact path).
+What is in the repository: the right to receive pushes
+(`ios/Runner/Runner.entitlements`), the two sounds (the same files as Android's,
+added to the Xcode project), and a build step "Firebase settings" that puts
+`ios/Runner/GoogleService-Info.plist` into the app when it is there. Nothing has
+to be dragged into Xcode. Without the file the app builds and runs, but gets no
+push.
 
-Unlike Android's Gradle plugin, placing the file alone is **not** sufficient
-on iOS — it must also be added to the Xcode project so it's copied into the
-app bundle:
+What has to be made once, by the owner of the accounts:
 
-1. Open `ios/Runner.xcworkspace` (after `pod install`) in Xcode.
-2. Drag `GoogleService-Info.plist` into the `Runner` group in the Project
-   Navigator.
-3. In the dialog, check **"Copy items if needed"** and ensure the `Runner`
-   target's checkbox is ticked under **"Add to targets."**
-4. Verify in the file inspector afterward that **Target Membership: Runner**
-   is checked — this is the actual requirement; a file merely present on disk
-   but not added to this build phase will not be bundled and Firebase will
-   fail to initialize at runtime exactly as if the file were absent.
+1. Firebase Console, project settings, "Add app", iOS: one app for
+   `app.afyamkononi.patient` and one for `app.afyamkononi.doctor`. Each gives a
+   `GoogleService-Info.plist`. Never commit them (`.gitignore` excludes them).
+2. Apple Developer, Keys: a key with "Apple Push Notifications service". It can
+   be downloaded only once.
+3. Firebase Console, project settings, Cloud Messaging: upload that key for both
+   iOS apps, with its key ID and the team ID.
 
-Then, in Firebase Console and the associated Apple Developer account:
-
-5. Enable the **Push Notifications** and **Background Modes → Remote
-   notifications** capabilities on the `Runner` target's signing &
-   capabilities tab.
-6. Generate an APNs authentication key (or certificate) in the Apple Developer
-   portal and upload it under Firebase Console → Project Settings → Cloud
-   Messaging → Apple app configuration.
-
-These files and signing credentials stay outside Git, same as Android's.
+The plugins of an app with scenes are registered after the app "did finish
+launching", the moment `firebase_messaging` 15 waits for. `AppDelegate.swift`
+tells it itself; version 16.7.0 no longer needs that.
 
 ## Verifying the setup actually works
 

@@ -1287,6 +1287,8 @@
   "profileNotLoadedYet": "Taarifa za akaunti yako bado hazijapakia. Angalia muunganisho wako kisha ujaribu tena.",
   "reminderUpcomingChannel": "Vikumbusho vinavyokuja",
   "reminderUpcomingTitle": "Kikumbusho kinakuja",
+  "reminderPrivateTitle": "Kikumbusho chako",
+  "reminderPrivateNote": "Fungua AfyaMkononi ukione.",
   "reminderUpcomingBody": "Kitalia saa {time}",
   "photoReviewTitle": "Kagua picha yako",
   "photoReviewCount": "Picha {position} kati ya {total}",
