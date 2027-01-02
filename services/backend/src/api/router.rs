@@ -523,7 +523,7 @@ async fn content_cache_invalidation(
     let response = next.run(request).await;
     if changes && response.status().is_success() {
         let rest = path.strip_prefix("/api/v1").unwrap_or(&path);
-        if crate::shared_answers::changes_the_lists(&path) {
+        if crate::shared_answers::changes_the_lists(rest) {
             state.shared_answers.renew_lists();
         }
         if [

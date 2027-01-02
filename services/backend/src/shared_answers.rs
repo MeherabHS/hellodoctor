@@ -94,9 +94,9 @@ const NOT_IN_THE_LISTS: [&str; 12] = [
 ];
 
 /// Whether the lists have to be read anew after this request, which an Admin
-/// used to write something.
+/// used to write something. `path` is what follows `/api/v1`.
 pub fn changes_the_lists(path: &str) -> bool {
-    let what = path.strip_prefix("/api/v1/admin/");
+    let what = path.strip_prefix("/admin/");
     what.is_some_and(|what| !NOT_IN_THE_LISTS.iter().any(|no| what.starts_with(no)))
 }
 
@@ -515,7 +515,7 @@ mod tests {
             "appointments/x/cancel",
             "system-errors/x/resolve",
         ] {
-            let path = format!("/api/v1/admin/{path}");
+            let path = format!("/admin/{path}");
             assert!(changes_the_lists(&path), "{path}");
         }
         for path in [
@@ -526,10 +526,10 @@ mod tests {
             "campaigns/x/approve",
             "articles/x/publish",
         ] {
-            let path = format!("/api/v1/admin/{path}");
+            let path = format!("/admin/{path}");
             assert!(!changes_the_lists(&path), "{path}");
         }
-        assert!(!changes_the_lists("/api/v1/appointments/book"));
+        assert!(!changes_the_lists("/appointments/book"));
     }
 
     #[tokio::test]
