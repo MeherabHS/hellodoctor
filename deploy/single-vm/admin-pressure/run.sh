@@ -64,6 +64,8 @@ for f in seed_capacity_dataset seed_capacity_dataset_scaleup_10k seed_capacity_p
 psql < admin-pressure/history.sql
 psql -c 'VACUUM ANALYZE' -c 'CHECKPOINT' -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements' > /dev/null
 
+psql < admin-pressure/plans.sql 2>&1 | cut -c1-230
+
 echo "== Situations"
 id() { "${DC[@]}" ps -q "$1"; }
 proxy="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$(id proxy)" | cut -d' ' -f1)"

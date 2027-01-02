@@ -714,7 +714,7 @@ mod text_field_tests {
 
 #[cfg(test)]
 mod email_canonical_tests {
-    use super::{normalize_email, validate_email};
+    use super::{normalize_email, programme_county, validate_email};
 
     #[test]
     fn lookalikes_never_collapse_onto_ascii_accounts() {

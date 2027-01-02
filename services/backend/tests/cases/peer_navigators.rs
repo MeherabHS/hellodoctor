@@ -2409,8 +2409,13 @@ async fn programme_results_count_missed_sessions_and_explicit_referrals(pool: Pg
         }
     };
     let referrals = |data: &Value| {
-        ["referrals", "referrals_held", "referrals_open", "referrals_not"]
-            .map(|key| data["now"][key].as_i64().unwrap())
+        [
+            "referrals",
+            "referrals_held",
+            "referrals_open",
+            "referrals_not",
+        ]
+        .map(|key| data["now"][key].as_i64().unwrap())
     };
     // Not booked yet: a referral, but no success.
     assert_eq!(referrals(&results("days=30").await), [1, 0, 0, 1]);
@@ -2442,7 +2447,10 @@ async fn programme_results_count_missed_sessions_and_explicit_referrals(pool: Pg
     assert_eq!(n["visits"]["doctor"], groups(2, 1, 1), "A and X; C; E");
     assert_eq!(n["visits"]["peer"], groups(2, 1, 0), "A and F; G");
     assert_eq!((&n["held"], &n["missed"]), (&json!(4), &json!(2)));
-    assert!(n["attendance"].is_null(), "six visits are too few for a percentage");
+    assert!(
+        n["attendance"].is_null(),
+        "six visits are too few for a percentage"
+    );
     // A, X and F, A by both and back after 30 days.
     assert_eq!((&n["reached"], &n["by_both"]), (&json!(3), &json!(1)));
     assert_eq!((&n["by_doctor"], &n["by_peer"]), (&json!(2), &json!(2)));
@@ -2450,7 +2458,10 @@ async fn programme_results_count_missed_sessions_and_explicit_referrals(pool: Pg
     assert_eq!(n["wait_peer"], 24.0, "asked for a day before");
     // The 30 days before: A and B with the doctor, A with the peer.
     let before = &month["before"];
-    assert_eq!((&before["held"], &before["reached"]), (&json!(3), &json!(2)));
+    assert_eq!(
+        (&before["held"], &before["reached"]),
+        (&json!(3), &json!(2))
+    );
 
     // Anonymised: no patient identifier, name, topic or referral reason.
     // Peer Navigators are staff: the referral table names them.
@@ -2476,7 +2487,10 @@ async fn programme_results_count_missed_sessions_and_explicit_referrals(pool: Pg
 
     // All time, any date range, and one row per month (2026-12-04).
     let all = results("period=all").await;
-    assert_eq!(all["now"]["visits"]["doctor"]["all"], 6, "A twice, B, C, X, E");
+    assert_eq!(
+        all["now"]["visits"]["doctor"]["all"], 6,
+        "A twice, B, C, X, E"
+    );
     assert!(all["before"].is_null());
     let today = (now + Duration::hours(3)).date_naive();
     let range = results(&format!("from={}&to={today}", today - day * 12)).await;
@@ -2485,7 +2499,10 @@ async fn programme_results_count_missed_sessions_and_explicit_referrals(pool: Pg
     let months = json_body(months).await["data"].clone();
     let months = months.as_array().unwrap();
     assert!((2..=3).contains(&months.len()), "the data spans 50 days");
-    assert_eq!(months[0]["so_far"], true, "newest month first, still running");
+    assert_eq!(
+        months[0]["so_far"], true,
+        "newest month first, still running"
+    );
     let held: i64 = months.iter().map(|m| m["held"].as_i64().unwrap()).sum();
     assert_eq!(held, 7, "months add up to all time");
 

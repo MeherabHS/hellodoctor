@@ -524,10 +524,10 @@ async fn content_cache_invalidation(
     if changes && response.status().is_success() {
         let rest = path.strip_prefix("/api/v1").unwrap_or(&path);
         // Reading a notice and repeating the password change nothing in them.
-        if rest.starts_with("/admin/")
+        let by_an_admin = rest.starts_with("/admin")
             && !rest.starts_with("/admin/notifications")
-            && rest != "/admin/reauth"
-        {
+            && rest != "/admin/reauth";
+        if by_an_admin {
             state.shared_answers.clear();
         }
         if [

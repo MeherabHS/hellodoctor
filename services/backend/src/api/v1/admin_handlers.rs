@@ -1389,7 +1389,13 @@ pub async fn list_pending_doctor_verifications(
     ctx: AuthContext,
 ) -> Result<impl IntoResponse, AppError> {
     abac::authorize(&ctx, Action::ManageProfessionalVerification)?;
-    read_once(&state, &ctx, "doctors to verify", read_pending_doctor_verifications).await
+    read_once(
+        &state,
+        &ctx,
+        "doctors to verify",
+        read_pending_doctor_verifications,
+    )
+    .await
 }
 
 async fn read_pending_doctor_verifications(

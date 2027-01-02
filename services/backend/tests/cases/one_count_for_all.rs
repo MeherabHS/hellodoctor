@@ -16,6 +16,23 @@ async fn real_app(pool: PgPool) -> (axum::Router, PgPool) {
     (create_router(state), pool)
 }
 
+/// A Peer Navigator waits for approval, without the server knowing of it.
+async fn waits_again(pool: &PgPool, name: &str) {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.current_role', 'ADMIN', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let changed =
+        sqlx::query("UPDATE peer_profiles SET approval_status='PENDING' WHERE full_name LIKE $1")
+            .bind(name)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(changed.rows_affected(), 1);
+    tx.commit().await.unwrap();
+}
+
 /// Twenty Admins ask for the same at the same moment.
 async fn twenty(app: &axum::Router, asked: &str) -> Vec<Value> {
     futures_util::future::join_all((0..20).map(|_| shown(app, asked))).await
@@ -25,10 +42,7 @@ async fn twenty(app: &axum::Router, asked: &str) -> Vec<Value> {
 async fn twenty_admins_get_one_count_until_something_changes(pool: PgPool) {
     let (app, pool) = real_app(pool).await;
     add_staff(&pool, "PEER", 45).await;
-    sqlx::query("UPDATE peer_profiles SET approval_status='PENDING' WHERE full_name LIKE '%12 Zed'")
-        .execute(&pool)
-        .await
-        .unwrap();
+    waits_again(&pool, "%12 Zed").await;
 
     let answers = twenty(&app, "programme-results?days=30").await;
     let counted = &answers[0]["counted_at"];
@@ -50,15 +64,13 @@ async fn twenty_admins_get_one_count_until_something_changes(pool: PgPool) {
     // at once when an Admin has changed something.
     let waiting = "peers/page?status=PENDING";
     assert_eq!(shown(&app, waiting).await["totals"]["pending"], 1);
-    sqlx::query("UPDATE peer_profiles SET approval_status='PENDING' WHERE full_name LIKE '%13 Zed'")
-        .execute(&pool)
-        .await
-        .unwrap();
+    waits_again(&pool, "%13 Zed").await;
     assert_eq!(shown(&app, waiting).await["totals"]["pending"], 1);
-    let peer: Uuid = sqlx::query_scalar("SELECT id FROM peer_profiles WHERE full_name LIKE '%12 Zed'")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let peer: Uuid =
+        sqlx::query_scalar("SELECT id FROM peer_profiles WHERE full_name LIKE '%12 Zed'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     let admin = make_token(uid(ADMIN_USER_ID), "ADMIN");
     let approve = format!("/api/v1/admin/peers/{peer}/approve");
     let approved = post(&app, &approve, Some(&admin), &json!({})).await;
@@ -89,7 +101,9 @@ async fn every_peer_navigator_is_on_one_page_of_the_results(pool: PgPool) {
         .unwrap();
     let names = |answer: &Value| -> Vec<String> {
         let people = answer["people"].as_array().unwrap().iter();
-        people.map(|p| p["peer_name"].as_str().unwrap().into()).collect()
+        people
+            .map(|p| p["peer_name"].as_str().unwrap().into())
+            .collect()
     };
     let mut seen = Vec::new();
     for offset in [0, 20, 40] {
@@ -151,7 +165,10 @@ async fn a_patient_finds_every_peer_their_own_county_first(pool: PgPool) {
     assert_eq!(json_body(me).await["data"]["county"], "Nairobi");
 
     let first = peers("?limit=25&offset=0").await;
-    assert_eq!((&first["total"], &first["county"]), (&json!(44), &json!("Nairobi")));
+    assert_eq!(
+        (&first["total"], &first["county"]),
+        (&json!(44), &json!("Nairobi"))
+    );
     let second = peers("?limit=25&offset=25").await;
     let mut counties = Vec::new();
     for page in [&first, &second] {
@@ -164,7 +181,12 @@ async fn a_patient_finds_every_peer_their_own_county_first(pool: PgPool) {
     assert!(counties[6..].iter().all(|county| county == "Kisumu"));
     let found = peers("?limit=25&search=zed%2012").await;
     assert_eq!(names(&found), ["Staff 12 Zed"]);
-    for bad in ["?limit=0", "?limit=101", "?limit=5&offset=-1", "?county=Kisumu"] {
+    for bad in [
+        "?limit=0",
+        "?limit=101",
+        "?limit=5&offset=-1",
+        "?county=Kisumu",
+    ] {
         let answer = get(&app, &format!("/api/v1/peers{bad}"), Some(&patient)).await;
         assert!(answer.status().is_client_error(), "{bad}");
     }

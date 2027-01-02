@@ -637,19 +637,20 @@ pub async fn directory(
     abac::authorize(&ctx, Action::PatientRead)?;
     let search = optional_text(q.search.as_deref(), 80, "Search")?.unwrap_or_default();
     let part = q.limit.map(|limit| app_part(limit, q.offset)).transpose()?;
-    let review = crate::services::play_review::is_review_user(&state, ctx.user_id).await?;
+    // Before the list, so that nobody who waited for it has to wait again.
+    let mut tx = state.begin_authed(&ctx).await?;
+    let (review, home): (bool, Option<String>) = sqlx::query_as(
+        "SELECT is_play_review_user($1), \
+                (SELECT county FROM patient_profiles WHERE user_id = $1)",
+    )
+    .bind(ctx.user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
     let peers = shared_lists::peers_to_choose(&state, &ctx, review).await?;
     let Some(part) = part else {
         return Ok(ok(json!(peers.all().take(200).collect::<Vec<_>>())));
     };
-    let mut tx = state.begin_authed(&ctx).await?;
-    let home: Option<String> =
-        sqlx::query_scalar("SELECT county FROM patient_profiles WHERE user_id = $1")
-            .bind(ctx.user_id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .flatten();
-    tx.commit().await?;
     let found = peers.find(&search, |_| true);
     let total = found.matching();
     let found = match &home {

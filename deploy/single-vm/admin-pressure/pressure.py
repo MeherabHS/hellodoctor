@@ -110,10 +110,13 @@ def play(name, plans, still=False):
                     "AND query NOT LIKE '%pg_stat_statements%'").split()
     top = sql("SELECT calls, round(total_exec_time), left(regexp_replace(query, '\\s+', ' ', 'g'), 150) FROM pg_stat_statements "
               "WHERE toplevel AND query NOT LIKE '%pg_stat_statements%' ORDER BY total_exec_time DESC LIMIT 3").strip().split("\n")
+    # Why requests were turned away, as the server notes it for the Admins.
+    why = sql(f"SELECT error_message FROM system_error_logs WHERE last_seen_at > to_timestamp({began}) AND error_message LIKE '%admission: %'")
+    reasons = sorted({line.split("admission: ")[1].rstrip("]") for line in why.split("\n") if "admission: " in line})
     times = sorted(t for s, t, _ in got if s == 200)
     row = {"name": name, "requests": len(jobs), "statements": int(calls), "db_ms": float(ms), "db_cpu": round(db, 2), "api_cpu": round(api, 2),
            "slow": round(times[int(len(times) * .95)], 2) if times else None, "refused": sum(r for _, _, r in got),
-           "failed": sum(s != 200 for s, _, _ in got), "seconds": round(took, 1)}
+           "failed": sum(s != 200 for s, _, _ in got), "seconds": round(took, 1), "why": reasons}
     ROWS.append(row)
     TOP.append((name, top))
     print(json.dumps(row), flush=True)

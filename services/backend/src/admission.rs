@@ -330,7 +330,9 @@ impl Admission {
             n.min(4),
             n.min(64),
             n.min(8),
-            40,
+            // Measured (deploy/single-vm/admin-pressure): an answer from memory
+            // costs 1.3 ms, and 20 Admins who open a page ask 140 times.
+            100,
         ];
         // Milestone 8.0R: Normal's local per-process rate (index 7) raised
         // from 100 to 400/s — still a bounded, evidence-justified global
@@ -361,7 +363,7 @@ impl Admission {
         // and 60/s capped open chats at ~600 at the old 10 s poll), Auth
         // 12 -> 20/s (sign-ins; refresh moved to Session at 100/s). Each stays
         // at or above its Redis budget below, as for Payment/Webhook.
-        let rates = [10, 20, 200, 20, 8, 20, 20, 400, 100, 40];
+        let rates = [10, 20, 200, 20, 8, 20, 20, 400, 100, 100];
         Self {
             ordinary: Arc::new(Semaphore::new(n.saturating_mul(2).min(128))),
             other_work: Arc::new(Semaphore::new(
@@ -994,7 +996,7 @@ pub async fn middleware(
             // webhook signature/idempotency integrity.
             Cost::Booking => 1200,
             Cost::Expensive => 600,
-            Cost::AdminRead => 2400,
+            Cost::AdminRead => 6000,
             _ => 30000,
         };
         let key = format!("ratelimit:service:{}", cost.label());
@@ -1218,7 +1220,7 @@ mod tests {
             assert_eq!(classify(&method, path), Cost::Expensive, "{path}");
         }
         let gate = Admission::new(10);
-        let mut waiting: Vec<_> = (0..40)
+        let mut waiting: Vec<_> = (0..100)
             .map(|_| gate.enter(Cost::AdminRead).unwrap())
             .collect();
         let refused = gate.enter(Cost::AdminRead).err().unwrap();

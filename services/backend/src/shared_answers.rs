@@ -6,8 +6,11 @@
 //! answer is kept for a short time ([`Area::keep`]).
 //!
 //! - Nothing is counted when nobody asks: there is no timer.
-//! - One count at a time for the Admins, and one for the apps' lists, so many
-//!   different questions stand in a line and cannot fill the database.
+//! - There are three lines: the programme's results, the Admins' lists, and the
+//!   apps' lists. In each, one count runs at a time, so many different
+//!   questions cannot fill the database, and a quick list does not wait for a
+//!   long count.
+//! - A count whose turn comes when nobody waits for it any more is left out.
 //! - A change by an Admin calls [`SharedAnswers::clear`]. A count that began
 //!   before it is given to those who waited for it, but not kept.
 //! - A count that failed is not kept either.
@@ -24,7 +27,7 @@ use parking_lot::Mutex;
 use std::any::Any;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
@@ -84,13 +87,21 @@ struct Kept {
 #[derive(Default)]
 struct Inner {
     kept: HashMap<Key, Kept>,
-    /// The counts under way, each with its own number.
-    running: HashMap<Key, (u64, Turn)>,
+    running: HashMap<Key, Underway>,
     last: u64,
+}
+
+/// A count that runs, or stands in the line.
+struct Underway {
+    number: u64,
+    turn: Turn,
+    /// Held by everybody who waits for it, and by the count once it runs.
+    wanted: Weak<()>,
 }
 
 pub struct SharedAnswers {
     inner: Arc<Mutex<Inner>>,
+    for_results: Arc<Semaphore>,
     for_admins: Arc<Semaphore>,
     for_apps: Arc<Semaphore>,
     longest: Duration,
@@ -113,7 +124,7 @@ impl Running {
     /// Keeps the answer, unless something was changed after the count began.
     fn keep(&self, began: Instant, keep: Duration, answer: AnyAnswer) {
         let mut inner = self.inner.lock();
-        let current = inner.running.get(&self.key).map(|(number, _)| *number);
+        let current = inner.running.get(&self.key).map(|count| count.number);
         if keep.is_zero() || current != Some(self.number) {
             return;
         }
@@ -146,7 +157,7 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         let mut inner = self.inner.lock();
-        if inner.running.get(&self.key).map(|(number, _)| *number) == Some(self.number) {
+        if inner.running.get(&self.key).map(|count| count.number) == Some(self.number) {
             inner.running.remove(&self.key);
         }
     }
@@ -158,6 +169,7 @@ impl SharedAnswers {
     pub fn kept_at_most(longest: Duration) -> Self {
         Self {
             inner: Arc::default(),
+            for_results: Arc::new(Semaphore::new(1)),
             for_admins: Arc::new(Semaphore::new(1)),
             for_apps: Arc::new(Semaphore::new(1)),
             longest,
@@ -165,8 +177,8 @@ impl SharedAnswers {
     }
 
     /// The kept answer to `question`, or the one that is being counted, or a
-    /// new one from `count`. The count goes on when the person who asked
-    /// first leaves, as others may be waiting for it.
+    /// new one from `count`. A count that has begun goes on when the person who
+    /// asked first leaves, as others may be waiting for it.
     pub async fn get<T, C, F>(
         &self,
         area: Area,
@@ -183,11 +195,12 @@ impl SharedAnswers {
         let seen = |how: &'static str| {
             metrics::counter!("shared_answers_total", "how" => how).increment(1);
         };
-        let turn = {
+        let (turn, _wanted) = {
             let mut inner = self.inner.lock();
             let kept = inner.kept.get(&key);
             let kept = kept.map(|kept| (kept.counted.elapsed(), kept.answer.clone()));
-            let running = inner.running.get(&key).map(|(_, turn)| turn.clone());
+            let running = inner.running.get(&key);
+            let running = running.and_then(|c| Some((c.turn.clone(), c.wanted.upgrade()?)));
             match (kept, running) {
                 (Some((age, answer)), _) if age < keep => {
                     seen("kept");
@@ -198,9 +211,9 @@ impl SharedAnswers {
                     seen("last");
                     return typed(answer);
                 }
-                (_, Some(turn)) => {
+                (_, Some(running)) => {
                     seen("waited");
-                    turn
+                    running
                 }
                 (_, None) if inner.running.len() >= MOST => {
                     seen("refused");
@@ -215,7 +228,13 @@ impl SharedAnswers {
         turn.await.map_err(|e| same_kind(&e)).and_then(typed)
     }
 
-    fn begin<T, C, F>(&self, inner: &mut Inner, key: Key, keep: Duration, count: C) -> Turn
+    fn begin<T, C, F>(
+        &self,
+        inner: &mut Inner,
+        key: Key,
+        keep: Duration,
+        count: C,
+    ) -> (Turn, Arc<()>)
     where
         T: Send + Sync + 'static,
         C: FnOnce() -> F + Send + 'static,
@@ -228,11 +247,17 @@ impl SharedAnswers {
             number: inner.last,
         };
         let line = match key.0 {
+            Area::Programme => self.for_results.clone(),
+            Area::Now | Area::Directory => self.for_admins.clone(),
             Area::AppList => self.for_apps.clone(),
-            _ => self.for_admins.clone(),
         };
+        let wanted = Arc::new(());
+        let someone = Arc::downgrade(&wanted);
         let task = tokio::spawn(async move {
             let _one_at_a_time = line.acquire_owned().await;
+            let Some(_wanted) = someone.upgrade() else {
+                return Err(AppError::database_busy());
+            };
             let (began, counted_at) = (Instant::now(), Utc::now());
             let value = tokio::time::timeout(LONGEST_COUNT, count())
                 .await
@@ -252,8 +277,13 @@ impl SharedAnswers {
             })
             .boxed()
             .shared();
-        inner.running.insert(key, (inner.last, turn.clone()));
-        turn
+        let underway = Underway {
+            number: inner.last,
+            turn: turn.clone(),
+            wanted: Arc::downgrade(&wanted),
+        };
+        inner.running.insert(key, underway);
+        (turn, wanted)
     }
 
     /// After a change: the next question is counted anew.
@@ -396,6 +426,34 @@ mod tests {
         assert!(left.is_err());
         assert_eq!(counter.ask(&shared, "q").await, 1);
         assert_eq!(counter.counts.load(SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_count_nobody_waits_for_any_more_is_left_out() {
+        let (shared, counter) = (SharedAnswers::default(), Counter::default());
+        let hurried = Duration::from_millis(5);
+        let (first, left) = tokio::join!(
+            counter.ask(&shared, "first"),
+            tokio::time::timeout(hurried, counter.ask(&shared, "left"))
+        );
+        assert!(first == 1 && left.is_err());
+        assert_eq!(counter.ask(&shared, "next").await, 2);
+        assert_eq!(counter.ask(&shared, "left").await, 3);
+    }
+
+    #[tokio::test]
+    async fn a_list_does_not_wait_for_the_results() {
+        let (shared, counter) = (SharedAnswers::default(), Counter::default());
+        let long = || async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            Ok(0)
+        };
+        let soon = Duration::from_secs(1);
+        let (results, list) = tokio::join!(
+            tokio::time::timeout(soon, shared.get(Area::Programme, "q", long)),
+            tokio::time::timeout(soon, counter.ask(&shared, "q"))
+        );
+        assert!(results.is_err() && list.is_ok());
     }
 
     #[tokio::test]

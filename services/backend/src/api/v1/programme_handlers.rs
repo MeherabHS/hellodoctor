@@ -455,9 +455,7 @@ fn period(
         (Some(days @ 1..=365), None, None, None) => Ok(Period::Days(days)),
         (Some(_), None, None, None) => invalid("days must be between 1 and 365."),
         (None, Some("all"), None, None) => Ok(Period::All),
-        (None, None, Some(from), Some(to)) if from > to => {
-            invalid("from must be on or before to.")
-        }
+        (None, None, Some(from), Some(to)) if from > to => invalid("from must be on or before to."),
         (None, None, Some(_), Some(to)) if to > today => invalid("to cannot be in the future."),
         (None, None, Some(from), Some(to)) if (to - from).num_days() >= LONGEST_RANGE => {
             invalid("A custom range can be at most ten years.")
@@ -671,7 +669,9 @@ pub async fn peers(
     let counted = periods(&state, &ctx, period, today).await?;
     let rows = counted.now.peers(&place);
     let all = rows.len();
-    let people = People::new(rows, |p| (p.id, p.peer_name.clone(), vec![p.peer_name.clone()]));
+    let people = People::new(rows, |p| {
+        (p.id, p.peer_name.clone(), vec![p.peer_name.clone()])
+    });
     let works_in = q.works_in.as_deref().filter(|county| !county.is_empty());
     let found = people.find(&q.q, |p| works_in.is_none_or(|county| p.county == county));
     let found = found.sorted_by(|p| match q.sort {
@@ -697,9 +697,9 @@ mod tests {
     use super::*;
 
     fn counted(ages: &[(&str, &str, &str, i64)]) -> Counted {
-        let ages = ages.iter().map(|(county, band, sex, n)| {
-            json!({ "county": county, "band": band, "sex": sex, "n": n })
-        });
+        let ages = ages.iter().map(
+            |(county, band, sex, n)| json!({ "county": county, "band": band, "sex": sex, "n": n }),
+        );
         serde_json::from_value(json!({
             "visits": [
                 { "county": "Kisumu", "service": "doctor", "outcome": "held", "n": 30 },
@@ -750,18 +750,27 @@ mod tests {
         assert_eq!(places.iter().map(|p| p.reached).sum::<i64>(), all.reached);
         assert_eq!(places.iter().map(|p| p.held).sum::<i64>(), all.held);
         // Five visits are too few for a percentage; nobody was seen in Nairobi.
-        assert_eq!((places[2].attendance, places[2].wait_peer), (None, Some(4.0)));
+        assert_eq!(
+            (places[2].attendance, places[2].wait_peer),
+            (None, Some(4.0))
+        );
         assert_eq!((places[1].reached, places[1].wait_hours), (0, None));
     }
 
     #[test]
     fn the_dashboard_names_who_made_referrals_and_adds_up_the_others() {
         let summary = peer_summary(counted(&[]).peers(&Place::Everywhere));
-        assert_eq!((&summary["all"], &summary["without"]), (&json!(9), &json!(7)));
+        assert_eq!(
+            (&summary["all"], &summary["without"]),
+            (&json!(9), &json!(7))
+        );
         let top = summary["top"].as_array().unwrap();
         assert_eq!(top.len(), 2);
         assert_eq!(top[0]["peer_name"], "Peer 1");
-        assert_eq!((&top[0]["referrals"], &top[0]["not"]), (&json!(12), &json!(5)));
+        assert_eq!(
+            (&top[0]["referrals"], &top[0]["not"]),
+            (&json!(12), &json!(5))
+        );
         assert_eq!(summary["others"]["count"], 7);
         assert_eq!(summary["others"]["referrals"], 0);
         let kisumu = counted(&[]).peers(&Place::County(Some("Kisumu")));
@@ -799,7 +808,10 @@ mod tests {
         // Too few people for any table.
         let few = counted_few();
         let table = ages(&few, &Place::Everywhere);
-        assert_eq!((&table["small_groups"], &table["total"]), (&json!(6), &json!(6)));
+        assert_eq!(
+            (&table["small_groups"], &table["total"]),
+            (&json!(6), &json!(6))
+        );
         assert!(band(&table, "20-24")["male"].is_null());
     }
 

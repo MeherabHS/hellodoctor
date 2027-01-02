@@ -211,7 +211,9 @@ mod tests {
         assert_eq!(part(Some(('B', 'C')), true, 9, 0), sorted[2..4]);
         assert_eq!(part(None, false, 2, 1), names[1..3]);
         assert!(part(None, false, 2, 9).is_empty());
-        let longest = all.find("", |_| true).sorted_by(|n| std::cmp::Reverse(n.len()));
+        let longest = all
+            .find("", |_| true)
+            .sorted_by(|n| std::cmp::Reverse(n.len()));
         assert_eq!(longest.rows().next().unwrap(), "dr. Cyrus");
     }
 }

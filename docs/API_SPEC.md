@@ -540,7 +540,7 @@ Migration `20261216000001_admin_invitations` (reversible). There is no Admin sel
 Migration `20261228000001_additive_admin_levels`. The level is on the account and is read with every request, so a change counts at once whatever the access token says; an Admin without one counts as Content.
 
 - **Founding Admin** (`FOUNDING`): every Admin right. Only they invite Admins, choose the level, and switch accounts off.
-- **Content Admin** (`CONTENT`): `GET /admin/overview` and `/admin/programme-kpis` (without the Peer Navigators' names), articles, categories, quizzes, facilities, and their own profile. Every other route answers 403, including those open to any signed-in person. `abac.rs` has the rule; `admin_access_sweep.rs` checks it on every route.
+- **Content Admin** (`CONTENT`): `GET /admin/overview` and `/admin/programme-results` (without the Peer Navigators' names and the referrals per peer), articles, categories, quizzes, facilities, and their own profile. Every other route answers 403, including those open to any signed-in person. `abac.rs` has the rule; `admin_access_sweep.rs` checks it on every route.
 
 | Endpoint | Purpose |
 |---|---|
@@ -573,6 +573,20 @@ Admins use the same protected flow as patients and doctors (`POST /api/v1/auth/p
 
 ### Activity log (2026-11-14)
 `GET /api/v1/admin/activity?limit=&before=&area=&search=&actor_id=&mine=` (Admin, `ViewLogs`). Newest first from `audit_events`; `limit` 1–100 (default 50); `before` is the cursor (`next_before` in the response). `area` = `content`, `people`, `operations`, `campaigns`, `finance`, `security` or `team`. `search` matches the action name (letters, digits, spaces, `_`). `mine=true` limits to the caller. Each item: `id, at, actor_role, actor_email` (Admins only; patients and doctors by role), `is_you, action, resource_type, resource_id, result`. Before/after data, reasons, IP hashes and request ids are never returned. Admin sign-ins are recorded as `ADMIN_SIGNED_IN`. Admin Web shows it as **Admin Team → Activity Log**, refreshed every 10 s.
+
+### Programme results (2027-01-02)
+
+What every figure means, with numerator and denominator: `docs/admin-ui/PROGRAMME_INDICATORS.md`. The first two take `days` (1–365, default 30), `period=all`, or `from` and `to` (Kenyan days, both included), and `county` (`Kisumu` or `Nairobi`).
+
+| Endpoint | Answer |
+|---|---|
+| `GET /api/v1/admin/programme-results` | The six results with the period before, the visits by outcome, age and sex without small groups, both counties, six months, and the five Peer Navigators with the most referrals plus one sum for all the others |
+| `GET /api/v1/admin/programme-peers` | Referrals of every Peer Navigator: `q`, `works_in` (the navigator's county), `sort`, `limit`, `offset`, and the totals of everybody found |
+| `GET /api/v1/admin/programme-months` | All months, for the downloaded report |
+
+**Counted once, shown to all** (`shared_answers.rs`). These pages, `/admin/overview`, `/admin/command/telemetry`, `/admin/system-errors`, `/admin/grievances`, `/admin/doctors/pending-verification`, `/admin/peers/page` and the three directories below are read from the database once for all Admins: who asks while it is being counted waits for that same count, and the answer is kept for 60 seconds (results), 30 seconds (lists) or 15 seconds (right now). An Admin's change clears what is kept. Rights are checked for every request before the answer is given. `counted_at` says when it was counted.
+
+`GET /api/v1/admin/peers/page?status=&q=&limit=&offset=`: applications, those waiting first: `{totals: {all, pending, approved, rejected, suspended, matching}, people: [...]}`.
 
 ### The Admin's directories, page by page
 
@@ -717,6 +731,12 @@ data model supports detecting staleness; no login-time gate/UI is built yet).
 ### Patient Q&A owner-read correction (2026-10-14)
 
 `GET /api/v1/patients/me/qna/questions?include_own_open=true` additively includes the authenticated Patient's own and guardian-dependent OPEN questions alongside the public ANSWERED feed. Omitting the parameter preserves the answered-only result. Each row includes `status` (`OPEN`/`ANSWERED`) and `answering_doctor_verified`; OPEN answer/doctor fields are null. Author IDs remain inaccessible and are never serialized. POST returns the server-created OPEN DTO with HTTP 201. CHAT consultation availability continues to use the existing positive-fee directory contract and requires slot selection/payment.
+
+### Lists of Peer Navigators and doctors in parts, and the patient's county (2027-01-02)
+
+- `GET /api/v1/peers?limit=&offset=&search=` (Patient): `{peers, total, county}`, the patient's own county first. Without `limit`, for an app from before: a plain list of the first 200.
+- `GET /api/v1/peer/referral-doctors?limit=&offset=&search=&specialty=` (Peer Navigator): `{doctors, total, specialties}`. Without `limit`: a plain list of the first 100.
+- `county` (`Kisumu` or `Nairobi`) is part of a patient's sign-up and of `GET` and `PATCH /api/v1/patients/me`; it is null for an account from before until the patient answers. Peer Navigators choose the same two counties; who chose Siaya before keeps it until they change it.
 
 ### Open questions for Peer Navigators (2026-12-24)
 Migration `20261224000002_peer_open_questions` (reversible while no Peer Navigator question exists). A question is sent to one of two channels and stays on it: `DOCTOR` (the default, and what every earlier question and app version uses) or `PEER`. Verified doctors answer only DOCTOR questions, approved Peer Navigators only PEER questions, one answer each. The database enforces it: an answer has exactly one author, whose kind must match the question's channel.

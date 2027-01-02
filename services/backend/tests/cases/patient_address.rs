@@ -56,7 +56,10 @@ async fn patient_registration_requires_and_stores_residential_address(pool: PgPo
 
     let me = json_body(get(&app, "/api/v1/patients/me", Some(&token)).await).await;
     assert_eq!(me["data"]["residential_address"], "Kilimani, Nairobi");
-    assert!(me["data"]["county"].is_null(), "an app that does not ask yet");
+    assert!(
+        me["data"]["county"].is_null(),
+        "an app that does not ask yet"
+    );
 
     let updated = send(
         &app,
