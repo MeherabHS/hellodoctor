@@ -40,7 +40,7 @@ fn paths_in(source: &str, prefix: &str) -> Vec<String> {
 /// The server's own throughput limits (an in-process token bucket per lane)
 /// answer 429 when ~650 requests arrive back to back. Wait and retry like a
 /// client would, so the final status is the authorisation decision itself.
-async fn settled<F, Fut>(send: F) -> StatusCode
+pub(super) async fn settled<F, Fut>(send: F) -> StatusCode
 where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = axum::http::Response<Body>>,

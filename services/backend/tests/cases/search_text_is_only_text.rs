@@ -1,6 +1,6 @@
 //! Whatever is typed into a search field is text to look for, never a command
 //! and never a pattern (product owner, 2027-01-02).
-use super::admin_access_sweep::clear_rate_limits;
+use super::admin_access_sweep::{clear_rate_limits, settled};
 use super::peer_navigators::approved_peer_with_slots;
 use super::*;
 
@@ -61,11 +61,12 @@ async fn no_search_field_obeys_what_is_typed(pool: PgPool) {
         (&peer, "peer/referral-doctors?limit=25&search="),
         (&peer, "peer/referral-doctors?limit=25&specialty="),
     ] {
-        // One account may ask 120 times a minute, and this asks more often.
+        // One account may ask 120 times a minute, and this asks more often and
+        // faster than any person: where the server says "slow down", it waits.
         clear_rate_limits(&state.redis.pool).await;
         let status = |text: String| {
             let (app, uri) = (&app, format!("/api/v1/{field}{}", encoded(&text)));
-            async move { get(app, &uri, Some(who)).await.status() }
+            async move { settled(|| get(app, &uri, Some(who))).await }
         };
         assert_eq!(status("a".into()).await, StatusCode::OK, "{field}");
         for text in HOSTILE {
